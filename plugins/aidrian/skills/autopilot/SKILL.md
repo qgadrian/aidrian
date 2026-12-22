@@ -8,8 +8,7 @@ disable-model-invocation: true
 
 Take one task from implementation to a reviewed pull request while the Human is away, then report. It merges only when auto-merge is on.
 With `--continue`, it takes over a session under way instead of starting a task.
-It runs other skills and adds two things: what to do with a decision nobody is there to make, and a bound on the review loop.
-It never redoes what the skills it runs already do.
+It handles unattended decisions and bounds the review loop without repeating other skills' work.
 
 Before you start, follow the `knowledge` skill. Load your `product_sensitive` docs for the project's critical flows.
 Load the `orchestration` skill too: it owns the worktree, the pull request, and review findings.
@@ -85,7 +84,7 @@ Write the brief first when checkpoints are allowed.
 
 ## Hard rules
 
-1. Merge only when `aidrian pr auto-merge <n> --check` exits 0, through `pr-auto-merge` per `references/phases.md` § 4:
+1. Merge only when `aidrian pr auto-merge <n> --check` exits 0, through the `pr-auto-merge` skill per `references/phases.md` § 4:
    never `gh pr merge` yourself. Any other merge needs the Human's explicit say-so.
 2. Leave the pull request a draft, unless `github.markReady` is `"auto"`, the default, or the Human asked at launch to mark it ready;
    § 4 of the phases says when.
@@ -99,7 +98,8 @@ Write for a reader who saw nothing of the run: plain words, no internal labels, 
 by the start hook's names, never "you" or "I". In this order:
 
 1. **What shipped**: pull request link and outcome: merged, manual merge only per § 4 step 2 with the reviewed head,
-   or unmet prerequisites without recommending merge. Include any merge stop line.
+   or unmet prerequisites without recommending merge. Include the stop line of the `pr-merge-when-green` skill
+   or `aidrian pr auto-merge` when available.
    With no pull request, what the skill taken over produced.
 2. **Checks**: verification and CI status, and the bot review state of each round:
    `received`, `already_present`, `timed_out`, `blocked_quota`, `round_limit`, `extension_ask`, or `no_reviewer`.

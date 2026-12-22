@@ -204,8 +204,8 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require matching protocol
-versions so reapplying a profile replaces consent for later installations. **Native inheritance**
+Update the cockpit and server plugin together. Named profiles require protocol 3 on both
+ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
 remains available across versions.
 
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
@@ -236,9 +236,33 @@ Confirm that OpenCode lists a newly installed specialist before relying on it. O
 reflects removal, new direct calls to that specialist stop.
 Older sessions and roles not covered by the confirmation
 need a new preview and profile application while idle.
-Project roles appear under their own names. Named profiles cannot dispatch them, even after
-reapplying. With **Native inheritance**, check their availability in OpenCode before product
-quorum: the profile inspection verifies only packaged roles.
+
+For installed custom subagents, select individual names in **Optional native specialists**,
+then **Review assignments**. None start selected. The confirmation groups names by fixed
+profile fallback model and ordered permissions (resource patterns omitted). Native model
+conflicts, hidden, disabled, duplicate, built-in and reserved names are excluded. OpenCode
+reports effective definitions, not their origin: global roles can appear alongside project roles.
+No role is imported or registered. Host permissions still apply.
+
+Consent lasts for this session only, never a saved default, adaptive option or future installation.
+Each fresh direct call checks the directory, original ID, fixed model and fingerprint of the entire
+live definition, including instructions, permission order and request settings. Neither prompts
+nor request headers enter the picker or profile metadata. After changes, apply the profile again
+while idle and select the role again. With **Native inheritance**, verify availability in OpenCode.
+
+Forks cannot use inherited native
+approvals or select new ones under named profiles. Start a new orchestrator session instead.
+
+If a fresh coordinator call identifies a session and an eligible custom specialist but the
+session lookup fails or finds nothing, the bridge refuses the call: it cannot establish whether
+the session requires consent. This check does not block unreadable events, Build, known nested
+sessions, resumes, built-ins, packaged roles or confirmed unprofiled native inheritance.
+
+`node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
+loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
+agent list, scripts consent with the production helper, and checks the dispatch hook, child
+model and same-child resume. Missing consent and a corrupted fingerprint produce no child
+request. This tests neither the interactive picker nor a live definition reload.
 
 `node scripts/opencode-profile-proof.mjs` checks deferred dispatch in an isolated standalone
 session with a loopback provider. The fixture supplies scripted session metadata with the explorer

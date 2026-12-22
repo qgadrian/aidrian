@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Native roles remain opt-in. The coordinator is a separate primary, never a replacement for Build.
 export const coordinator = 'aidrian-coordinator';
 export const profileRpc = {
@@ -5,8 +7,8 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-// Both ends must understand how to replace consent for specialists installed later.
-export const profileVersion = 2;
+// Both ends must replace consent for native and later-installed packaged specialists.
+export const profileVersion = 3;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -39,6 +41,43 @@ export function available(ref, models, role) {
     throw new Error(`${role}: unsupported variant ${ref.variant}. Available: ${choices.join(', ') || 'default only'}`);
   }
   return ref;
+}
+
+const reserved = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
+  'aidrian', 'coordinator', 'orchestrator', ...Object.getOwnPropertyNames(Object.prototype)]);
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function customId(id, catalog = {}) {
+  return typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id) && !reserved.has(id) &&
+    !id.startsWith('aidrian-') && !Object.hasOwn(catalog, id) && !Object.hasOwn(catalog, `aidrian-${id}`);
+}
+
+// Hash the entire server-side Agent.Info, including request options and ordered rules.
+// Resource patterns can contain private paths or command arguments.
+export function nativeRoles(agents, catalog) {
+  const roles = [];
+  for (const agent of agents) {
+    const { id, model, permissions } = agent;
+    if (!customId(id, catalog) ||
+        agent.mode !== 'subagent' || agent.hidden !== false || agent.disabled || agent.builtin ||
+        agents.filter(other => other.id?.toLowerCase() === id).length !== 1 ||
+        !Array.isArray(permissions)) continue;
+    if (model && (!safeModel(`${model.providerID}/${model.id}`) || !valid(model.providerID) ||
+        (model.variant !== undefined && !/^[\w-]{1,48}$/u.test(model.variant)))) continue;
+    const rules = [];
+    for (const { action, resource, effect } of permissions) {
+      const tool = /^(?:\*|read|edit|write|shell|subagent|glob|grep|webfetch|websearch|external_directory|skill|question|bash)$/u.test(action) ? action : 'other';
+      rules.push(`${effect} ${tool}${resource === '*' ? '' : ' (scoped)'}`);
+    }
+    const ref = model && { providerID: model.providerID, id: model.id, variant: model.variant };
+    roles.push({ id, source: ref ? 'native' : 'inherit', ref, permissions: rules.join(' → ') || 'host defaults',
+      fingerprint: digest(agent) });
+  }
+  return roles;
+}
+
+export function nativeConsent(directory, role, choice) {
+  const model = nativeName(reference(choice, role.id));
+  return { ...choice, fingerprint: digest([directory, role.id, model, role.fingerprint]) };
 }
 
 // Only offer intact packaged instructions and restrictions. Never replace a native role.
@@ -246,36 +285,59 @@ async function laterModel(context, catalog, id, choice) {
   return model;
 }
 
+async function confirmedNative(context, catalog, session, id) {
+  const { aidrianNativeModels: choices } = session.metadata;
+  const directory = context.location?.directory;
+  if (session.fork) throw new Error('Named profiles cannot authorize native specialists on forks. Start a new orchestrator session.');
+  if (!directory || session.location?.directory !== directory || !Object.hasOwn(choices ?? {}, id)) return;
+  const choice = choices[id];
+  const { data } = await context.agent.list({});
+  const role = nativeRoles(data, catalog).find(role => role.id === id);
+  if (!role || nativeConsent(directory, role, choice).fingerprint !== choice.fingerprint) return;
+  const model = nativeName(reference(choice, id));
+  if (!role.ref || nativeName(role.ref) === model) return model;
+}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event, catalog) {
-  if (event.tool !== 'subagent' || event.agent !== coordinator) return;
+  if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
-  if (!input || input.sessionID !== undefined) return;
+  if (typeof input?.agent !== 'string' || !input.agent || input.sessionID !== undefined) return;
   let session;
   try {
     session = await context.session.get({ sessionID: event.sessionID });
   } catch {
+    // An unreadable event is not a denied call. A known custom target needs session authorization.
+  }
+  if (!session) {
+    if (typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
+      throw new Error('Cannot verify session authorization for this native specialist.');
+    }
     return;
   }
-  if (!session || session.parentID || session.agent !== coordinator) return;
+  if (session.parentID || session.agent !== coordinator) return;
   if (session.metadata?.coordinatorProfile) {
     const { aidrianModels, aidrianFutureModels: future } = session.metadata;
-    if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
     let model;
-    try {
-      for (const [id, choice] of Object.entries(aidrianModels)) {
-        const name = nativeName(reference(choice, id));
-        if (id === input.agent) model = name;
+    if (!specialist(input.agent)) {
+      model = await confirmedNative(context, catalog, session, input.agent);
+    } else {
+      if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
+      try {
+        for (const [id, choice] of Object.entries(aidrianModels)) {
+          const name = nativeName(reference(choice, id));
+          if (id === input.agent) model = name;
+        }
+      } catch {
+        return;
       }
-    } catch {
-      return;
+      if (!model && future && Object.hasOwn(future, input.agent)) {
+        model = await laterModel(context, catalog, input.agent, future[input.agent]);
+      }
     }
-    if (!model && specialist(input.agent) && future && Object.hasOwn(future, input.agent)) {
-      model = await laterModel(context, catalog, input.agent, future[input.agent]);
-    }
-    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. For a packaged role, enable it, then preview and reapply while idle. Named profiles do not support project roles. Use native inheritance and verify availability in OpenCode.`);
+    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the matching role, then preview and reapply while idle. Select unchanged project roles explicitly or use native inheritance.`);
     if (input.model !== undefined && input.model !== model) {
-      if (Object.hasOwn(aidrianModels, input.agent) && permittedModels(session.metadata, input.agent).includes(input.model)) return;
+      if (specialist(input.agent) && Object.hasOwn(aidrianModels, input.agent) && permittedModels(session.metadata, input.agent).includes(input.model)) return;
       throw new Error('Model differs from the confirmed profile.');
     }
     event.input = { ...input, model };

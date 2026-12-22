@@ -90,6 +90,12 @@ test('future-only assignments stay fixed even when the snapshot lists extra opti
   assert.equal(comparison({ ...future, modelAlternatives: { [agent]: 'local/alternate#high' } }, alternate), 'different-model');
 });
 
+test('native assignments report the fixed model without adaptive options', () => {
+  const native = { aidrianModels: {}, aidrianNativeModels: metadata.aidrianModels };
+  assert.equal(comparison(native, model), 'match');
+  assert.equal(comparison({ ...native, aidrianEfforts: { [agent]: ['low', 'high'] } }, { ...model, variant: 'high' }), 'different-variant');
+});
+
 test('launch plans omit default child effort; only the observed variant can remain unknown', () => {
   const ref = { ...model, variant: 'default' };
   const roles = [{ id: session.agent, ref }, { id: agent, ref }];

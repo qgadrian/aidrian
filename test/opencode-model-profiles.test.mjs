@@ -195,7 +195,7 @@ test('profile launch freezes assignments, checks provider boundaries and preserv
     await assert.rejects(applyChoices(ctx, { ...event, input: { agent: 'aidrian-architect' } }),
       /missing role aidrian-architect.*preview and reapply.*idle/u);
     await assert.rejects(applyChoices(ctx, { ...event, input: { agent: 'local-witness' } }),
-      /missing role local-witness.*Named profiles do not support project roles.*native inheritance/u);
+      /missing role local-witness.*Select unchanged project roles explicitly.*native inheritance/u);
     event.input.sessionID = 'resume';
     await applyChoices(ctx, event);
     assert.equal(event.input.model, 'other/model');

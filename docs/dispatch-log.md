@@ -66,6 +66,10 @@ verified the child IDs and both background fields on all three launches: fresh, 
 
 `cache_write` is `cache_write_5m` plus `cache_write_1h`: the cache writes kept 5 minutes and 1 hour, which cost 1.25x and 2x the input price.
 
+When the transcript is absent, unreadable or empty, the stop carries `usage_missing: true`.
+Its numeric zeros and empty doc list are placeholders. A readable transcript with no requests still measures zero.
+Reports never infer missing usage from the host or from zeros in older rows.
+
 A forked subagent's transcript starts with a copy of its parent's requests, and those stay the parent's:
 their tokens and Read calls count on the main conversation's `session` row, or on the `stop` row of the subagent
 that the `.meta.json` beside the transcript names as `parentAgentId`. Each request counts once.
@@ -361,6 +365,12 @@ Partial: the log starts at 2026-10-27T09:12:44.000Z; older rows were rotated out
 | Partial: rows written with doc reads off | `rows_without_doc_reads` | Agent and session rows in the window that hold `docs_read: null`. |
 | Partial: runs named a missing file | `runs_without_send_back` | `stop` rows with `delivered: missing`, no `sent_back`; default and health views only. |
 | Partial: the log starts at | `rotated_out_before` | Rotation dropped rows, and the window starts before the oldest row left. |
+
+`coverage.runs_without_usage` and each agent's `runs_without_usage` count marked stops, using the last stop per run
+in the window. They count toward runs, delivery and send-backs, but not `kept_logged`, costs, token medians,
+tool counts or doc samples in the agent, docs and health views. Numeric subtotals sum measured runs only.
+The text labels mixed costs partial and shows unknown when none are measured. Rates and averages without
+a sample are `null`. Session costs and review counts are independent.
 
 The default view also says `Partial: N agent runs were logged before tool counts` when some `stop` rows have no tool counts:
 its tool calls per request leave those runs out. It says `Partial: N agent and session rows were logged without the

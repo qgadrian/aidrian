@@ -85,6 +85,13 @@ const KNOWLEDGE = {
   tags: { 'docs/a.md': ['testing'], 'docs/b.md': ['code_style'], 'docs/c.md': ['review'], 'docs/d.md': [] },
 };
 const EMPTY_KNOWLEDGE = { indexed: [], always: { bytes: 0, budget: 16384, buckets: {} }, tags: {} };
+
+test('missing usage cannot supply a health sample of zero doc reads', () => {
+  const rows = [{ event: 'stop', ts: at(1), agent_id: 'a', agent_type: 'reader', usage_missing: true, docs_read: [] }];
+  const knowledge = { ...EMPTY_KNOWLEDGE, indexed: [{ path: 'doc', bytes: 1 }], tags: { doc: ['docs'] } };
+  const { signals } = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge, reviews: null, config: configWith() });
+  assert.deepEqual([signals.docs.status, signals.docs.sample.n, signals.docs.never_read_tagged], ['not_enough_data', 0, []]);
+});
 // Six reviewed pull requests at 3.5 rounds each on average; 2 late findings checked, under the minimum sample.
 const REVIEWS = {
   reviewer: 'chatgpt-codex-connector[bot]', merged: 8, reviewed: 6, clean_first_pass: 1, avg_rounds: 3.5, five_or_more: 2,

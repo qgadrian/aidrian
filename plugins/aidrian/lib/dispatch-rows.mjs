@@ -185,6 +185,7 @@ export function stopRow(input, project, {
     event: 'stop',
     ts: stamp(now),
     ...stopAgent(input),
+    ...(!transcript && { usage_missing: true }),
     tokens: sumTokens(usage),
     tokens_by_model: tokensByModel(usage),
     models: Object.keys(usage),

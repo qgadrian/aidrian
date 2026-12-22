@@ -4,7 +4,7 @@
 
 import path from 'node:path';
 
-import { docsRead } from './dispatch-log.mjs';
+import { docsRead, usageMissing } from './dispatch-log.mjs';
 import { fileBytes } from './fs.mjs';
 import { endedSessions, latestRows as latest } from './jsonl.mjs';
 import { checkBudgets, indexRows, loadKnowledge } from './knowledge.mjs';
@@ -21,7 +21,8 @@ const NEVER_READ = 20;
 // that recorded doc reads. With `indexed`, the index's docs as { path, bytes }, `never_read` lists those nobody read.
 export function summarizeDocs(rows, { sinceMs = 0, indexed } = {}) {
   const fresh = rows.filter((row) => Date.parse(row.ts) >= sinceMs);
-  const counted = new Set([...latest(fresh, 'stop', 'agent_id'), ...endedSessions(fresh)]);
+  const stops = latest(fresh, 'stop', 'agent_id');
+  const counted = new Set([...stops.filter((row) => !usageMissing(row)), ...endedSessions(fresh)]);
   const byPath = new Map();
   let recorded = 0;
   for (const row of fresh.filter((each) => counted.has(each))) {
@@ -41,7 +42,8 @@ export function summarizeDocs(rows, { sinceMs = 0, indexed } = {}) {
   const total = (key) => docs.reduce((sum, doc) => sum + (doc[key] ?? 0), 0);
   const readers = [...new Set(docs.flatMap((doc) => doc.readers))].sort();
   const summary = { docs, totals: { docs: docs.length, reads: total('reads'), read_bytes: total('read_bytes'), readers, rows: recorded } };
-  return indexed ? { ...summary, never_read: indexed.filter((doc) => !byPath.has(doc.path)) } : summary;
+  if (indexed) summary.never_read = !recorded && stops.some(usageMissing) ? [] : indexed.filter((doc) => !byPath.has(doc.path));
+  return summary;
 }
 
 // The project's indexed docs in index order, as { path, bytes }, its `always` docs against their budget, and `tags`, each

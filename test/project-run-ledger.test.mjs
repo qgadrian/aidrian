@@ -570,21 +570,6 @@ test('summary.md holds each issue\'s status, the parked decisions, and the skipp
   assert.deepEqual(readdirSync(runFolder(state, 'launch')).filter((name) => !/\.lock\.\d+(?:\.released)?$/u.test(name)).sort(), ['ledger.jsonl', 'snapshot.json', 'summary.md'], 'no temporary file is left');
 });
 
-test('manual merge parks the prerequisite and skips its dependents but leaves independent work runnable', (t) => {
-  const { state, input, init } = setup(t);
-  assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);
-  appendToRun(state, 'launch', () => ({ rows: [{
-    event: 'result', key: 'ENG-1', attempt: 1, status: 'pr_open', pr: 12, stop: 'manual merge required', at: new Date().toISOString(),
-  }] }));
-  recordIssue(state, 'launch', { key: 'ENG-1', state: 'parked', decision: 'pr-open' });
-  const { snapshot, states } = readRun(state, 'launch');
-  assert.deepEqual(planRun(snapshot, states).next.map(({ key }) => key), ['ENG-4']);
-  const { text } = writeSummary(state, 'launch');
-  assert.match(text, /## Skipped\n\n- ENG-2: blocked by ENG-1\n- ENG-3: blocked by ENG-1\n/u);
-  assert.match(text, /not checked:.*\n\n- ENG-1: .*\/pull\/12 /u);
-  assert.doesNotMatch(text, /Merges the host denied/u);
-});
-
 test('summary.md names a merge the host denied once, with each pull request it denied under it', (t) => {
   const { state, input, init } = setup(t);
   assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);
@@ -613,12 +598,19 @@ test('summary.md names the pull request each parked issue`s latest result record
   };
   const section = () => writeSummary(state, 'launch').text.match(/\n## Recorded pull requests\n\n([^]*?)\n\n## /u)?.[1] ?? null;
   assert.equal(section(), null, 'no result, no section');
-  // A parked result was never checked against the forge, so it stands with no head.
-  settle('ENG-1', { status: 'pr_open', pr: 12, head: 'a'.repeat(40), stop: 'text of the session' });
-  settle('ENG-4', { status: 'parked', pr: 14, head: null });
-  const branch = SNAPSHOT.issues.find((issue) => issue.key === 'ENG-4').branch;
   const note = 'As each issue\'s session recorded it, not checked: it may be closed, merged, or not the issue\'s own.';
   const row = (key, pr, from) => `- ${key}: https://github.com/acme/widgets/pull/${pr} from \`${from}\``;
+  // A prerequisite parked for manual merge leaves only independent work runnable.
+  settle('ENG-1', { status: 'pr_open', pr: 12, head: 'a'.repeat(40) });
+  const { snapshot, states } = readRun(state, 'launch');
+  assert.deepEqual(planRun(snapshot, states).next.map(({ key }) => key), ['ENG-4']);
+  const { text } = writeSummary(state, 'launch');
+  assert.match(text, /## Skipped\n\n- ENG-2: blocked by ENG-1\n- ENG-3: blocked by ENG-1\n/u);
+  assert.ok(text.includes([note, '', row('ENG-1', 12, 'feat/eng-1-export')].join('\n')));
+  assert.doesNotMatch(text, /Merges the host denied/u);
+  // A parked result was never checked against the forge, so it stands with no head.
+  settle('ENG-4', { status: 'parked', pr: 14, head: null });
+  const branch = SNAPSHOT.issues.find((issue) => issue.key === 'ENG-4').branch;
   assert.equal(section(), [note, '', row('ENG-1', 12, 'feat/eng-1-export'), row('ENG-4', 14, branch)].join('\n'));
   // One the take-in found closed stays a claim: it may have been reopened, and the live lookup decides.
   settle('ENG-1', { status: 'pr_open', pr: 12, head: null });

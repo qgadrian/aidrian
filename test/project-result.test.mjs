@@ -69,6 +69,16 @@ function dropWith(fx, stopCause) {
 // The step of `wait` that takes drops in, alone: its lines.
 const takeIn = (fx) => ingestDrops({ state: fx.state, run: 'launch', found: fx.run(), forge: fx.forge, now: Date.now() });
 
+// Replay the running ledger against the child's original drop, without copying the attempt checkout.
+function replay(fx) {
+  const state = mkdtempSync(path.join(fx.root, 'replay-'));
+  const folder = runFolder(fx.state, 'launch');
+  const copy = runFolder(state, 'launch');
+  mkdirSync(copy, { recursive: true, mode: 0o700 });
+  for (const file of ['snapshot.json', 'ledger.jsonl']) cpSync(path.join(folder, file), path.join(copy, file));
+  return { state, found: readRun(state, 'launch') };
+}
+
 const merged = (more = {}) => ({ state: 'MERGED', mergedAt: new Date(Date.now() + 60_000).toISOString(), headRefName: 'feat/eng-1-export', baseRefName: 'main', url: 'https://github.com/acme/widgets/pull/12', isCrossRepository: false, ...more });
 
 test('only the session the run started for the issue records its result, and only while it runs', (t) => {
@@ -127,12 +137,13 @@ test('a result that parks the issue records the head the forge shows its branch 
     const stop = cause.stopCause ? 'review' : manualStop.replace('<reviewed>', head);
     assert.equal(open.result({ status: 'pr_open', pr: 12, stop, ...cause }).exitCode, 0);
     if (!cause.stopCause) {
-      // Take the same drop into a copy of the running ledger with a later forge head, before the real wait.
-      const state = path.join(open.root, 'moved');
-      cpSync(runFolder(open.state, 'launch'), runFolder(state, 'launch'), { recursive: true });
+      const { drop } = open.rows().findLast((row) => row.event === 'start');
+      assert.ok(path.isAbsolute(drop));
+      const { state, found } = replay(open);
+      assert.equal(found.rows.findLast((row) => row.event === 'start').drop, drop);
       const moved = 'c'.repeat(40);
       const forge = { ...open.forge, branchHead: () => moved, change: (...args) => ({ ...open.forge.change(...args), headRefOid: moved }) };
-      assert.deepEqual(ingestDrops({ state, run: 'launch', found: readRun(state, 'launch'), forge, now: Date.now() }), ['result ENG-1 pr_open -> parked pr-open']);
+      assert.deepEqual(ingestDrops({ state, run: 'launch', found, forge, now: Date.now() }), ['result ENG-1 pr_open -> parked pr-open']);
       checkManualHandoff(state, moved, stop);
     }
     assert.deepEqual(open.waitForResult().out, ['result ENG-1 pr_open -> parked pr-open']);
@@ -247,15 +258,11 @@ test('merged is kept only when the forge shows the pull request merged from the 
   };
   // Each independent ledger still points to the child's absolute drop. Leave the original run for the driver's wait.
   for (const [original, line, why, expected] of cases.slice(2)) {
-    const state = mkdtempSync(path.join(fx.root, 'refusal-'));
-    const copy = runFolder(state, 'launch');
-    mkdirSync(copy, { recursive: true, mode: 0o700 });
-    for (const file of ['snapshot.json', 'ledger.jsonl']) cpSync(path.join(folder, file), path.join(copy, file));
+    const { state, found } = replay(fx);
     const view = { ...original };
     if (view.mergedAt !== early) view.mergedAt = mergedAt;
     const forge = fakeForge(() => '{}', () => null, { 12: view });
     const label = JSON.stringify(view);
-    const found = readRun(state, 'launch');
     assert.equal(found.states.get('ENG-1').state, 'running', label);
     assert.equal(found.rows.findLast((row) => row.event === 'start').drop, start.drop, label);
     assert.deepEqual(ingestDrops({ state, run: 'launch', found, forge, now }), [line], label);

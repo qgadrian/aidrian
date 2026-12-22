@@ -143,32 +143,59 @@ test('one shard verifies OpenCode before extraction and requires a real pass, no
   const [step] = steps.filter((each) => each.run?.includes('opencode-linux'));
   assert.equal(step.shell, 'bash');
   assert.deepEqual(step.env, { NODE: '${{ matrix.node }}', SHARD: '${{ matrix.shard }}' });
-  assert.match(step.run, /https:\/\/github\.com\/anomalyco\/opencode\/releases\/download\/v2\.6\.6\/opencode-linux-x64-baseline\.tar\.gz/u);
-  assert.match(step.run, /66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e/u);
+  const url = 'https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64-baseline.tar.gz';
+  const digest = '66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e';
+  assert.ok(step.run.includes(url));
+  assert.ok(step.run.includes(digest));
   const dir = mkdtempSync(path.join(tmpdir(), 'host-step-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const name = "OpenCode loads the plugin folder as a package from its config, and the bridge's setup runs";
   mkdirSync(path.join(dir, 'test'));
   writeFileSync(path.join(dir, 'test/hosts.test.mjs'), `
     import test from 'node:test';
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
     const mode = process.env.MODE;
     test(mode === 'missing' ? 'unrelated' : ${JSON.stringify(name)}, {
       skip: mode === 'skip', todo: mode === 'todo',
     }, () => {
+      const first = process.env.PATH.split(':')[0];
+      assert.equal(first, process.env.EXTRACTED);
+      assert.equal(readFileSync(first + '/opencode', 'utf8'), 'fixture');
       if (mode === 'fail') throw Error('registration failed');
       if (mode === 'late') process.exitCode = 1;
     });
   `);
   const stubs = `
-    curl() { echo download; }
-    sha256sum() { cat >/dev/null; echo verify; return "$INVALID"; }
-    tar() { echo extract; ln -s /bin/sh "$bin/opencode"; }
+    curl() {
+      [[ $# == 6 && $4 == -o && $5 == "$bin/host.tar.gz" && $6 == "${url}" ]] || return 41
+      archive=$5
+      printf fixture > "$archive"
+      echo download
+    }
+    sha256sum() {
+      # Read through EOF, preserving final newlines and rejecting embedded NULs.
+      IFS= read -r -d '' manifest && return 42
+      [[ $# == 1 && $1 == --check && $manifest == "${digest}  $archive"$'\\n' ]] || return 42
+      [[ -f "$archive" && $(<"$archive") == fixture ]] || return 42
+      echo verify
+      return "$INVALID"
+    }
+    tar() {
+      [[ $# == 4 && $1 == -xzf && $2 == "$archive" && $3 == -C && $4 == "$bin" ]] || return 43
+      echo extract
+      export EXTRACTED="$4"
+      printf %s "$(<"$2")" > "$4/opencode"
+      chmod +x "$4/opencode"
+    }
   `;
-  const run = (NODE, SHARD, overrides = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + step.run], {
+  // process-proof: run the workflow's Bash pipelines so checksum failures and late TAP failures propagate.
+  const run = (NODE, SHARD, overrides = {}, script = step.run) => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + script], {
     cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, NODE, SHARD, INVALID: 0, ...overrides },
   });
   const selected = [];
   for (const node of matrix.node) for (const shard of matrix.shard) {
+    // process-proof: only the selected matrix pair may reach the synthetic registration test.
     const result = run(node, shard);
     assert.equal(result.status, 0, result.stderr + result.stdout);
     if (!result.stdout) continue;
@@ -177,11 +204,26 @@ test('one shard verifies OpenCode before extraction and requires a real pass, no
     assert.ok(result.stdout.includes(`ok 1 - ${name}\n`));
   }
   assert.deepEqual(selected, [[24, 1]]);
+  for (const [from, to, status, trace] of [
+    ['-o "$bin/host.tar.gz"', '-o "$bin/other.tar.gz"', 41, ''],
+    ['sha256sum --check', 'sha256sum', 42, 'download\n'],
+    [digest, '0'.repeat(64), 42, 'download\n'],
+    ['  $bin/host.tar.gz', '  $bin/other.tar.gz', 42, 'download\n'],
+    ['-xzf "$bin/host.tar.gz"', '-xzf "$bin/other.tar.gz"', 43, 'download\nverify\n'],
+    ['-C "$bin"', '-C "$TMPDIR"', 43, 'download\nverify\n'],
+  ]) {
+    // process-proof: a broken archive link must stop at its own shell command, before extraction or Node.
+    const result = run(24, 1, {}, step.run.replace(from, to));
+    assert.deepEqual([result.status, result.stdout], [status, trace], `${to}: ${result.stderr}`);
+  }
+  // process-proof: even a correctly addressed archive cannot reach tar after checksum rejection.
   const invalid = run(24, 1, { INVALID: 1 });
-  assert.notEqual(invalid.status, 0);
+  assert.equal(invalid.status, 1);
   assert.equal(invalid.stdout, 'download\nverify\n');
   for (const MODE of ['missing', 'skip', 'todo', 'fail', 'late']) {
+    // process-proof: exercise the TAP filter and pipeline exit separately for each unsuccessful registration.
     const result = run(24, 1, { MODE });
+    assert.ok(result.stdout.startsWith('download\nverify\nextract\nTAP version 13\n'), MODE);
     assert.notEqual(result.status, 0, `${MODE}: ${result.stdout}`);
     if (MODE === 'late') assert.ok(result.stdout.includes(`ok 1 - ${name}\n`), 'tee cannot hide a later failure');
   }

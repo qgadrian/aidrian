@@ -2,6 +2,7 @@ import './test-state.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs';
 import { stream } from './opencode-proof.mjs';
@@ -16,16 +17,18 @@ export function originalMarker(text, folder) {
     text.match(/[\w-]+-architect\.json/gu)?.length === 1;
 }
 
-// Only the parent compacts. The child's corrections replay unchanged, including the interrupted one.
+// Only the parent compacts. Replay the child's whole dialogue, not a count of identical reasons.
 export function validCorrections(rows, folder) {
   const { correlation, messages } = rows.at(-1);
   const prior = rows.slice(0, -1).findLast(row => row.kind === 'primary' && row.correlation === correlation);
-  const reasons = history => history.filter(m => m.role === 'user').map(content).filter(t => t.includes(correction));
-  const expected = reasons(prior?.messages ?? []);
-  const last = messages.at(-1);
-  if (last.role === 'user' && content(last).includes(correction)) expected.push(content(last));
-  const actual = reasons(messages);
-  return actual.length === expected.length && actual.every((text, i) => text === expected[i] && originalMarker(text, folder));
+  const dialogue = history => history.filter(m => m.role === 'user' || m.role === 'assistant');
+  const previous = dialogue(prior?.messages ?? []);
+  const current = dialogue(messages);
+  const reason = m => m.role === 'user' && content(m).includes(correction);
+  if (!previous.some(reason) && !current.some(reason)) return true;
+  if (!isDeepStrictEqual(current.slice(0, previous.length), previous)) return false;
+  return current.every((m, i) => !reason(m) || (originalMarker(content(m), folder) &&
+    (i < previous.length || i === current.length - 1)));
 }
 
 // Sample at close, not at verification: a later intent must not repair an early disconnect.

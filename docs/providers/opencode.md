@@ -915,8 +915,9 @@ socket can close between intent and the SDK call. The public session interrupt m
 the verified child, emit its interruption event and deliver a cancelled result to the parent.
 Silence or a timeout is inconclusive. The proof checks completed parent compaction at resume,
 a new user turn on the same child and one correction per turn naming only the original marker,
-despite a changed brief. The child history may replay earlier corrections unchanged, but two new
-corrections in one request fail the proof. Only the fresh corrected reply may reach the parent as completed.
+despite a changed brief. The child must replay the earlier correction in place between the first
+draft and the new brief. Two corrections after the second draft fail even if the total count is
+right. Only the fresh corrected reply may reach the parent as completed.
 The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
 neither when to retire the original assignment nor how to give a fresh assignment its own marker.
 

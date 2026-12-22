@@ -89,6 +89,9 @@ test('raw provider history permits replay but not bundled new corrections on eit
   assert.ok(validCorrections([first], '/fixture'));
   assert.ok(validCorrections(history, '/fixture'));
   assert.ok(validCorrections([...history, request(...next, original)], '/fixture'));
+  // Same correction text and total count, but both now follow the second draft.
+  const shifted = request(...initial, user('Replacement'), next.at(-1), original, original);
+  assert.ok(!validCorrections([...history, shifted], '/fixture'));
   for (const extra of [original, replacement]) {
     assert.ok(!validCorrections([request(...initial, extra, original)], '/fixture'));
     assert.ok(!validCorrections([...history, request(...next, extra, original)], '/fixture'));

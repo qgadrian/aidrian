@@ -34,7 +34,7 @@ Act on `status` and repeat until the review stops:
 | `fix_required` | triage `open`, `flows`, `tests_removed`, and `checks_failing` in step 3, fix, push |
 | `running`, `checks_pending` | run it again; `incomplete`, `timed_out`: as `references/review-plan.md` says |
 | `received`, `none_needed` | copy `residuals` to the body's Accepted residuals; step 2 for comments people or the bot left, then step 7 |
-| any with `human_merge` | report that line |
+| any with `human_merge` | also report that line |
 | `received` with `replies.unanswered` | run it once more; report what is left |
 | `replies.waiting` | run nothing for it; report each thread as waiting on its `login`'s machine |
 | `extension_check`, `extension_ask`, `blocked_quota`, `round_limit` | run the judge, or ask the Human `question`, as `references/review-plan.md` says |
@@ -91,7 +91,7 @@ Pick each fix's owner by the `knowledge` skill's agent rule; give it its files a
 A session the Human runs directly may make a fix itself; under the `orchestrator`, every fix goes to an owner.
 One fixing agent per worktree at a time; each finding gets at most 2 fix passes, per the review rules,
 whose cost stop is a `scope` decision for `aidrian decisions resolve`.
-Fix the root cause, not the comment's wording, and nothing unrelated.
+Fix the root cause, not the comment's wording; nothing unrelated.
 
 ## 5. Verify and commit
 

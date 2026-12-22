@@ -47,6 +47,7 @@ import { loadTable } from '../finding-disposition.mjs';
 import { dedupe } from './split.mjs';
 import { runExec } from './reviewers.mjs';
 import { where } from './settled.mjs';
+import { humanMerge } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
 import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
@@ -406,8 +407,8 @@ function finish(s, status, extra, flows = extra.flows) {
   if (fallbacks.length) result.quota_fallback = fallbacks.map((stop) => ({ stage: stop.stage, replaces: stop.reviewer, choice: stop.choice, signed_off_by: stop.signoff?.by ?? null, note: quota.describe(stop) }));
   // The bot's answer the loop settled though its card still records an earlier finding (pr-await-review.mjs
   // latestBotSignal): the loop and merge trust differ on it, so every result that counts it says so.
-  const settled = passes.map(resultFor).find((each) => each?.bot?.settled_finding === true);
-  if (settled) result.human_merge = `the review bot's status card of ${settled.head.slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: nothing is left to fix, but a merge no Human asks for refuses this card, so the Human merges`;
+  const merge = humanMerge(passes.map(resultFor));
+  if (merge) result.human_merge = merge;
   // Slice results of packings this head no longer makes count for nothing again: they leave the record. A pass of
   // this plan always stays.
   prunePasses(state, plan.slices, new Set(plan.stages.flatMap((stage) => stage.passes.map((pass) => pass.id))));

@@ -48,6 +48,7 @@
 
 import { DEFAULTS as CONFIG_DEFAULTS, NO_REVIEWER } from './config.mjs';
 import { forgeFor } from './forges/index.mjs';
+import { isObject } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { repoFlag } from './remotes.mjs';
@@ -163,6 +164,12 @@ const cardRunning = (issueComments, reviewer, commit, since) => {
 // (review/merge-trust.mjs botProblem); the review loop also settles a card that only records an earlier finding, once
 // every thread of the bot's is resolved (latestBotSignal).
 const holdsFinding = (review) => review.has_any_findings !== false || review.has_unresolved_findings !== false;
+
+// Whether a card's security review leaves the bot nothing to answer: the card has none, holds only nulls for it, or says it
+// completed with nothing unresolved. One that still runs, or in any other shape, may hold a finding. Merge trust reads the
+// code review alone.
+const securityDone = (review) => review === undefined || review === null || (isObject(review)
+  && (Object.values(review).every((value) => value === null) || (review.status === 'completed' && review.has_unresolved_findings === false)));
 
 // The top-level inline comments of one review, as the bot history counts them (review/extension.mjs botRounds): a reply
 // is no finding.
@@ -345,14 +352,16 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   // `clean`: the status card that vouches for the comment's commit says its review completed with both flags false, or,
   // with no such card, the comment is the clean receipt. `holds_finding`: that card still holds a finding of the bot's
   // own, so a receipt beside it is open review work (the bot's earlier threads still stand).
-  // `settled_finding`, with `clean`: the card only records an earlier finding, the comment is the clean receipt, the bot
-  // left no inline comment on that commit, and every thread of its is resolved, so nothing is left to fix. Merge trust
-  // still refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
+  // `settled_finding`, with `clean`: the card only records an earlier finding and holds no open security review, the
+  // comment is the clean receipt, no review of that commit by the bot says otherwise (one that is not an approval, or has
+  // an inline comment), and every thread of its is resolved, so the bot has nothing left to fix. Merge trust still
+  // refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
   // `card_pending`: a clean receipt with no vouching card while the card still runs a review is not yet an answer, so
   // the wait goes on (`answers`) until the card completes or the wait times out.
   const card = kind === 'comment' ? vouchingReview(issueComments, reviewer, commit, comment, since) : null;
-  const commented = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && inlineOf(reviewComments, r).length > 0);
-  const answered = card !== null && recordsEarlierOnly(card) && isCleanReceipt(comment.body) && !commented(card.commit_sha);
+  const objected = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && (r.state !== 'APPROVED' || inlineOf(reviewComments, r).length > 0));
+  const answered = card !== null && recordsEarlierOnly(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
+    && isCleanReceipt(comment.body) && !objected(card.commit_sha);
   const settled = answered && threadsResolved(threads, reviewComments, reviewer);
   const holds = card !== null && holdsFinding(card) && !settled;
   const receipt = kind === 'comment' && card === null && isCleanReceipt(comment.body);

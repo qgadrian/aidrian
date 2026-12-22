@@ -1177,12 +1177,16 @@ head gets its request as usual.
 
 **A settled bot answer.** One such answer is settled, since a card can keep `has_any_findings` true on every later head after its findings were
 answered. All of these must hold on the head: the card reads `has_any_findings` true and `has_unresolved_findings`
-exactly false; the comment is the clean receipt; no review of that commit by the bot has an inline comment; and every
-review thread the bot opened on the pull request is resolved. The bot's pass then has no open finding, the signal
-carries `clean` and `settled_finding`, and every step result that counts the answer carries `human_merge`: one line that
-says the card still records an earlier finding and that the Human merges, because [merge trust](#merge-trust) still
-refuses that card. A read of the threads that fails, or that gives only part of them, settles nothing. When only the
-threads keep the answer from being settled, the signal and the `open[]` entry carry `threads_open` beside
+exactly false; the card's `security_review` is absent, null, or only nulls, or is completed with
+`has_unresolved_findings` exactly false; the comment is the clean receipt; every review of that commit by the bot is an
+approval with no inline comment; and every review thread the bot opened on the pull request is resolved. The bot's pass
+then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
+answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
+earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)
+still refuses that card. The line speaks of the bot alone: a `fix_required` beside it still names other work.
+`aidrian pr auto-merge` refuses the head in every session while the record holds that answer
+([`trust`](config.md#auto-merge)). A read of the threads that fails, or that gives only part of them, settles nothing.
+When only the threads keep the answer from being settled, the signal and the `open[]` entry carry `threads_open` beside
 `holds_finding`, and the next step on that head reads the bot's answer again, with no new request: resolving the last
 answered thread needs no push. An approving review with no inline comment needs none of this: it is clean, and it
 passes merge trust too.
@@ -2079,7 +2083,10 @@ session no Human attends never rests on the record alone. Such a session is one 
 host gives, or a project run's driver, by its driver mark ([hooks.md](hooks.md#agent-gates)). For it, `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard), on Claude Code and Codex alike,
 also ask for two things no such session writes (`plugins/aidrian/lib/review/merge-trust.mjs`); the guard first asks the
 team's auto-merge policy of the forge too, as `aidrian pr auto-merge` does. A merge in a session the Human attends
-reads nothing more, except a judge's verdict: under the unattended waiver, the guard and auto-merge read the review
+reads nothing more from the forge, except for a judge's verdict. `aidrian pr auto-merge` still refuses there, from the
+review record alone, while a bot pass that counts for the head, one a clean base merge carried included, is a settled
+bot answer (under [Rounds](#rounds)): the bot never passed that head, so no session merges it unasked. A merge the Human
+asks for needs no such gate. For a judge's verdict, under the unattended waiver, the guard and auto-merge read the review
 trail for the bot's pass, and the sign-off store, before one stands, attended or not. A judge's verdict at the round cap
 ([Unattended waiver](config.md#unattended-waiver)) changes only the record's `round_limit` stop: it never stands in for
 the review bot, waives only this machine's reviewers' findings of `medium` severity or lower, and stands only once the

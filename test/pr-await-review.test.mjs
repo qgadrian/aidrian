@@ -1427,8 +1427,10 @@ test('latestBotSignal: a clean receipt beside a card that only records an earlie
   // The bot's earlier review and its inline comment, which starts thread 61; GraphQL names the bot without `[bot]`.
   const review = (commit) => ({ id: 5, user: BOT, submitted_at: T(2), commit_id: commit, state: 'COMMENTED' });
   const inline = { id: 61, user: BOT, pull_request_review_id: 5 };
-  const read = ({ flags = [false, true], comment = receipt, commit = earlier, threads = () => [threadBy(BOT_NAME, true)] } = {}) => {
-    const s = latestBotSignal({ reviews: [review(commit)], reviewComments: [inline], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [card(...flags), comment], threads });
+  const read = ({ flags = [false, true], comment = receipt, commit = earlier, more = [], security = null, threads = () => [threadBy(BOT_NAME, true)] } = {}) => {
+    const status = card(...flags);
+    if (security) status.body = status.body.replace(/"security_review":\{[^}]*\}/u, security.text ?? `"security_review":${JSON.stringify(security)}`);
+    const s = latestBotSignal({ reviews: [review(commit), ...more], reviewComments: [inline], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [status, comment], threads });
     return [s.clean, s.settled_finding, s.holds_finding, s.threads_open];
   };
   const SETTLED = [true, true, undefined, undefined];
@@ -1449,8 +1451,23 @@ test('latestBotSignal: a clean receipt beside a card that only records an earlie
   for (const [what, threads] of unsettled) assert.deepEqual(read({ threads }), WAITS, what);
   assert.deepEqual(read({ commit: head }), HELD, 'an inline comment on the head, its thread resolved');
   assert.deepEqual(read({ comment: { ...receipt, body: `Codex Review: one finding.\n\n**Reviewed commit:** \`${head.slice(0, 10)}\`` } }), HELD, 'an answer that is no clean receipt');
-  // Without exactly `true` and `false`, nothing settles, and the threads are never read.
   const unread = () => assert.fail('the threads decide nothing here');
+  // A review of the head by the bot, older than the receipt and with no inline comment: only an approval says nothing against it.
+  const bodyOnly = (state, over = {}) => [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state, ...over }];
+  for (const state of ['COMMENTED', 'CHANGES_REQUESTED', 'DISMISSED']) assert.deepEqual(read({ more: bodyOnly(state), threads: unread }), HELD, state);
+  assert.deepEqual(read({ more: bodyOnly('APPROVED') }), SETTLED, 'an approval');
+  assert.deepEqual(read({ more: bodyOnly('CHANGES_REQUESTED', { commit_id: earlier }) }), SETTLED, 'of an earlier commit');
+  assert.deepEqual(read({ more: bodyOnly('CHANGES_REQUESTED', { user: { login: 'a-person' } }) }), SETTLED, 'a person`s');
+  // The card's security review: absent, null, all nulls (the fixture's), or completed with nothing unresolved settles.
+  const secured = (over) => ({ commit_sha: head, has_any_findings: true, has_unresolved_findings: false, status: 'completed', ...over });
+  for (const security of [{ text: '"other":1' }, { text: '"security_review":null' }, secured()]) assert.deepEqual(read({ security }), SETTLED, JSON.stringify(security));
+  const openSecurity = [
+    secured({ status: 'in_progress', has_any_findings: null, has_unresolved_findings: null }), secured({ status: 'in_progress' }),
+    secured({ has_unresolved_findings: true }), secured({ has_unresolved_findings: null }), secured({ has_unresolved_findings: 'false' }), { text: '"security_review":"none"' },
+  ];
+  for (const security of openSecurity) assert.deepEqual(read({ security, threads: unread }), HELD, JSON.stringify(security));
+  assert.deepEqual(read({ flags: [false, false], security: secured({ has_unresolved_findings: true }), threads: unread }), [true, undefined, undefined, undefined], 'both code review flags false: clean as before');
+  // Without exactly `true` and `false`, nothing settles, and the threads are never read.
   for (const flags of [[true, true], [true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
   assert.deepEqual(read({ flags: [false, false], threads: unread }), [true, undefined, undefined, undefined], 'both flags false: clean as before');
 });

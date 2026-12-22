@@ -26,6 +26,7 @@ import { answerThreads } from './replies.mjs';
 import { gitPaths, trackedSet, untextedBlocking } from './publish.mjs';
 import { closingRange, fromInside, postContext, readReading } from './dispatch.mjs';
 import { acceptByBody } from './settled.mjs';
+import { countedFor, humanMerge } from './settled-bot.mjs';
 import * as quota from './quota.mjs';
 import { readManifest, visualMatrix, visualRoutes } from './visual.mjs';
 import { headToReview } from './pushed.mjs';
@@ -309,8 +310,9 @@ export async function prepareStep(s) {
     // A carried review answers the closed findings' threads as a finished step does (replies.mjs answerThreads), before
     // the record is written, so their marks are kept and posted.
     const replies = onPr ? answerThreads(s) : null;
+    const merge = humanMerge(countedFor(state, head, { status: 'received', head, carried_from: reviewedHead }));
     const carried = settle({
-      ...(replies ? { replies } : {}),
+      ...(replies ? { replies } : {}), ...(merge ? { human_merge: merge } : {}),
       status: 'received', pr: n, repo, head, base, carried_from: reviewedHead, carried_base: mergedBase, round: state.rounds.length, depth: 'none',
       max_rounds: roundCap({ baseline: opts.maxRounds ?? cap, granted: grantedRounds(state, 'plan', policy, null, closing) }).maxRounds,
       plan: { depth: 'none', reasons: [`a clean merge from ${info.baseRefName}: the review of ${reviewedHead.slice(0, 7)} carries to this head`], flows: [], stages: [] },

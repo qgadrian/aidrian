@@ -1330,14 +1330,16 @@ dispatches that preceded the compaction are gone from that context by then. A fa
 half-observed read is inconclusive, never a continuation. Each case records the validated release,
 the runner path that was launched, and the session shape the ownership lookup returned.
 
-The mode ran on OpenCode 2.6.7 and exited 0. All four roots reported that release and the launched
-binary. Both read cases printed `build read continued` and `aidrian-coordinator read continued`,
-and both controls `progress-only`, ending at `Authorized read complete.` and
-`Checks received; work remains.` respectively. Every root recorded `lookup: ok`, `same: true`,
-`parentKey: false`, `parent: null` and an empty background: a root session carries no `parentID`
-key at all, so ownership rests on the successful same-session lookup and never on the absent
-field. This separates host delivery and tool execution from model choice; it does not show that a
-model preserves results, judges them correctly or chooses to continue.
+The mode ran on OpenCode 2.6.7 and exited 0, printing `build read continued`,
+`build progress progress-only`, `aidrian-coordinator read continued` and
+`aidrian-coordinator progress progress-only`, then "Build and coordinator each completed one already
+authorized read after an actionable child result, and each stopped at progress-only in the paired
+control." All four roots reported that release and the launched binary, and ended at
+`Authorized read complete.` and `Checks received; work remains.` respectively. Every root recorded
+`lookup: ok`, `same: true`, `parentKey: false`, `parent: null` and an empty background: a root
+session carries no `parentID` key at all, so ownership rests on the successful same-session lookup
+and never on the absent field. This separates host delivery and tool execution from model choice;
+it does not show that a model preserves results, judges them correctly or chooses to continue.
 
 `node scripts/opencode-assignment-overlap-proof.mjs` used one embedded SDK 2.6.6 host in a
 disposable project. The initial Build and `aidrian-coordinator` primary requests overlapped.

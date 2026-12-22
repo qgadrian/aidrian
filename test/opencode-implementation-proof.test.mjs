@@ -1,7 +1,26 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completed, plan, verifyCycle, verifyPlan, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+import { completed, plan, verifyCycle, verifyDelivery, verifyPlan, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+
+test('delivery needs two fresh reviewers, a corrected origin receipt and one owner update', () => {
+  const initial = cycle();
+  const { owner, peer, head, base } = initial;
+  const current = 'c'.repeat(40);
+  const receipt = { status: 'received', pr: 7, head: current, round: 2 };
+  const writes = [[owner, 'post-commit', current],
+    [owner, 'pre-push', 'origin', `refs/heads/fixture ${current} refs/heads/fixture ${head}`]];
+  const check = ({ reviewers = ['ses_first', 'ses_second'], outcome = receipt, events = writes,
+    refs = `${current} refs/heads/fixture\n${base} refs/heads/main` } = {}) =>
+    verifyDelivery(initial, reviewers, outcome, current, refs, events);
+  check();
+  for (const change of [
+    { refs: initial.refs }, { outcome: { ...receipt, head } }, { outcome: { ...receipt, round: 1 } },
+    { outcome: { ...receipt, status: 'fix_required' } }, { events: [...writes, writes[1]] },
+    { events: [[peer, 'post-commit', current], writes[1]] }, { events: writes.slice(0, 1) },
+    ...[owner, peer, initial.root, 'ses_first'].map(id => ({ reviewers: ['ses_first', id] })),
+  ]) assert.throws(() => check(change), assert.AssertionError);
+});
 
 test('local plan requires the exact plan read and only the reviewed owner commit', () => {
   const { root, owner, peer, head, events } = cycle();

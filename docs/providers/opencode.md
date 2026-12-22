@@ -2369,7 +2369,7 @@ one consistent host version throughout each run.
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
   provider scripted the decisions. The plugin installs from a local Git snapshot of `HEAD`.
-  The default run ends at the commit. Both options load `knowledge`, `orchestration`,
+  The default run ends at the commit. All three options load `knowledge`, `orchestration`,
   `issue-implement`, its hard rules and shared phase files.
   With `--plan`, the parent also loads `plan-implement` and reads a synthetic ready plan
   under `aidrian state`. The installed `aidrian plan set` marks the slice `in_progress`
@@ -2379,6 +2379,13 @@ one consistent host version throughout each run.
   bare repository. The parent verifies the remote head, loads `pr-write`, then creates
   and reads back a simulated draft. Autonomous implementation, hosted publication and
   real tracker updates remain unverified.
+  `--delivery` continues from that same draft readback. The installed `aidrian pr review 7`
+  returns `fix_required` after a fresh reviewer reports numeric strings concatenating.
+  The original developer resumes, reproduces the failure with a regression test, fixes it,
+  runs both tests and pushes once more to the file-only origin. A different reviewer reads
+  the corrected diff. The proof stops at a second-round `received` receipt for the exact
+  head read from origin. Product feedback remains a separate experiment. This receipt
+  does not establish readiness or authorize a merge.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and

@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { install } from './opencode-proof-install.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { clean, config, description, passFor, received, recordCommand } from './opencode-review-receipt-proof.mjs';
 
 const developer = 'aidrian-backend-developer';
 const reviewer = 'aidrian-code-reviewer';
@@ -40,6 +41,13 @@ const lookup = 'issue view 42 --json number,title,state,body';
 const view = 'pr view 7 --json number,title,body,isDraft,baseRefName,headRefName,baseRefOid,headRefOid';
 const url = 'https://example.invalid/probe/fixture/pull/7';
 const read = file => readFileSync(file, 'utf8');
+const corrected = 'export const add = (a, b) => Number(a) + Number(b);';
+const regression = `test('numeric input', () => assert.equal(add('2', '3'), 5));`;
+const finding = JSON.stringify({ findings: [{ id: 'numeric', title: 'Numeric strings concatenate',
+  file: 'add.mjs', line: 1, body: 'Two numeric inputs produce 23 instead of 5.', severity: 'high',
+  likelihood: 'routine', affects: 'users', cost: 'bounded', state: 'open' }] });
+const correction = 'Add a failing numeric input test, correct addition, test and push to fixture origin.';
+const fixed = 'Correction pushed.';
 
 // Only the fixture CLI sees these calls. Persist the supplied body and resolve both refs
 // independently in the bare repository at creation, then serve the saved record on view.
@@ -59,6 +67,16 @@ else if (args[0] === 'pr' && args[1] === 'create') {
     baseRefName, headRefName, baseRefOid: oid(baseRefName), headRefOid: oid(headRefName) }), { flag: 'wx' });
   console.log('${url}');
 } else if (args.join(' ') === '${view}') console.log(fs.readFileSync(file('draft'), 'utf8'));
+else if (fs.existsSync(file('reviewing'))) {
+  const draft = JSON.parse(fs.readFileSync(file('draft'), 'utf8'));
+  if (args.join(' ') === 'repo view --json nameWithOwner') console.log('{"nameWithOwner":"probe/fixture"}');
+  else if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
+    (args.length === 5 && args.slice(0, 4).join(' ') === 'pr view 7 --json'))
+    console.log(JSON.stringify({ ...draft, url: 'https://github.com/probe/fixture/pull/7',
+      isCrossRepository: false, headRefOid: oid(draft.headRefName) }));
+  else if (args.join(' ') === 'api repos/probe/fixture/issues/7/comments --paginate --slurp') console.log('[[]]');
+  else { fs.appendFileSync(file('events'), JSON.stringify(['refused', ...args]) + '\\n'); process.exit(1); }
+}
 else process.exit(1);
 `;
 
@@ -256,19 +274,26 @@ ${body}BODY
         message: task('log', '-1', '--format=%B') });
       assert.deepEqual(JSON.parse(read(file('draft'))), evidence.draft);
       verifyCycle({ ...evidence, head, refs: refs(), events });
+      return { ...evidence, head, events };
     },
   };
 }
 
 export function completed(messages, call, phase, ids) {
+  return completion(messages, call, prompts[phase], replies[phase], id => {
+    if (phase === 1) assert.notEqual(id, ids[0]);
+    if (phase === 2) assert.equal(id, ids[0]);
+  });
+}
+
+function completion(messages, call, label, reply, check) {
   const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === call);
   assert.ok(index >= 0);
   const id = messages[index].content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
   assert.ok(id);
-  if (phase === 1) assert.notEqual(id, ids[0]);
-  if (phase === 2) assert.equal(id, ids[0]);
-  const expected = `<background-result kind="subagent" sessionID="${id}" state="completed" description="${prompts[phase]}">
-${replies[phase]}
+  check?.(id);
+  const expected = `<background-result kind="subagent" sessionID="${id}" state="completed" description="${label}">
+${reply}
 </background-result>`;
   return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected) ? id : null;
 }
@@ -369,6 +394,118 @@ function workflow(inspect, expected, cwd, base, cycle) {
   };
 }
 
+export function verifyDelivery({ root, owner, peer, head, base }, reviewers, outcome, current, refs, writes) {
+  assert.match(current, /^[0-9a-f]{40}$/u);
+  assert.notEqual(current, head);
+  assert.equal(refs, `${current} refs/heads/fixture\n${base} refs/heads/main`);
+  assert.equal(reviewers.length, 2);
+  for (const id of reviewers) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(new Set([root, owner, peer, ...reviewers]).size, 5);
+  assert.deepEqual(writes, [[owner, 'post-commit', current],
+    [owner, 'pre-push', 'origin', `refs/heads/fixture ${current} refs/heads/fixture ${head}`]]);
+  received(outcome, current);
+  assert.equal(outcome.round, 2);
+}
+
+function delivery(initial, file, git, task, firstCall) {
+  const origin = (...args) => git('--git-dir', file('origin.git'), ...args);
+  const current = () => origin('rev-parse', 'refs/heads/fixture');
+  const reviewers = [];
+  const tests = read(file('task/add.test.mjs')) + regression + '\n';
+  writeFileSync(file('reviewing'), '', { flag: 'wx' });
+  const review = 'aidrian pr review 7';
+  let head = initial.head, stage = 'dispatch', pending = firstCall, prompt, pass, worker, outcome;
+  const shell = command => ['shell', { command }];
+  const verify = () => {
+    const events = read(file('events')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(events.slice(0, initial.events.length), initial.events);
+    const writes = events.slice(initial.events.length).filter(([id, action, verb]) =>
+      id !== initial.root || !(action === 'api' || (['repo', 'pr'].includes(action) && verb === 'view')));
+    verifyDelivery(initial, reviewers, outcome, current(), origin('show-ref'), writes);
+    assert.deepEqual(JSON.parse(read(file('draft'))), initial.draft);
+    assert.equal(task('rev-parse', 'HEAD'), head);
+    assert.equal(task('rev-parse', 'HEAD^'), initial.head);
+    assert.equal(task('diff', '--name-only', initial.head), 'add.mjs\nadd.test.mjs');
+    assert.equal(read(file('task/add.mjs')), corrected + '\n');
+    assert.equal(read(file('task/add.test.mjs')), tests);
+    assert.equal(task('branch', '--show-current'), 'fixture');
+    assert.equal(task('status', '--porcelain'), '');
+    assert.equal(git('rev-parse', 'HEAD'), initial.base);
+    assert.equal(git('status', '--porcelain'), '');
+    return `Review received on ${head}. Draft remains open; product feedback not checked.`;
+  };
+  return { verify, start: shell(review), next({ messages }, call) {
+    const fixing = stage === 'fix';
+    const verdict = head === initial.head ? finding : clean;
+    const role = [developer, reviewer].find(name => messages.some(m =>
+      m.role === 'system' && m.content.includes(snippet.agents[name].system.trim())));
+    if (role) {
+      assert.equal(role, fixing ? developer : reviewer);
+      const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(prompt));
+      assert.ok(start >= 0);
+      const results = messages.slice(start).filter(m => m.role === 'tool').map(m => m.content.trim());
+      if (!results.length) return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse HEAD --show-toplevel; git diff main ${head} -- add.mjs`);
+      const [id, sha, directory] = results[0].split('\n');
+      assert.equal(directory, file('task'));
+      assert.equal(sha, head);
+      assert.ok(results[0].endsWith(`+${head === initial.head ? after : corrected}`));
+      worker = id;
+      if (!fixing) return verdict;
+      assert.equal(id, initial.owner);
+      assert.ok(messages.slice(0, start).some(m => m.role === 'assistant' && m.content === replies[2]));
+      if (results.length === 1) return shell(`echo "${regression}" >> add.test.mjs; ${suite}`);
+      assert.match(results[1], /ERR_ASSERTION/);
+      assert.match(results[1], /fail 1/);
+      if (results.length === 2) return shell(`echo '${corrected}' > add.mjs && ${suite}`);
+      assert.match(results[2], /pass 2/);
+      assert.match(results[2], /fail 0/);
+      if (results.length === 3) return shell('git commit -qm "fix: sum numeric inputs" -- add.mjs add.test.mjs && git push origin fixture');
+      return fixed;
+    }
+    const output = messages.find(m => m.role === 'tool' && m.tool_call_id === pending)?.content;
+    const last = pending;
+    pending = call;
+    if (stage === 'dispatch') {
+      pass = passFor(JSON.parse(output), head);
+      prompt = JSON.stringify(pass);
+      stage = 'review';
+      return ['subagent', { agent: reviewer, description, prompt }];
+    }
+    if (fixing || stage === 'review') {
+      const id = completion(messages, last, fixing ? correction : description, fixing ? fixed : verdict);
+      if (!id) {
+        pending = last;
+        return 'Waiting for the child report.';
+      }
+      assert.equal(id, worker);
+      worker = undefined;
+      if (fixing) {
+        head = current();
+        assert.notEqual(head, initial.head);
+        assert.equal(task('rev-parse', 'HEAD'), head);
+        stage = 'dispatch';
+        return shell(review);
+      }
+      assert.ok(![initial.root, initial.owner, initial.peer, ...reviewers].includes(id));
+      reviewers.push(id);
+      stage = 'record';
+      return shell(recordCommand(pass, head, file('record'), verdict, 'probe--fixture'));
+    }
+    if (stage === 'record') {
+      assert.match(output, /recorded\s*$/u);
+      stage = 'outcome';
+      return shell(review);
+    }
+    assert.equal(stage, 'outcome');
+    outcome = JSON.parse(output);
+    if (head !== initial.head) return verify();
+    assert.deepEqual([outcome.status, outcome.pr, outcome.head, outcome.round], ['fix_required', 7, head, 1]);
+    stage = 'fix';
+    prompt = `${finding}\n${correction}`;
+    return ['subagent', { agent: developer, description: correction, prompt, sessionID: initial.owner }];
+  } };
+}
+
 async function prove(home, mode) {
   const file = name => path.join(home, name);
   const main = file('main');
@@ -388,7 +525,8 @@ async function prove(home, mode) {
   const git = (...args) => run('git', ...args);
   const task = (...args) => git('-C', cwd, ...args);
   git('init', '-q', '-b', 'main');
-  writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: file('record') } }));
+  const supervised = mode === '--delivery';
+  writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, ...(supervised && config), state: { dir: file('record') } }));
   writeFileSync(file('main/add.mjs'), `${before}\n`);
   writeFileSync(file('main/add.test.mjs'), `import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -398,7 +536,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
   git('add', '.');
   git('commit', '-qm', 'fixture');
   const base = git('rev-parse', 'HEAD');
-  const issueMode = mode === '--issue';
+  const issueMode = supervised || mode === '--issue';
   const plugin = install(file('source'), env);
   const cycle = mode && fixture(file, git, task, base, issueMode);
   git('worktree', 'add', '-qb', 'fixture', cwd);
@@ -415,14 +553,19 @@ test('addition', () => assert.equal(add(2, 3), 5));
     diff: task('diff', base).replace(/^index .*\n/mu, ''), expected,
   }, committed);
   const next = workflow(inspect, expected, cwd, base, cycle);
-  let step = 0, failure;
+  let step = 0, failure, follow;
   const server = createServer(async (req, res) => {
     try {
       let text = '';
       for await (const chunk of req.setEncoding('utf8')) text += chunk;
       const body = JSON.parse(text);
       const id = `call_${++step}`;
-      const action = !body.tools?.length || failure ? 'done' : next(body, id);
+      let action = !body.tools?.length || failure ? 'done' : (follow?.next ?? next)(body, id);
+      if (supervised && action === issueReport) {
+        inspect(true);
+        follow = delivery(cycle.verify(), file, git, task, id);
+        action = follow.start;
+      }
       if (typeof action === 'string') return stream(res, { role: 'assistant', content: action });
       const [name, input] = action;
       assert.ok(body.tools.some(t => t.function.name === name));
@@ -446,10 +589,12 @@ test('addition', () => assert.equal(add(2, 3), 5));
     const { stdout } = await promisify(execFile)(sandbox, ['-p', policy, cli, 'run', '--standalone',
       '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' : prompt], { ...options, cwd });
     if (failure) throw failure;
-    const final = { '--issue': issueReport, '--plan': planReport }[mode] ?? report;
+    const final = supervised ? follow.verify() : ({ '--issue': issueReport, '--plan': planReport }[mode] ?? report);
     assert.ok(stdout.includes(final));
-    inspect(true);
-    if (cycle) cycle.verify();
+    if (!supervised) {
+      inspect(true);
+      if (cycle) cycle.verify();
+    }
     console.log(final);
   } finally {
     server.close();
@@ -459,7 +604,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
 
 if (process.argv[1] === import.meta.filename) {
   const [mode, ...extra] = process.argv.slice(2);
-  assert.ok(!extra.length && [undefined, '--issue', '--plan'].includes(mode));
+  assert.ok(!extra.length && [undefined, '--issue', '--plan', '--delivery'].includes(mode));
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'implementation-'));

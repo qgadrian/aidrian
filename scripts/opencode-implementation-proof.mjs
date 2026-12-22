@@ -439,6 +439,11 @@ export function blockedHandoff(head, record) {
   return `Review received on ${head}. Draft blocked, not ready. Outstanding decision: ${item.title}`;
 }
 
+export function prepareChoice(output, expected, filename) {
+  assert.equal(output.trimEnd(), expected);
+  writeFileSync(filename, JSON.stringify([decision]), { flag: 'wx' });
+}
+
 function delivery(initial, file, git, task, firstCall) {
   const origin = (...args) => git('--git-dir', file('origin.git'), ...args);
   const current = () => origin('rev-parse', 'refs/heads/fixture');
@@ -549,8 +554,11 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'diff') {
       assert.equal(output.trim(), `${folder}/diff.patch`);
-      assert.equal(read(output.trim()).trimEnd(), task('diff', initial.base, head));
-      writeFileSync(file('choice.json'), JSON.stringify([decision]), { flag: 'wx' });
+      stage = 'read-diff';
+      return shell(`cat "${folder}/diff.patch"`);
+    }
+    if (stage === 'read-diff') {
+      prepareChoice(output, task('diff', initial.base, head), file('choice.json'));
       stage = 'choice';
       return shell('aidrian pr product-feedback record 7 --items "$HOME/choice.json"');
     }

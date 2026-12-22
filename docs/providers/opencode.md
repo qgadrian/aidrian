@@ -2599,8 +2599,10 @@ one consistent host version throughout each run.
   the entire corrected diff, including the regression test. Each simulated draft view
   resolves the current head from origin and returns only supported fields requested,
   leaving the creation record intact. After a second-round `received` receipt for the exact
-  head read from origin, the parent checks feedback status, reads the draft diff and records
-  one scripted choice locally. The installed command reports it unanswered on that head.
+  head read from origin, the parent checks feedback status and reads the saved patch with
+  `cat`. The scripted provider compares the parent’s shell result with the Git diff from
+  the base to that head before supplying one choice for the parent to record locally.
+  The installed command reports it unanswered on that head.
   The parent names the head and outstanding decision and leaves the draft blocked.
   No product-manager judgment, readiness or merge is demonstrated.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via

@@ -105,7 +105,14 @@ export function patternsOf(file) {
   });
 }
 
-const isLink = (file) => lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+// False for a path not on disk too, such as one git still lists below a folder that a file replaced.
+function isLink(file) {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
 
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
@@ -145,6 +152,7 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   const named = found.filter(isTest);
   // A file in a test folder that names a changed file and is no test itself, such as a helper that imports it, brings the
   // files that name it in turn, and so on, through data files too. Only code files reached that way go to the runner.
+  // A helper and a test in any language of CODE_FILE count, not JavaScript alone.
   const inputs = (files) => files.filter((file) => !(isTest(file) && NAMED_TEST.test(file)));
   const reached = new Set(found);
   for (let next = inputs(found); next.length;) {
@@ -317,6 +325,7 @@ export const commands = {
       }
       const command = testCommand(root, config?.testing);
       const nodeOnly = !config?.testing?.changedCommand;
+      // A rule's test passes the same check as a found one: the default command loads only NODE_MODULE files.
       const unloadable = nodeOnly ? also.filter((file) => !NODE_MODULE.test(file)) : [];
       if (unloadable.length) {
         console.error(`aidrian test changed: config.json testing.changedAlso names ${unloadable.join(', ')}, which the default command does not load: set testing.changedCommand`);

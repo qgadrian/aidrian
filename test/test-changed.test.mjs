@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { checkRows } from '../plugins/aidrian/lib/check-runs.mjs';
-import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { alsoTests, changeBase, changedFiles, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -96,6 +96,12 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'served']]) git(...args);
   write('lib/served.mjs', 'export {};\n');
   assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
+  // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
+  const listing = (args, cwd, options) => {
+    const real = runGit(args, cwd, options);
+    return args[0] === 'ls-files' ? { ...real, stdout: `${real.stdout}test/helper.mjs/old.test.mjs\0` } : real;
+  };
+  assert.deepEqual(touchedTests(dir, ['lib/served.mjs'], listing), ['test/helper.mjs', 'test/linked.test.mjs', 'test/served.test.mjs'], 'a listed path below a file is not on disk');
   write('--test-only.test.mjs', '');
   const dashed = await changed();
   assert.deepEqual([dashed.status, dashed.stdout], [2, '']);

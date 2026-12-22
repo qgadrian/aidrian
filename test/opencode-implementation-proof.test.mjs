@@ -5,8 +5,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { completed, plan, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+import { blockedHandoff, completed, plan, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
+
+test('handoff names the corrected head and exactly one outstanding decision, never readiness', () => {
+  const head = 'c'.repeat(40);
+  const item = { head, answer: null, title: 'Should blank numeric inputs count as zero?' };
+  const check = (items, sha = head) => blockedHandoff(head, { head: sha, items });
+  assert.equal(check([item]), `Review received on ${head}. Draft blocked, not ready. Outstanding decision: ${item.title}`);
+  assert.throws(() => check([item], cycle().head), assert.AssertionError);
+  for (const items of [[], [item, item], [{ ...item, head: cycle().head }], [{ ...item, answer: 'yes' }],
+    [{ ...item, title: 'Other decision' }]]) assert.throws(() => check(items), assert.AssertionError);
+});
 
 test('the corrected review must receive the full patch including the regression', () => {
   const source = '+++ b/add.mjs\n+export const add = (a, b) => Number(a) + Number(b);';

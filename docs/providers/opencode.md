@@ -2598,9 +2598,11 @@ one consistent host version throughout each run.
   runs both tests and pushes once more to the file-only origin. A different reviewer reads
   the entire corrected diff, including the regression test. Each simulated draft view
   resolves the current head from origin and returns only supported fields requested,
-  leaving the creation record intact. The proof stops at a second-round `received` receipt for the exact
-  head read from origin. Product feedback remains a separate experiment. This receipt
-  does not establish readiness or authorize a merge.
+  leaving the creation record intact. After a second-round `received` receipt for the exact
+  head read from origin, the parent checks feedback status, reads the draft diff and records
+  one scripted choice locally. The installed command reports it unanswered on that head.
+  The parent names the head and outstanding decision and leaves the draft blocked.
+  No product-manager judgment, readiness or merge is demonstrated.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions
   and read a local file. Appending restrictions to the default permissions denied shell, delegation and

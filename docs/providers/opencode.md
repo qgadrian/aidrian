@@ -17,6 +17,10 @@ node scripts/opencode-readiness.mjs /absolute/project --agent aidrian-explorer -
 Repeat either flag for the exact IDs needed. A packaged skill such as `aidrian:knowledge` maps to
 its OpenCode ID `knowledge`. Add `--session ses_ID` for a specific root in that same directory.
 The script reads only selected inventory types and the optional root through `opencode api`.
+It uses the managed local service discovered from the caller's home and XDG directories.
+OpenCode authenticates through the discovered endpoint. An explicit `--server` connection
+is outside this check, so the script leaves `OPENCODE_PASSWORD` and `OPENCODE_SERVER_PASSWORD`
+out of the child environment. See [OpenCode 2.6.6 connection selection](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/services/server-connection.ts#L27-L63).
 It prints JSON, not prompts, paths, permission rules, model choices or service errors.
 It never installs roles, grants permissions, changes a session or calls a specialist.
 

@@ -2,6 +2,7 @@
 // and the cost of a dispatch-log row at today's tables (rowCostUsd), which every report view reads.
 // The data lives in each adapter; this file assumes no host. docs/providers/adding-a-host.md lists a table's fields.
 
+import { usageMissing } from './dispatch-log.mjs';
 import { priceTables } from './hosts/index.mjs';
 
 // The multiples of the input rate: a cache hit where the row sets none, and the two cache writes.
@@ -136,6 +137,7 @@ function priced(entries, tables, excluded) {
 export function rowCostUsd(row, tables = priceTables(), excluded = []) {
   const logged = Number.isFinite(row?.cost_usd) ? row.cost_usd : 0;
   const kept = { usd: logged, logged, exact: false, by_model: isObject(row?.cost_by_model) ? { ...row.cost_by_model } : {} };
+  if (usageMissing(row)) return kept;
   const models = Array.isArray(row?.models) ? row.models.filter((model) => typeof model === 'string' && model !== '') : [];
   let result = null;
   // An empty `tokens_by_model`, such as a session's side that made no request, prices to $0 exactly.

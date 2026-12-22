@@ -66,6 +66,10 @@ verified the child IDs and both background fields on all three launches: fresh, 
 
 `cache_write` is `cache_write_5m` plus `cache_write_1h`: the cache writes kept 5 minutes and 1 hour, which cost 1.25x and 2x the input price.
 
+When the transcript is absent, unreadable or empty, the stop carries `usage_missing: true`.
+Its numeric zeros and empty doc list are placeholders. A readable transcript with no requests still measures zero.
+Reports never infer missing usage from the host or from zeros in older rows.
+
 A forked subagent's transcript starts with a copy of its parent's requests, and those stay the parent's:
 their tokens and Read calls count on the main conversation's `session` row, or on the `stop` row of the subagent
 that the `.meta.json` beside the transcript names as `parentAgentId`. Each request counts once.
@@ -362,6 +366,12 @@ Partial: the log starts at 2026-10-27T09:12:44.000Z; older rows were rotated out
 | Partial: runs named a missing file | `runs_without_send_back` | `stop` rows with `delivered: missing`, no `sent_back`; default and health views only. |
 | Partial: the log starts at | `rotated_out_before` | Rotation dropped rows, and the window starts before the oldest row left. |
 
+`coverage.runs_without_usage` and each agent's `runs_without_usage` count marked stops, using the last stop per run
+in the window. They count toward runs, delivery and send-backs, but not `kept_logged`, costs, token medians,
+tool counts or doc samples in the agent, docs and health views. Numeric subtotals sum measured runs only.
+The text labels mixed costs partial and shows unknown when none are measured. Rates and averages without
+a sample are `null`. Session costs and review counts are independent.
+
 The default view also says `Partial: N agent runs were logged before tool counts` when some `stop` rows have no tool counts:
 its tool calls per request leave those runs out. It says `Partial: N agent and session rows were logged without the
 tokens to price them again` when some rows keep their logged cost ([Prices at report time](#prices-at-report-time)),
@@ -461,8 +471,9 @@ Indexed docs never read since 30d, 2:
   A doc that every reader opens costs as much as an `always` doc, so keep it as short as one.
 - `?` marks a doc whose reads were all logged before sizes were.
 - **Indexed docs never read**: the docs the knowledge index lists that no agent or main conversation read in the window,
-  in index order, at most 20. A tagged doc here is routed to and never opened; drop it from the index or fix its tags.
-  The list is left out when no row in the window recorded doc reads.
+  in index order, at most 20. When usage is missing, the warning names tokens, cost, requests, tool calls and doc reads.
+  Unread claims then apply only to measured rows. With no measured rows and missing usage, doc reads are unknown.
+  The text leaves out the list whenever no row in the window recorded doc reads.
 
 `--since` works as above; `--json` prints every doc, not only the top ten, with the totals, `always`, and every unread doc in `never_read`.
 
@@ -504,6 +515,8 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   or a tagged doc passes `taggedDocBytes`. Fix: `split-doc`.
 - **Doc reads**, over the agent and session rows that recorded doc reads: a problem when the doc with the most bytes read
   takes over `topDocPercent` of them, of two docs read or more, or when a tagged doc was never read. Fix: `split-doc`.
+  With missing usage, the unread count covers only measured rows. Without any measured rows, the signal reports
+  unknown reads rather than zero unread docs.
 - **Agents**, per agent type, over its dispatches and its runs with a known send-back: a problem when over `redispatchPercent`
   of its dispatches repeat a task, or the stop hook sent back over `sentBackPercent` of those runs. Fix: `agent-prompt`.
   The signal names the leading [send-back cause](hooks.md#send-back-causes), as `most often background task` and in

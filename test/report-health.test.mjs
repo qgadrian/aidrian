@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS, pluginRepository } from '../plugins/aidrian/lib/config.mjs';
+import { coverage } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { parseSince } from '../plugins/aidrian/lib/report.mjs';
 import { fold } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { staleTables } from '../plugins/aidrian/lib/model-prices.mjs';
@@ -85,6 +86,22 @@ const KNOWLEDGE = {
   tags: { 'docs/a.md': ['testing'], 'docs/b.md': ['code_style'], 'docs/c.md': ['review'], 'docs/d.md': [] },
 };
 const EMPTY_KNOWLEDGE = { indexed: [], always: { bytes: 0, budget: 16384, buckets: {} }, tags: {} };
+
+test('missing usage cannot supply a health sample of zero doc reads', () => {
+  const rows = [{ event: 'stop', ts: at(1), agent_id: 'a', agent_type: 'reader', usage_missing: true, docs_read: [] }];
+  const knowledge = { ...EMPTY_KNOWLEDGE, indexed: [{ path: 'doc', bytes: 1 }], tags: { doc: ['docs'] } };
+  const { signals } = summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge, reviews: null, config: configWith() });
+  assert.deepEqual([signals.docs.status, signals.docs.sample.n, signals.docs.never_read_tagged], ['not_enough_data', 0, []]);
+  const render = (sample) => {
+    const health = summarizeHealth({ rows: sample, sinceMs: SINCE, now: NOW, knowledge, reviews: null, config: configWith() });
+    const runsWithoutUsage = coverage(sample, DEFAULTS, { sinceMs: SINCE }).runs_without_usage;
+    return formatHealth(health, { file: 'log', since: '30d', runsWithoutUsage }).split('\n').find((line) => line.includes('Doc reads:'));
+  };
+  const zero = { event: 'stop', ts: at(1), agent_id: 'b', agent_type: 'reader', docs_read: [] };
+  assert.match(render(rows), /not enough data .*; doc reads unknown$/);
+  assert.match(render([...rows, zero]), /1 indexed docs never read in measured rows, 1 of them tagged$/);
+  assert.match(render([zero]), /1 indexed docs never read, 1 of them tagged$/);
+});
 // Six reviewed pull requests at 3.5 rounds each on average; 2 late findings checked, under the minimum sample.
 const REVIEWS = {
   reviewer: 'chatgpt-codex-connector[bot]', merged: 8, reviewed: 6, clean_first_pass: 1, avg_rounds: 3.5, five_or_more: 2,

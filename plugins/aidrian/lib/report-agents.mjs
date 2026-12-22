@@ -2,7 +2,7 @@
 // dispatch log, then the blocks by the plugin's own rules. docs/dispatch-log.md describes the view.
 
 import { BUDGET_CAUSES } from './deadline.mjs';
-import { docsRead, loggedNote, money, rankCauses, SEND_BACK_CAUSES, sendBackCauses, sendBackStates } from './dispatch-log.mjs';
+import { docsRead, loggedNote, money, rankCauses, SEND_BACK_CAUSES, sendBackCauses, sendBackStates, usageMissing } from './dispatch-log.mjs';
 import { endedSessions, latestRows as latest } from './jsonl.mjs';
 import { REPEATED_DENIALS } from './lesson-signals.mjs';
 import { rowCostUsd } from './model-prices.mjs';
@@ -35,19 +35,20 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
   const allStops = fresh.filter((row) => row.event === 'stop');
   const sentBack = sendBackStates(allStops);
   const causes = sendBackCauses(allStops);
-  const costs = new Map([...stops, ...sessions].map((row) => [row, rowCostUsd(row)]));
+  const costs = new Map([...stops, ...sessions].filter((row) => !usageMissing(row)).map((row) => [row, rowCostUsd(row)]));
   const kept = [...costs.values()].filter((cost) => !cost.exact);
   const types = [...new Set([...dispatches, ...stops].map((row) => row.agent_type))].sort();
   const agents = types.map((type) => {
     const sent = dispatches.filter((row) => row.agent_type === type);
     const done = stops.filter((row) => row.agent_type === type);
+    const measured = done.filter((row) => costs.has(row));
     const tasks = new Set(sent.map((row) => `${row.session_id} ${row.description}`));
     const docs = new Map();
-    for (const { path: doc } of done.flatMap(docsRead)) docs.set(doc, (docs.get(doc) ?? 0) + 1);
-    const withDocs = done.filter((row) => Array.isArray(row.docs_read));
+    for (const { path: doc } of measured.flatMap(docsRead)) docs.set(doc, (docs.get(doc) ?? 0) + 1);
+    const withDocs = measured.filter((row) => Array.isArray(row.docs_read));
     const sized = withDocs.filter((row) => docsRead(row).every((doc) => Number.isFinite(doc.bytes)));
-    const counted = done.filter((row) => Number.isFinite(row.tool_calls) && Number.isFinite(row.tool_requests));
-    const cost = sum(done, (row) => costs.get(row).usd);
+    const counted = measured.filter((row) => Number.isFinite(row.tool_calls) && Number.isFinite(row.tool_requests));
+    const cost = sum(measured, (row) => costs.get(row).usd);
     const toolRequests = sum(counted, (row) => row.tool_requests);
     const toolCalls = sum(counted, (row) => row.tool_calls);
     const known = done.filter((row) => sentBack.get(row.agent_id ?? row) !== null);
@@ -58,13 +59,14 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
       redispatched: sent.length - tasks.size,
       redispatch_rate: sent.length ? round(1 - tasks.size / sent.length) : null,
       median_duration_ms: median(sent.map((row) => row.duration_ms)),
-      median_tokens: median(done.map((row) => (row.tokens ? row.tokens.input + row.tokens.output + row.tokens.cache_read + row.tokens.cache_write : NaN))),
+      median_tokens: median(measured.map((row) => (row.tokens ? row.tokens.input + row.tokens.output + row.tokens.cache_read + row.tokens.cache_write : NaN))),
       cost_usd: round(cost),
-      cost_logged_usd: round(sum(done, (row) => costs.get(row).logged)),
+      cost_logged_usd: round(sum(measured, (row) => costs.get(row).logged)),
       delivered: Object.fromEntries(['file', 'chat', 'missing', 'pending'].map((kind) => [kind, done.filter((row) => row.delivered === kind).length])),
       top_docs: [...docs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5),
       runs: done.length,
-      cost_per_run_usd: done.length ? round(cost / done.length) : null,
+      runs_without_usage: done.length - measured.length,
+      cost_per_run_usd: measured.length ? round(cost / measured.length) : null,
       sent_back: failed.length,
       sent_back_rate: known.length ? round(failed.length / known.length) : null,
       sent_back_causes: rankCauses(failed.map((row) => causes.get(row.agent_id ?? row))),
@@ -75,7 +77,7 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
       tool_requests: toolRequests,
       tool_calls: toolCalls,
       tool_calls_per_request: toolRequests ? round(toolCalls / toolRequests) : null,
-      runs_without_tool_counts: done.length - counted.length,
+      runs_without_tool_counts: measured.length - counted.length,
     };
   });
   return {
@@ -145,15 +147,19 @@ export function formatReport(summary, { file, since, skipped, notes = [] }) {
   const percent = (rate) => (rate === null ? '-' : `${Math.round(rate * 100)}%`);
   for (const agent of summary.agents) {
     const { file: written, chat, missing, pending = 0 } = agent.delivered;
+    const unknown = agent.runs > 0 && agent.runs_without_usage === agent.runs;
+    const partial = agent.runs_without_usage ? ` (partial; ${agent.runs_without_usage} runs without usage)` : '';
+    const cost = unknown ? 'cost unknown' : `${money(agent.cost_usd)}${loggedNote(agent.cost_usd, agent.cost_logged_usd)}${partial}`;
+    const tokens = unknown ? 'unknown' : thousands(agent.median_tokens);
     lines.push(
       `${agent.agent_type}: ${agent.dispatches} dispatches, ${percent(agent.redispatch_rate)} re-dispatched, ` +
-        `median ${seconds(agent.median_duration_ms)} and ${thousands(agent.median_tokens)} tokens, ${money(agent.cost_usd)}${loggedNote(agent.cost_usd, agent.cost_logged_usd)}, ` +
+        `median ${seconds(agent.median_duration_ms)} and ${tokens} tokens, ${cost}, ` +
         `delivered ${written} file / ${chat} chat / ${missing} missing${pending ? ` / ${pending} pending` : ''}`,
     );
     if (agent.runs) {
       const causes = (agent.sent_back_causes ?? []).map(([cause, runs]) => `${runs} ${SEND_BACK_CAUSES[cause].words}`).join(', ');
       lines.push(
-        `  ${agent.runs} runs, ${money(agent.cost_per_run_usd)} a run, ` +
+        `  ${agent.runs} runs, ${unknown ? 'unknown' : money(agent.cost_per_run_usd)} a run, ` +
           `${agent.tool_calls_per_request === null ? '-' : agent.tool_calls_per_request.toFixed(2)} tool calls per request that made one; ` +
           `${percent(agent.sent_back_rate)} sent back${causes ? `: ${causes}` : ''}`,
       );

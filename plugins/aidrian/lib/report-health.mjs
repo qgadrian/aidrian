@@ -469,7 +469,7 @@ const LABELS = { [OK]: 'ok', [PROBLEM]: 'problem', [NOT_ENOUGH]: 'not enough dat
 // "n=3 of 5": a sample below the minimum names both.
 const n = (count, minSample) => (count < minSample ? `n=${count}, needs ${minSample}` : `n=${count}`);
 
-export function formatHealth({ thresholds, problems, signals }, { file, since, skipped, notes = [] }) {
+export function formatHealth({ thresholds, problems, signals }, { file, since, skipped, notes = [], runsWithoutUsage = 0 }) {
   const { minSample } = thresholds.health;
   const lines = [`Harness health, from ${file}, since ${since}${skipped ? ` (${skipped} unreadable rows skipped)` : ''}`, ...notes];
   if (problems.length) {
@@ -483,9 +483,13 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
   lines.push(`${head('Knowledge budget', budget)}; always docs ${budget.always_bytes} of ${thresholds.budgets.alwaysBytes} bytes, ` +
     `${budget.oversized.length} of ${budget.sample.n} indexed docs tagged and over ${thresholds.budgets.taggedDocBytes} bytes`);
   const topDocs = docs.top.map((doc) => `${doc.path} ${doc.percent === null ? '?' : `${doc.percent}%`}`).join(', ');
+  const scope = runsWithoutUsage ? ' in measured rows' : '';
+  const unread = runsWithoutUsage && !docs.sample.n
+    ? 'doc reads unknown'
+    : `${docs.never_read} indexed docs never read${scope}, ${docs.never_read_tagged.length} of them tagged`;
   lines.push(`${head('Doc reads', docs)} (${n(docs.sample.n, minSample)} rows); ` +
     `${topDocs ? `most bytes read: ${topDocs} of ${kb(docs.read_bytes)} (over ${thresholds.health.topDocPercent}% is a problem); ` : ''}` +
-    `${docs.never_read} indexed docs never read, ${docs.never_read_tagged.length} of them tagged`);
+    unread);
   const agentLines = agents.agents.map((agent) => {
     const part = (label, judged) => {
       const sample = `${n(judged.n, minSample)}${judged.unknown ? `, ${judged.unknown} unknown` : ''}`;

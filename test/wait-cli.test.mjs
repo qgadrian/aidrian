@@ -4,7 +4,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -101,6 +101,9 @@ test('a subagent`s transcript that cannot be read hides no other one', (t) => {
   transcript(base, []);
   transcript(base, [started('bseen', file)], 'a1');
   transcript(base, [], 'a2');
+  // Times of their own, so the one that cannot be opened is always tried first.
+  utimesSync(path.join(agents, 'agent-a1.jsonl'), 1000, 1000);
+  utimesSync(path.join(agents, 'agent-a2.jsonl'), 2000, 2000);
   chmodSync(path.join(agents, 'agent-a2.jsonl'), 0);
   assert.equal(findTask({ id: 'bseen', env }), file, 'the newest cannot be opened');
   transcript(base, [started('bseen', file)]);

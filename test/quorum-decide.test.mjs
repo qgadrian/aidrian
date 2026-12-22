@@ -911,6 +911,44 @@ test('paired product: neither witness nor another persona can back the winner th
   }
 });
 
+test('ordinary product: retagging the only backing as a persona blocks replay but preserves a Human answer', async (t) => {
+  const d = decideProject(t);
+  write(d.root, '.aidrian/config.json', '{"version":1}');
+  indexPersonas(d.root);
+  const index = path.join(d.root, '.aidrian/knowledge/people.json');
+  const bucket = JSON.parse(readFileSync(index, 'utf8'));
+  delete bucket.docs['buyer.md'].tags;
+  writeFileSync(index, JSON.stringify(bucket));
+  const ledger = productLedger();
+  ledger.cases[0].citations = [cite('doc', 'people/buyer.md#Who', 'Shopper')];
+  const saved = await d.check(ledger);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.deepEqual(saved.ledger, ledger);
+  const recorded = await d.check({ ...ledger, persona_docs: [PAIR[0]] });
+  assert.match(recorded.stderr, /rests only on the persona doc/u);
+
+  indexPersonas(d.root);
+  const replay = await d.check(saved.ledger);
+  assert.deepEqual([replay.status, replay.untouched], [1, true], replay.stdout);
+  assert.match(replay.stderr, /rests only on the persona doc/u);
+  write(d.root, '.aidrian/knowledge/unrelated.json', '{');
+  const answered = { ...ledger, human_answer: 'Keep one ledger' };
+  const settled = await d.check(answered);
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.match(settled.stdout, /rests only on the persona doc/u);
+  assert.deepEqual(settled.ledger, answered);
+
+  linkSync(path.join(d.root, PAIR[0]), path.join(d.root, 'alias.md'));
+  ledger.cases[0].citations = [cite('doc', 'alias.md#Who', 'Shopper')];
+  assert.match((await d.check(ledger)).stderr, /rests only on the persona doc/u);
+  ledger.cases[0].citations.push(PASSING.adr);
+  ledger.ruling.tested = tested({ A: 2, B: 1 }, ['B']);
+  const mixed = await d.check(ledger);
+  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.match(mixed.stdout, /0 problems/u);
+  assert.deepEqual(mixed.ledger, ledger);
+});
+
 test('product ledger: a complete rule passes with no rebuttal, and unanswered it stays deferred', async (t) => {
   const d = decideProject(t);
   const result = await d.check(productLedger());

@@ -11,7 +11,7 @@ import { projectAt } from '../project.mjs';
 import { issueHeld, readUnattendedMark } from '../unattended-mark.mjs';
 import { reader, shown } from './citations.mjs';
 import { modeOf } from './ledger.mjs';
-import { checkProductLedger, hasPersonaHeader, productStops } from './product-check.mjs';
+import { checkProductLedger, hasPersonaHeader, indexedPersonas, productStops } from './product-check.mjs';
 import { paired } from './product-schema.mjs';
 import { isClearCall, ledgerRoute, productInForce, routeFor, secondLookGap } from './route.mjs';
 
@@ -125,7 +125,8 @@ function provisionalCommand(args, { cwd, root, env, print }) {
   const stops = productStops(marked);
   if (stops.length) return refuse(stops);
   if (bare.human_answer !== null) return refuse(['the Human has answered, so that answer governs and no work continues provisionally']);
-  const { problems, escapes, stale } = checkProductLedger(bare, { root, plan, env, read: reader(root) });
+  const { currentPersonas } = indexedPersonas(project, root);
+  const { problems, escapes, stale } = checkProductLedger(bare, { root, plan, env, read: reader(root), currentPersonas });
   for (const escape of escapes) console.error(`${file}: warning: ${escape}`);
   if (stale.length) return refuse(stale.map((line) => `${line} in a complete ledger`));
   // The stops above hold the Ruling's fields, so its question is there to ask, and this adds resolve's row with resolve's key.

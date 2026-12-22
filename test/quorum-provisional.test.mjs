@@ -326,6 +326,27 @@ test('quorum provisional writes the field only on a ledger that passes the check
   assert.equal((await provisionalOn(d, settle)).status, 0, 'a fact the repository can settle may still go on');
 });
 
+test('quorum provisional refuses an ordinary winner backed only by a current persona, even with an exempt marker', async (t) => {
+  const d = markedProject(t);
+  indexPersonas(d.root);
+  const ledger = bare();
+  ledger.cases[0].citations = [cite('doc', 'people/buyer.md#Who', 'Shopper')];
+  const marked = { ...ledger, ...MARKED };
+  for (const value of [ledger, marked]) {
+    const refused = await provisionalOn(d, value);
+    assert.deepEqual([refused.status, refused.untouched], [1, true], refused.stdout);
+    assert.match(refused.stderr, /rests only on the persona doc/u);
+  }
+  const replay = await d.check(marked);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.match(replay.stdout, /rests only on the persona doc/u);
+  ledger.cases[0].citations.push(PASSING.adr);
+  ledger.ruling.tested = tested({ A: 2, B: 1 }, ['B']);
+  const mixed = await provisionalOn(d, ledger);
+  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.deepEqual(mixed.ledger, { ...ledger, ...MARKED });
+});
+
 test('quorum provisional refuses an invalid ledger and leaves it as it found it', async (t) => {
   const d = markedProject(t);
   const { ruling, outcome } = carrying();

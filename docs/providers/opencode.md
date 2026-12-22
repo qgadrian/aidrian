@@ -2383,7 +2383,9 @@ one consistent host version throughout each run.
   returns `fix_required` after a fresh reviewer reports numeric strings concatenating.
   The original developer resumes, reproduces the failure with a regression test, fixes it,
   runs both tests and pushes once more to the file-only origin. A different reviewer reads
-  the corrected diff. The proof stops at a second-round `received` receipt for the exact
+  the entire corrected diff, including the regression test. Each simulated draft view
+  resolves the current head from origin and returns only supported fields requested,
+  leaving the creation record intact. The proof stops at a second-round `received` receipt for the exact
   head read from origin. Product feedback remains a separate experiment. This receipt
   does not establish readiness or authorize a merge.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via

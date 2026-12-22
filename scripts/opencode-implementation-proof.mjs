@@ -50,8 +50,8 @@ const correction = 'Add a failing numeric input test, correct addition, test and
 const fixed = 'Correction pushed.';
 
 // Only the fixture CLI sees these calls. Persist the supplied body and resolve both refs
-// independently in the bare repository at creation, then serve the saved record on view.
-const recorder = `#!/usr/bin/env node
+// at creation. Views resolve the live head without changing that snapshot.
+export const recorder = `#!/usr/bin/env node
 const fs = require('node:fs');
 const file = name => process.env.HOME + '/' + name;
 const args = process.argv.slice(2);
@@ -66,14 +66,15 @@ else if (args[0] === 'pr' && args[1] === 'create') {
     body: fs.readFileSync(value('--body-file'), 'utf8'), isDraft: args.includes('--draft'),
     baseRefName, headRefName, baseRefOid: oid(baseRefName), headRefOid: oid(headRefName) }), { flag: 'wx' });
   console.log('${url}');
-} else if (args.join(' ') === '${view}') console.log(fs.readFileSync(file('draft'), 'utf8'));
-else if (fs.existsSync(file('reviewing'))) {
-  const draft = JSON.parse(fs.readFileSync(file('draft'), 'utf8'));
-  if (args.join(' ') === 'repo view --json nameWithOwner') console.log('{"nameWithOwner":"probe/fixture"}');
-  else if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
-    (args.length === 5 && args.slice(0, 4).join(' ') === 'pr view 7 --json'))
-    console.log(JSON.stringify({ ...draft, url: 'https://github.com/probe/fixture/pull/7',
-      isCrossRepository: false, headRefOid: oid(draft.headRefName) }));
+} else if (args.join(' ') === '${view}' || fs.existsSync(file('reviewing'))) {
+  if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
+    (args.length === 5 && args.slice(0, 4).join(' ') === 'pr view 7 --json')) {
+    const draft = JSON.parse(fs.readFileSync(file('draft'), 'utf8'));
+    const live = { ...draft, url: 'https://github.com/probe/fixture/pull/7',
+      isCrossRepository: false, headRefOid: oid(draft.headRefName) };
+    const fields = args[4].split(',').filter(key => Object.hasOwn(live, key));
+    console.log(JSON.stringify(Object.fromEntries(fields.map(key => [key, live[key]]))));
+  } else if (args.join(' ') === 'repo view --json nameWithOwner') console.log('{"nameWithOwner":"probe/fixture"}');
   else if (args.join(' ') === 'api repos/probe/fixture/issues/7/comments --paginate --slurp') console.log('[[]]');
   else { fs.appendFileSync(file('events'), JSON.stringify(['refused', ...args]) + '\\n'); process.exit(1); }
 }
@@ -407,6 +408,16 @@ export function verifyDelivery({ root, owner, peer, head, base }, reviewers, out
   assert.equal(outcome.round, 2);
 }
 
+export function verifyReviewDiff(diff, expected, second) {
+  assert.equal(diff, expected);
+  const lines = diff.split('\n');
+  assert.ok(lines.includes(`+${second ? corrected : after}`));
+  if (second) {
+    assert.ok(lines.includes('+++ b/add.test.mjs'));
+    assert.ok(lines.includes(`+${regression}`));
+  }
+}
+
 function delivery(initial, file, git, task, firstCall) {
   const origin = (...args) => git('--git-dir', file('origin.git'), ...args);
   const current = () => origin('rev-parse', 'refs/heads/fixture');
@@ -444,11 +455,11 @@ function delivery(initial, file, git, task, firstCall) {
       const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(prompt));
       assert.ok(start >= 0);
       const results = messages.slice(start).filter(m => m.role === 'tool').map(m => m.content.trim());
-      if (!results.length) return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse HEAD --show-toplevel; git diff main ${head} -- add.mjs`);
-      const [id, sha, directory] = results[0].split('\n');
+      if (!results.length) return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse HEAD --show-toplevel; git diff main ${head}`);
+      const [id, sha, directory, ...diff] = results[0].split('\n');
       assert.equal(directory, file('task'));
       assert.equal(sha, head);
-      assert.ok(results[0].endsWith(`+${head === initial.head ? after : corrected}`));
+      verifyReviewDiff(diff.join('\n'), task('diff', initial.base, head), head !== initial.head);
       worker = id;
       if (!fixing) return verdict;
       assert.equal(id, initial.owner);

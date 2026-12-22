@@ -969,6 +969,44 @@ Each server and its explicit `--server` clients share a fresh `OPENCODE_SERVER_P
 accepts that legacy name for both roles when `OPENCODE_PASSWORD` is absent.
 Neither case contacts a public repository or the shared service.
 
+Beyond that 2.6.6 hook result, `--revisions` now also asks what the **original** session holds after the update.
+The second disposable commit raises the package's patch version and adds a visible line to the `knowledge` skill
+body and to its `references/code-style.md`. Each turn loads that skill and reads that reference, built only from
+the installed root and the relative path the installed body names, and the probe compares the installed
+`package.json` version and both files, byte for byte, with the bytes captured before the update. On the tracking
+branch it then resumes the **first** root on the same server, which issues the knowledge pair again after a fresh
+root already saw the upgrade. A plugin observer binds every tool call of a phase to one unparented session in the
+project directory on one server process, and each phase matches its own call IDs after its own user message, so a
+result from the earlier turn cannot stand in.
+
+A stale original session is a failed upgraded-session proof, even when a new root passes: the new root is a
+separate row, never a rescue. A restart is a separate experiment, not a fallback. A scripted load and read prove
+delivery into the session only; adoption by a consumer needs separate authorization and observed use in that
+consumer, not fixture output.
+
+On macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7, `node scripts/opencode-install-proof.mjs --revisions`
+exited 0 and printed, after the version line of each ref:
+
+```
+Tag kept the original hook, executable, package version and knowledge bodies in both sessions.
+Branch loaded the changed hook, matching executable and upgraded knowledge bodies, in a new root and in the
+original one. The resumed turn ran the session start hook again, so the bridge re-initialised the installation.
+```
+
+The host fired `execute.before` for `skill`, `read` and `shell` in the exact order each phase expects, and the
+plugin's own `process.pid` equalled the spawned `sandbox-exec` pid in every row, since `sandbox-exec` execs in place.
+`ctx.session.get` carries **no** directory on 2.6.7: a run that required one failed with `unexpected session
+directory`, so the project binding is `ctx.location.directory`, the plugin's own location, and a per-session
+directory is accepted only once a release supplies one. The resumed turn also runs the native prompt-context names
+reminder, which is not a repeated start.
+
+The resumed root received the second skill body, the second reference and the second package version under the
+original session id, on the same server, after a fresh root had already seen the upgrade. It ran the session start
+hook again, so this run shows the bridge re-initialising the installation for the resumed turn, **not** a live
+session that kept the upgrade without a new start: `opencode/session-hooks.mjs` caches starts per bridge setup, and
+`plugin update` replaces that runner. The probe records which of the two happened rather than assuming it, so the
+pinned-tag and branch-fresh rows have host evidence and the branch-resume row has it for delivery only.
+
 For both refs the probe gives the private server three seconds to exit after `SIGTERM`
 and, if still running, three more after `SIGKILL`. It waits at most three additional seconds
 for the pipes to close. Without confirmed closure the probe fails and keeps the private

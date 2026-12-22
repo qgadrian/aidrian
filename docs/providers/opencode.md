@@ -33,8 +33,9 @@ nice -n 19 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-out
 The loopback model saw these tools and verified their effects after a control read:
 explorer (none), backend developer (edit, shell, delegation), harness mechanic (edit, shell),
 architect (shell, delegation), code reviewer (shell), product manager (delegation).
-The proof checks the marker contents, `printf` output and exit code, and a nested general agent's
-read with matching session and parent IDs. Tools denied by the packaged definitions were absent
+The proof checks advertised actions on every specialist request, `printf` output and exit code,
+and session and parent IDs. It verifies the marker path and contents on the specialist's initial
+read and the nested general agent's read, including any edit. Tools denied by the packaged definitions were absent
 from the advertised list, **not** explicitly refused at execution. The proof never requests missing
 tools. It does not test optional guards, project overrides, other tools or shell confinement.
 

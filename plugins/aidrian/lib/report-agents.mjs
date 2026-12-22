@@ -153,7 +153,8 @@ export function formatReport(summary, { file, since, skipped, notes = [] }) {
     const unknown = agent.runs > 0 && agent.runs_without_usage === agent.runs;
     const partial = agent.runs_without_usage ? ` (partial; ${agent.runs_without_usage} runs without usage)` : '';
     const cost = unknown ? 'cost unknown' : `${money(agent.cost_usd)}${loggedNote(agent.cost_usd, agent.cost_logged_usd)}${partial}`;
-    const tokens = agent.median_tokens === null ? (agent.runs ? 'unknown' : '-') : tokenCount(agent.median_tokens);
+    const tokenFallback = agent.runs ? 'unknown' : '-';
+    const tokens = agent.median_tokens === null ? tokenFallback : tokenCount(agent.median_tokens);
     lines.push(
       `${agent.agent_type}: ${agent.dispatches} dispatches, ${percent(agent.redispatch_rate)} re-dispatched, ` +
         `median ${seconds(agent.median_duration_ms)} and ${tokens} tokens, ${cost}, ` +

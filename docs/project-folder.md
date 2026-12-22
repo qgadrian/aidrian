@@ -565,6 +565,8 @@ A ledger holding both passes with the full exemption, and `human_answer` governs
 
 For ordinary and paired product questions, the winning case needs at least one passing citation marked
 supporting that is neither a recorded persona nor a repository persona in the nearest project's current index.
+The persona check uses the same passing citations as the ruling without reading the winning case again.
+The list of passing citations stays out of the ledger. Each `check` or `provisional` call checks them afresh.
 Aliases of the same file count as the persona. `check` and `provisional` compare paths from the checkout root
 without adding new personas to `persona_docs`. An ordinary ledger needs no project or complete index:
 the check uses the persona entries it can read. A pair requires a valid index.

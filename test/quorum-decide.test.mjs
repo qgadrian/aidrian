@@ -5,7 +5,7 @@ import { linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSy
 import path from 'node:path';
 import test from 'node:test';
 
-import { CASE_SCHEMA, CROSS_SCHEMA, DECIDE_LEDGER_SCHEMA, DECIDE_REBUTTAL_SCHEMA, LEDGER_SCHEMAS, commands, governingWinner, modeOf, schemaProblems } from '../plugins/aidrian/lib/quorum.mjs';
+import { CASE_SCHEMA, CROSS_SCHEMA, DECIDE_LEDGER_SCHEMA, DECIDE_REBUTTAL_SCHEMA, LEDGER_SCHEMAS, checkDecideLedger, checkProductLedger, commands, governingWinner, modeOf, schemaProblems } from '../plugins/aidrian/lib/quorum.mjs';
 import {
   cli, temp, write, project, cite, objection, ledger, legacy, PASSING, planLedger, accepts, rejects, concede, fakeCodex, codexRun, ANSWER, REBUTTALS,
   SKILL, skillTexts, ASKED, position, stand, point, answer, tested, FIRST, decision, decideLedger, decideProject, productLedger,
@@ -460,12 +460,13 @@ test('quorum roles: with no quorum config, each mode prints today\'s roles, judg
   });
 });
 
+const quorumTexts = Object.freeze(skillTexts());
+
 // The mode files name today's values as the defaults: each is what `roles` prints with no quorum config, so the text
 // and DEFAULTS.quorum cannot drift apart.
 test('quorum roles: the defaults the mode files name are the values roles prints with no quorum config', async (t) => {
   const dir = temp(t, 'aidrian-quorum-roles-');
-  const texts = skillTexts();
-  const flat = (file) => texts[file].replace(/\s+/gu, ' ');
+  const flat = (file) => quorumTexts[file].replace(/\s+/gu, ' ');
   const plan = (await roles(dir, 'plan')).out;
   const planText = flat('modes/plan.md');
   assert.equal(plan.roles.A.provider, 'agent');
@@ -636,7 +637,7 @@ test('check on a decide ledger never reads config.json: a broken quorum config l
 });
 
 test('quorum docs name the readers of the quorum config: check for maxObjections, roles for the rest', () => {
-  const ledgerText = skillTexts()['references/ledger.md'].replace(/\s+/gu, ' ');
+  const ledgerText = quorumTexts['references/ledger.md'].replace(/\s+/gu, ' ');
   assert.match(ledgerText, /- `objections\[\]\.id`:[^-]*`quorum\.plan\.maxObjections`/u, 'ledger.md: the id bullet names the configured cap');
   const config = readFileSync(path.resolve(import.meta.dirname, '../docs/config.md'), 'utf8').split('\n## Quorum\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(config, /`aidrian quorum check` reads `quorum\.plan\.maxObjections`/u);
@@ -661,13 +662,26 @@ function pairedProject(t, paths = PAIR) {
   write(d.root, '.aidrian/config.json', '{"version":1}');
   indexPersonas(d.root, paths);
   const ledger = productLedger({ ...pairFields(), plan: d.question, plan_hash: writeQuestion(d), outcome: { conditions: [], flips_if: [], disputes: [] } });
-  const refuses = async (value, message, asProcess = false) => {
-    const result = await d.check(value, d.question, { asProcess });
+  const refuses = async (value, message) => {
+    const result = await d.check(value);
     assert.deepEqual([result.status, result.untouched], [1, true], result.stderr || result.stdout);
     assert.match(result.stderr, message);
   };
   return { ...d, ledger, refuses };
 }
+
+test('paired product: the shared question list allows one to three even when both interviews match', () => {
+  const ledger = productLedger(pairFields());
+  for (const count of [1, 3, 4]) {
+    const questions = Array.from({ length: count }, (_, i) => `Question ${i + 1}?`);
+    ledger.interview_questions = questions;
+    for (const role of ['witness', 'second_witness']) {
+      ledger[role].interview = questions.map((question) => ({ question, answer: 'Yes' }));
+    }
+    const expected = count === 4 ? ['$.interview_questions has 4 items, more than 3'] : [];
+    assert.deepEqual(schemaProblems(ledger, LEDGER_SCHEMAS.product), expected);
+  }
+});
 
 test('paired product: both interviews match Prepare exactly, both walkthroughs complete, no loop or provisional approval', async (t) => {
   const { ledger, check, refuses } = pairedProject(t);
@@ -727,7 +741,7 @@ test('paired product: only one ordered header before Context, even when the ledg
   const d = pairedProject(t);
   const { ledger, refuses } = d;
   const ordinary = productLedger({ plan_hash: ledger.plan_hash });
-  await refuses(ordinary, /[Pp]ersonas/u, true);
+  await refuses(ordinary, /[Pp]ersonas/u);
   await refuses({ ...ledger, witness: ledger.second_witness, second_witness: ledger.witness, persona_docs: PAIR.toReversed() }, /[Pp]ersonas/u);
   for (const text of [
     QUESTION, PAIRED_QUESTION.replace('## Context', '## Missing'),
@@ -750,7 +764,7 @@ test('paired product: only one ordered header before Context, even when the ledg
 test('paired product: replay binds even an answered record to the full question bytes; ordinary evidence exemptions stand', async (t) => {
   const d = pairedProject(t);
   const answered = { ...d.ledger, human_answer: 'Keep one ledger' };
-  assert.equal((await d.check(answered, d.question, { asProcess: true })).status, 0);
+  assert.equal((await d.check(answered)).status, 0);
   for (const word of ['grows', 'Split']) {
     writeFileSync(d.question, PAIRED_QUESTION.replace(word, 'changed'));
     await d.refuses(answered, /plan_hash/u);
@@ -911,6 +925,37 @@ test('paired product: neither witness nor another persona can back the winner th
   }
 });
 
+test('product ledger: the winning case is read once per check and changed evidence blocks the next check', (t) => {
+  const root = temp(t, 'aidrian-case-');
+  indexPersonas(root);
+  write(root, 'docs/decisions/0001-store.md', '## Decision\nWe keep one ledger per plan.\n');
+  write(root, 'src/app.js', PASSING.code.quote);
+  const cases = [stand('A', [PASSING.adr]), stand('B', [cite('doc', 'people/buyer.md#Who', 'Shopper'), PASSING.code])];
+  const ruling = decision({ winner: 'B', tested: tested({ A: 1, B: 2 }, ['A']) });
+  const ledger = productLedger({ cases, ruling });
+  let reads = 0;
+  const ctx = {
+    root, currentPersonas: PAIR,
+    read(file) {
+      if (file === 'src/app.js') reads++;
+      return readFileSync(path.join(root, file), 'utf8');
+    },
+  };
+  const fields = ['escapes', 'ledger', 'problems', 'stale'];
+  const first = checkProductLedger(ledger, ctx);
+  assert.deepEqual(Object.keys(first).sort(), fields);
+  assert.deepEqual(first.problems, []);
+  assert.deepEqual(first.stale, []);
+  assert.equal(reads, 1);
+  write(root, 'src/app.js', 'changed');
+  const next = checkProductLedger(ledger, ctx);
+  assert.equal(reads, 2);
+  assert.match(next.problems.join('\n'), /case B\.citations\[1\].*does not contain the quote/u);
+  assert.match(next.stale.join('\n'), /rests only on the persona doc/u);
+  const decide = decideLedger({ cases, ruling, cross: [], rebuttals: [answer('A', 'concede', [PASSING.adr])] });
+  assert.deepEqual(Object.keys(checkDecideLedger(decide, ctx)).sort(), fields);
+});
+
 test('ordinary product: retagging the only backing as a persona blocks replay but preserves a Human answer', async (t) => {
   const d = decideProject(t);
   write(d.root, '.aidrian/config.json', '{"version":1}');
@@ -941,8 +986,17 @@ test('ordinary product: retagging the only backing as a persona blocks replay bu
   linkSync(path.join(d.root, PAIR[0]), path.join(d.root, 'alias.md'));
   ledger.cases[0].citations = [cite('doc', 'alias.md#Who', 'Shopper')];
   assert.match((await d.check(ledger)).stderr, /rests only on the persona doc/u);
-  ledger.cases[0].citations.push(PASSING.adr);
   ledger.ruling.tested = tested({ A: 2, B: 1 }, ['B']);
+  for (const [adr, supports] of [[PASSING.adr, false], [{ ...PASSING.adr, quote: 'obsolete' }, true]]) {
+    ledger.cases[0].citations[1] = adr;
+    ledger.ruling.tested[1].supports = supports;
+    // process-proof: replay must resolve the indexed persona behind the hard link and leave the ledger bytes alone.
+    const refused = await d.check(ledger);
+    assert.deepEqual([refused.status, refused.untouched], [1, true], refused.stdout);
+    assert.match(refused.stderr, /rests only on the persona doc/u);
+  }
+  ledger.cases[0].citations[1] = PASSING.adr;
+  ledger.ruling.tested[1].supports = true;
   const mixed = await d.check(ledger);
   assert.equal(mixed.status, 0, mixed.stderr);
   assert.match(mixed.stdout, /0 problems/u);

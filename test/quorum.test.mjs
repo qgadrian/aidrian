@@ -947,9 +947,10 @@ test('ledger.md has a fields section per mode in LEDGER_SCHEMAS, each listing it
   for (const name of ['DECIDE_LEDGER_SCHEMA', 'CASE_SCHEMA', 'CROSS_SCHEMA', 'DECIDE_REBUTTAL_SCHEMA']) assert.ok(text.includes(`\`${name}\``), `ledger.md names ${name}`);
 });
 
+const texts = Object.freeze(skillTexts());
+
 test('the quorum skill names exactly the flags `aidrian quorum` takes, real --mode values, and every codex status with its exit code', async () => {
   const flags = (text) => new Set([...text.matchAll(/(?<![\w-])--[a-z][a-z-]*/gu)].map((match) => match[0]));
-  const texts = skillTexts();
   const all = Object.values(texts).join('\n');
   const usage = flags(commands.quorum.usage);
   // A line that runs `aidrian quorum` names exactly the flags it takes.
@@ -996,7 +997,7 @@ test('the quorum skill runs `aidrian quorum roles` before round 1, and keeps the
 // Eight complete plan ledgers showed an architect that accepted 56 of A's 56 objections at first ruling, and 19
 // concessions that cited nothing: the plan-mode briefs give the judge a reject path and hold it to its verdicts.
 test('the plan mode file holds the judge\'s reject path, its verdicts, the moderation lines, and the proportionality pass', () => {
-  const raw = skillTexts()['modes/plan.md'];
+  const raw = texts['modes/plan.md'];
   const plan = raw.replace(/\s+/gu, ' ');
   assert.match(plan, /`Covers: #<anchor> "<quote>"` or `Covers: nothing`/u, 'the Covers line');
   assert.match(plan, /accept: [^.]*cite the `plan` section it changes, on the first ruling and on the final one/u, 'an accept cites the plan section on both rulings');
@@ -1051,7 +1052,6 @@ test('the plan mode file holds the judge\'s reject path, its verdicts, the moder
 
 // Decide mode: advocates argue one position each, the architect rules on which wins, and the losers rebut once.
 test('the decide mode file holds the runners, the swap, the cap, every Codex mode it runs, its briefs, and its report', () => {
-  const texts = skillTexts();
   const raw = texts['modes/decide.md'];
   assert.ok(raw, 'the skill has modes/decide.md');
   const decide = raw.replace(/\s+/gu, ' ');
@@ -1170,7 +1170,7 @@ test('docs/project-folder.md quotes the decide check lines exactly as lib/quorum
   }
   assert.ok(doc.includes('`checked: mode decide, N cases, N cross points, N opinion, N problems`'), 'the decide summary line');
   // decide.md quotes the case line the architect gets: it is the line the source prints, with X for the position.
-  const decide = skillTexts()['modes/decide.md'].replace(/\s+/gu, ' ');
+  const decide = texts['modes/decide.md'].replace(/\s+/gu, ' ');
   const quoted = [...decide.matchAll(/`(case X[^`]*)`/gu)].map(([, line]) => line);
   assert.ok(quoted.length >= 3, 'decide.md quotes the case line in its rounds and its ruling brief');
   for (const line of quoted) assert.ok(source.includes(`\`${line.replace('X', '${each.position}')}\``), `decide.md quotes "${line}" as lib/quorum.mjs prints it`);
@@ -1181,7 +1181,6 @@ test('docs/project-folder.md quotes the decide check lines exactly as lib/quorum
 // A proportionality flag escalates a partial accept's accepted part too, so every sentence that says the accepted part
 // stands, or that a partial accept stays accepted, scopes itself to an unflagged one.
 test('the quorum skill scopes the partial-accept rule to unflagged objections in every file', () => {
-  const texts = skillTexts();
   const ledgerText = texts['references/ledger.md'].replace(/\s+/gu, ' ');
   assert.match(ledgerText, /Unless the proportionality pass flags it, its accepted part always stands, and `escalated` on it means its rejected part is escalated; a flag escalates its accepted part too\./u, 'ledger.md § Fields: the flag exception');
   assert.match(ledgerText, /On a flagged objection, the answer settles both parts, and none makes it `rejected`\./u, 'ledger.md § Filling it: one answer for a flagged objection');
@@ -1195,7 +1194,6 @@ test('the quorum skill scopes the partial-accept rule to unflagged objections in
 });
 
 test('the quorum core names the six grounds in its Moderator paragraph, and the Evidence block asks for inference lines and doc or adr citations', () => {
-  const texts = skillTexts();
   const skill = texts['SKILL.md'];
   const moderator = skill.split('\n## Moderator\n')[1]?.split('\n## ')[0];
   assert.ok(moderator, 'SKILL.md has § Moderator');

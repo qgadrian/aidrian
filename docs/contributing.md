@@ -84,9 +84,9 @@ It gives the run its own state folder, temporary folder, and fake `gh`, so a fil
 writes no fixture lesson or state folder into this machine's own state folder.
 
 Direct test calls that read unattended marks or chain floors pass a fixture `home`, such as `home: TEST_HOME` from
-`test/fixtures/test-home.mjs`. The guard in `test/unattended-mark.test.mjs` scans only top-level `test/*.test.mjs`
-files for listed reader names followed by `(` and checks the same line for `home` shorthand or `home: value`.
-It does not follow aliases, helpers or indirect calls, join multiline calls, or check the value.
+`test/fixtures/test-home.mjs`. The guard in `test/unattended-mark.test.mjs` scans top-level `test/*.mjs` files,
+including helpers, for listed reader names followed by `(` and checks the same line for `home` shorthand or
+`home: value`. It does not follow aliases or indirect calls, join multiline calls, or check the value.
 
 Real gate and hook handlers can also read the account's own state, both in process and when spawned.
 Neither `HOME` nor `XDG_STATE_HOME` redirects that lookup. Use direct calls for reader tests and keep

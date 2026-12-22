@@ -3396,6 +3396,108 @@ test('resolving a missing middle session retains descendant overflow after the m
   assert.deepEqual(ends(calls), []);
 });
 
+for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], [256, true]]) {
+  const capacity = protectedRoots ? `${count} protected roots` : `${count} childless roots`;
+  test(`a grandchild of a cached root preserves unrelated cleanup at ${capacity}`, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_leaf: { ...ROOT_AND_CHILD.ses_kid, parentID: 'ses_kid' } };
+    const { calls, fire, stream } = await endBridge(`end-grandchild-${count}-${protectedRoots}`, { sessions });
+    for (let n = 0; n < count; n++) {
+      const parentID = n === count - 1 ? 'ses_end' : `ses_root${n}`;
+      sessions[parentID] = ROOT_AND_CHILD.ses_end;
+      sessions[`ses_child${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID };
+      await fire(shellEvent({ sessionID: protectedRoots ? `ses_child${n}` : parentID }));
+    }
+    await fire(shellEvent({ sessionID: 'ses_leaf' }));
+    assert.equal(sent(calls.at(-1)).session_id, 'ses_end');
+    writeEndFiles('ses_end');
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.deepEqual(ends(calls), []);
+    assert.deepEqual(present('ses_end'), [true, true, true]);
+    if (protectedRoots) {
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_child0' } }]);
+      await fire(shellEvent({ sessionID: 'ses_root0' }));
+    }
+    writeEndFiles('ses_root0');
+    const checkSecond = count === 256 && !protectedRoots;
+    if (checkSecond) {
+      writeEndFiles('ses_root1');
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root1' } }]);
+      assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root1']);
+      assert.deepEqual(present('ses_root1'), [false, false, false]);
+      assert.deepEqual(present('ses_root0'), [true, true, true]);
+    }
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    const expected = checkSecond ? ['ses_root1', 'ses_root0'] : ['ses_root0'];
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), expected);
+    assert.deepEqual(present('ses_root0'), [false, false, false]);
+  });
+}
+
+for (const protectedRoots of [false, true]) {
+  const capacity = protectedRoots ? '256 protected roots' : '256 childless roots';
+  test(`deleting the only child before a failed parent read preserves cleanup at ${capacity}`, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_end: new Error('unavailable') };
+    const bridge = await endBridge(`end-empty-pending-${protectedRoots}`, { sessions });
+    const { fire, stream, calls } = bridge;
+    for (let n = 0; n < 256; n++) {
+      sessions[`ses_child${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID: `ses_root${n}` };
+      await fire(shellEvent({ sessionID: protectedRoots ? `ses_child${n}` : `ses_root${n}` }));
+    }
+    await whileParentPending(bridge, () => stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_kid' } }]));
+    if (protectedRoots) await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_child0' } }]);
+    writeEndFiles('ses_root0');
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root0']);
+    assert.deepEqual(present('ses_root0'), [false, false, false]);
+  });
+}
+
+test('an unreadable parent takes a retained slot only after its read fails', async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_end: new Error('unavailable') };
+  const { calls, fire, stream } = await endBridge('end-unreadable-capacity', { sessions });
+  for (let n = 0; n < 256; n++) await fire(shellEvent({ sessionID: `ses_root${n}` }));
+  await fire(shellEvent({ sessionID: 'ses_kid' }));
+  await stream.send(['ses_root0', 'ses_root1'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root1']);
+  sessions.ses_end = ROOT_AND_CHILD.ses_end;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
+
+for (const count of [256, 257]) {
+  test(`${count} simultaneous provisional parents have a separate bound from retained roots`, { timeout: 10_000 }, async () => {
+    const sessions = { ...ROOT_AND_CHILD };
+    const { calls, fire, stream } = await endBridge(`end-pending-bound-${count}`, { sessions });
+    await fire(shellEvent({ sessionID: 'ses_other' }));
+    writeEndFiles('ses_other');
+    const release = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let waiting = 0;
+    const walks = Array.from({ length: count }, (_, n) => {
+      sessions[`ses_mid${n}`] = async () => {
+        if (++waiting === count) started.resolve();
+        await release.promise;
+        return ROOT_AND_CHILD.ses_kid;
+      };
+      sessions[`ses_leaf${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID: `ses_mid${n}` };
+      return fire(shellEvent({ sessionID: `ses_leaf${n}` }));
+    });
+    await started.promise;
+    try {
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_other' } }]);
+      assert.deepEqual(present('ses_other'), Array(3).fill(count > 256));
+    } finally {
+      release.resolve();
+      await Promise.all(walks);
+    }
+    await fire(shellEvent({ sessionID: 'ses_fresh' }));
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_fresh' } }]);
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), count > 256 ? [] : ['ses_other', 'ses_fresh']);
+  });
+}
+
 test('saturating the cache with protected roots disables eager cleanup even after rediscovery', async () => {
   const sessions = { ...ROOT_AND_CHILD };
   const { calls, fire, stream } = await endBridge('end-saturated', { sessions });
@@ -3407,6 +3509,82 @@ test('saturating the cache with protected roots disables eager cleanup even afte
   await fire(shellEvent({ sessionID: 'ses_root0' }));
   await stream.send(['ses_end', 'ses_root0'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
   assert.deepEqual(ends(calls), []);
+});
+
+async function whileParentPending({ context, fire }, check) {
+  context.session.list = async () => ({ data: [], cursor: {} });
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const get = context.session.get;
+  context.session.get = async (input) => {
+    if (input.sessionID === 'ses_end') {
+      started.resolve();
+      await release.promise;
+    }
+    return get(input);
+  };
+  const child = fire(shellEvent({ sessionID: 'ses_kid' }));
+  await started.promise;
+  try {
+    await check();
+  } finally {
+    release.resolve();
+    await child;
+  }
+}
+
+test('root deletion preserves protection while a known child awaits its parent read', { timeout: 10_000 }, async () => {
+  const bridge = await endBridge('end-pending-parent', { sessions: ROOT_AND_CHILD });
+  const { calls, fire, stream } = bridge;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await whileParentPending(bridge, async () => {
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.equal(ends(calls).length, 0);
+    assert.deepEqual(present('ses_end'), [true, true, true]);
+  });
+  assert.equal(sent(calls.at(-1)).agent_id, 'ses_kid');
+});
+
+for (const guarded of [false, true]) {
+  test(`leaf deletion during middle resolution ${guarded ? 'retains guarded uncertainty' : 'allows cleanup'}`, { timeout: 10_000 }, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_kid: new Error('unavailable'),
+      ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+    const bridge = await endBridge(`end-pending-leaf-${guarded}`, { sessions, guarded });
+    const { context, calls, fire, stream } = bridge;
+    await fire(shellEvent({ sessionID: 'ses_end' }));
+    const leaf = shellEvent({ sessionID: 'ses_leaf' });
+    if (guarded) await context.hooks['execute.before'](leaf);
+    else await fire(leaf);
+    sessions.ses_kid = ROOT_AND_CHILD.ses_kid;
+    writeEndFiles('ses_end');
+    await whileParentPending(bridge, () => stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_leaf' } }]));
+    await stream.send(['ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+    assert.equal(ends(calls).length, guarded ? 0 : 1);
+    assert.deepEqual(present('ses_end'), [guarded, guarded, guarded]);
+  });
+}
+
+test('restoring an evicted middle link transfers new guarded uncertainty to the root', { timeout: 10_000 }, async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_other: ROOT_AND_CHILD.ses_end,
+    ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+  const bridge = await endBridge('end-pending-eviction', { sessions, guarded: true });
+  const { context, calls, fire, stream } = bridge;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await whileParentPending(bridge, async () => {
+    // Fill the link cache without filling the root folder cache.
+    for (let n = 0; n < 256; n++) {
+      const sessionID = `ses_sibling${n}`;
+      sessions[sessionID] = { ...ROOT_AND_CHILD.ses_kid, parentID: 'ses_other' };
+      await fire(shellEvent({ sessionID }));
+    }
+    sessions.ses_kid = new Error('unavailable');
+    await context.hooks['execute.before'](shellEvent({ sessionID: 'ses_leaf' }));
+  });
+  await stream.send(['ses_leaf', 'ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.equal(ends(calls).length, 0);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
 });
 
 test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {

@@ -1396,14 +1396,29 @@ that holds no parent link ([Session ids](#session-ids)), with the last folder su
 `cwd`, and the root's id as `session_id`. A start of that session that still runs ends first, within its own
 timeout. A child's delete runs nothing, since its payload would carry its root's id and delete the root's records while
 the root runs on. A session whose root-ness the bridge cannot tell runs none, traced as a `skip` with `read`: one it
-never read in this setup, and one whose folder the 256-entry map of root folders forgot. Nor does a root whose folder is
+never read in this setup, and one whose folder the bridge no longer retains. Nor does a root whose folder is
 gone, traced with `cwd`. The root's start lines, stop state, and kept folder are dropped after its end ran. The payload
 carries no `reason` and no `transcript_path`, so the hook deletes the session's records and writes no session row.
 OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
 server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
-therefore keeps descendant IDs even when the parent read fails or its folder is unavailable. At the 256-root
-limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
-this bridge instance leaves further cleanup to the sweep.
+therefore keeps descendant IDs even when the parent read fails or its folder is unavailable.
+A bridge test pauses the parent read after the child names its parent. Even with an empty child page,
+deleting the root then leaves its gate snapshot, gated mark and tracker record intact.
+When a previously unreadable middle session names its parent, the bridge transfers its known descendants
+before reading that parent. Tests verify that deleting a leaf during the read and then deleting the middle
+session permits root cleanup, unless a guarded tool left the root's state uncertain.
+If the parent link falls out of the cache during the read, restoring it also transfers any new
+guarded uncertainty recorded against the middle session. A child not yet
+seen by the bridge and absent from the host's list can still escape detection.
+
+The bridge keeps up to 256 retained roots and up to 256 provisional parents in one folder map.
+The [256 most recently used parent links](#session-ids) are stored separately. A parent awaiting
+a read does not displace a retained root. If it names another parent, the bridge transfers its live
+descendants. A failed read retains live descendants or guarded uncertainty, but an empty provisional
+record with no usable folder takes no retained slot. At capacity a new
+retained root evicts the oldest retained record with no pending descendants. If none is eligible,
+or a 257th distinct provisional parent is needed at once, the bridge clears the history and leaves
+all further cleanup to the sweep for the rest of this setup.
 A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. A child reaching
 a blocking tool route also leaves its root's records for the sweep, even if the child is deleted first.
 Deletion alone cannot confirm that the tool settled. This trades immediate cleanup for retention until the
@@ -2265,7 +2280,7 @@ one consistent host version throughout each run.
   refuses the call, stays in the map until that bound clears it or the same call id is seen again in that session.
 - `SessionEnd` runs for a root session's delete alone ([Session end](#session-end)): an archived session's records stay
   until the gate snapshot's 30-day sweep, and so do those of a root the bridge cannot tell is one, such as one it never
-  read in this setup, one it forgot past 256 sessions, or one deleted after OpenCode loaded the plugin anew,
+  read in this setup, one evicted at the 256 retained-root limit, or one deleted after OpenCode loaded the plugin anew,
   and of a root whose folder is gone. No session row is written, since the hook reads no transcript here.
 - `node scripts/opencode-inflight-proof.mjs` deleted a root while a direct child shell was running on OpenCode
   2.6.4. The host cancelled the shell. The probe delayed deletion events until the child list was empty.

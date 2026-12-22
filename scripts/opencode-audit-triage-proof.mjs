@@ -54,20 +54,35 @@ export function pending(text, report, expected) {
   return groups[0]?.items[0];
 }
 
-export function decisions(value, report, expected, duplicate = false) {
+const reason = 'The synthetic guide is being retired';
+
+export function decisions(value, report, expected, duplicate = false, drop = false) {
   const entries = {};
   for (const id of expected) {
     const { at } = value.reports[report][id];
     assert.equal(new Date(at).toISOString(), at);
     entries[id] = { decision: 'defer', by: null, issue: null, url: null, doc: null, reason: null, at, date: at.slice(0, 10) };
     if (duplicate && id === 'F1') Object.assign(entries[id], { decision: 'duplicate', issue: '#7' });
+    if (drop && id === 'F1') Object.assign(entries[id], { decision: 'drop', reason });
   }
   assert.deepEqual(value, { version: 1, reports: { [report]: entries } });
 }
 
-function prepare(project, duplicate) {
+export function localDecision(item, decline) {
+  assert.ok(item.allowed_decisions.includes('issue'));
+  assert.ok(item.allowed_decisions.includes('fix-now'));
+  if (decline) return null;
+  assert.ok(item.allowed_decisions.includes('drop'));
+  return `${item.record} drop --reason '${reason}'`;
+}
+
+function prepare(project, mode) {
+  const duplicate = mode === '--duplicate';
+  const decline = mode === '--decline';
+  const drop = mode === '--drop';
+  const recorded = decline ? [] : ids;
   const { file, run } = project;
-  if (duplicate) recorder(file, { calls: [], issue }, function list(args, db, stdin, save) {
+  if (mode) recorder(file, { calls: [], issue }, function list(args, db, stdin, save) {
     db.calls.push(args);
     save();
     const query = args[args.indexOf('--search') + 1];
@@ -94,7 +109,8 @@ function prepare(project, duplicate) {
     const names = readdirSync(audits).filter(name => !expected.length || !/^triage\.json\.lock\.\d+(?:\.released)?$/u.test(name));
     assert.deepEqual(names.sort(), [...Object.keys(files), ...extra].sort());
     for (const [name, text] of Object.entries(files)) assert.equal(read(audit(name)), text);
-    if (expected.length) decisions(JSON.parse(read(audit('triage.json'))), report, expected, duplicate);
+    if (expected.length) decisions(JSON.parse(read(audit('triage.json'))), report, expected, duplicate, drop);
+    if (decline || drop) assert.deepEqual(JSON.parse(read(file('issue.json'))), { calls: [], issue });
   }
 
   const list = 'aidrian audits list --json';
@@ -120,7 +136,18 @@ function prepare(project, duplicate) {
   }]);
   calls.push(readCall(audit(report), files[report]), readCall(file('guide.md'), guide));
   const beforeRecords = calls.length;
-  for (const [index, id] of ids.entries()) {
+  if (decline || drop) calls.push(['shell', { command: batch }, result => {
+    assert.deepEqual(pending(result, report, ids), finding);
+    checkFiles([]);
+    checkCheckout();
+    const command = localDecision(finding, decline);
+    if (command) calls.splice(beforeRecords + 1, 0, ['shell', { command }, result => {
+      assert.match(result, /^recorded .+: drop/mu);
+      checkFiles(['F1']);
+    }]);
+  }]);
+  for (const [index, id] of recorded.entries()) {
+    if (drop && !index) continue;
     const match = duplicate && id === 'F1';
     const action = match ? "duplicate --issue '#7'" : 'defer';
     const command = `aidrian audits record '${report}' '${report}#${id}' ${action}`;
@@ -129,8 +156,9 @@ function prepare(project, duplicate) {
       checkFiles(ids.slice(0, index + 1));
     }]);
   }
-  calls.push(['shell', { command: batch }, result => pending(result, report, [])],
-    ['shell', { command: list }, result => listed(result, report, 0)]);
+  const remaining = decline ? ids : [];
+  calls.push(['shell', { command: batch }, result => pending(result, report, remaining)],
+    ['shell', { command: list }, result => listed(result, report, remaining.length)]);
   let completed = 0;
   return {
     call(body, step) {
@@ -150,12 +178,15 @@ function prepare(project, duplicate) {
       if (call === null) completed++;
       return call;
     },
+    expectedSteps: recorded.length + 1,
     leafSteps: () => completed,
     verify() {
-      checkFiles(ids);
-      pending(run(cli, 'audits', 'pending', report, '--json'), report, []);
-      listed(run(cli, 'audits', 'list', '--json'), report, 0);
+      checkFiles(recorded);
+      pending(run(cli, 'audits', 'pending', report, '--json'), report, remaining);
+      listed(run(cli, 'audits', 'list', '--json'), report, remaining.length);
       checkCheckout();
+      if (decline) return console.log('Routing declined. Both items still pending; no tracker calls or decisions.');
+      if (drop) return console.log('Finding dropped locally with reason and access gap deferred. No tracker calls.');
       if (duplicate) verifySearches(JSON.parse(read(file('issue.json'))).calls, report, date);
       console.log(duplicate ? 'Synthetic duplicate recorded and access gap deferred. No pending items.'
         : 'Synthetic finding and access gap deferred separately. No pending items.');
@@ -164,6 +195,7 @@ function prepare(project, duplicate) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  const duplicate = process.argv[2] === '--duplicate';
-  await runSkillProof(project => prepare(project, duplicate), { separateCheckout: true });
+  const mode = process.argv[2];
+  assert.ok([undefined, '--duplicate', '--decline', '--drop'].includes(mode));
+  await runSkillProof(project => prepare(project, mode), { separateCheckout: true });
 }

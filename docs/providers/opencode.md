@@ -2383,8 +2383,12 @@ The probe does not follow skill instructions or test model selection.
   Add `--duplicate` to search an inert local GitHub stand-in by title words, surface and update date,
   then by the clean source and tracker key from `pending`. The probe checks the exact searches exclude
   local keys, filenames and paths, records the matching issue against the original local audit key and
-  defers the access gap. This tests scripted transport, not human confirmation, model judgment, real
-  tracker operations, uploads or `auto` mode.
+  defers the access gap. Use `--decline` instead to decline issue and fix routing without recording
+  even a deferral. Both items stay pending, the checkout and audit files stay unchanged and the
+  recorder sees no calls. `--drop` records a local reason for dropping the finding and separately
+  defers the access gap, also without tracker calls. These scripted loopback trials cannot verify
+  human confirmation or model judgment. Live tracker operations, owner dispatch and uploads remain
+  manual checks outside the probe. It never exercises `auto` mode.
   The installed plugin does not offer this skill.
 - `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
   Registration neither installs the named writer nor grants tracker access or enforces draft mode.

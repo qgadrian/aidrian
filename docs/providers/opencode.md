@@ -104,11 +104,14 @@ because setup cannot verify their contents.
 Check project overrides and effective permissions separately before dispatch.
 On OpenCode 2.6.6, `node scripts/opencode-agent-setup-proof.mjs` verified the
 [Markdown definitions](https://opencode.ai/docs/agents), effective deny rules, coordinator
-dispatch, model inheritance and a project disable for the explorer. The command runs two
+dispatch, model inheritance and a project disable for the explorer. The command runs three
 disposable standalone sessions against a scripted loopback provider. In each private home,
 the public setup CLI previews without writing, installs both roles and reapplies without
-changing their bytes. After the session, the proof edits only the disposable explorer.
+changing their bytes. The proof edits only the disposable explorer, after the first two
+sessions and before starting the third.
 Removal must delete the coordinator and preserve the edited explorer and global JSON byte for byte.
+In the third session, `ctx.agent.list()` must show the explorer with its edited system prompt
+and no coordinator. This checks fresh discovery, not refresh in a running host.
 
 ### Project model defaults
 

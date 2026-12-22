@@ -93,7 +93,14 @@ export function installFixture(dir) {
   };
 }
 
-function probe(disabled) {
+export function verifyRemoval(agents) {
+  assert.deepEqual(agents.map(role => role.id), [explorer]);
+  assert.equal(agents[0].system, `${expected[explorer].system}\n\nFixture edit.`);
+}
+
+function probe(variant) {
+  const removed = variant === 'removed';
+  const disabled = variant === 'disabled';
   let remove;
   const requests = [];
   return {
@@ -105,7 +112,8 @@ function probe(disabled) {
       // The runner passes localprobe/parent explicitly. Falling back to the
       // project default must be distinguishable from inheriting that selection.
       config.model = 'localprobe/probe';
-      config.default_agent = coordinator;
+      if (removed) remove();
+      else config.default_agent = coordinator;
       if (disabled) config.agents = { [explorer]: { disabled: true } };
       write('opencode.json', config);
       writeFileSync(join(dir, 'server.mjs'), `
@@ -130,17 +138,22 @@ function probe(disabled) {
       `);
     },
     calls(child) {
-      if (disabled || child) return [];
+      if (removed || disabled || child) return [];
       return [['subagent', { ...dispatch, agent: explorer }]];
     },
     observe({ model, messages }, { root, child, index }) {
-      if (index || (!root && !child)) return;
+      if (removed || index || (!root && !child)) return;
       const id = child ? explorer : coordinator;
       const instructions = messages.some(m => m.role === 'system' &&
         typeof m.content === 'string' && m.content.includes(expected[id].system));
       requests.push({ id, model, instructions, key: fingerprint(messages) });
     },
     verify(_, [{ version, agents }], load) {
+      if (removed) {
+        verifyRemoval(agents);
+        console.log(`OpenCode ${version}: fresh host listed only the edited explorer among managed roles.`);
+        return;
+      }
       const observations = load('kinds').trim().split('\n').map(JSON.parse);
       console.log('Native request kinds:', observations.map(row => row.kind).join(', '));
       verify(agents, primaryRequests(requests, observations), disabled);
@@ -151,6 +164,7 @@ function probe(disabled) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await run(probe(false));
-  await run(probe(true));
+  await run(probe('installed'));
+  await run(probe('disabled'));
+  await run(probe('removed'));
 }

@@ -34,7 +34,9 @@ function announcePatterns(actor) {
     // "We will now", "I'll now".
     new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
     // "I'll start", "we will proceed", "we're going to begin".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing|verification|verifying|testing|reviewing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    // Keep prefaced or quoted verification plans out. Start the match at the actor so deferral checks see the action.
+    new RegExp(`(?<=(?:^|[.!?]\\s+)[*_]{0,3})(?:${actor})${will}\\s+continue\\s+(?:verification|verifying|testing|reviewing)\\b`, 'iu'),
     // "Next, <name> writes the plan", "Next up: we will".
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];

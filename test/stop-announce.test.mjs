@@ -147,12 +147,18 @@ const QUIET = { status: 0, stderr: '' };
 
 test('only explicit commitments to continue verification announce work', () => {
   const promises = ['HAL9K will continue verification.', 'I’ll continue testing.',
-    'We will continue reviewing.', 'I will continue verifying the results.'];
+    'We will continue reviewing.', 'I will continue verifying the results.',
+    'Merged. HAL9K will continue verification. The deadline is tomorrow.',
+    '**I’ll continue testing** for tomorrow’s release.', 'Checks passed! _We will continue reviewing._'];
   assert.deepEqual(promises.filter(message => !fires(message)), []);
   assert.ok(!fires(promises[0], { running: true }));
   for (const message of [
     'Verification continues.', 'We continued testing.', 'Continue verifying the results.',
     'Adrian will continue reviewing.', 'I’ll continue testing tomorrow.',
+    'Tomorrow, HAL9K will continue verification.',
+    'The cancelled plan said ‘HAL9K will continue verification.’',
+    'Tomorrow, **I’ll continue testing.**', 'Later,\nwe will continue reviewing.',
+    'Merged. HAL9K will continue verification tomorrow.',
     'HAL9K will continue verification once Adrian approves.', 'We will continue reviewing. Agreed?',
     'The assignment is complete.\n\nI’ll continue testing.',
     'The assignment is paused.\n\nHAL9K will continue verification.',

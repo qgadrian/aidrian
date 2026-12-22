@@ -2508,6 +2508,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 - "unless the Human says otherwise", "unless told otherwise", "unless the Human objects";
 - "starting now", "proceeding now", "starting on it now";
 - "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
+- promises by the configured AI name, “I” or “we” to continue verification, verifying, testing or reviewing.
+  A progress report such as “Verification continues” does not count;
 - "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or

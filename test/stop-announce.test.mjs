@@ -145,6 +145,21 @@ function setup(t, config = {}) {
 
 const QUIET = { status: 0, stderr: '' };
 
+test('only explicit commitments to continue verification announce work', () => {
+  const promises = ['HAL9K will continue verification.', 'I’ll continue testing.',
+    'We will continue reviewing.', 'I will continue verifying the results.'];
+  assert.deepEqual(promises.filter(message => !fires(message)), []);
+  assert.ok(!fires(promises[0], { running: true }));
+  for (const message of [
+    'Verification continues.', 'We continued testing.', 'Continue verifying the results.',
+    'Adrian will continue reviewing.', 'I’ll continue testing tomorrow.',
+    'HAL9K will continue verification once Adrian approves.', 'We will continue reviewing. Agreed?',
+    'The assignment is complete.\n\nI’ll continue testing.',
+    'The assignment is paused.\n\nHAL9K will continue verification.',
+    'All requested work is cancelled.\n\nWe will continue reviewing.',
+  ]) assert.ok(!fires(message), message);
+});
+
 test('a merge followed by an unfinished priority gets one scope check without a transcript', t => {
   const { stop } = setup(t);
   const message = '✅ Adrian, HAL9K confirmed **#932 merged into `main`**. Only version updates differ.\n\n' +

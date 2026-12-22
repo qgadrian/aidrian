@@ -5,17 +5,17 @@ description: Load the project's rules from its .aidrian/ knowledge before planni
 
 # Project knowledge
 
-Knowledge buckets index Markdown docs in `.aidrian/` (the project folder at the root or set by `.aidrian.json`).
+Knowledge buckets index Markdown in `.aidrian/` or the folder set by `.aidrian.json`.
 Before planning, dispatching, implementing or reviewing a change, follow [Apply knowledge](references/application.md).
 
 ## Load before you work
 
-1. Read the `always` docs now. A hook names them at the start of every session and subagent.
+1. Read the `always` docs named by the session or subagent start hook.
 2. When the task touches the area of one of your tags, read the docs routed to that tag.
    Your tags are your agent's knowledge tags, plus any tag your dispatcher or the task names.
    Add `product_sensitive` when the task touches what users see, money, data, or lifecycle rules.
-3. For anything else, search the docs' one-line summaries, and read the ones that fit the task.
-4. Read each doc once unless it changes. Never read a whole bucket "to be safe".
+3. Otherwise search summaries and read matching docs.
+4. Read each doc once unless it changes. Avoid blanket reads.
 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.
 When the command is not on your PATH, run it by the full path the start hook prints.

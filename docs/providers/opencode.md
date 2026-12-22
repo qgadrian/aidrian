@@ -406,8 +406,10 @@ The proof checks the temporary directory and its parents. It refuses the test su
 cleanup because an unconfirmed shutdown must leave the disposable home intact. The terminal
 driver allows five seconds total to reap the leader and confirm the private process group is gone.
 For Build and Plan separately, a standalone terminal in a disposable home opens **Aidrian: Settings → Start orchestrator session**.
-After Escape the driver waits for the source title to redraw before checking that only the original
-root remains and reopening settings. Confirmation opens a different `aidrian-coordinator` root
+The disposable wrapper runs the real cockpit and observes its confirmation promise. After Escape,
+the probe waits for that promise to settle without approval before checking that only the original
+root remains and reopening settings. A title redraw cannot release that wait.
+Keyboard confirmation opens a different `aidrian-coordinator` root
 with the stored `localprobe/probe` selection rather than the configured `localprobe/fallback` default.
 The probe navigates back and checks both session IDs,
 the original stored agent and model, and both empty histories. It expects no model request

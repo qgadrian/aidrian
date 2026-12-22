@@ -115,6 +115,8 @@ for (const [failure, change] of Object.entries({
 }
 
 test('a stuck PTY leader exhausts the reap deadline and retains the home', async t => {
+  const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
+  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
   const base = mkdtempSync(join(tmpdir(), 'pty-reap-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   // No real process group: advance a fake clock while the leader stays unreapable.

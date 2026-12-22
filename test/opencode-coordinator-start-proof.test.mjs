@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { configure, terminal, verify } from '../scripts/opencode-coordinator-start-proof.mjs';
+import { configure, terminal, verify, watchConfirmation } from '../scripts/opencode-coordinator-start-proof.mjs';
 
 test('the trial refuses a parent that will remove an unconfirmed home on exit', () => {
   const script = join(import.meta.dirname, '../scripts/opencode-coordinator-start-proof.mjs');
@@ -25,7 +25,33 @@ test('the configured default differs from the stored selection and both use the 
   assert.equal(config.provider.localprobe.options.baseURL, 'http://127.0.0.1:12345/v1');
 });
 
-test('a source title buffered before Escape cannot signal cancellation', { skip: process.platform !== 'darwin' }, t => {
+test('only settlement of the real launch confirmation reports a decision', async () => {
+  const pending = Promise.withResolvers();
+  const options = { title: 'Start a new orchestrator session?' };
+  const dialog = {
+    select() {},
+    confirm(input) {
+      assert.equal(this, dialog);
+      assert.equal(input, options);
+      return pending.promise;
+    },
+  };
+  const results = [];
+  const ctx = watchConfirmation({ ui: { dialog } }, value => results.push(value));
+  assert.equal(ctx.ui.dialog.select, dialog.select);
+  const decision = ctx.ui.dialog.confirm(options);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(results, []);
+  pending.resolve(false);
+  assert.equal(await decision, false);
+  assert.deepEqual(results, [false]);
+  dialog.confirm = async () => true;
+  assert.equal(await ctx.ui.dialog.confirm({ title: 'Other' }), true);
+  assert.equal(await ctx.ui.dialog.confirm(options), true);
+  assert.deepEqual(results, [false, true]);
+});
+
+test('neither a buffered nor a delayed source title can signal cancellation', { skip: process.platform !== 'darwin' }, t => {
   const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
   if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
   const dir = mkdtempSync(join(tmpdir(), 'coordinator-cancel-'));
@@ -37,13 +63,15 @@ while os.read(0, 1) != b"\r": pass
 os.write(1, b"SourceRoot Start a new orchestrator session")
 assert os.read(0, 1) == b"\x1b"
 open("escaped", "x").close()
+time.sleep(.1)
+os.write(1, b"SourceRoot")
 time.sleep(4)
 `;
   const result = spawnSync('python3', ['-I', '-c', terminal, '1', 'python3', '-I', '-c', stub], {
     cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, timeout: 10000, encoding: 'utf8',
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /TimeoutError: b'SourceRoot'/u);
+  assert.match(result.stderr, /TimeoutError: b'Start orchestrator session'/u);
   assert.ok(existsSync(join(dir, 'escaped')));
   assert.ok(existsSync(join(dir, 'stopped')), result.stderr);
   assert.ok(!existsSync(join(dir, 'cancelled')));

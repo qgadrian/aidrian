@@ -28,8 +28,22 @@ export function verify(agent, rows, requests) {
   assert.deepEqual(rows, [unchanged, unchanged, snapshot(fresh, roots), snapshot(source, roots)]);
 }
 
-// Serialized into the isolated terminal plugin. Read stored selections, not sidebar labels.
-async function observe(ctx, agent, model, cancelled) {
+// Serialized into the disposable wrapper. Only observe the cockpit's real confirmation result.
+export function watchConfirmation(ctx, settled) {
+  const replace = (target, key, value) => new Proxy(target, {
+    get: (object, name) => name === key ? value : Reflect.get(object, name),
+  });
+  const dialog = ctx.ui.dialog;
+  const watched = replace(dialog, 'confirm', async options => {
+    const result = await dialog.confirm(options);
+    if (options.title === 'Start a new orchestrator session?') settled(result === true);
+    return result;
+  });
+  return replace(ctx, 'ui', replace(ctx.ui, 'dialog', watched));
+}
+
+// Read stored selections, not sidebar labels.
+async function observe(ctx, agent, model, confirmations) {
   const location = ctx.location ?? ctx.data.location.default();
   if (location.directory !== process.cwd() || ctx.app.version !== '2.6.6') throw new Error('Unexpected host');
   const { session } = ctx.client;
@@ -62,28 +76,28 @@ async function observe(ctx, agent, model, cancelled) {
   }
   const before = await back();
   ctx.keymap.dispatch('aidrian.settings');
-  await until(cancelled);
+  await until(() => confirmations.length > 0);
+  if (confirmations.length !== 1 || confirmations[0]) throw new Error('Expected cancellation');
   const cancel = await snapshot();
   ctx.keymap.dispatch('aidrian.settings');
   await until(() => {
     const route = ctx.ui.router.current();
     return route.type === 'session' && route.sessionID !== source.id;
   });
+  if (confirmations.length !== 2 || !confirmations[1]) throw new Error('Expected confirmation');
   return [before, cancel, await snapshot(), await back()];
 }
 
-// Sending Escape clears the driver's buffer. Require a new source redraw before reopening.
 export const terminal = driver(String.raw`[
   (b"Start orchestrator session", b"\x1b[B\x1b[B\x1b[B\r"),
   (b"Start a new orchestrator session", b"\x1b"),
-  (b"SourceRoot", lambda: open("cancelled","x").close()),
   (b"Start orchestrator session", b"\x1b[B\x1b[B\x1b[B\r"),
   (b"Start a new orchestrator session", lambda: (time.sleep(.5),os.write(fd,b"\r"))),
   (b"TrialComplete", b"")]`);
 
 export function configure(dir, agent, port) {
   const plugins = join(import.meta.dirname, '../plugins');
-  const plugin = join(dir, 'config/opencode/plugins/trial');
+  const plugin = join(dir, 'config/opencode/trial');
   mkdirSync(plugin, { recursive: true });
   const { agents } = agentSnippet(['aidrian-orchestrator', 'aidrian-explorer']);
   agents[coordinator] = { ...agents['aidrian-orchestrator'], mode: 'primary' };
@@ -95,17 +109,25 @@ export function configure(dir, agent, port) {
       models: { fallback: { name: 'fallback', tool_call: true }, probe: { name: 'probe', tool_call: true } } } },
   }));
   writeFileSync(join(dir, 'config/opencode/cli.json'), JSON.stringify({
-    plugins: [{ package: join(plugins, 'aidrian-opencode-mod'), options: { providerUsage: { enabled: false } } }],
+    plugins: [{ package: plugin, options: { providerUsage: { enabled: false } } }],
+  }));
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({
+    name: 'trial', type: 'module', exports: { './tui': './tui.ts' },
   }));
   writeFileSync(join(plugin, 'tui.ts'), `
-    import { existsSync, writeFileSync } from 'node:fs';
+    import { writeFileSync } from 'node:fs';
+    import cockpit from ${JSON.stringify(join(plugins, 'aidrian-opencode-mod/tui.tsx'))};
+    ${watchConfirmation.toString()}
     ${observe.toString()}
-    export default { id: 'trial', setup(ctx) {
+    export default { id: cockpit.id, setup(ctx) {
+      const confirmations = [];
+      const dispose = cockpit.setup(watchConfirmation(ctx, result => confirmations.push(result)));
       setTimeout(async () => {
-        const rows = await observe(ctx, ${JSON.stringify(agent)}, ${JSON.stringify(model)}, () => existsSync('cancelled'));
+        const rows = await observe(ctx, ${JSON.stringify(agent)}, ${JSON.stringify(model)}, confirmations);
         writeFileSync('events', JSON.stringify(rows));
         ctx.ui.toast.show({ message: 'TrialComplete' });
       }, 1000);
+      return dispose;
     } };
   `);
 }

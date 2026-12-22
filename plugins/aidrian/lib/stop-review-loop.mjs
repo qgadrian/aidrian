@@ -11,6 +11,9 @@ import { backgroundRunning } from './stop-announce.mjs';
 
 // The reason's first sentence, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const REVIEW_LOOP_LEAD = 'This turn opened or updated a draft pull request and ran no review after it.';
+const DISPATCH_LEAD = 'The review workflow requested a reviewer for #';
+const RUNNING_LEAD = 'The review workflow has an unfinished split review for #';
+export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || reason.startsWith(RUNNING_LEAD);
 
 // Why the agent is sent back, or null. `actions` is turnActions' result, or null with no transcript to read; `reviewLoop`
 // is config.json `github.reviewLoop`; `human` the name config.json `names` gives (docs/config.md#names). Null unless the
@@ -25,7 +28,19 @@ const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? 
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
 export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human' } = {}) {
-  if (reviewLoop !== 'auto' || !Array.isArray(actions) || backgroundRunning(input)) return null;
+  if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
+  const draft = draftReminder(actions, human);
+  const step = actions?.at(-1) ?? input.review_evidence;
+  if (input.stop_hook_active !== false || !pullOf(step) || !['dispatch', 'running'].includes(step.kind) ||
+      typeof step.head !== 'string' || !/^[a-f0-9]{40}$/u.test(step.head)) return draft;
+  const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
+  const reminder = `${lead}${step.pr}. Recheck scope, ownership and the current head against ${step.head}. ` +
+    'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
+  return draft ? `${draft} ${reminder}` : reminder;
+}
+
+function draftReminder(actions, human) {
+  if (!Array.isArray(actions)) return null;
   const owed = actions.filter((action, at) => action?.kind === 'draft'
     && !actions.slice(at + 1).some((later) => SETTLES.has(later?.kind) && samePull(pullOf(later), pullOf(action))));
   if (!owed.length) return null;

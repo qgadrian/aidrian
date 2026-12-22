@@ -1812,6 +1812,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
 | `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. |
+| `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false` and an empty `background` list, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once supplied, the bridge omits this field on later idles for the same session and user message ID, even if Stop sent no reminder. |
 | `background_tasks` | `hook-stop.mjs` (the announce, review-loop, and merge hand-back checks), `hook-subagent-stop.mjs` (the running-children check) | The idle hook's `background`, which the bridge sends as it came, as `opencode.background`, which the adapter maps. Its entries name a `kind` and no standard `id`, `type`, or `status`: a `shell` entry's id is its `shellID`, a `subagent` entry's its `childSessionID`, a `codemode` entry's its `jobID`, and an `image` or `video` entry has none. The stop checks count only an entry with a string `id`, so the mapping gives an entry of the idle session's own the id its kind names, and a descendant's entry none |
 | `prompt` | `hook-prompt.mjs`, for its handoff lines alone | The prompt hook's `prompt`, read only on a host with a continue route, and OpenCode declares none |
 | `source` | `hook-session-start.mjs`, for a clear alone | None: OpenCode's `session.created` event names no source such as a clear, and the value is read only on a host with a continue route |
@@ -2760,7 +2761,13 @@ The probe does not follow skill instructions or test model selection.
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery
-  checks, not the turn transcript needed for review-loop and merge hand-back checks
+  checks. The [review step reminder](../hooks.md#review-loop-check) uses the same snapshot
+  for an uninterrupted root turn with a direct `pr-review-loop` load, a final successful
+  `aidrian pr review N` (optionally followed by `--with-bot`) and a normal assistant stop.
+  Successful `knowledge` and `pr-product-feedback` preflight loads preserve the loop but
+  cannot start it. Only the step kind (`dispatch` or `running`), pull request number
+  and commit cross into the hook for this check.
+  Draft detection and merge hand-back still require a turn transcript
   ([payload fields](#payload-fields)). Child task ownership and report-only handoff checks have
   [live coverage](#hooks) with optional session guards.
 - With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the

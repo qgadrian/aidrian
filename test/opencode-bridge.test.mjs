@@ -3472,6 +3472,28 @@ for (const guarded of [false, true]) {
   });
 }
 
+test('restoring an evicted middle link transfers new guarded uncertainty to the root', { timeout: 10_000 }, async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_other: ROOT_AND_CHILD.ses_end,
+    ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+  const bridge = await endBridge('end-pending-eviction', { sessions, guarded: true });
+  const { context, calls, fire, stream } = bridge;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await whileParentPending(bridge, async () => {
+    // Fill the link cache without filling the root folder cache.
+    for (let n = 0; n < 256; n++) {
+      const sessionID = `ses_sibling${n}`;
+      sessions[sessionID] = { ...ROOT_AND_CHILD.ses_kid, parentID: 'ses_other' };
+      await fire(shellEvent({ sessionID }));
+    }
+    sessions.ses_kid = new Error('unavailable');
+    await context.hooks['execute.before'](shellEvent({ sessionID: 'ses_leaf' }));
+  });
+  await stream.send(['ses_leaf', 'ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.equal(ends(calls).length, 0);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
+
 test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {
   const sessions = { ...ROOT_AND_CHILD, ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
   const { context, calls, fire, stream } = await endBridge('end-race', { sessions });

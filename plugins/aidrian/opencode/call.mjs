@@ -124,8 +124,11 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
     id = last.parent;
     last = links.length < PARENT_STEPS ? await readOf(get, id) : null;
   }
-  // Concurrent walks may have evicted links while this walk was waiting.
-  for (const [child, parent] of links) use(runner, child, parent);
+  // Eviction can leave a new provisional root behind. Transfer only its live record.
+  for (const [child, parent] of links) {
+    if (runner.folders.has(child)) observeLink(runner, child, parent, blocking);
+    else use(runner, child, parent);
+  }
   const finished = last !== null && !runner.roots.has(id);
   const root = finished ? id : linkedRoot(runner, sessionID);
   for (const oldest of runner.roots.keys()) {

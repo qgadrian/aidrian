@@ -1222,7 +1222,9 @@ A bridge test pauses the parent read after the child names its parent. Even with
 deleting the root then leaves its gate snapshot, gated mark and tracker record intact.
 When a previously unreadable middle session names its parent, the bridge transfers its known descendants
 before reading that parent. Tests verify that deleting a leaf during the read and then deleting the middle
-session permits root cleanup, unless a guarded tool left the root's state uncertain. A child not yet
+session permits root cleanup, unless a guarded tool left the root's state uncertain.
+If the parent link falls out of the cache during the read, restoring it also transfers any new
+guarded uncertainty recorded against the middle session. A child not yet
 seen by the bridge and absent from the host's list can still escape detection. At the 256-root
 limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
 this bridge instance leaves further cleanup to the sweep.

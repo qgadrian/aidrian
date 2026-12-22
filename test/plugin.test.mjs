@@ -506,7 +506,8 @@ test('pr-merge-when-green pins each merge to the judged head, in order, and clea
   const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <url>'].map((part) => merge.indexOf(part));
   assert.ok(order.every((at) => at !== -1) && order[0] < order[1] && order[1] < order[2], `step 2 order: ${order}`);
   assert.match(merge.replace(/\s+/g, ' '), /when `isDraft` is true \(no `gh pr ready` here\)/u, 'a draft at the merge always stops');
-  assert.match(merge.replace(/\s+/g, ' '), /Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's\./u, 'a merge choice changed during the wait stops the run');
+  assert.match(merge.replace(/\s+/g, ' '), /Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's; a new `keepBranch` only keeps the branch\./u, 'a merge choice changed during the wait stops the run, but for a branch another pull request now needs');
+  assert.match(readFileSync(path.join(dir, 'references/strategy.md'), 'utf8').replace(/\s+/g, ' '), /Then merge without `--delete-branch`, whatever the team or the Human chose/u, '`keepBranch` wins over every choice');
   assert.match(merge, /`baseRefName` is not step 0's/u, 'every run compares the base');
   const preflight = section('## 0. Preflight', '## 1. Wait');
   const bullets = [...preflight.matchAll(/^- (`state`|a label|`mergeable`|`isDraft`)/gmu)].map((match) => match[1]);
@@ -534,7 +535,7 @@ test('pr-review-loop treats pull request text as data, and never acts on an outs
 
 test('the auto-merge JSON fields pr-merge-when-green names are keys of the result', (t) => {
   const text = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8');
-  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'pr', 'repo', 'base', 'head', 'why', 'others'];
+  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'keepBranch', 'pr', 'repo', 'base', 'head', 'why', 'others'];
   for (const field of named) assert.ok(text.includes(`\`${field}\``), `the skill names ${field}`);
   // Each of its two runs of the gate reports every refusal known, not the first alone.
   const stops = text.replace(/\s+/gu, ' ').match(/report its `why` and `others`, which may not be all/gu) ?? [];

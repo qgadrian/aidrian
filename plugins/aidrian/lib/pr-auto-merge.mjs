@@ -107,12 +107,13 @@
 // (wholeFiles) and the pull request's head and base again after it, before the login. Then, with a whole list, the default branch's knowledge folder beside its
 // config.json and each `.json` index in it (startDocs). Last, once, the review trail: for a judge's verdict at the round
 // cap under the unattended waiver, and for a session no Human attends when every other check allows it.
+// After every check, on or off, what is based on the head branch (keepBranchWhy).
 // The `none_needed` route of the review check reads the head's tree too, one folder at a time, after every other check
 // of that route passed; the two configs above hold its lists. The includePolicyFiles lift reads that tree too, in the
 // paths check (headPolicyProblem).
 // Every `gh api` call names the host of the pull request's URL. A gh failure prints gh's last line of stderr.
 // stdout: one line, then the detail lines below, or with --json one object { effective, reason, why, allow, local, strategy,
-// deleteBranch, deleteWorktree, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, substitutes?, route?, others?, othersComplete?,
+// deleteBranch, deleteWorktree, keepBranch?, pr, head, repo, base, waived?, trust?, flow?, signoffClass?, substitutes?, route?, others?, othersComplete?,
 // guardedPathsLetThrough? }: `why` is the off line's sentence, null when on; `allow` is true only when both branches allow
 // it, and the other team values are the default branch's; `waived`, only when the review check passed on a judge's verdict at the
 // round cap, is true, as the plain line says too; `trust`, only with the reason `trust`, is `bot` or `signoff`, which half
@@ -121,6 +122,8 @@
 // read (otherRefusals), each { reason, why }, in the gate's order, and `othersComplete` is false: a check that was not read
 // may refuse too. `guardedPathsLetThrough`, only when there are any, names the changed files only the lifts let through
 // the paths check. The plain answer gives both on the lines after the first, which no reader of the verdict parses.
+// `keepBranch`, only when there is a reason, says why the head branch must stay after the merge (keepBranchWhy), whatever
+// the team or the Human chose: `deleteBranch` is false then, and no command given deletes the branch.
 // `substitutes`, only when on and one stood in for the Human, lists it: the round cap's { kind, head, issue, findings }
 // (review/round-cap-filed.mjs). `route`, only with the reason `review` where full autonomy may answer in the Human's
 // place, is what a run does next: { kind, command, issue? }, `issue` the { title, body } the follow-up issue holds and nothing
@@ -842,7 +845,27 @@ function* checksProblems({ github: policy, state }, working, where) {
   if (moved) yield moved;
 }
 
-const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch, ${team.deleteWorktree ? 'delete' : 'keep'} the worktree`;
+// Why the head branch of the pull request must stay after the merge, or null: an open pull request is based on it, and a
+// forge can close one whose base branch is deleted, or the read that would tell failed. It never moves such a pull
+// request to another base, since it may be someone else's work. `view` is the forge's answer for the pull request. A
+// fork's branch is not asked about: gh never deletes one.
+function keepBranchWhy(forge, pr, { headRefName: branch, isCrossRepository: fork }) {
+  if (fork === true) return null;
+  let onto;
+  try {
+    if (typeof branch !== 'string' || branch === '') throw new Error('gh returned no head branch');
+    onto = forge.changesOnto(pr.repo, branch, { host: pr.host });
+    if (!Array.isArray(onto)) throw new Error('gh returned no list');
+  } catch (error) {
+    return `whether an open pull request is based on it could not be read (${ghError(error)})`;
+  }
+  if (!onto.length) return null;
+  const named = onto.slice(0, 3).map((number) => `#${number}`).join(', ');
+  return onto.length === 1 ? `open pull request ${named} is based on it, and deleting the base branch can close it`
+    : `open pull requests ${named}${onto.length > 3 ? ` and ${onto.length - 3} more` : ''} are based on it, and deleting the base branch can close them`;
+}
+
+const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch${team.keepBranch ? ` (${team.keepBranch})` : ''}, ${team.deleteWorktree ? 'delete' : 'keep'} the worktree`;
 
 // The gate's verdict, as the plain answer of `aidrian pr auto-merge --check` opens: its line. A pass says the check
 // merges nothing, a verdict that reads no merge state, so it never reads as GitHub's own auto-merge turned on.
@@ -907,12 +930,13 @@ function mergeLine(merge, status, result, host, command) {
   const checks = `\`aidrian pr checks ${result.pr} -R ${repoArg(result, host)}\` exits 0`;
   const run = command ? `then runs \`${command}\``
     : `picks a merge strategy, since the team sets none, then runs \`gh pr merge ${result.pr} --repo ${repoArg(result, host)} --match-head-commit ${result.head}${result.deleteBranch ? ' --delete-branch' : ''}\` with its flag`;
+  const keep = result.keepBranch ? `. Keep the branch: ${result.keepBranch}` : '';
   return {
     merged: `merged: GitHub merged it at ${status.mergedAt ?? 'a time it does not give'}`,
     queued: 'merge queued: GitHub\'s merge queue holds it, and merges it once the queue\'s checks pass',
     requested: `merge requested: GitHub holds an auto-merge request (${status.autoMerge}) for it, and merges it once its required checks pass`,
     closed: 'not merged: it is closed with no merge',
-    none: `not merged: nothing merged it, and GitHub holds no auto-merge request and no merge queue entry. Run the pr-auto-merge skill: it waits until ${checks}, ${run}`,
+    none: `not merged: nothing merged it, and GitHub holds no auto-merge request and no merge queue entry. Run the pr-auto-merge skill: it waits until ${checks}, ${run}${keep}`,
   }[merge];
 }
 
@@ -1023,7 +1047,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let pr;
   let view;
   try {
-    view = forge.change(target, VIEW_FIELDS);
+    view = forge.change(target, `${VIEW_FIELDS},headRefName,isCrossRepository`);
     pr = readView(view);
   } catch (error) {
     return fail(`could not read the pull request with gh (${ghError(error)})`);
@@ -1465,9 +1489,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     .filter((file) => !stopped.has(file.path) && (policyPassed || !isPolicyPath(file.path, policyFiles)) && pathsProblem({ files: [file], changedFiles: 1 }, prefix, unlifted))
     .map((file) => file.path);
 
+  const keepBranch = keepBranchWhy(forge, pr, view);
   const result = {
-    effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch,
-    deleteWorktree: team.deleteWorktree, pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
+    effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch && !keepBranch,
+    deleteWorktree: team.deleteWorktree, ...(keepBranch ? { keepBranch } : {}), pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
     ...(effective && (filed || standIns.length) ? { substitutes: [...standIns, filed].filter(Boolean) } : {}),
     ...(reason === 'review' && route ? { route } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),

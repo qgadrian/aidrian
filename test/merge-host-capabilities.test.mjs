@@ -25,6 +25,25 @@ test('registered hosts and standalone CLI get the expected merge verdict', (t) =
   }
 });
 
+test('every host is told to keep a head branch an open pull request is based on, and no host gets a command that deletes it', (t) => {
+  const r = repo(t);
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  const mergeStatus = () => ({ state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false });
+  for (const runHost of [...HOSTS, UNKNOWN_HOST]) {
+    const lines = [];
+    const forge = { ...cliForge(r.text).forge, mergeStatus, changesOnto: () => [8] };
+    runAutoMergeCommand(['7', '--json'], r.project, { forge, runHost, out: { log: (line) => lines.push(line), error: assert.fail } });
+    const result = JSON.parse(lines[0]);
+    const label = runHost.id ?? 'standalone';
+    assert.equal(result.deleteBranch, false, label);
+    assert.match(result.keepBranch, /^open pull request #8 is based on it/u, label);
+    if (runHost.id === 'opencode') assert.equal(result.command, undefined, label);
+    else assert.match(result.command, /^gh pr merge 7 (?!.*--delete-branch)/u, label);
+  }
+});
+
 test('OpenCode refuses a merge command even with a received review', (t) => {
   const r = repo(t);
   r.record((state) => {

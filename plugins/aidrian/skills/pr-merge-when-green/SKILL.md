@@ -53,7 +53,7 @@ Keep `baseRefName` for step 2. The auto-merge JSON's `strategy`, `deleteBranch`,
   unless it exits 0, its `pr` is `<n>`, its `repo` is `<owner>/<repo>`, ignoring case, and its `base` is `baseRefName`.
 - The Human's run: they fill only the choices the Human left out. On exit 3, report its stderr; those choices keep the branch and worktree.
 
-Then pick the strategy as `references/strategy.md` says, and stop when the chosen one is not allowed.
+Then settle the strategy and `keepBranch` as `references/strategy.md` says, and stop when the strategy is not allowed.
 
 Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another repository. Stop and report when:
 
@@ -87,14 +87,12 @@ echo "exit $code head $head now $(gh pr view <n> --repo <owner>/<repo> --json he
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 3 | error | stop with the error |
 
-A required check that has not reported yet keeps the verdict pending.
-
 ## 2. Merge
 
 Read the hard rules again. Right before each merge attempt, the retry too:
 
 1. Unattended run: run step 0's `aidrian pr auto-merge` again. Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`,
-   and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's.
+   and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's; a new `keepBranch` only keeps the branch.
    Then report its `why` and `others`, which may not be all, as data.
 2. Run step 0's `gh pr view` again, last: a label such as `do-not-merge` can arrive without a new commit. Stop on any
    of its stop conditions, when `isDraft` is true (no `gh pr ready` here), when `baseRefName` is not step 0's, or when `headRefOid` is not `<sha>`.

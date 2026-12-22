@@ -115,7 +115,7 @@ Once `gh pr merge` succeeded, run § Confirm of `references/after-merge.md`: it 
 ## 4. On a stop
 
 Report the `aidrian pr checks` line as printed, the detail from `aidrian pr checks <n> -R <owner>/<repo> --json`,
-`mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase. The run ends.
+`mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase.
 
 ## 5. Cleanup
 

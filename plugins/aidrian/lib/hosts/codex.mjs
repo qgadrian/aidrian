@@ -65,6 +65,14 @@ const startsSession = (args) => {
   return !INFO.has(first) && !NO_SESSION.has(first);
 };
 
+// When the session `id` was made, in epoch milliseconds, or null: Codex's ids are UUIDs of version 7, whose first 48 bits
+// are that time. In 153 rollouts of 0.17x on one machine it was within a second of the recorded session start.
+const UUID_V7 = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const idTime = (id) => {
+  const parts = UUID_V7.exec(typeof id === 'string' ? id : '');
+  return parts ? Number.parseInt(parts[1] + parts[2], 16) : null;
+};
+
 const configFile = (env) => path.join(env.CODEX_HOME || path.join(homedir(), '.codex'), 'config.toml');
 
 // The lines of the first section whose header `matches`, without the header, or null when there is none.
@@ -347,6 +355,8 @@ export default {
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
     mergeGuard: true,
+    // From the root session's id, which a subagent's payload carries too.
+    sessionStartedAt: (input) => idTime(input.session_id),
     // Codex keeps its own transcript format, which lib/transcript.mjs does not read.
     transcripts: false,
     trackerGuard: {

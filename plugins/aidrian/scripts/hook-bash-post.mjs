@@ -10,7 +10,7 @@
 // adapter's `shellRun`, and from the tail of the file the host kept a long output in; a call stopped, or started in or moved to the background, records none. The hook writes nothing
 // outside the session folders, always exits 0, and prints nothing, so no record or output text reaches the model. It
 // writes nothing for a call the host stopped, a session id that fails SESSION_ID, or a folder with no project; a test run is
-// filed in the project of the call's folder, else in that of the folder it runs in, after a `cd` or with `env -C`.
+// filed in the project of the call's folder, and in that of the folder it runs in, after a `cd` or with `env -C`.
 
 import path from 'node:path';
 
@@ -69,13 +69,14 @@ export async function handle(input) {
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's
-// folder, one whose folder is unknown too, so a refusal can name it, though it supports no claim held to a tree; with
-// none there, each run in the project of the folder it runs in, as that project's config reads the line, and one whose folder is unknown
-// nowhere, since no project is known to hold it.
+// folder, one whose folder is unknown too, so a refusal can name it, though it supports no claim held to a tree; and
+// each run in the project of the folder it runs in, as that project's config reads the line, when that is another one: its
+// pull request body rule reads the record there. A run whose folder is unknown is in no such project. Two worktrees of
+// one repository share a state folder, so a run in the other one is filed once.
 async function recordCheckRuns(input, command) {
   const run = detectHost({ input }).shellRun?.(input.tool_response);
   if (!run?.finished) return;
-  const [{ checkRows, appendCheckRuns, testRuns }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
+  const [{ checkRows, appendCheckRuns, testRuns, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
     import('../lib/check-runs.mjs'),
     import('../lib/project.mjs'),
     import('../lib/config.mjs'),
@@ -83,32 +84,40 @@ async function recordCheckRuns(input, command) {
     import('../lib/shell-lex.mjs'),
   ]);
   const agentId = typeof input.agent_id === 'string' ? input.agent_id : null;
+  // Each folder's trees are read once a call, however many projects its runs are filed in.
+  const trees = new Map();
+  const tree = (folder) => {
+    if (!trees.has(folder)) trees.set(folder, workingTree(folder));
+    return trees.get(folder);
+  };
   const record = (project, keep, lineRuns) => {
     const { config } = loadConfig(project);
     const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null,
-      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, keep, lineRuns });
+      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, tree, keep, lineRuns });
     const folder = rows.length ? sessionFolder(stateDir(project, { config }), input.session_id, { checkouts: projectCheckouts(project) }) : null;
     if (folder) appendCheckRuns(folder, rows);
   };
   const home = findProject(input.cwd);
-  if (home) {
-    record(home);
-    return;
-  }
-  // A session whose starting folder another session removed gets the home folder as its cwd from the host, and runs its
-  // tests after a `cd` into a worktree, or with `env -C`.
-  const folders = walkCommands(command, input.cwd).map((entry) => entry.folder).filter((folder) => typeof folder === 'string' && path.isAbsolute(folder));
+  const homeState = home ? stateDir(home) : null;
+  // A session opened in one project runs tests in another's worktree, and one whose starting folder another session
+  // removed gets the home folder as its cwd from the host: both after a `cd` into a worktree, or with `env -C`.
+  const folders = walkCommands(command, input.cwd).map((entry) => entry.folder)
+    .filter((folder) => typeof folder === 'string' && path.isAbsolute(folder) && folder !== input.cwd);
   const projects = new Map();
   for (const folder of new Set(folders)) {
     const project = findProject(folder);
-    if (project && !projects.has(project.root)) projects.set(project.root, project);
+    if (project && !projects.has(project.root) && stateDir(project) !== homeState) projects.set(project.root, project);
+  }
+  if (home && projects.size === 0) {
+    record(home);
+    return;
   }
   const keeps = [...projects.values()].map((project) => [project, (folder) => folder !== null && findProject(folder)?.root === project.root]);
   // The runs of the whole line: every run any config of the line, the defaults included, reads on it, each once, by its
   // command and folder, as often as the config that reads it most often does. So a run in no project, or one only another
   // project reads, counts too: the line's one count goes to a lone run only, and a count too high only withholds it.
   const most = new Map();
-  for (const testing of [DEFAULTS.testing, ...keeps.map(([project]) => loadConfig(project).config.testing)]) {
+  for (const testing of [DEFAULTS.testing, ...[...(home ? [home] : []), ...projects.values()].map((project) => loadConfig(project).config.testing)]) {
     const seen = new Map();
     for (const { key, folder } of testRuns(command, input.cwd, testing)) {
       const id = `${key}\u0000${folder ?? ''}`;
@@ -117,6 +126,7 @@ async function recordCheckRuns(input, command) {
     for (const [id, count] of seen) most.set(id, Math.max(most.get(id) ?? 0, count));
   }
   const lineRuns = [...most.values()].reduce((sum, count) => sum + count, 0);
+  if (home) record(home, undefined, lineRuns);
   for (const [project, keep] of keeps) record(project, keep, lineRuns);
 }
 

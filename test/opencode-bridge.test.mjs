@@ -1939,6 +1939,20 @@ test('a blocking route skips no call for a reason its input controls: each is se
   assert.deepEqual(sent(failing.calls[0]), { ...plain, agent_id: 'ses_main' });
 });
 
+test('a guarded shell call carries when its root session was created, a child`s call too, and one whose root is not read carries none', { skip: process.platform === 'win32' }, async () => {
+  const location = { directory: GUARDED };
+  const sessions = { ses_main: { location, time: { created: 1_700_000_000_000 } }, ses_kid: { location, time: { created: 1_700_000_100_000 }, parentID: 'ses_main', agent: 'general' } };
+  const mark = async (fields, all = sessions) => {
+    const { calls, fire } = await fakeBlocking(fakeContext({ sessions: all }));
+    await fire(beforeEvent(fields));
+    return sent(calls[0]).opencode.started_at;
+  };
+  assert.equal(await mark({}), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }, { ...sessions, ses_main: new Error('read failed') }), undefined);
+  assert.equal(await mark({}, { ses_main: { location } }), undefined);
+});
+
 test('the merge guard refuses gh pr merge on what a blocking route sends, from each folder a payload names, the call rejects with its stderr, and the trace keeps none of it', { skip: process.platform === 'win32' }, async () => {
   const repo = GUARDED;
   const trace = path.join(ROOT, 'trace-blocking.jsonl');

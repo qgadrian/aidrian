@@ -769,6 +769,54 @@ test('a run after a cd is recorded when the call\'s own folder holds no project'
   assert.deepEqual(recorded('moved-7').map(({ command, pass }) => [command, pass]), [['make smoke', null]]);
 });
 
+// The sessions' folders that hold a record for `session`, by project, as [[project id, rows]].
+const holdersOf = (session) => readdirSync(path.join(STATE, 'aidrian/projects')).flatMap((id) => {
+  try {
+    const text = readFileSync(path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'), 'utf8');
+    return [[id, text.trim().split('\n').map((line) => JSON.parse(line))]];
+  } catch {
+    return [];
+  }
+});
+
+test('a run in another project\'s checkout backs that project\'s pull request body, on each host', async () => {
+  const { dir: opened } = repo();
+  const { dir: other, git } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } } });
+  const post = `gh pr create --draft --title x --body-file - <<'EOF'\n${BODY(['- `make smoke`: 7/7 pass.'])}EOF`;
+  for (const host of ['claude-code', 'codex', 'opencode']) {
+    const fixture = JSON.parse(readFileSync(path.join(ROOT_DIR, 'test/fixtures/hosts', host, 'bash-post.json'), 'utf8'));
+    const env = { ...ENV, ...fixture.env, CLAUDECODE: fixture.env.CLAUDECODE ?? '' };
+    const output = 'ℹ pass 7\nℹ fail 0\n';
+    const response = { 'claude-code': (sent) => ({ ...sent, stdout: output }), codex: () => output, opencode: (sent) => ({ ...sent, output: { ...sent.output, output } }) }[host](fixture.post.tool_response);
+    const session = `foreign-${host}`;
+    const call = (command) => hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { env, input: JSON.stringify({ ...fixture.post, session_id: session, cwd: opened, tool_input: { command }, tool_response: response }) });
+    const claim = (id) => prBody(post, { cwd: other, env, input: { session_id: id }, listOpenPrs: () => [] });
+    await call(`cd ${opened} && git status`);
+    assert.match(claim(session) ?? '', /^Blocked/u, `${host}: no run yet`);
+    await call(`cd ${other} && make smoke`);
+    assert.equal(claim(session), null, `${host}: the run is found`);
+    assert.match(claim(`${session}-later`) ?? '', /^Blocked/u, `${host}: another session's run backs nothing`);
+    const [[, rows], ...rest] = holdersOf(session);
+    assert.deepEqual([rest.length, rows.map(({ command, status, pass, tree }) => [command, status, pass, tree])], [0, [['make smoke', 'passed', 7, git('rev-parse', 'HEAD^{tree}')]]], host);
+    // A run both configs read is filed in both: a subagent's report is checked in the project its session opened in.
+    await call(`env -C ${other} node --test && env -C "$W" node --test`);
+    const filed = holdersOf(session).map(([, each]) => each.filter(({ command }) => command === 'node --test').map(({ folder, pass }) => [folder ?? 'known', pass]));
+    assert.deepEqual(filed.sort((a, b) => a.length - b.length), [[['known', null]], [['known', null], ['unknown', null]]], `${host}: the unknown folder's run stays with the session's project`);
+  }
+  // The tree still counts: the other checkout moved on, so the run is no longer of its files.
+  writeFileSync(path.join(other, 'README.md'), 'changed\n');
+  git('commit', '-qam', 'second');
+  assert.match(prBody(post, { cwd: other, env: ENV, input: { session_id: 'foreign-codex' }, listOpenPrs: () => [] }) ?? '', /^Blocked/u);
+});
+
+test('a run in another worktree of the session\'s own repository is filed once', async () => {
+  const { dir, git } = repo();
+  const tree = path.join(ROOT, `linked-${made}`);
+  git('worktree', 'add', '-q', '-b', 'feat/linked', tree);
+  await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && npm run check`, { cwd: dir, session: 'linked-1', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
+  assert.deepEqual(recorded('linked-1').map(({ command, pass }) => [command, pass]), [['npm run check', 7]]);
+});
+
 test('a call whose output Claude Code kept in a file is counted from that file\'s tail', () => {
   const { dir, git } = repo();
   const tree = git('rev-parse', 'HEAD^{tree}');

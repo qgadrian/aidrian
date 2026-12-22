@@ -244,16 +244,17 @@ export const pauseSync = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms));
 };
 
-// The last `bytes` of the regular file `file`, as { text, start }, `start` the byte it begins at, read without following
-// a link or waiting on a FIFO, or null when it cannot be read, or is not the file of user `uid` where one is given.
-function readTail(file, bytes, uid) {
+// The last `bytes` of the regular file `file`, or its first with `head`, as { text, start }, `start` the byte it begins at,
+// read without following a link or waiting on a FIFO, or null when it cannot be read, or is not the file of user `uid`
+// where one is given.
+function readPart(file, bytes, uid, { head = false } = {}) {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const stat = fstatSync(fd);
     if (!stat.isFile() || (uid !== undefined && stat.uid !== uid)) return null;
-    const start = Math.max(0, stat.size - bytes);
-    const buffer = Buffer.alloc(stat.size - start);
+    const start = head ? 0 : Math.max(0, stat.size - bytes);
+    const buffer = Buffer.alloc(Math.min(bytes, stat.size - start));
     const read = readSync(fd, buffer, 0, buffer.length, start);
     return { text: buffer.subarray(0, read).toString('utf8'), start };
   } catch {
@@ -263,21 +264,25 @@ function readTail(file, bytes, uid) {
   }
 }
 
-// The text of the last `bytes` of the regular file `file` of user `uid`, whose first line may be cut, or null (readTail).
-export const tailText = (file, bytes, uid) => readTail(file, bytes, uid)?.text ?? null;
+// The text of the last `bytes` of the regular file `file` of user `uid`, whose first line may be cut, or null (readPart).
+export const tailText = (file, bytes, uid) => readPart(file, bytes, uid)?.text ?? null;
 
 // The JSON objects of the last `bytes` of the regular file `file`, one a whole line, in order, read without following a
 // link: a line cut at the start of the read, or that is no JSON object, is left out. null when it cannot be read, and,
 // with `wholeEnd`, when any line after the cut one that is not blank is no JSON object, such as a row still being written
 // or one cut short.
 export function tailObjects(file, bytes, { wholeEnd = false } = {}) {
-  const tail = readTail(file, bytes);
+  const tail = readPart(file, bytes);
   if (tail === null) return null;
   const text = tail.start > 0 ? tail.text.slice(tail.text.indexOf('\n') + 1) : tail.text;
   const objects = text.split('\n').filter((line) => line.trim() !== '').map(objectOf);
   if (wholeEnd && objects.includes(null)) return null;
   return objects.filter(Boolean);
 }
+
+// The JSON objects of the first `bytes` of the regular file `file`, as tailObjects reads its last; null when it cannot be
+// read. A line the read cuts is no JSON object.
+export const headObjects = (file, bytes) => readPart(file, bytes, undefined, { head: true })?.text.split('\n').map(objectOf).filter(Boolean) ?? null;
 
 // The JSON object `line` holds, or null.
 function objectOf(line) {

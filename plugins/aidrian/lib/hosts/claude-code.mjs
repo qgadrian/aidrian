@@ -6,6 +6,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
+import { headObjects } from '../fs.mjs';
 import { attachLine, findLine, findSessions, heldSessions, listBackground, nameMatcher, readAsked, sessionEnded, sessionFinished, startBackground, startChoice, startFolder, startProject, stopBackground, stopLine, stopOwnBackground } from './claude-code-background.mjs';
 import { agentOverrides, PROJECT_AGENTS, subagentEffort } from './claude-code-agents.mjs';
 import { configDir, MODEL_CHOICES } from './claude-code-config.mjs';
@@ -37,6 +38,16 @@ function agentFolders(checkouts) {
   if (!roots.length) return [];
   const inherited = MAIN_CHECKOUT_PATHS.folders.includes(PROJECT_AGENTS) && roots.length > 1 ? [roots.at(-1)] : [];
   return [roots[0], ...inherited].map((root) => path.join(root, PROJECT_AGENTS));
+}
+
+// When the session of the transcript `file` began, in epoch milliseconds, or null: the first time one of its entries
+// holds, which the first entries, such as the permission mode, do not. In 598 of 600 transcripts it was in the first 64 KB.
+// A subagent's payload names the main session's transcript, and a session forked from another holds that one's entries,
+// with their times.
+const TRANSCRIPT_HEAD = 64 * 1024;
+function firstEntryTime(file) {
+  const times = (headObjects(file, TRANSCRIPT_HEAD) ?? []).map((entry) => (typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN));
+  return times.find(Number.isFinite) ?? null;
 }
 
 // The file a Bash payload's `persistedOutputPath` names, or null unless it is a regular file, by lstat, so no symlink, in a
@@ -435,6 +446,7 @@ export default {
     // { reason, match }, or null (hosts/claude-code-resume.mjs); `dir` keeps the refusals. The agent gate hook asks it
     // before every tool call.
     resumeCost: ({ input, now, dir }) => resumeRefusal(input, { now, dir }),
+    sessionStartedAt: (input) => firstEntryTime(input.transcript_path),
     // The tool calls that end a resume in its transcripts, a file edit or a dispatch: lib/resume-tokens.mjs measures what
     // a session resumed from a brief read before the first of them (docs/handoff.md#the-cost-model).
     workTools: ['Edit', 'Write', 'NotebookEdit', 'Agent', 'Task'],

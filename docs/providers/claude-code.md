@@ -302,6 +302,11 @@ dispatch log were both the main session's id, never another one; the live runs u
 snapshot's [worktree links](adding-a-host.md#session-links) are still written by the PostToolUse Bash hook, under the
 payload's `session_id`, since Codex's shell variable is not its hooks' id in a subagent, and one writer serves both hosts.
 
+The payload names no start time. The adapter reads one from the session's transcript, the first `timestamp` in its first
+64 KB (`capabilities.sessionStartedAt`), for the [stale body rule](../hooks.md#bash-rules): 598 of the 600 transcripts read on
+2026-12-22 held one there. A subagent's payload names the main session's transcript, and a session forked from another
+holds that one's entries, so both count from the original start.
+
 ## Answers the Human gave
 
 The adapter's `humanAnswer` says whether an AskUserQuestion result entry of the transcript is the Human's own answer in

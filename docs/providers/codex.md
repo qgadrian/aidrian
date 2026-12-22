@@ -368,6 +368,10 @@ Read in Codex's source at `rust-v0.166.0` on 2026-11-18, and again at `rust-v0.1
   session its hooks file theirs. A project start drops both variables from the session it starts, which gets its own.
   Verified by `node --test` (`test/host-detect.test.mjs`, `test/project-start-codex.test.mjs`); no live Codex
   subagent has run it.
+- A session id is a UUID of version 7, whose first 48 bits are the time it was made in milliseconds. In the 153 rollouts
+  of one machine, read on 2026-12-22, that time was within a second of the start the rollout records. The adapter reads the session's
+  start from it (`capabilities.sessionStartedAt`), for the [stale body rule](../hooks.md#bash-rules), and an id of another
+  version tells none. Verified by `node --test` (`test/stale-body.test.mjs`); no live Codex session has run the rule.
 
 ## Limits
 

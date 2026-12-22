@@ -61,6 +61,18 @@ export function sessionIdentity(env = process.env) {
   return { session: host.sessionId(env), agent: host.agentName(env) };
 }
 
+// When the session of a hook's payload began, in epoch milliseconds, as the host's adapter tells it from that payload
+// (`capabilities.sessionStartedAt`), or null: a host that declares none, a check that throws, no time, or one still to
+// come. A session the host resumes began when it first did.
+export function sessionStartedAt(input, { env = process.env, hosts = HOSTS, now = Date.now() } = {}) {
+  try {
+    const at = detectHost({ env, input }, hosts).capabilities?.sessionStartedAt?.(input);
+    return Number.isFinite(at) && at > 0 && at <= now ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 // Whether `entry`, an AskUserQuestion result entry of a session transcript, carries a host's positive marks of an answer
 // the Human gave in its terminal, by an adapter's `humanAnswer`. A host whose adapter has none never gives such an answer,
 // so a rule that needs one refuses there.

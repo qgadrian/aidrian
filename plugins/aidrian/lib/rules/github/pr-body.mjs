@@ -929,7 +929,8 @@ const unread = (cause, fix = '') => ({ text: null, unread: { cause, fix } });
 // flag, `unread` as { cause, fix }, the cause a deny names first and the one step it needs beyond the two that pass, or
 // ''. A rule that refuses an unread body takes both from this one call: a second read could find a file the first did
 // not, and leave the text unchecked with no cause to refuse it. The pull request body, public text, and attribution rules
-// refuse with it, so the first deny names the form that passes.
+// refuse with it, so the first deny names the form that passes. `changedAt`, set only for a file read from the disk and not
+// written by this line, is when that file last changed, in epoch milliseconds (stale-body.mjs).
 export function bodyRead(call, cwd, lineFiles = new Map()) {
   if (call.bodyOverwritten) {
     return unread('a redirect on the gh call writes, or may write, onto its own body file, which bash would empty before gh reads it', 'Send that output to another file.');
@@ -963,13 +964,13 @@ export function bodyRead(call, cwd, lineFiles = new Map()) {
   }
   // Joined, not resolved: the filesystem follows a symlink before a `..`, as gh opens the operand.
   const read = bodyFileText(path.isAbsolute(given) ? given : `${cwd}/${given}`);
-  if (read.text !== undefined) return { text: read.text };
+  if (read.text !== undefined) return read;
   if (read.missing) return unread(`the body file \`${given}\` does not exist yet`);
   if (read.notFile) return unread(`the body file \`${given}\` is a device, a pipe, or a folder, not a regular file`);
   return unread(`the body file \`${given}\` is a regular file the hook cannot open (${read.error})`, 'Check its permissions.');
 }
 
-// A body file's text from one stat, as { text }, or what kept it: { missing }, { notFile } for a device, a FIFO, or a
+// A body file's text from one stat, as { text, changedAt }, or what kept it: { missing }, { notFile } for a device, a FIFO, or a
 // folder (reading one can hang the hook, or read as empty and pass), or { error } with the code of a failed read.
 function bodyFileText(file) {
   let stat;
@@ -980,7 +981,8 @@ function bodyFileText(file) {
   }
   if (!stat.isFile()) return { notFile: true };
   try {
-    return { text: readFileSync(file, 'utf8') };
+    // A file moved or copied into place keeps an older modification time, and its status changes then.
+    return { text: readFileSync(file, 'utf8'), changedAt: Math.max(stat.mtimeMs, stat.ctimeMs) };
   } catch (error) {
     return { error: error?.code ?? 'an unknown error' };
   }

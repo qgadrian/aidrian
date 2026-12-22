@@ -228,6 +228,7 @@ start. It receives no custom instructions and runs no blocking `PreCompact` scri
 | Dependency link | An `ln` of a `node_modules` or `.venv` folder: a package manager run in the copy installs through the link and changes the original's packages. The deny sends the agent to install in its own task worktree, where `aidrian worktree new` already runs the project's bootstrap. For a worktree under review it names no install and no command: the reviewer installs nothing, there or in a copy, reviews read-only or reports that the run needs the pull request's own task worktree, and leaves that run to its owner. A pull request controls its tree, its bootstrap, and its package manager's hooks, so any install there runs its code | `AIDRIAN_ALLOW_DEPENDENCY_LINK=1` |
 | Interactive alias | A bare `rm`, `mv`, or `cp` that the session's shell has as an alias that asks for confirmation, such as `rm -i`, unless the call's own flags stop it from asking, as `rm -f` does. An agent's command has no terminal to answer, so the action is skipped, often with no error, or the call hangs. Claude Code only | none: the deny names `command rm`, which skips the alias |
 | Pull request body | A pull request body without the required sections, or with the footer; the [contract](config.md#pull-request-contract); a `## Tests run` line that says a test command passed with no [finished run](#check-runs) to show it | `AIDRIAN_ALLOW_PR_BODY=1` |
+| Stale body file | A `gh pr` or `gh issue` post of a body file last changed before this session began, which holds an earlier session's text | none: the deny names the write or the copy that passes |
 | Public text, when turned on | An issue, pull request, or comment whose text matches [`github.publicText.patterns` or `.banned-terms.local`](config.md#public-text), or that the rule cannot read | `AIDRIAN_ALLOW_PUBLIC_TEXT=1` |
 | Attribution, when turned on | An agent's commit or new pull request without the [attribution](config.md#attribution) lines | `AIDRIAN_ALLOW_UNATTRIBUTED=1` |
 | Review gate, when turned on | Asking the review bot before a review is on record ([config.md](config.md#review-gate)) | `AIDRIAN_ALLOW_UNREVIEWED_REQUEST=1` |
@@ -346,6 +347,21 @@ What each rule matches:
   run `gh pr create --body-file` with that path. The footer deny says this project's rule takes precedence over the host's
   attribution instructions, that the `attribution.pullRequest` lines replace it when set, and that Claude Code's
   `attribution.pr` setting set to `""` stops the host from asking. The [start lines](#start-lines) say the same up front.
+- Stale body file: every `gh pr` and `gh issue` call that takes a `--body-file` (`create`, `edit`, `comment`), in every project,
+  whatever its config and whatever repository the call names. One body file serves a branch, so when the write of a new
+  text fails, or another rule blocks it, the file still holds an earlier session's, and the post that follows publishes
+  that. A file counts as changed at the later of its modification and status times. A body the same command writes first
+  passes, a `cp` of the old file included, so the deny gives two ways on: write the new text, or read the old one and
+  copy it on the gh line. The host's adapter tells when the session began ([`capabilities.sessionStartedAt`](providers/adding-a-host.md)):
+  Claude Code from the first time in the session's transcript, Codex from the time in the session's id, OpenCode from the
+  root session's creation time. A subagent's session is its root's, and a resumed one began when it first did.
+  When the start is not known, the call runs. On OpenCode the rule runs only with [session guards](providers/opencode.md#limits),
+  as every Bash rule does. Verified by `node --test` (`test/stale-body.test.mjs`) on each host's payload shape. On OpenCode 2.6.7, with session guards and a scripted loopback
+  model, it refused a comment from a file older than the session and let the same file post once the session had written it
+  (2026-12-22); no live Claude Code or Codex session has run it.
+  Accepted residuals: a stale text this same session wrote still posts, since nothing dates the text itself; a file
+  another process touched since the session began reads as new; `gh pr review`, `gh release`, and `gh api` are not read;
+  and a session that starts afresh, as after a clear, refuses a body its predecessor wrote, until it is written or copied again.
 - Public text: with a pattern from config.json `github.publicText.patterns` or the git-ignored `.banned-terms.local`,
   `gh issue create|edit|comment|close|reopen` and `gh pr create|edit|comment|close|reopen|merge` whose text matches a pattern:
   `--body` or `--body-file`, `--title`, the `--comment` of a close or a reopen, and the `--subject` of a merge.
@@ -682,7 +698,7 @@ Neither record waits on a lock, so a block stays well inside the host's 5-second
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
 The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
-`process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`,
+`process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,
 `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
 `config-guard`, `tracker-guard`, `ask-names`, `ask-scope`, and `resume-cost`.
@@ -2957,11 +2973,13 @@ A row with no `folder` field ran in a known folder, or is from a version before 
 An accepted residual: a directory change the lexer does not read as one (`builtin cd`, `chdir`, or one inside `eval`,
 a sourced file, a function, or an alias) is not followed, so the run keeps the folder known before it.
 The row goes to the session folder of the project the call's folder is in, one whose folder is unknown too, so a refusal
-can name it. When that folder holds none, as when another
-session removed the worktree a session started in and the host sends the home folder as its cwd, each run goes to the
-project of the folder it runs in, such as the worktree of `cd <worktree> && node --test` or `env -C <worktree> npm test`,
-and is read with that project's `testing` config: another project's command on the line takes no run, and one project's
-test command is no run in another. One whose folder is unknown goes nowhere, since no project is known to hold it.
+can name it. A run in a folder of another project, as `cd <worktree> && node --test` or `env -C <worktree> npm test`
+from a session opened elsewhere, goes to that project too, under the same session, read with that project's `testing`
+config, since its pull request body rule reads the record there: another project's command on the line takes no run, and
+one project's test command is no run in another. Two worktrees of one repository share a state folder, so a run in the
+other one is filed once. When the call's folder holds no project, as when another session removed the worktree a session
+started in and the host sends the home folder as its cwd, the run goes only to the project of the folder it runs in.
+There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
 or one only another project's config reads, withholds the count.
@@ -3085,6 +3103,9 @@ Where it is verified: on Claude Code, `test/check-runs.test.mjs` runs the hooks 
 [session ledger](#session-ledger)'s recorded fixture, and the persisted output on the `persistedOutputPath` and
 `persistedOutputSize` fields Claude Code 2.1.317 to 2.1.327 recorded in transcripts for long Bash results; no live hook
 has run it. On Codex, the record reads the shell output the source sends, as the session ledger does, and no hook has run there.
+A run in another project's checkout is tested on each host's payload shape, and on OpenCode 2.6.7, with session guards
+and a scripted loopback model, one backed that project's `gh pr create` (2026-12-22). The record is written by default on all three
+hosts; on OpenCode the pull request body rule that reads it runs only with [session guards](providers/opencode.md#limits).
 
 ## Push first
 

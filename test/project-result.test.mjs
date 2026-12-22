@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { verifyPolls, withLockClock } from './jsonl-lock-clock.mjs';
 
 import { noteStarted, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { cleanText, mergeRelease, RESULT_CAP, validateResult, WAIT_MARGIN, waitRun } from '../plugins/aidrian/lib/project-run-gate.mjs';
@@ -925,7 +926,11 @@ test('a resume row the re-check cannot write is its own line, and a ledger anoth
   const folder = runFolder(fx.state, 'launch');
   // Another process takes the ledger's lock while the re-check probes the forge.
   fx.forge.tokenReads = () => (writeFileSync(path.join(folder, 'ledger.jsonl.lock.99'), JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'other' })), READS_OK);
-  const locked = fx.cmd(['start', 'launch', 'ENG-1']);
+  const methods = [Date.now, Atomics.wait, process.kill];
+  const trace = {};
+  const locked = withLockClock(trace, () => fx.cmd(['start', 'launch', 'ENG-1']));
+  assert.deepEqual([Date.now, Atomics.wait, process.kill], methods);
+  verifyPolls(trace);
   assert.equal(locked.exitCode, 75, locked.out.join('\n'));
   assert.match(locked.out[0], /^retry: .*locked by another process/u);
   writeFileSync(path.join(folder, 'ledger.jsonl.lock.99.released'), '');

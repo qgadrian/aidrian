@@ -123,7 +123,8 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   const exists = new Set(all);
   const packages = all.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
   const isTest = (file) => TEST_FILE.test(file) && (!nodeOnly || NODE_MODULE.test(file));
-  const ours = (file) => isTest(file) && !packages.some((folder) => file.startsWith(folder));
+  const nested = (file) => packages.some((folder) => file.startsWith(folder));
+  const ours = (file) => isTest(file) && !nested(file);
   // A file on disk too: git still lists a tracked file deleted, or replaced by a folder, until that is staged.
   const own = files.filter((file) => ours(file) && exists.has(file) && isFile(path.join(root, file)));
   // No search for the users of a file named as a test, which the runner gets. A helper or a fixture it gets too is searched
@@ -140,14 +141,18 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
     ? git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root, WHOLE)
     : { status: 1 };
   if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
-  const named = naming(root, (listed(held) ?? []).filter(ours), searched);
-  // A test helper that names a changed file, such as a fixture that imports it, brings the code files that name the helper, and
-  // so on; a data file that names a helper is no test.
-  const helpers = (found) => found.filter((file) => !NAMED_TEST.test(file));
-  for (let next = helpers(named); next.length;) {
-    const users = naming(root, all.filter((file) => ours(file) && CODE_FILE.test(file) && !file.endsWith('.json') && !named.includes(file)), next);
-    named.push(...users);
-    next = helpers(users);
+  const inFolder = (file) => TEST_FILE.test(file) && !nested(file);
+  const found = naming(root, (listed(held) ?? []).filter(inFolder), searched);
+  const named = found.filter(isTest);
+  // A file in a test folder that names a changed file and is no test itself, such as a helper that imports it, brings the
+  // files that name it in turn, and so on, through data files too. Only code files reached that way go to the runner.
+  const inputs = (files) => files.filter((file) => !NAMED_TEST.test(file));
+  const reached = new Set(found);
+  for (let next = inputs(found); next.length;) {
+    const users = naming(root, all.filter((file) => inFolder(file) && !reached.has(file)), next);
+    for (const file of users) reached.add(file);
+    named.push(...users.filter((file) => isTest(file) && CODE_FILE.test(file) && !file.endsWith('.json')));
+    next = inputs(users);
   }
   // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
   return [...new Set([...own, ...beside, ...named])].filter((file) => isFile(path.join(root, file))).sort();

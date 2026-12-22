@@ -157,6 +157,8 @@ test('a changed file with a short common name selects the tests that name it as 
   assert.deepEqual(calls, ['ls-files', 'grep'], 'one search, whatever it finds');
   assert.ok(touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'under a configured command too, whose runner can pass a helper with no test in it');
   assert.ok(!touched(['lib/call.mjs']).includes('test/fixtures/uses.json'), 'a data file that names the helper is no test');
+  const data = checkout(t, { 'lib/order.mjs': '', 'test/make-order.mjs': "import '../lib/order.mjs';\n", 'test/fixtures/cases.json': '["make-order.mjs"]\n', 'test/cases.test.mjs': "read('fixtures/cases.json');\n" });
+  for (const nodeOnly of [true, false]) assert.deepEqual(data.touched(['lib/order.mjs'], { nodeOnly }), ['test/cases.test.mjs', 'test/make-order.mjs'], 'through a data file, which is never run');
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_order.py': 'from factories import order\n' });
   assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
 });

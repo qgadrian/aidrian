@@ -18,7 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { attended, excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1307,7 +1307,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [29, 8, 3]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [33, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1415,10 +1415,12 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), false, id);
+    assert.equal(manual.has(id), attended.includes(id), id);
+    assert.equal(entry.autoinvoke, manual.has(id) ? false : undefined, id);
+    const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
     assert.equal(readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n'),
-      `---\nname: ${entry.name}\ndescription: ${entry.description}\n---\n\n${entry.content}`);
+      `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n${entry.content}`);
   }
   const skill = skills.get('knowledge');
   assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));
@@ -1938,6 +1940,20 @@ test('a blocking route skips no call for a reason its input controls: each is se
   await failing.fire(beforeEvent());
   assert.equal(failing.calls[0].options.cwd, repo);
   assert.deepEqual(sent(failing.calls[0]), { ...plain, agent_id: 'ses_main' });
+});
+
+test('a guarded shell call carries when its root session was created, a child`s call too, and one whose root is not read carries none', { skip: process.platform === 'win32' }, async () => {
+  const location = { directory: GUARDED };
+  const sessions = { ses_main: { location, time: { created: 1_700_000_000_000 } }, ses_kid: { location, time: { created: 1_700_000_100_000 }, parentID: 'ses_main', agent: 'general' } };
+  const mark = async (fields, all = sessions) => {
+    const { calls, fire } = await fakeBlocking(fakeContext({ sessions: all }));
+    await fire(beforeEvent(fields));
+    return sent(calls[0]).opencode.started_at;
+  };
+  assert.equal(await mark({}), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }, { ...sessions, ses_main: new Error('read failed') }), undefined);
+  assert.equal(await mark({}, { ses_main: { location } }), undefined);
 });
 
 test('the merge guard refuses gh pr merge on what a blocking route sends, from each folder a payload names, the call rejects with its stderr, and the trace keeps none of it', { skip: process.platform === 'win32' }, async () => {

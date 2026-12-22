@@ -284,11 +284,27 @@ test('only selected native definitions get fixed direct calls in the confirmed d
   assert.equal(await call({ agent: role.id, sessionID: 'resume' }), undefined);
 });
 
+test('the picker shows unavailable routes and child root profiles without offering assignment', async () => {
+  const state = fixture({ metadata: { coordinatorProfile: 'none' } });
+  const sessions = state.context.data.session;
+  const child = { id: 'ses_child', parentID: state.stored.id, location: { directory } };
+  sessions.root = id => id === child.id ? child.parentID : id;
+  sessions.get = id => [child, state.stored].find(session => session.id === id);
+  for (const [id, label] of [['ses_missing', '(unavailable)'], [child.id, 'none']]) {
+    state.route.sessionID = id;
+    const { menus, run } = menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai']);
+    await run();
+    assert.ok(menus[1].title.endsWith(` · This session: ${label}`), menus[1].title);
+    assert.equal(menus.at(-1).options[0].title, 'Start one session');
+  }
+});
+
 test('the picker applies a profile to the open session and leaves the defaults alone', async () => {
   const state = fixture();
   const saved = { projects: {}, cockpit: {}, personal: 'openai-low' };
   const { menus, run } = menu(state, saved, ['profiles', 'openai', 'session']);
   await run();
+  assert.equal(menus[1].title, 'Model profiles · Default: openai-low · This session: no named profile');
   assert.deepEqual(state.alerts, []);
   assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
   assert.equal(state.stored.metadata.coordinatorProfile, 'openai');

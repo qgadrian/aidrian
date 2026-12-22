@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
+import { attended, offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
@@ -16,18 +16,25 @@ export function catalog(copy) {
   assert.deepEqual(shipped.map(entry => entry.name).sort(), [...offeredSkills, ...unavailableSkills].sort());
   const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
-    const [, description, content] = source.match(/^---\nname: [\w-]+\ndescription: (.+)\n---\n\n([\s\S]+)/u);
+    const [, description] = source.match(/^description: (.+)$/mu);
+    const content = source.slice(source.indexOf('\n---\n\n') + 6);
     return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];
 }
 
 export function guidance(body, entries) {
-  const request = JSON.stringify(body).replaceAll('\\n', '\n');
+  const serialized = JSON.stringify(body);
+  const request = serialized.replaceAll('\\n', '\n');
   const listed = [...request.matchAll(/<skill>\s*<id>(.*?)<\/id>\s*<name>(.*?)<\/name>\s*<description>(.*?)<\/description>/gu)];
   const shipped = new Set(entries.map(entry => entry.id));
   assert.deepEqual(listed.filter(([, id]) => shipped.has(id)).map(([, id, name, description]) => [id, name, description]).sort(),
-    entries.filter(entry => entry.base).map(({ id, description }) => [id, id, description]).sort());
+    entries.filter(entry => entry.base && !attended.includes(entry.id)).map(({ id, description }) => [id, id, description]).sort());
+  for (const entry of entries.filter(entry => attended.includes(entry.id))) {
+    for (const text of [entry.description, entry.content]) {
+      assert.ok(!serialized.includes(JSON.stringify(text).slice(1, -1)), entry.id);
+    }
+  }
 }
 
 export function loaded(result, { id, content, base }) {
@@ -52,7 +59,9 @@ function prepare({ dir, file, run }, override) {
   const config = JSON.parse(read(file('opencode.json')));
   writeFileSync(file('opencode.json'), JSON.stringify({ ...config, plugins: [copy] }));
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  const version = run(binary, '--version').trim();
+  assert.match(version, /^opencode v2\.\d+\.\d+$/u);
+  console.log(version);
   const entries = catalog(copy);
   const knowledge = entries.find(entry => entry.id === 'knowledge');
   assert.ok(knowledge.base && knowledge.content.includes(reference));

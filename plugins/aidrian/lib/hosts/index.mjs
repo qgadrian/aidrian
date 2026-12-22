@@ -61,10 +61,33 @@ export function sessionIdentity(env = process.env) {
   return { session: host.sessionId(env), agent: host.agentName(env) };
 }
 
+// When the session of a hook's payload began, in epoch milliseconds, as the host's adapter tells it from that payload
+// (`capabilities.sessionStartedAt`), or null: a host that declares none, a check that throws, no time, or one still to
+// come. A session the host resumes began when it first did.
+export function sessionStartedAt(input, { env = process.env, hosts = HOSTS, now = Date.now() } = {}) {
+  try {
+    const at = detectHost({ env, input }, hosts).capabilities?.sessionStartedAt?.(input);
+    return Number.isFinite(at) && at > 0 && at <= now ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 // Whether `entry`, an AskUserQuestion result entry of a session transcript, carries a host's positive marks of an answer
 // the Human gave in its terminal, by an adapter's `humanAnswer`. A host whose adapter has none never gives such an answer,
 // so a rule that needs one refuses there.
 export const humanAnswer = (entry, hosts = HOSTS) => hosts.some((host) => host.humanAnswer?.(entry) === true);
+
+// Whether a SubagentStop payload comes from an agent its host runs for itself, such as the one that writes a compaction
+// summary, and not from one a session dispatched (an adapter's `capabilities.sideAgentStop`). Only `true` counts, so a
+// host that declares none, or a check that throws, has every stop read as a dispatched agent's.
+export function isSideAgentStop(input, { env = process.env, hosts = HOSTS } = {}) {
+  try {
+    return detectHost({ env, input }, hosts).capabilities?.sideAgentStop?.(input) === true;
+  } catch {
+    return false;
+  }
+}
 
 // An inherited marker for another host must not suppress a restriction on this shell.
 export const feedbackOwnShell = (env = process.env) => HOSTS.some(host => host.capabilities.feedbackOwnShell?.(env));

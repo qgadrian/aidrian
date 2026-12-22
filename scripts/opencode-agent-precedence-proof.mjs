@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
+import { roleProofVersion } from './opencode-proof-version.mjs';
 
 const ids = ['proof-partial', 'proof-markdown', 'proof-disabled', 'proof-fallback'];
 
@@ -49,7 +50,8 @@ function configure(dir, write) {
 export function verify(events, offers) {
   assert.deepEqual(events.map(e => e.stage), ['setup', 'prompt', 'reload', 'read']);
   const [setup, prompt, reload, read] = events;
-  assert.ok(events.every(e => e.version === '2.6.6'));
+  const version = roleProofVersion(setup.version);
+  assert.ok(events.every(e => e.version === version));
   assert.deepEqual(setup.agents, []);
   const byId = row => Object.fromEntries(row.agents.map(a => [a.id, a]));
   const before = byId(prompt);
@@ -87,11 +89,12 @@ export function probe() {
     },
     verify(_, events) {
       verify(events, offers);
+      return events[0].version;
     },
   };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await run(probe());
-  console.log('OpenCode 2.6.6: prompt discovery preserved partial JSON and Markdown but advertised a disabled agent.');
+  const version = await run(probe());
+  console.log(`OpenCode ${version}: prompt discovery preserved partial JSON and Markdown but advertised a disabled agent.`);
 }

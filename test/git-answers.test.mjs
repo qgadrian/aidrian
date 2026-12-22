@@ -241,6 +241,21 @@ test('a repository that changes while git answers keeps no answer', POSIX, (t) =
   }, () => []);
   assert.equal(brief.stdout, 'x\n');
   assert.equal(ask(key, dir, { env: none }).answer.status, 1, 'a user config of a moment');
+  // Files that stay as they are, in a folder that is another one for a moment.
+  const [first] = [run([EMPTY_COMMIT, ['rev-parse', 'HEAD']]), run([['commit', '-q', '--allow-empty', '-m', 'two']])];
+  const main = ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}'];
+  const [heads, away] = [path.join(dir, '.git/refs/heads'), path.join(dir, '.git/refs/away')];
+  const other = keptAnswer({ args: main, cwd: dir, env, form: 'utf8' }, () => {
+    renameSync(heads, away);
+    mkdirSync(heads);
+    writeFileSync(path.join(heads, 'main'), `${first}\n`);
+    const { answer } = ask(main, dir, { env, form: null });
+    rmSync(heads, { recursive: true });
+    renameSync(away, heads);
+    return answer;
+  }, () => []);
+  assert.equal(other.stdout, `${first}\n`);
+  assert.equal(ask(main, dir, { env }).answer.stdout, `${run([['rev-parse', 'HEAD']])}\n`, 'another refs folder, for a moment');
   const top = ['rev-parse', '--show-toplevel'];
   const [sub, moved] = [path.join(dir, 'sub'), path.join(dir, 'moved')];
   const moment = keptAnswer({ args: top, cwd: sub, env, form: 'utf8' }, () => {
@@ -360,6 +375,17 @@ const LAYOUTS = {
         writeFileSync(path.join(dir, '.git'), `gitdir: ${store}\r\n`);
       },
       at: dir, asks: ['symbolic-ref', '--quiet', 'HEAD'], change: () => writeFileSync(path.join(store, 'HEAD'), 'ref: refs/heads/feat\n'),
+    };
+  },
+  'a shared git folder named with a line end of its own': ({ base, dir, meta, run }) => {
+    const linked = path.join(base, 'linked');
+    return {
+      make: () => {
+        run([['branch', 'gone'], ['worktree', 'add', '-q', '-b', 'task', linked]]);
+        cpSync(meta(''), `${path.join(dir, '.git')}\r`, { recursive: true });
+        writeFileSync(meta('worktrees/linked/commondir'), `${path.join(dir, '.git')}\r\n`);
+      },
+      at: linked, asks: ['rev-parse', '--verify', '--quiet', 'refs/heads/gone^{commit}'], change: () => run([['branch', '-q', '-D', 'gone']]),
     };
   },
   'a git folder that moves behind a link': ({ base, dir, meta }) => {

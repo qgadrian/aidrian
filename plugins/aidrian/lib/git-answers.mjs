@@ -110,7 +110,8 @@ function textOf(file, marks, options) {
   // The user's config is often this one, which is no regular file.
   if (file === '/dev/null') return '';
   const read = readRegular(file, options);
-  marks.push(read?.mark ?? folderMark(path.dirname(file)));
+  // Its folder's mark too: a folder or link swapped and put back changes nothing in the file itself.
+  marks.push(read?.mark ?? '', folderMark(path.dirname(file)));
   const text = read ? read.text : ABSENT;
   const last = texts.get(file);
   if (last === text) return last;

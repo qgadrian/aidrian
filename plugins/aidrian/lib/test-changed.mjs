@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { CODE_FILE, TEST_FILE } from './check-runs.mjs';
 import { commandConfig } from './config.mjs';
 import { isFile } from './fs.mjs';
-import { currentRoot, runGit } from './git.mjs';
+import { currentRoot, runGit, WHOLE_TREE_BUFFER } from './git.mjs';
 import { findProject } from './project.mjs';
 import { pathPattern } from './review/plan.mjs';
 import { remoteCopy } from './rules/push-first.mjs';
@@ -33,13 +33,20 @@ export { TEST_FILE };
 // A module `node --test` loads on every supported Node with no flag; a TypeScript project sets `testing.changedCommand`.
 export const NODE_MODULE = /\.[cm]?js$/u;
 
-const lines = (result) => (result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : null);
+// The file names a git call lists, or null when it failed. Every call that lists asks for `-z`, so git quotes no name, and
+// takes WHOLE_TREE_BUFFER, so runGit reads a list cut at the buffer as no answer.
+const listed = (result) => (result.status === 0 ? result.stdout.split('\0').filter(Boolean) : null);
+const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 
-// The base the change is read against, as a revision, or null when none can be found. A remote copy at HEAD, as on a
+// The base the change is read against, as a revision, or null when none can be found: `base` itself as the commit it names,
+// so a value git would read as an option is none. A remote copy at HEAD, as on a
 // branch just pushed, holds the whole change already, so the base is then the merge base, as with no remote copy, and
 // the remote copy only when git finds no merge base.
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
-  if (base) return base;
+  if (base) {
+    const read = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], root);
+    return read.status === 0 ? read.stdout.trim() : null;
+  }
   const copy = remoteCopy(root, git);
   const commit = (ref) => {
     const read = git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], root);
@@ -53,9 +60,9 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
 // The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
 // branch left `base`, so what others merged there since is not part of it; from `base` itself when the two share no commit.
 export function changedFiles(root, base, git = runGit) {
-  const names = (...from) => lines(git(['diff', '--name-only', '--no-renames', ...from, '--'], root));
+  const names = (...from) => listed(git(['diff', '--name-only', '--no-renames', '-z', ...from, '--'], root, WHOLE));
   const diffed = names('--merge-base', base) ?? names(base);
-  const untracked = lines(git(['ls-files', '--others', '--exclude-standard'], root));
+  const untracked = listed(git(['ls-files', '-z', '--others', '--exclude-standard'], root, WHOLE));
   return diffed && untracked ? [...new Set([...diffed, ...untracked])].sort() : null;
 }
 
@@ -83,8 +90,9 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 // The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
 // another word, such as `hookCall` or `hook-call.mjs`:
 // - A path is itself, wherever it stands. A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
-// - A name with no extension stands as an import or a path writes it: after a quote, a `/`, or a template's `}`, and
-//   before a quote, a `.`, a `/`, or a template's `$`. Where imports are words, or the name is distinct on its own by a
+// - A name with no extension stands as an import or a path writes it: after a quote, a quote and the `#` of a package's own
+//   import, a `/`, or a template's `}`, and before a quote, a `.`, a `/`, a query's `?`, or a template's `$`; or as a
+//   command line writes it, after a folder and before a space, such as `node bin/server --port 0`. Where imports are words, or the name is distinct on its own by a
 //   capital letter, such as `useAuth` imported from a folder's index, it is any whole word.
 export function patternsOf(file) {
   const extension = path.posix.extname(file);
@@ -93,7 +101,7 @@ export function patternsOf(file) {
     if (needle === file && file.includes('/')) return text;
     if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;
     if (!PATH_IMPORTS.test(file) || /[A-Z]/u.test(needle)) return `(?<!\\w)${text}(?!\\w)`;
-    return `(?<=["'\`/}])${text}(?=["'\`./$])`;
+    return `(?<=["'\`/}]|["'\`]#)${text}(?=["'\`./$?])|(?<=[\\w.]/)${text}(?=\\s)`;
   });
 }
 
@@ -108,36 +116,37 @@ function naming(root, candidates, files) {
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
+// `follow`, for a command that ends in `node --test`, which passes a helper with no test in it, also selects a helper's users.
 // It throws when git cannot list or search the files: a failed search is not a change that no test touches.
-export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
-  const listed = lines(git(['ls-files', '--cached', '--others', '--exclude-standard'], root));
-  if (!listed) throw new Error('git could not list the files');
-  const exists = new Set(listed);
-  const packages = listed.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
+export function touchedTests(root, files, git = runGit, { nodeOnly = false, follow = nodeOnly } = {}) {
+  const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
+  if (!all) throw new Error('git could not list the files');
+  const exists = new Set(all);
+  const packages = all.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
   const isTest = (file) => TEST_FILE.test(file) && (!nodeOnly || NODE_MODULE.test(file));
   const ours = (file) => isTest(file) && !packages.some((folder) => file.startsWith(folder));
   // A file on disk too: git still lists a tracked file deleted, or replaced by a folder, until that is staged.
   const own = files.filter((file) => ours(file) && exists.has(file) && isFile(path.join(root, file)));
   // No search for the users of a file the active runner gets as a test: under a configured command any file of `own`, as it
-  // is; under `nodeOnly`, one of them named as a test. A helper `nodeOnly` runs, or a file left out of `own`, is searched for.
-  const runs = new Set(own.filter((file) => !nodeOnly || NAMED_TEST.test(file)));
+  // is; under `follow`, one of them named as a test. A helper `follow` runs, or a file left out of `own`, is searched for.
+  const runs = new Set(own.filter((file) => !follow || NAMED_TEST.test(file)));
   const searched = files.filter((file) => !runs.has(file));
   const needles = [...new Set(searched.flatMap(needlesOf))];
   // Go tests a package from the same folder, and names no file: every `_test.go` beside a changed `.go` file.
   const goFolders = new Set(files.filter((file) => file.endsWith('.go') && !file.endsWith('_test.go')).map((file) => path.posix.dirname(file)));
-  const beside = nodeOnly ? [] : listed.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
+  const beside = nodeOnly ? [] : all.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
   // One fixed-string search finds the files that hold a needle, which git does in a fraction of a pattern's time; then the
   // test files among them are read for the needle as a name.
   const held = needles.length
-    ? git(['grep', '--no-recurse-submodules', '--untracked', '-l', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root)
+    ? git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root, WHOLE)
     : { status: 1 };
   if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
-  const named = naming(root, (lines(held) ?? []).filter(ours), searched);
+  const named = naming(root, (listed(held) ?? []).filter(ours), searched);
   // A test helper that names a changed file, such as a fixture that imports it, brings the tests that name the helper, and so on.
-  // Under a configured command it goes as it is, like any other file.
-  const helpers = (found) => (nodeOnly ? found.filter((file) => !NAMED_TEST.test(file)) : []);
+  // Under any other configured command it goes as it is, like any other file.
+  const helpers = (found) => (follow ? found.filter((file) => !NAMED_TEST.test(file)) : []);
   for (let next = helpers(named); next.length;) {
-    const users = naming(root, listed.filter((file) => ours(file) && !named.includes(file)), next);
+    const users = naming(root, all.filter((file) => ours(file) && !named.includes(file)), next);
     named.push(...users);
     next = helpers(users);
   }
@@ -293,7 +302,7 @@ export const commands = {
       const base = changeBase(root, { base: values.base ?? null, defaultBranch: config?.git.defaultBranch });
       const files = base ? changedFiles(root, base) : null;
       if (!files) {
-        console.error(`aidrian test changed: git cannot read the change against ${base ?? 'a base'}; pass --base <revision>`);
+        console.error(`aidrian test changed: git cannot read the change against ${values.base ?? base ?? 'a base'}; pass --base <revision>`);
         return 2;
       }
       const also = alsoTests(files, config?.testing?.changedAlso);
@@ -303,15 +312,28 @@ export const commands = {
         console.error(`aidrian test changed: config.json testing.changedAlso names ${missing.join(', ')}, which is no file here: fix the rule`);
         return 2;
       }
+      const command = testCommand(root, config?.testing);
+      const runner = command && testRunner(root, command);
+      const nodeOnly = !config?.testing?.changedCommand;
+      const unloadable = nodeOnly ? also.filter((file) => !NODE_MODULE.test(file)) : [];
+      if (unloadable.length) {
+        console.error(`aidrian test changed: config.json testing.changedAlso names ${unloadable.join(', ')}, which the default command does not load: set testing.changedCommand`);
+        return 2;
+      }
       let touched;
       try {
-        touched = touchedTests(root, files, runGit, { nodeOnly: !config?.testing?.changedCommand });
+        touched = touchedTests(root, files, runGit, { nodeOnly, follow: nodeOnly || runner === 'node' });
       } catch (error) {
         console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
         return 2;
       }
       const tests = [...new Set([...touched, ...also])].sort();
-      const command = testCommand(root, config?.testing);
+      // The runner would read it as an option, which can filter out every test and pass.
+      const dashed = tests.filter((file) => file.startsWith('-'));
+      if (dashed.length) {
+        console.error(`aidrian test changed: ${dashed.join(', ')} starts with a dash, so a test runner reads it as an option: rename it`);
+        return 2;
+      }
       if (values.list) {
         console.log(tests.join('\n'));
         return 0;
@@ -324,7 +346,6 @@ export const commands = {
         console.error(`aidrian test changed: no command runs test files here; set config.json testing.changedCommand. The files:\n${tests.join('\n')}`);
         return 2;
       }
-      const runner = testRunner(root, command);
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}: ${line}`);
       const ran = spawnSync(line, { cwd: root, shell: true, stdio: 'inherit' });

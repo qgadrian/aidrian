@@ -51,8 +51,8 @@ export const TYPES = {
   // The tests `aidrian test changed` adds by changed path (lib/test-changed.mjs alsoTests), each a file from the checkout's top.
   testRules: [
     (value) => Array.isArray(value) && value.every((rule) => hasOnly(rule, ['paths', 'tests']) && [rule.paths, rule.tests].every((list) => isTexts(list) && list.length > 0) &&
-      !pathsProblem(rule.paths) && rule.tests.every((file) => !path.isAbsolute(file) && !file.split('/').includes('..'))),
-    'a list of { "paths": [globs], "tests": [test files] }, each list with at least one entry, and each test file a path from the top of the checkout with no ".."',
+      !pathsProblem(rule.paths) && rule.tests.every((file) => !path.isAbsolute(file) && !file.startsWith('-') && !file.split('/').includes('..'))),
+    'a list of { "paths": [globs], "tests": [test files] }, each list with at least one entry, and each test file a path from the top of the checkout with no ".." and no "-" at its start',
   ],
   someTexts: [(value) => isTexts(value) && value.length > 0, 'a non-empty list of non-empty strings'],
   // Repositories as `owner/name`, each in GitHub's characters, or `sha256:` and 64 lower-case hex digits, the hash of one's

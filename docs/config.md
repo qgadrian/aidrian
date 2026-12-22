@@ -3632,8 +3632,8 @@ such as one that walks a whole folder or an import graph. `testing.changedAlso` 
 
 When a changed file, a removed one included, matches one of an entry's `paths`, the entry's `tests` run too, and `--list`
 shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
-checkout. A test there that is no file stops the command with exit 2, so a renamed test never leaves a rule that guards
-nothing. Each entry runs before every push that matches it: give `**` only tests that take about a second.
+checkout. A test there that is no file, or that the default `npm test --` does not load, such as a `.ts` one, stops the command
+with exit 2, so a rule never guards nothing in silence. Each entry runs before every push that matches it: give `**` only tests that take about a second.
 
 ## Session snapshot
 

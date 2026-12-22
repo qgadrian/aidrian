@@ -2425,13 +2425,14 @@ one consistent host version throughout each run.
   from the project's session start hook in the system message alongside the probe's user request.
   The local human name overrode the project value, the project AI name remained, and the same request
   included the required knowledge document path and a warning naming the main checkout's current branch.
-- On macOS with OpenCode 2.6.6, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs`
-  verified three fresh standalone starts with a disposable local Git install and a loopback model.
-  The first tool-enabled request from the main checkout, from `src/` in a linked worktree using
-  `.aidrian.json` to select `tools/aidrian`, and from an unrelated repository each carried only
-  that checkout's `always` document path in the system message. This checks the reading instruction,
-  not whether the model reads the file. Separate processes and private homes do not test switching
-  checkouts in a running session or what happens when its working directory is removed.
+- On macOS, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs` uses a fresh standalone
+  host and disposable local Git install for each start: the main checkout, `src/` in a linked worktree
+  using `.aidrian.json` to select `tools/aidrian`, and an unrelated repository. The loopback provider
+  scripts both reads, delegation and the reply. The host must deliver only the current checkout's
+  `always` reminder in the first tool-enabled system context of both root and project specialist.
+  Each reader's `read` call must name the exact file and return its fresh marker. The root must receive
+  the matching child completion. This checks delivery and access, not autonomous reading, understanding,
+  upgrades, switching checkouts in a running session or removal of its working directory.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)). The scripted follow-up verifies
   delivery and correction, not whether a model independently chooses to act on the feedback.

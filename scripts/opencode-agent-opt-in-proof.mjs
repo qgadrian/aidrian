@@ -9,7 +9,19 @@ import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { probe as dialogue } from './opencode-agent-defaults-proof.mjs';
 
-function configure(dir, write) {
+function configure(dir, write, managed) {
+  const ids = Object.keys(readCatalog());
+  if (managed) {
+    // Setup requires a clean global directory before the unrelated precedence fixtures.
+    const config = path.join(dir, 'config');
+    const root = path.join(config, 'opencode');
+    mkdirSync(root, { recursive: true });
+    const cli = fileURLToPath(new URL('../plugins/aidrian/scripts/opencode-agent-setup.mjs', import.meta.url));
+    const result = execFileSync(process.execPath, [cli, '--apply', 'install', ...ids], {
+      cwd: dir, env: { HOME: dir, XDG_CONFIG_HOME: config }, encoding: 'utf8', timeout: 5000,
+    });
+    assert.deepEqual(JSON.parse(result), { root, apply: true, roles: ids.map(id => ({ id, action: 'install' })) });
+  }
   function agent(folder, name, source) {
     const agents = path.join(dir, folder, 'agents');
     mkdirSync(agents, { recursive: true });
@@ -32,7 +44,7 @@ ${source} instructions.
       permissions: [{ action: 'subagent', resource: '*', effect: 'deny' }],
     };
   }
-  Object.assign(agents, agentSnippet(Object.keys(readCatalog())).agents);
+  if (!managed) Object.assign(agents, agentSnippet(ids).agents);
   write('config/opencode/opencode.json', { agents });
   write('.opencode/opencode.json', { agents: {
     'proof-disabled': { disabled: true },
@@ -77,7 +89,8 @@ export function verify(events, offers) {
 export function verifyCatalog(actual) {
   const expected = readCatalog();
   assert.deepEqual(actual.map(a => a.id).sort(), Object.keys(expected).sort());
-  for (const { id, permissions, mode, description, system } of actual) {
+  for (const { id, permissions, mode, description, system, model } of actual) {
+    assert.equal(model, undefined, `${id} must inherit the model`);
     const definition = expected[id];
     const effective = definition.permissions.map(rule =>
       permissions.findLast(p => p.action === rule.action || p.action === '*'));
@@ -85,20 +98,24 @@ export function verifyCatalog(actual) {
   }
 }
 
-export function probe() {
+export function probe(managed = false) {
   const offers = [];
+  const advertised = [];
   return {
-    configure,
+    configure: (dir, write) => configure(dir, write, managed),
     calls: () => [['read', { path: 'marker.txt' }]],
     observe({ tools }, { root, index }) {
       const tool = tools?.find(t => t.function.name === 'subagent');
       if (root && !index && tool) {
-        offers.push(tool.function.description.split('\n').filter(line => line.includes('proof-')).sort());
+        const lines = tool.function.description.split('\n');
+        offers.push(lines.filter(line => line.includes('proof-')).sort());
+        advertised.push(...lines.filter(line => line.startsWith('- aidrian-')));
       }
     },
     verify(_, events) {
       verify(events, offers);
       verifyCatalog(events[0].catalog);
+      assert.deepEqual(advertised.sort(), events[0].catalog.map(a => `- ${a.id}: ${a.description}`).sort());
     },
   };
 }
@@ -166,6 +183,8 @@ function dispatchProbe(project = false, explicit = false, override = false) {
 
 if (process.argv[1] === import.meta.filename) {
   await run(probe());
+  await run(probe(true));
+  console.log('JSON and managed Markdown exposed the full packaged catalog on the first primary request.');
   await run(dispatchProbe());
   if (process.argv.includes('--project')) {
     for (const args of [[true], [true, true], [true, false, true]]) await run(dispatchProbe(...args));

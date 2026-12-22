@@ -19,8 +19,11 @@ Keep existing entries, including disabled ones. The command reads the packaged c
 only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
-On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 exported roles
-in a private global configuration and checked their instructions and last matching permission rules.
+On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded every packaged subagent
+twice, in separate private configurations: once from exported JSON and once from Markdown installed
+by the setup command. Both runs checked the discovered IDs, modes, descriptions, instructions,
+last matching permission rules and absence of fixed models. The primary's first subagent tool
+listed each role and its description exactly once, without the separate coordinator alias.
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 

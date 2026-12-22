@@ -6,7 +6,7 @@
 // (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that takes
 // the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
 // `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
-// the main session only, a format line for chat replies, on a host that declares them, the values the Agent hook would add
+// the main session only, assignment and chat format lines, on a host that declares them, the values the Agent hook would add
 // to its Agent calls (lib/agent-models.mjs agentCallLine), a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
 // (lib/shell-init.mjs terminalLine): first, when a shell startup file holds a block of the shell function that lets the
@@ -57,6 +57,8 @@ import { noteOrigin } from '../lib/session-origins.mjs';
 import { terminalLine } from '../lib/shell-init.mjs';
 import { longCommandLine } from '../lib/wait-advice.mjs';
 
+const ASSIGNMENT = 'Before the final reply, check the original assignment. After progress or child reports, continue independent authorized work ' +
+  'in the same turn. Never replay completed actions. Stop for a standalone report, pause or cancellation, or when all remaining work is blocked or needs approval.';
 // The main session only: its replies are read by the human, while a subagent's report feeds commits and pull requests.
 const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to aid scanning; never in commits, pull requests, docs, or code.';
 // Claude Code only, unless its settings already drop the footer (footerLine).
@@ -122,11 +124,11 @@ function logsLine() {
     '`<state>`, never to a shared name another agent may overwrite.';
 }
 
-// Prints the main session's lines once: `lines`, the format line, then the lines below. An error stops the lines that
+// Prints the main session's lines once. An error stops the lines that
 // follow it, and those before it still print, as when each printed on its own. After a clear that delivers a
 // continuation, they print as one JSON object, with the banner.
 async function mainSessionOutput(input, project, { lines, config, buckets }) {
-  const out = [`${lines}\n${FORMAT}`];
+  const out = [lines, ASSIGNMENT, FORMAT];
   let delivery = null;
   try {
     const host = detectHost({ input });

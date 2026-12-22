@@ -49,7 +49,9 @@ const VOICE = (human = 'the Human') =>
   'never by a bare internal id like "F1" or "slice 3" or a file suffix like "-2"; a path or link only gives a location.';
 const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to aid scanning; never in commits, pull requests, docs, or code.';
 // What every main session starts with, after the knowledge line.
-const MAIN = (ai) => `${NAMES(ai)}\n${VOICE()}\n${FORMAT}\n`;
+const ASSIGNMENT = 'Before the final reply, check the original assignment. After progress or child reports, continue independent authorized work ' +
+  'in the same turn. Never replay completed actions. Stop for a standalone report, pause or cancellation, or when all remaining work is blocked or needs approval.';
+const MAIN = (ai) => `${NAMES(ai)}\n${VOICE()}\n${ASSIGNMENT}\n${FORMAT}\n`;
 const FOOTER = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
 const LONG = 'Long commands: Claude Code may move a command still running after 180 seconds to the background, whatever timeout the call asks for; ' +
@@ -110,6 +112,7 @@ test('a host without a merge guard reserves merges for the Human even with a loc
   const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null });
   assert.equal(status, 0);
   assert.match(stdout, /Never merge a pull request on this host, even if a local merge skill is installed/u);
+  assert.ok(stdout.split('\n').includes(ASSIGNMENT));
 });
 
 test('at session start, one plain line names the always docs and the commands, by full path when bin/ is not on PATH', () => {
@@ -123,7 +126,7 @@ test('the bare command name is used when bin/ is on PATH, and the project is fou
   assert.equal(stdout, `${LINE('aidrian-knowledge')}\n${MAIN('Codex')}`);
 });
 
-test('at subagent start, the same lines but the format line come as SubagentStart additional context', async () => {
+test('SubagentStart additional context omits the assignment and format lines', async () => {
   const { status, stdout } = await hook({ args: ['--subagent'], input: JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' }), CLAUDECODE: '1' });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(stdout), {
@@ -244,7 +247,7 @@ test('a compaction, a resume, or a fork prints the Agent calls line again as the
 
 test('in Claude Code, a line settles the pull request footer, unless its own attribution settings already drop it', async (t) => {
   const input = JSON.stringify({ cwd: EXAMPLE });
-  assert.equal((await hook({ input, CLAUDECODE: '1' })).stdout, `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${FORMAT}\n`);
+  assert.equal((await hook({ input, CLAUDECODE: '1' })).stdout, `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${ASSIGNMENT}\n${FORMAT}\n`);
   assert.doesNotMatch((await hook({ input })).stdout, /Pull requests:/, 'Codex adds no such footer');
   const settings = (dir, file, value) => {
     mkdirSync(dir, { recursive: true });
@@ -580,7 +583,8 @@ test('the main session also hears about open lessons, escalated with the command
   assert.equal(add('the second lesson').status, 0);
 
   const input = JSON.stringify({ cwd: EXAMPLE });
-  const [knowledge, names, voice, format, lessons, rest] = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n');
+  const [knowledge, names, voice, assignment, format, lessons, rest] = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n');
+  assert.equal(assignment, ASSIGNMENT);
   assert.equal(knowledge, LINE(BY_PATH('aidrian-knowledge')));
   assert.equal(names, NAMES('Codex'));
   assert.equal(voice, VOICE());
@@ -592,7 +596,7 @@ test('the main session also hears about open lessons, escalated with the command
 
   const urgent = spawnSync(path.join(BIN, 'aidrian'), ['lesson', 'add', '--tier', 'P1'], { cwd: EXAMPLE, input: 'lost a commit', encoding: 'utf8', env });
   assert.equal(urgent.status, 0);
-  const escalated = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n')[4];
+  const escalated = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n')[5];
   assert.equal(escalated, `Lesson inbox needs triage: 1 P1 open. Tell the Human once, then go on with the task. ${guidance}`);
 });
 
@@ -670,7 +674,7 @@ test('the main session hears about untriaged persona audits only while some are;
   for (const name of ['front-desk-2026-05-02.md', 'front-desk-2026-05-02-2.md']) cpSync(path.join(fixtures, name), path.join(audits, name));
   const { status, stdout } = await run();
   assert.equal(status, 0);
-  assert.equal(stdout.split('\n')[4], `Audit inbox: 18 untriaged findings in 1 report. \`${BY_PATH('aidrian')} audits list\` shows report status.`, 'after the format line');
+  assert.equal(stdout.split('\n')[5], `Audit inbox: 18 untriaged findings in 1 report. \`${BY_PATH('aidrian')} audits list\` shows report status.`, 'after the format line');
   assert.doesNotMatch((await run(['--subagent'])).stdout, /Audit inbox/);
 
   writeFileSync(path.join(audits, 'triage.json'), '{ cut short');
@@ -699,7 +703,7 @@ test('when another copy of the plugin\'s aidrian comes first on PATH, one line n
   const line = `Commands: the aidrian on PATH, in ${other}, is another copy of this plugin; run this session's as ${BY_PATH('aidrian')}.`;
   const first = await hook({ input, PATH: `${other}${path.delimiter}${BIN}${path.delimiter}${WITHOUT_BIN}` });
   assert.equal(first.status, 0);
-  assert.deepEqual(first.stdout.split('\n').slice(3, 5), [line, FORMAT], 'after the voice line, in the main session');
+  assert.deepEqual(first.stdout.split('\n').slice(3, 6), [line, ASSIGNMENT, FORMAT], 'after the voice line, in the main session');
   const subagent = JSON.parse((await hook({ input, args: ['--subagent'], PATH: `${other}${path.delimiter}${WITHOUT_BIN}` })).stdout);
   assert.match(subagent.hookSpecificOutput.additionalContext, new RegExp(`\n${line.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\nLogs:`, 'u'), 'and in a subagent');
   // Every command a subagent is told to run is this copy's then, each by its bare name where this copy's comes first.
@@ -802,7 +806,7 @@ function hangingGit(t, word) {
   return `${bin}${path.delimiter}${WITHOUT_BIN}`;
 }
 
-const after = (stdout) => stdout.split('\n').slice(4, -1);
+const after = (stdout) => stdout.split('\n').slice(5, -1);
 
 test('the main session hears about unpushed commits on main, after the lessons line; even with origin, nothing', async (t) => {
   const { dir, git } = gitRepo(t);

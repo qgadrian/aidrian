@@ -2017,6 +2017,9 @@ the affected row, not its priced siblings. This does not change costs reported d
 
 ## Limits
 
+A successful idle means the turn ended, not that the original assignment is complete.
+The [root startup reminder](../hooks.md#start-lines) is guidance, not a Stop check.
+
 Work only in an attended task worktree. Never merge from OpenCode. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.

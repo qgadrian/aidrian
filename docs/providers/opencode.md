@@ -2576,7 +2576,13 @@ one consistent host version throughout each run.
   advertised a disabled agent. The installed plugin leaves registration off.
   `node scripts/opencode-agent-opt-in-proof.mjs` verified that project JSON disables apply to global
   JSON definitions. Partial overrides inherit omitted fields and restrictions. Global Markdown could
-  recreate a disabled agent. Check project disables before installing global Markdown roles.
+  recreate an agent disabled in the same global layer. Check project disables before installing global Markdown roles.
+
+  On 2.6.6 `node scripts/opencode-jsonc-visibility-proof.mjs` checked project `opencode.jsonc` over
+  global JSON and Markdown without registration or reload. For both sources, changing only the description
+  preserved subagent mode and instructions. Disabled roles appeared in neither the prompt-time
+  `ctx.agent.list` result nor the first primary subagent catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)
+  remained in the list with `hidden: true` but not in the catalog. Visibility alone grants no permission.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.

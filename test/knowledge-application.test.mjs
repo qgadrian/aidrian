@@ -65,6 +65,13 @@ for (const [host, file, owner] of [
   });
 }
 
+test('shared defaults limit model use without dropping required checks', () => {
+  const defaults = read('skills/knowledge/SKILL.md').split('## Shared defaults')[1];
+  assert.match(defaults, /deterministic checks.*model calls/iu);
+  assert.match(defaults, /reuse evidence only while its inputs remain current/iu);
+  assert.match(defaults, /required tests, independent reviews and approvals/iu);
+});
+
 test('manual coverage cannot infer a complete route from checkout indexes alone', () => {
   const skill = read('skills/knowledge/SKILL.md');
   const contract = read('skills/knowledge/references/application.md');

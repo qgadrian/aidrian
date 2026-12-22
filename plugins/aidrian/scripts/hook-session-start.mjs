@@ -58,7 +58,11 @@ import { terminalLine } from '../lib/shell-init.mjs';
 import { longCommandLine } from '../lib/wait-advice.mjs';
 
 const ASSIGNMENT = 'Before the final reply, check the original assignment. After progress or child reports, continue independent authorized work ' +
-  'in the same turn. Never replay completed actions. Stop for a standalone report, pause or cancellation, or when all remaining work is blocked or needs approval.';
+  'in the same turn. Never replay completed actions. Stop for a standalone report, pause or cancellation, or when all remaining work is blocked or needs approval. ' +
+  'Only for explicitly authorized independent sessions: send the original session ID, a unique request ID, blocker and evidence requested. Delivery leaves the blocker pending. ' +
+  'On resolution or definitive block, reply once to that authorized session with the request ID, blocker, outcome and evidence. Never acknowledge a return. ' +
+  'Owner: match the sender, request ID and blocker to a pending request. Ignore stale or duplicate returns. Recheck current assignment, approval, role availability, latest state and ownership once. ' +
+  'Resume only unfinished authorized work under supervision. Never duplicate live work or bypass a pause, cancellation, pending approval or missing owner.';
 // The main session only: its replies are read by the human, while a subagent's report feeds commits and pull requests.
 const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to aid scanning; never in commits, pull requests, docs, or code.';
 // Claude Code only, unless its settings already drop the footer (footerLine).

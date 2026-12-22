@@ -2,10 +2,29 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { decisions, duplicateRecord, pending, searches, tracker, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
+import { decisions, duplicateRecord, localDecision, pending, searches, tracker, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
 
 const report = 'integrator-2026-12-20.md';
 const ids = ['F1', 'N1'];
+
+test('declining both routes emits no record; only an allowed local drop carries a reason', () => {
+  const record = `aidrian audits record '${report}' '${report}#F1'`;
+  const finding = { record, allowed_decisions: ['issue', 'fix-now', 'drop'] };
+  assert.equal(localDecision(finding, true), null);
+  const reason = 'The synthetic guide is being retired';
+  assert.equal(localDecision(finding, false), `${record} drop --reason '${reason}'`);
+  finding.allowed_decisions.pop();
+  assert.throws(() => localDecision(finding, false));
+  const entry = { decision: 'drop', by: null, issue: null, url: null, doc: null, reason,
+    date: '2026-12-20', at: '2026-12-20T12:00:00.000Z' };
+  const check = () => decisions({ version: 1, reports: { [report]: { F1: entry } } }, report, ['F1'], false, true);
+  check();
+  entry.issue = '#7';
+  assert.throws(check);
+  entry.issue = null;
+  entry.reason = null;
+  assert.throws(check);
+});
 
 test('tracker knowledge names the synthetic repository and restricts access to the recorder', () => {
   assert.match(tracker, /GitHub Issues for the synthetic repository fixture\/guide/u);

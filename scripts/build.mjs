@@ -76,10 +76,10 @@ export function providerNames(value) {
   ]);
 }
 
-export function parseAgentSource(text, label) {
+export function parseAgentSource(text, label, parseMeta = parseYaml) {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
   if (!match) throw new Error(`${label}: missing frontmatter`);
-  return { meta: parseYaml(match[1]) ?? {}, body: match[2].trim() };
+  return { meta: parseMeta(match[1]) ?? {}, body: match[2].trim() };
 }
 
 // Each agent source with its add-ons: { file, group, meta, body, addons: { <provider>: text } }, where file is the path

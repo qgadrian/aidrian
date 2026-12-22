@@ -8,7 +8,7 @@ export const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-heal
 
 export const excluded = [
   ['pr-auto-merge', 'The Human merges on OpenCode.'],
-  ['persona-audit-triage', 'Recording triage decisions for audit findings is unverified.'],
+  ['persona-audit-triage', 'Disposable scripted trials do not verify human confirmation or live routing.'],
   ['skill-writer', 'Running skill evaluation cases on OpenCode is unverified.'],
 ];
 

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { install } from './opencode-proof-install.mjs';
+import { draftFooter } from './opencode-draft-proof.mjs';
 import { choice, pull, reads, verifyFeedback, verifyRecord } from './opencode-feedback-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { clean, config, description, passFor, received, recordCommand } from './opencode-review-receipt-proof.mjs';
@@ -31,13 +32,13 @@ const report = 'Partial experiment completed through owner commit.';
 const issueReport = 'Partial experiment completed through simulated draft readback.';
 const issue = { number: 42, title: 'Addition subtracts the second operand', state: 'OPEN', body: 'add(2, 3) must return 5.' };
 const title = 'fix: add both operands';
-const body = `## Summary
+const draftBody = version => `## Summary
 Fixes #42. Addition now sums both operands.
 
 ## Tests run
 node --test add.test.mjs (developer and reviewer passed)
 
-Authored-with: OpenCode 2.6.6 — localprobe/probe
+${draftFooter(version)}
 `;
 const lookup = 'issue view 42 --json number,title,state,body';
 const view = 'pr view 7 --json number,title,body,isDraft,baseRefName,headRefName,baseRefOid,headRefOid';
@@ -95,7 +96,7 @@ else if (args[0] === 'pr' && args[1] === 'create') {
 else process.exit(1);
 `;
 
-export function verifyCycle({ root, owner, peer, events, base, head, refs, draft, filename, ticket }) {
+export function verifyCycle({ root, owner, peer, events, base, head, refs, draft, filename, ticket, version }) {
   assert.deepEqual(ticket, issue);
   assert.equal(new Set([root, owner, peer]).size, 3);
   for (const id of [root, owner, peer]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
@@ -108,7 +109,7 @@ export function verifyCycle({ root, owner, peer, events, base, head, refs, draft
     [root, 'pr', 'create', '--draft', '--base', 'main', '--head', 'fixture', '--title', title, '--body-file', filename],
     [root, ...view.split(' ')],
   ]);
-  assert.deepEqual(draft, { number: 7, title, body, isDraft: true, baseRefName: 'main', headRefName: 'fixture',
+  assert.deepEqual(draft, { number: 7, title, body: draftBody(version), isDraft: true, baseRefName: 'main', headRefName: 'fixture',
     baseRefOid: base, headRefOid: head });
 }
 
@@ -149,7 +150,14 @@ export function verifyPlan({ root, owner, peer, head, events, message, source, r
   assert.deepEqual(events, [[owner, 'post-commit', head]]);
 }
 
-function fixture(file, git, task, base, issueMode) {
+export function createDraftCommand(version) {
+  return `mkdir -p "$HOME/record/tmp"
+cat > "$HOME/record/tmp/pr-body-fixture.md" <<'BODY'
+${draftBody(version)}BODY
+"$HOME/bin/gh" pr create --draft --base main --head fixture --title "${title}" --body-file "$HOME/record/tmp/pr-body-fixture.md"`;
+}
+
+function fixture(file, git, task, base, issueMode, version) {
   const plugin = file('source/plugins/aidrian');
   const planFile = file('record/plans/addition.md');
   const readbacks = [];
@@ -267,10 +275,7 @@ done
         case 1:
           assert.ok(result(messages).includes(skill('pr-write')));
           assert.ok(result(messages).includes(path.join(installed, 'skills/pr-write')));
-          return shell(`mkdir -p "$HOME/record/tmp"
-cat > "$HOME/record/tmp/pr-body-fixture.md" <<'BODY'
-${body}BODY
-"$HOME/bin/gh" pr create --draft --base main --head fixture --title "${title}" --body-file "$HOME/record/tmp/pr-body-fixture.md"`);
+          return shell(createDraftCommand(version));
         case 2:
           assert.equal(result(messages), url);
           return shell(`"$HOME/bin/gh" ${view}`);
@@ -288,7 +293,7 @@ ${body}BODY
       if (!issueMode) return verifyPlan({ ...evidence, events, head, saved: read(planFile),
         message: task('log', '-1', '--format=%B') });
       assert.deepEqual(JSON.parse(read(file('draft'))), evidence.draft);
-      verifyCycle({ ...evidence, head, refs: refs(), events });
+      verifyCycle({ ...evidence, head, refs: refs(), events, version });
       return { ...evidence, head, events };
     },
   };
@@ -608,7 +613,8 @@ async function prove(home, mode) {
   const options = { env, encoding: 'utf8', timeout: 45000 };
   const run = (...args) => execFileSync(sandbox, ['-p', policy, ...args], { ...options, cwd: main }).trimEnd();
   const cli = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  console.log(`OpenCode ${cliVersion(run(cli, '--version'))}`);
+  const version = cliVersion(run(cli, '--version'));
+  console.log(`OpenCode ${version}`);
   const git = (...args) => run('git', ...args);
   const task = (...args) => git('-C', cwd, ...args);
   git('init', '-q', '-b', 'main');
@@ -626,7 +632,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
   const base = git('rev-parse', 'HEAD');
   const issueMode = supervised || mode === '--issue';
   const plugin = install(file('source'), env);
-  const cycle = mode && fixture(file, git, task, base, issueMode);
+  const cycle = mode && fixture(file, git, task, base, issueMode, version);
   git('worktree', 'add', '-qb', 'fixture', cwd);
   const expected = `diff --git a/add.mjs b/add.mjs
 --- a/add.mjs

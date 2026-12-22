@@ -2553,6 +2553,8 @@ one consistent host version throughout each run.
 - On macOS, `node scripts/opencode-draft-proof.mjs` loaded `pr-write` from a disposable Git
   installation on OpenCode 2.6.6. A scripted model created one draft through a local recorder
   and read back its title, body, attribution and draft status. The probe never contacted GitHub.
+  Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
+  and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
   and start review. Required product feedback that cannot run leaves the draft open. OpenCode
   offers neither merge skill. The Human handles merging after review and checks pass.
@@ -2910,7 +2912,9 @@ The probe does not follow skill instructions or test model selection.
   checks both readbacks and the final file. The recorder sees no tracker calls.
   With `--issue`, the parent reads a simulated issue and the developer pushes to a local
   bare repository. The parent verifies the remote head, loads `pr-write`, then creates
-  and reads back a simulated draft. Autonomous implementation, hosted publication and
+  and reads back a simulated draft. Both `--issue` and `--delivery` require the exact draft
+  body, including the observed OpenCode release and `localprobe/probe` in the final footer.
+  Autonomous implementation, hosted publication and
   real tracker updates remain unverified.
   `--delivery` continues from that same draft readback. The installed `aidrian pr review 7`
   returns `fix_required` after a fresh reviewer reports numeric strings concatenating.

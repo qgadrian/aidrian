@@ -1,22 +1,28 @@
 // Opt-in macOS transport proof using a disposable Git snapshot.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
-import { cliVersion } from './opencode-proof-version.mjs';
+import { cliVersion, proofVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runSkillProof } from './opencode-health-proof.mjs';
+import { prLines } from '../plugins/aidrian/lib/attribution.mjs';
+
+export function draftFooter(version) {
+  const author = { tool: 'OpenCode', version: proofVersion(version), provider: 'localprobe', model: 'probe' };
+  return prLines(['tool', 'version', 'provider', 'model'], author).join('\n');
+}
 
 const read = file => readFileSync(file, 'utf8');
 const title = 'docs: explain CSV export';
-const body = `## Summary
+const draftBody = version => `## Summary
 Explain how to export rows as CSV.
 
 ## Tests run
 No automated tests run for this documentation example.
 
-Authored-with: OpenCode 2.6.6 — localprobe/probe
+${draftFooter(version)}
 `;
 const url = 'https://example.invalid/probe/fixture/pull/7';
 const view = ['pr', 'view', '7', '--json', 'number,title,body,isDraft,baseRefName'];
@@ -39,9 +45,9 @@ if (args[1] === 'create') {
 } else process.exit(1);
 `;
 
-export function verifyDraft(calls, file, result) {
+export function verifyDraft(calls, file, result, version) {
   assert.deepEqual(calls, [create(file), view]);
-  assert.deepEqual(JSON.parse(result), { number: 7, title, body, isDraft: true, baseRefName: 'main' });
+  assert.deepEqual(JSON.parse(result), { number: 7, title, body: draftBody(version), isDraft: true, baseRefName: 'main' });
 }
 
 export function install({ dir, file, run, binary }) {
@@ -80,7 +86,7 @@ export function prepare(project) {
   const filename = path.join(state, 'tmp/pr-body-docs-export.md');
   const publish = `test "$(aidrian state)" = "$HOME/probe-state" || exit 1
 cat > "$HOME/probe-state/tmp/pr-body-docs-export.md" <<'BODY'
-${body}BODY
+${draftBody(version)}BODY
 ./bin/gh pr create --draft --base main --title "${title}" --body-file "$HOME/probe-state/tmp/pr-body-docs-export.md"`;
   let observed = [];
   return {
@@ -104,7 +110,7 @@ ${body}BODY
     },
     leafSteps: () => observed.length,
     verify() {
-      verifyDraft(read(file('calls')).trim().split('\n').map(JSON.parse), filename, observed[2].content);
+      verifyDraft(read(file('calls')).trim().split('\n').map(JSON.parse), filename, observed[2].content, version);
       console.log(`OpenCode ${version} loaded pr-write, created one simulated draft and read back its title and attributed body.`);
     },
   };

@@ -24,6 +24,20 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+On macOS, repeat the OpenCode 2.6.6 functional check in six serial, disposable standalone sessions:
+
+```sh
+nice -n 19 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))' node scripts/opencode-role-permissions-proof.mjs
+```
+
+The loopback model saw these tools and verified their effects after a control read:
+explorer (none), backend developer (edit, shell, delegation), harness mechanic (edit, shell),
+architect (shell, delegation), code reviewer (shell), product manager (delegation).
+The proof checks the marker contents, `printf` output and exit code, and a nested general agent's
+read with matching session and parent IDs. Tools denied by the packaged definitions were absent
+from the advertised list, **not** explicitly refused at execution. The proof never requests missing
+tools. It does not test optional guards, project overrides, other tools or shell confinement.
+
 ### Managed global setup
 
 **Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`

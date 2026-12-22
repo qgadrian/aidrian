@@ -30,6 +30,8 @@ const BUSY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'se
 
 // Thrown for a call git must answer. No ref, index, or config has changed when it is, only an object git would write too.
 const PASS = Symbol('git answers');
+// Whether the call under way has begun to change what git reads. An object stored early changes nothing: git stores it again.
+let changed = false;
 const need = (holds) => {
   if (!holds) throw PASS;
 };
@@ -127,6 +129,7 @@ function writeRef(git, ref, id) {
   for (let at = path.dirname(file); at.length > git.length; at = path.dirname(at)) need(!lstatSync(at, { throwIfNoEntry: false })?.isFile());
   need(!lines(textOf(path.join(git, 'packed-refs'))).some((line) => line.includes(` ${ref}/`) || ref.startsWith(`${line.slice(41)}/`)));
   return () => {
+    changed = true;
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(`${file}.lock`, `${id}\n`, { flag: 'wx' });
     renameSync(`${file}.lock`, file);
@@ -189,6 +192,7 @@ function writeIndex(git, entries) {
     parts.push(row);
   }
   const body = Buffer.concat(parts);
+  changed = true;
   writeFileSync(path.join(git, 'index.lock'), Buffer.concat([body, createHash('sha1').update(body).digest()]), { flag: 'wx' });
   renameSync(path.join(git, 'index.lock'), path.join(git, 'index'));
 }
@@ -231,8 +235,10 @@ function ignores(dir) {
 function filesUnder(dir, name, ignored, out = []) {
   for (const entry of readdirSync(path.join(dir, name), { withFileTypes: true })) {
     if (name === '' && entry.name === '.git') continue;
+    // git follows an attributes file whether or not a rule ignores it.
+    need(entry.name.toLowerCase() !== '.gitattributes');
     if (ignored(entry.name, entry.isDirectory())) continue;
-    need((name === '' && entry.name === '.gitignore') || !['.git', '.gitignore', '.gitattributes', '.gitmodules'].includes(entry.name.toLowerCase()));
+    need((name === '' && entry.name === '.gitignore') || !['.git', '.gitignore', '.gitmodules'].includes(entry.name.toLowerCase()));
     const each = name === '' ? entry.name : `${name}/${entry.name}`;
     if (entry.isDirectory()) filesUnder(dir, each, ignored, out);
     else out.push(each);
@@ -263,7 +269,7 @@ function add(call, args) {
     for (const word of words) {
       need(!/^[-:]|[*?[\]\\]/u.test(word) && !path.isAbsolute(word) && path.posix.normalize(word) === word && !word.startsWith('..') && !word.endsWith('/'));
       const parts = word.split('/');
-      need(!parts.some((part) => ignored(part, true)));
+      need(!parts.some((part) => ignored(part, true) || /^\.?git(?:~\d+)?$/iu.test(part)));
       for (let i = 1; i < parts.length; i += 1) need(lstatSync(path.join(dir, ...parts.slice(0, i)), { throwIfNoEntry: false })?.isDirectory());
       const at = lstatSync(path.join(dir, word), { throwIfNoEntry: false });
       need(at);
@@ -374,6 +380,7 @@ function init(call, args) {
   const at = lstatSync(top, { throwIfNoEntry: false });
   need((!at || at.isDirectory()) && !lstatSync(path.join(top, '.git'), { throwIfNoEntry: false }));
   const from = template();
+  changed = true;
   mkdirSync(top, { recursive: true });
   cpSync(from.dir, path.join(top, '.git'), { recursive: true });
   if (branch !== null) writeFileSync(path.join(top, '.git/HEAD'), `ref: refs/heads/${branch}\n`);
@@ -405,6 +412,7 @@ function addSettings(git, section, pairs) {
     all.splice(end, 0, ...rows);
   }
   need(!existsSync(`${file}.lock`));
+  changed = true;
   writeFileSync(file, all.join('\n'));
   return '';
 }
@@ -458,6 +466,7 @@ const programIn = (search, name) => (search ?? '').split(path.delimiter).map((di
 
 // What git would print for `git <args>` with `options`, done here, or null when git must run.
 function quick(args, options, own) {
+  changed = false;
   try {
     need(Array.isArray(args) && args.every((arg) => typeof arg === 'string') && Object.keys(options).every((name) => OPTIONS.includes(name)));
     need([options.stdio ?? 'pipe'].flat().every((each) => each === 'pipe' || each === 'ignore'));
@@ -479,7 +488,8 @@ function quick(args, options, own) {
     need(Object.hasOwn(VERBS, args[at] ?? '') && statSync(options.cwd ?? '.', { throwIfNoEntry: false })?.isDirectory());
     return VERBS[args[at]](call, args.slice(at + 1));
   } catch (error) {
-    if (error === PASS) return null;
+    // A file this cannot read, or an object it cannot unpack, is git's to judge while nothing has changed.
+    if (error === PASS || (!changed && (error.syscall || /^Z_/u.test(error.code ?? '')))) return null;
     throw error;
   }
 }

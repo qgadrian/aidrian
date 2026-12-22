@@ -152,6 +152,17 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
     ['an ignored file added by name', ['add', 'x.input'], (dir) => write(dir, { '.gitignore': '*.input\n', 'x.input': 'x' }), {}, {}, 1],
     ['an ignore file further down', ['add', 'a/b'], (dir) => write(dir, { 'a/b': 'x', 'c/.gitignore': 'x' })],
     ['an attributes file', ['add', '-A'], (dir) => write(dir, { '.gitattributes': '* text\n' })],
+    ['an attributes file a rule ignores', ['add', '-A'], (dir) => write(dir, { '.gitignore': '.gitattributes\n', '.gitattributes': '*.txt text eol=lf\n', 'a.txt': 'a\r\n' })],
+    ['the same, for a file added by name', ['add', 'a.txt'], (dir) => write(dir, { '.gitignore': '.gitattributes\n', '.gitattributes': '*.txt text eol=lf\n', 'a.txt': 'a\r\n' })],
+    ['a file of the git folder', ['add', '.git/config'], null, {}, {}, null],
+    ['an index no one can read', ['add', '.'], (dir) => chmodSync(path.join(dir, '.git/index'), 0), {}, {}, 128],
+    ['a commit that cannot be unpacked', ['rev-parse', 'HEAD^{tree}'], (dir) => {
+      start(COMMIT, dir);
+      const id = start(['rev-parse', 'HEAD'], dir).out.trim();
+      const file = path.join(dir, '.git/objects', id.slice(0, 2), id.slice(2));
+      chmodSync(file, 0o644);
+      writeFileSync(file, 'no object');
+    }, {}, {}, 128],
     ['an exclude rule', ['add', '-A'], (dir) => write(dir, { '.git/info/exclude': 'file\n' })],
     ['a repository inside', ['add', '-A'], (dir) => (start(['init', '-q', 'in'], dir), truth(dir, '-C', 'in', 'commit', '-q', '--allow-empty', '-m', 'in'))],
     ['a submodule', ['add', '-A'], (dir) => (start(COMMIT, dir), mkdirSync(path.join(dir, 'sub')), truth(dir, 'update-index', '--add', '--cacheinfo', `160000,${start(['rev-parse', 'HEAD'], dir).out.trim()},sub`))],
@@ -177,6 +188,7 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
     const dir = plain();
     before?.(dir);
     const answer = start(args, path.join(dir, sub), env, options);
-    assert.deepEqual([answer.quick, answer.status], [false, status], `${what}: ${answer.err}`);
+    // git takes a path in its own folder with no error on some versions, and stages nothing.
+    assert.deepEqual([answer.quick, answer.status], [false, status ?? answer.status], `${what}: ${answer.err}`);
   }
 });

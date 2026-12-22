@@ -102,6 +102,12 @@ const firstRulingEntries = (ledger) => [
 // the Human did not settle (no answer, no escalate, first or final), each invalid line is stale too; a governing winner whose
 // case has no passing citation is stale in any complete ledger: a position wins on evidence or not at all.
 export function checkDecideLedger(ledger, ctx) {
+  const { problems, escapes, stale } = checkDecideEvidence(ledger, ctx);
+  return { ledger, problems, escapes, stale };
+}
+
+// Product validation needs the same passing case references as the ruling, only for this check.
+export function checkDecideEvidence(ledger, ctx) {
   const problems = [];
   const escapes = [];
   const stale = [];
@@ -168,7 +174,7 @@ export function checkDecideLedger(ledger, ctx) {
   }
   const winner = governingWinner(ledger);
   if (complete && winner !== null && !backed.has(winner)) stale.push(`case ${winner}: the governing winner's case has no passing citation`);
-  return { ledger, problems, escapes, stale };
+  return { problems, escapes, stale, caseProof };
 }
 
 export { decideVerdictProblems, firstRulingEntries };

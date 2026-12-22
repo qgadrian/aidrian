@@ -297,12 +297,17 @@ export function gitFolders(cwd, options) {
 
 // The config files git reads beside a repository's own, as git itself resolves them under `env`: the user's
 // (`git var GIT_CONFIG_GLOBAL`, one a line) and the system's (`git var GIT_CONFIG_SYSTEM`, wherever git was built to
-// keep it, such as a package manager's prefix), each an absolute path. Neither is read. None of a kind git cannot name,
-// as with GIT_CONFIG_NOSYSTEM set. `options` are runGit's.
+// keep it, such as a package manager's prefix), each an absolute path. Neither is read. When git var lacks a lookup,
+// only an explicit path is known. `options` are runGit's.
 export function gitConfigFiles({ env = process.env, ...options } = {}) {
   const named = (name) => {
-    const { status, stdout } = runGit(['var', name], path.parse(process.cwd()).root, { ...options, env });
-    return status === 0 ? stdout.split('\n').map((line) => line.trim()).filter((line) => path.isAbsolute(line)) : [];
+    const { status, stdout, error } = runGit(['var', name], path.parse(process.cwd()).root, { ...options, env });
+    if (status === 0) return stdout.split('\n').map((line) => line.trim()).filter((line) => path.isAbsolute(line));
+    if (status !== 129 || stdout !== '' || error) return [];
+    const noSystem = env.GIT_CONFIG_NOSYSTEM;
+    if (name === 'GIT_CONFIG_SYSTEM' && noSystem && !/^(?:0|false|no|off)$/iu.test(noSystem)) return [];
+    const file = env[name];
+    return typeof file === 'string' && path.isAbsolute(file) ? [file] : [];
   };
   return { user: named('GIT_CONFIG_GLOBAL'), system: named('GIT_CONFIG_SYSTEM') };
 }

@@ -427,6 +427,8 @@ session with a loopback provider. The fixture supplies scripted session metadata
 only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
 live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
 on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
+When OpenCode exits early or reaches the 45-second limit, the script names the scenario and where the run stood:
+startup before any model request, a request with no answer, or work or shutdown after the last answer, with the times.
 
 **Apply to this session** appears when an open root session belongs to the terminal's project.
 After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
@@ -2079,6 +2081,7 @@ After the final session sync, `ctx.data.session.get(sessionID)` reported 132 unc
 67 from the two primary requests **plus** 91 input and 11 output from the requested compaction summary.
 The history estimate below excludes that summary. The loopback model reported zero session cost;
 this checks neither provider billing nor nonzero prices. The trial covers one root, not child sessions.
+A failure prints the stage that failed in fixed words, never the terminal's text or a compared value.
 
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
 After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
@@ -2772,7 +2775,7 @@ The probe does not follow skill instructions or test model selection.
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,
   `get_workspace` to record the expected workspace and only the retry to reach the server as a write.
   The local server returns synthetic data. This does not verify a real Linear connection, permissions
-  or writes, or calls through Code Mode.
+  or writes, or calls through Code Mode. A failure prints the stage that failed in fixed words.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

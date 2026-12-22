@@ -9,8 +9,8 @@
 // in their own shell, which no hook reads.
 // It reads commands as the answer rule does (product-feedback-answer.mjs): the plain call, the `node …/cli.mjs` runner, and
 // each `sh -c`, `eval`, and heredoc fed to a shell, call by call (shell-lex walkCommands). A shell fed text it cannot read,
-// `xargs`, `parallel`, or a command it did not judge whose words name `product-feedback` and `post` is refused while a
-// held record is there, and so is a post beside a call that can write the record after the hook ran (writesUnseen). It
+// `xargs`, `parallel`, or a command it did not judge whose words name `product-feedback` and `post`, each a word of its
+// own and not the one word of this file's name (feedbackCallWords), is refused while a held record is there, and so is a post beside a call that can write the record after the hook ran (writesUnseen). It
 // reads no gh, since a hook runs none. docs/hooks.md#bash-rules names its limits.
 
 import { lstatSync, realpathSync } from 'node:fs';
@@ -19,7 +19,7 @@ import path from 'node:path';
 import { cleanTitle, listRecords } from '../feedback-record.mjs';
 import { stateDir } from '../project.mjs';
 import { aidrianArgs, lexCommand, readInvocation, shellPlain, walkCommands } from '../shell-lex.mjs';
-import { projectReader, pullRequestOf, readCall, readWords, textDenial, UNKNOWN, unreadable, writesUnseen } from './product-feedback-answer.mjs';
+import { feedbackCallWords, projectReader, pullRequestOf, readCall, readWords, textDenial, UNKNOWN, unreadable, writesUnseen } from './product-feedback-answer.mjs';
 import { readTranscript, transcriptAnswers } from './review-extend.mjs';
 
 const LEAD = 'Blocked: `aidrian pr product-feedback post` on a pull request from outside the team posts only on the Human\'s own word';
@@ -38,6 +38,7 @@ const UNKNOWN_PROJECT = 'Blocked: `aidrian pr product-feedback post` waits for t
 // Only a command holding one of these can be a call: every other Bash call pays for this one look, and reads no disk.
 // It looks at the command as the shell reads its words (shell-lex shellPlain), so `aid""rian` hides nothing.
 const CANDIDATE = /aidrian|cli\.mjs|product-feedback|[$`]/u;
+const POST_WORDS = feedbackCallWords('post');
 const POST_VALUES = new Set(['--body-file']);
 // The whole label the chosen option must be.
 const POSTS = /^\s*post\s*[.!]?\s*$/iu;
@@ -141,7 +142,7 @@ export function check(command, { cwd = process.cwd(), input = {}, env = process.
   // Whether text names a post, read as the shell reads its words, in a project that holds one.
   const names = (text, folder) => {
     const plain = shellPlain(text);
-    return /\bproduct-feedback\b/u.test(plain) && /\bpost\b/u.test(plain) && holds(folder);
+    return POST_WORDS.every((word) => word.test(plain)) && holds(folder);
   };
   const entries = walkCommands(command, cwd);
   // The folder a post call itself runs in: the walk's, else a `cd <folder> &&` right before it, which counts after a

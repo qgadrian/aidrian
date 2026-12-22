@@ -36,9 +36,10 @@ const isFolder = (dir) => {
   }
 };
 
-// What one event of the standard tool `name` sends, { base, cwd, event, root, agent, info }, or { skip: <why> }:
+// What one event of the standard tool `name` sends, { base, cwd, event, root, agent, info, started }, or { skip: <why> }:
 // `base` the folder the script is spawned in, `cwd` the payload's, `root` the root of the calling session's tree, and
-// `agent` the calling session's id when the call is not the root session's own, or when who made it could not be read.
+// `agent` the calling session's id when the call is not the root session's own, or when who made it could not be read,
+// and `started` when the root was created, on a guarded shell call whose walk to the root finished.
 export async function callOf(runner, { blocking, name, event, info }) {
   if (!blocking && event.status !== 'completed') return { skip: 'status' };
   if (!blocking && name === 'Bash' && typeof event.input?.command !== 'string') return { skip: 'command' };
@@ -71,7 +72,8 @@ export async function callOf(runner, { blocking, name, event, info }) {
   const known = sessionFolder !== null || (typeof workdir === 'string' && path.isAbsolute(expandedOf(workdir, home)));
   if (!blocking && (cwd === null || !known)) return { skip: 'cwd' };
   const dispatcher = !blocking && name === 'Agent' ? session.dispatcher : undefined;
-  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity, turn };
+  const started = blocking && name === 'Bash' && Number.isSafeInteger(session.rootCreated) ? session.rootCreated : undefined;
+  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity, turn, started };
 }
 
 // Traces a `skip` for each route of a call sent nothing, and gives that call.

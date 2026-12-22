@@ -101,6 +101,7 @@ export function nativeConsent(directory, role, choice) {
 export function inspectRoles(agents, catalog) {
   const roles = [];
   const conflicts = [];
+  let coordinatorIssue;
   for (const agent of agents) {
     const primary = agent.id === coordinator;
     const id = primary ? 'aidrian-orchestrator' : agent.id;
@@ -113,6 +114,7 @@ export function inspectRoles(agents, catalog) {
       return broad >= 0 && relevant.slice(broad).every(p => p.effect === rule.effect);
     });
     if (agent.mode !== mode || agent.system !== expected.system || !restricted) {
+      if (primary && agent.mode === mode) coordinatorIssue = restricted ? 'instructions' : 'permissions';
       conflicts.push(agent.id);
       continue;
     }
@@ -121,7 +123,7 @@ export function inspectRoles(agents, catalog) {
   // Hidden and conflicting definitions are present, never candidates for later installation.
   const present = new Set(agents.map(agent => agent.id));
   const candidates = Object.keys(catalog).filter(id => specialist(id) && !present.has(id));
-  return { roles, conflicts, candidates, adaptiveEffort: true, adaptiveModels: true };
+  return { roles, conflicts, candidates, ...(coordinatorIssue && { coordinatorIssue }), adaptiveEffort: true, adaptiveModels: true };
 }
 
 // A native model without a variant requests its own default. It must not
@@ -161,9 +163,21 @@ export function assignment(role, overrides, parent) {
   return { ref, sources };
 }
 
+export class CoordinatorError extends Error {}
+
+function coordinatorError(issue) {
+  if (issue === 'permissions') return new CoordinatorError('aidrian-coordinator permissions differ. Check the effective deny rules.');
+  if (issue !== 'instructions') return new CoordinatorError('Coordinator missing or modified. Check the native profile and permissions.');
+  return new CoordinatorError([
+    'aidrian-coordinator instructions differ from the installed package. The role may be outdated or edited.',
+    'From the matching installed aidrian package, preview instruction updates: node scripts/opencode-agent-setup.mjs sync --managed',
+    'Review preserved, edited or unmanaged definitions manually.',
+  ].join('\n'));
+}
+
 export function launchPlan(profile, overrides, models, selected) {
   const primary = profile.roles.find(role => role.id === coordinator);
-  if (!primary) throw new Error('Coordinator missing or modified. Check the native profile and permissions.');
+  if (!primary) throw coordinatorError(profile.coordinatorIssue);
   const children = profile.roles.filter(role => role !== primary);
   if (!children.length) throw new Error('Install at least one matching specialist role.');
   const resolve = (role, parent) => {
@@ -329,6 +343,8 @@ async function checkResume(context, catalog, session, { sessionID, input }) {
   if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
 }
 
+export class OutsideProfile extends Error {}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event, catalog) {
   if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
@@ -359,6 +375,7 @@ export async function applyChoices(context, event, catalog) {
     let model;
     if (!specialist(input.agent)) {
       model = await confirmedNative(context, catalog, session, input.agent);
+      if (!model) throw new OutsideProfile(`Dispatch blocked: missing role ${input.agent} is not authorized by this profile (installation unknown). Check OpenCode's agent list and preview Optional native specialists while idle. Select unchanged project roles explicitly and reapply or use native inheritance.`);
     } else {
       if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
       try {
@@ -373,7 +390,7 @@ export async function applyChoices(context, event, catalog) {
         model = await laterModel(context, catalog, input.agent, future[input.agent]);
       }
     }
-    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the matching role, then preview and reapply while idle. Select unchanged project roles explicitly or use native inheritance.`);
+    if (!model) throw new OutsideProfile(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the matching role, then preview and reapply while idle.`);
     if (input.model !== undefined && input.model !== model) {
       if (specialist(input.agent) && Object.hasOwn(aidrianModels, input.agent) && permittedModels(session.metadata, input.agent).includes(input.model)) return;
       throw new Error('Model differs from the confirmed profile.');

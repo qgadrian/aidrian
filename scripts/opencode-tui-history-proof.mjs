@@ -10,6 +10,7 @@ import { usage } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
 import { model, verifyHistory } from './opencode-compaction-proof.mjs';
 import { configureHistory, verify } from './opencode-live-history-proof.mjs';
 import { driver, runTerminal, ShutdownUnconfirmed, withHome } from './opencode-attended-proof.mjs';
+import { failedStage, stage } from './opencode-proof-stage.mjs';
 
 const stages = new Map([[41, 'startup'], [42, 'history readiness'], [43, 'palette'], [44, 'result']]);
 
@@ -17,8 +18,8 @@ export class TerminalFailure extends Error {}
 
 export function historyFailure(error) {
   if (error instanceof ShutdownUnconfirmed) return 'Shutdown unconfirmed; retained disposable home.';
-  const stage = error instanceof TerminalFailure && stages.get(error.cause?.code);
-  if (stage) return `OpenCode terminal history proof failed at ${stage}.`;
+  const failed = error instanceof TerminalFailure ? stages.get(error.cause?.code) : failedStage(error);
+  if (failed) return `OpenCode terminal history proof failed at ${failed}.`;
   return 'OpenCode terminal history proof failed.';
 }
 
@@ -116,16 +117,20 @@ async function run() {
       await runTerminal(dir, estimateTerminal).catch(cause => {
         throw new TerminalFailure('Terminal failed', { cause });
       });
-      checkRequests();
-      const rows = readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse);
-      await verify(rows, requests.map(r => r.kind));
-      const { sessionID, pages, text, cancelled, counters } = JSON.parse(readFileSync(resultFile, 'utf8'));
-      verifyCounters(counters);
-      assert.equal(sessionID, rows[0].sessionID);
-      assert.equal(cancelled, true);
-      assert.deepEqual(pages, [1, 1, 1, 1, 1, 1, 0]);
-      verifyHistory(text, requests);
-      assert.equal(JSON.parse(text.split('\n')[1]).boundary, rows[0].data[0].id);
+      stage('requests after the saved history', checkRequests);
+      const [rows, { sessionID, pages, text, cancelled, counters }] = stage('reading the evidence files', () => [
+        readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse), JSON.parse(readFileSync(resultFile, 'utf8'))]);
+      await stage('the conversation rows', () => verify(rows, requests.map(r => r.kind)));
+      stage('the session counters', () => verifyCounters(counters));
+      stage('the history pages', () => {
+        assert.equal(sessionID, rows[0].sessionID);
+        assert.equal(cancelled, true);
+        assert.deepEqual(pages, [1, 1, 1, 1, 1, 1, 0]);
+      });
+      stage('the history text', () => {
+        verifyHistory(text, requests);
+        assert.equal(JSON.parse(text.split('\n')[1]).boundary, rows[0].data[0].id);
+      });
       console.log(`OpenCode 2.6.6: ${pages.length} live pages, palette estimate 42 → 17, two calls across one compaction.`);
       console.log('Session: 169 tokens including 102 summary tokens, reported cost 0.');
     });

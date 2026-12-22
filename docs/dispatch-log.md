@@ -7,7 +7,7 @@ which of the plugin's rules blocked a tool call, and how often the Human overrod
 
 It is `dispatch-log.jsonl` in the [state folder](project-folder.md#local-state): one JSON object per line,
 on this machine only, shared by every worktree of the repository.
-Three hooks append the dispatch, stop, and session rows on Claude Code, the last through a worker
+Three hooks append the dispatch, stop, side stop, and session rows on Claude Code, the last through a worker
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
 with the child session ID when the structured results agree ([its limits](providers/opencode.md#limits)).
 With `sessionGuards` enabled, OpenCode's `SubagentStop` hook also appends `stop` rows for child sessions.
@@ -82,6 +82,14 @@ For `running` above 0 the hook sends the subagent back to wait at each stop, up 
 ([background check](hooks.md#background-check)), so a stop with `running` above 0 and `sent_back: false`
 is a subagent that went idle with its task still running.
 
+### `side_stop`: when an agent the host runs for itself ends
+
+Claude Code runs agents nobody dispatched, for a prompt suggestion and a compaction's summary, and their stops reach the
+same hook ([Side agents](providers/claude-code.md#side-agents)). Each gets a row of `ts`, `session_id`, `agent_id`, and
+`agent_type`, the main session's agent as the host sent it, or `null`. It is an event of its own, so no report counts it as a
+run, a missing usage, or a send-back. Before this row existed, such a stop was a `stop` row with no requests, often under
+the session's own agent, so reports over those days count it as one.
+
 ### `session`: when a session ends
 
 | Field | Meaning |
@@ -134,7 +142,7 @@ It writes one row at the end of a session with no read recorded, on a host with 
 | Field | Meaning |
 | --- | --- |
 | `ts`, `session_id` | When, and in which session. |
-| `rule` | Its name: `git-hook-bypass`, `git-amend`, `process-kill`, `grep-exit-chain`, `attribution`, `pr-body`, `public-text`, `main-checkout`, `agent-gates`, `config-guard`, `tracker-guard`, or `ask-names`. |
+| `rule` | Its name: `git-hook-bypass`, `git-amend`, `process-kill`, `grep-exit-chain`, `attribution`, `stale-body`, `pr-body`, `public-text`, `main-checkout`, `agent-gates`, `config-guard`, `tracker-guard`, or `ask-names`. |
 | `tool` | The tool it blocked, such as `Bash`, `Edit`, or a tool an agent gate names. |
 | `agent_type` | The agent that made the call, named as a `dispatch` row names its dispatcher: `main` for the main session, `general-purpose` for a subagent whose call names no agent. |
 | `agent_id` | The subagent run that made the call, null for the main thread. A row written before the field has none. |

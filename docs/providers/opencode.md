@@ -6,6 +6,40 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+## Check readiness before dispatch
+
+From a built harness checkout with the local OpenCode V2 service running:
+
+```sh
+node scripts/opencode-readiness.mjs /absolute/project --agent aidrian-explorer --agent translator --skill aidrian:knowledge
+```
+
+Repeat either flag for the exact IDs needed. A packaged skill such as `aidrian:knowledge` maps to
+its OpenCode ID `knowledge`. Add `--session ses_ID` for a specific root in that same directory.
+The script reads only selected inventory types and the optional root through `opencode api`.
+It uses the managed local service discovered from the caller's home and XDG directories.
+OpenCode authenticates through the discovered endpoint. An explicit `--server` connection
+is outside this check, so the script leaves `OPENCODE_PASSWORD` and `OPENCODE_SERVER_PASSWORD`
+out of the child environment. See [OpenCode 2.6.6 connection selection](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/services/server-connection.ts#L27-L63).
+It prints JSON, not prompts, paths, permission rules, model choices or service errors.
+It never installs roles, grants permissions, changes a session or calls a specialist.
+
+`packaged` means the definition passed catalog inspection; `native` means a project specialist
+passed profile inspection. For `missing`, check the exact ID and installation in that directory.
+For `conflict` or `ineligible`, compare the active definition, mode, visibility and permissions.
+A `visible` skill is listed, not necessarily permitted. `unknown` is not absence: check the service,
+directory and root ID and rerun. An empty inventory gets one retry.
+
+Build and native inheritance make no named-profile claim. For a named coordinator, `confirmed`
+means a local replay selected a model for a fresh direct call assuming orchestration is enabled.
+The check cannot verify that the running service registered the hook or will dispatch the role.
+For `outside profile`, preview and reapply the profile while idle, explicitly selecting native roles.
+Unverified choices remain `unknown`. A read-only OpenCode 2.6.6 trial from a different worktree
+used `x-opencode-directory` to select the launch root. Both `agent.list` and `skill.list` returned
+that `location.directory` and a `data` array. `session.get` returned the Build root under `data`.
+The check identified a packaged role, a visible skill and Build without dispatch. Named profile
+cases use fixture responses.
+
 ## Optional agent definitions
 
 From a checkout, print the native JSON for selected agents:
@@ -32,6 +66,33 @@ Separate test entries verified project overrides and disables. A scripted dispat
 delivered the exported explorer instructions to the same child on both turns.
 
 ### Project specialists
+
+#### Unpublished locale preview (synthetic experiment)
+
+`scripts/supervised-locales/unpublished-locale-preview.mjs` is an import-only rehearsal, separate
+from the attended operator below. It reads two synthetic answers from one pinned translator child,
+not a live OpenCode session. Only the test fixture reads Git or writes files, in a disposable repository
+with no origin. It checks the baseline, freezes the two source files, adds the same keys to twelve
+targets and compares the tracked declaration with an independent prediction after simulated generation
+and again after simulated typecheck regenerates it. The fixture spends each attempt, then compares
+the checkout with the last verified snapshot before writing, including before regeneration.
+An interruption blocks continuation and replay even if the files are repaired. Discard the fixture.
+
+The result is always **blocked and unpublished**. The digest identifies the data, not an approval.
+No receiver, real validator, review or publication runs. The following evidence remains external:
+
+1. Establish independent isolation from the translator, including credentials and write access.
+   Independently verify the fixed validators and their evidence sources before use. Hook installation
+   proves setup only, not isolation or successful validation.
+2. Retain the baseline and final JSON audit reports separately. Measure **zero missing keys in scope**
+   in each. Require the general and site audits, declaration generation and key checks, typecheck,
+   lint and a nonempty run of affected Jest tests without coverage. Reinspect the declaration against
+   the independent prediction after generation and again after typecheck, which can regenerate it.
+   Reject missing, unreadable, stale, failed, skipped or ambiguous evidence.
+3. Authenticate three independent reviews of the same candidate digest: a fresh translator checks
+   language, ICU and markup; product checks meaning; code review checks the exact diff and declaration.
+   Any drift invalidates all evidence and reviews. Only the designated human publisher can publish,
+   outside the experiment.
 
 #### Supervised locale proposals (experimental)
 
@@ -206,6 +267,24 @@ JSON export for roles already installed globally.
 A comment records the role and checksum; changing the file ends automatic
 management. Removal checks that comment even for roles dropped from the catalog.
 
+If Settings reports that `aidrian-coordinator` instructions differ, launch stops before
+**Optional native specialists**. The effective prompt alone cannot distinguish an old
+export from a local edit. From the installed `aidrian` package matching the running
+server plugin, preview all installed managed roles, including custom selections:
+
+```sh
+node scripts/opencode-agent-setup.mjs sync --managed
+```
+
+`--managed` works only with `sync`, without other selectors. It never installs missing
+roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
+front matter qualify for instruction updates. `preserve` means review manually: the role
+is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
+Edited or unmanaged files stop discovery because they could override another role.
+Review the preview before deciding whether to repeat with `--apply` before `sync`.
+Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
+and primary mode; for permission differences, inspect effective deny rules instead.
+
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
@@ -347,6 +426,8 @@ reflects removal, new direct calls to that specialist stop.
 Older sessions and roles not covered by the confirmation
 need a new preview and profile application while idle.
 
+For a custom subagent, a missing role in the confirmed profile means the session cannot
+authorize the call, not that the agent is uninstalled. Check OpenCode's agent list first.
 For installed custom subagents, select individual names in **Optional native specialists**,
 then **Review assignments**. None start selected. The confirmation groups names by fixed
 profile fallback model and ordered permissions (resource patterns omitted). Native model
@@ -391,6 +472,8 @@ session with a loopback provider. The fixture supplies scripted session metadata
 only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
 live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
 on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
+When OpenCode exits early or reaches the 45-second limit, the script names the scenario and where the run stood:
+startup before any model request, a request with no answer, or work or shutdown after the last answer, with the times.
 
 **Apply to this session** appears when an open root session belongs to the terminal's project.
 After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
@@ -406,6 +489,8 @@ The preview lists one role per line without the `aidrian-` prefix, or two lines 
 too long for the dialog. It names a source only for assignments that the chosen profile did not set.
 Confirmations use the same table, except adaptive effort and model alternatives, which show exact identifiers.
 The picker's title shows the saved default and, separately, the open session's profile.
+Home omits the session label. A child shows its root's profile but cannot apply changes.
+`no named profile` differs from a profile named `none`.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
@@ -432,7 +517,9 @@ selections to native inheritance. Existing sessions keep their original assignme
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
 session launched with a named profile or had one applied, in that session and its children. The
 label names the profile last applied, so it stays after a manual model switch or a later profile edit.
-OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
+`no named profile` means the root has no named profile. `profile (unavailable)` means the
+cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
+OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
 plugin slot in the row that shows the agent and model.
@@ -1700,7 +1787,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | Field | Read by | OpenCode source |
 | --- | --- | --- |
 | `hook_event_name` | OpenCode's adapter's `detect`, which tells a hook's payload from a shell's environment | The bridge, from the route's standard event |
-| `opencode` | OpenCode's adapter: `payloadMark`, and `hookInput`, which hands `info` to the name table | The bridge: `version`, the plugin context's `app.version` when it is text, and `info`, the part of the event's `info` the name table reads, `{ name, namespace }`, or `{}` when it holds no such pair |
+| `opencode` | OpenCode's adapter: `payloadMark`, and `hookInput`, which hands `info` to the name table | The bridge: `version`, the plugin context's `app.version` when it is text, and `info`, the part of the event's `info` the name table reads, `{ name, namespace }`, or `{}` when it holds no such pair; and on a guarded shell call `started_at`, the root session's `time.created` in epoch milliseconds, from the walk to the root, which the [stale body rule](../hooks.md#bash-rules) reads (`capabilities.sessionStartedAt`), left out when the walk is unfinished |
 | `turn_id` | Codex's adapter, as its payload mark | None |
 | `effort` | `hook-session-start.mjs`, for a subagent's effort line, through Claude Code's adapter (`subagentEffort`, which reads `effort.level`) | None: the OpenCode adapter reads no effort |
 | `session_id` | `hook-agent-gates.mjs`, `hook-bash.mjs`, `hook-bash-post.mjs`, `hook-write.mjs`, `hook-mcp-github.mjs`, `hook-tracker-pre.mjs`, `hook-tracker-post.mjs`, `hook-agent-post.mjs`, `hook-session-start.mjs`, `hook-prompt.mjs`, `hook-stop.mjs`, `hook-subagent-stop.mjs`, `hook-session-end.mjs`, and every hook's refusal row (`lib/hook-deny.mjs`) | The event's `sessionID`, followed up its parents to the root session ([Session ids](#session-ids)) |
@@ -2039,6 +2126,7 @@ After the final session sync, `ctx.data.session.get(sessionID)` reported 132 unc
 67 from the two primary requests **plus** 91 input and 11 output from the requested compaction summary.
 The history estimate below excludes that summary. The loopback model reported zero session cost;
 this checks neither provider billing nor nonzero prices. The trial covers one root, not child sessions.
+A failure prints the stage that failed in fixed words, never the terminal's text or a compared value.
 
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
 After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
@@ -2313,7 +2401,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | The bridge excludes manual-only skills. Hiding guidance on 2.6.6 did not prevent loading by ID. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Four skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2487,18 +2575,23 @@ one consistent host version throughout each run.
   from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
-- On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
-  guidance but still permits loading a skill by ID. The bridge therefore omits manual-only skills
-  from its catalog; it cannot prevent another source from supplying them.
+- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`
+  or `harness-setup` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+  guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
+  Keep the original approval steps. Export `aidrian-planning-agent` for planning and
+  `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
+  Review decisions only in the main session, with a person's answer for each change and
+  `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
+  Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
 
 #### Installed skill catalog
 
-On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2.6.6
+On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-loads all 29 offered skills by ID, compares their bodies and base directories,
+checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
 and reads the full code style reference from `knowledge`. A second checkout supplies a project
-`knowledge` override and checks that all 11 manual-only or excluded IDs fail to load.
+`knowledge` override and checks that all seven unavailable IDs fail to load.
 The probe does not follow skill instructions or test model selection.
 
 #### Workflow probes
@@ -2635,7 +2728,7 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage`, `decision-review`, and `persona-audit-triage`, remain unavailable
+  Other skills, including `lesson-triage` and `persona-audit-triage`, remain unavailable
   unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
@@ -2728,7 +2821,7 @@ The probe does not follow skill instructions or test model selection.
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,
   `get_workspace` to record the expected workspace and only the retry to reach the server as a write.
   The local server returns synthetic data. This does not verify a real Linear connection, permissions
-  or writes, or calls through Code Mode.
+  or writes, or calls through Code Mode. A failure prints the stage that failed in fixed words.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

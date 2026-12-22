@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { load } from './load.mjs';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { profileName } from './rows.mjs';
@@ -358,9 +358,10 @@ export function settings(context) {
     const identity = await localIdentity().catch(() => undefined);
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
-    const session = openRoot(context, project);
+    const session = sourceSession(context);
+    const current = session === null ? '' : ` · This session: ${profileName(context.data?.session, session) ?? 'no named profile'}`;
     const name = await dialog.select({
-      title: `Model profiles · Default: ${label ?? 'unknown'}${session ? ` · This session: ${profileName(context.data.session, session) ?? 'none'}` : ''}`,
+      title: `Model profiles · Default: ${label ?? 'unknown'}${current}`,
       options: [
         ...names.map(key => ({ category: 'Profiles', title: key === 'inherit' ? 'Native inheritance' : key, value: key })),
         { category: 'Actions', title: 'Manage profiles', value: 'manage' },
@@ -448,7 +449,8 @@ export function settings(context) {
       try {
         await action();
       } catch (error) {
-        await dialog.alert({ title: 'Aidrian settings', message: `${error.message}\nCheck the local bridge and orchestration profile.` });
+        const message = error instanceof CoordinatorError ? error.message : `${error.message}\nCheck the local bridge and orchestration profile.`;
+        await dialog.alert({ title: 'Aidrian settings', message });
       }
     },
   });

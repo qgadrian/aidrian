@@ -20,7 +20,7 @@ const thrown = (run) => {
 const failed = (cause, more = {}) => ({ file: HERE, name: 'a test', line: 1, details: { error: { failureType: 'testCodeFailure', cause } }, ...more });
 const kindOf = (cause) => failureOf(failed(cause), { root: ROOT }).kind;
 
-const SECRET = 'token-1234 /Users/someone/private';
+const SECRET = 'token-1234 /srv/private/key';
 
 test('a failure keeps where it is, its source line, and its class, and never its message or text values', () => {
   const git = thrown(() => assert.equal(128, 0, `clone --config ${SECRET}: fatal: write error: No space left on device`));

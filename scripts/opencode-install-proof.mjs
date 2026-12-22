@@ -554,11 +554,19 @@ export function verifyKnowledge(installed, results, expected, pair = false) {
   }
 }
 
-// The resumed turn may not load a different package. Whether the bridge ran the session start hook again
-// is recorded for the verdict rather than assumed: a repeated start would re-initialise the installation.
-// On OpenCode 2.6.7 the resumed turn also runs the native prompt-context names reminder; anything beyond
-// these scripts, and any non-zero exit, stays a failure.
+// The resumed turn may not load a different package. Whether the installation was initialised again
+// is recorded for the verdict rather than assumed. On OpenCode 2.6.7 the resumed turn also runs the native
+// prompt-context names reminder; anything beyond these scripts, and any non-zero exit, stays a failure.
 const resumedScripts = [...hooks, 'names-reminder.mjs'];
+
+// Which mark of a repeated initialisation the resumed trace carries, strongest first, or null for none:
+// a bridge registration (`setup`), a held session start route (`skip`), or a run of the start hook itself.
+export const restartNotes = {
+  setup: 'The resumed turn registered the bridge again, so the installation was initialised again.',
+  skip: 'The resumed turn held its session start routes, so the installation was initialised again.',
+  run: 'The resumed turn ran the session start hook again, so the bridge re-initialised the installation.',
+  none: 'The resumed turn ran no session start hook, so the original session already held the upgrade.',
+};
 
 export function verifyResumed(trace, paths, installed) {
   const runs = trace.filter(row => row.step === 'run');
@@ -567,7 +575,9 @@ export function verifyResumed(trace, paths, installed) {
   if (paths.some(entry => path.dirname(path.dirname(entry)) !== installed)) {
     throw new ProbeFailure('resumed script loaded from another package');
   }
-  return runs.some(row => row.script === hooks[0]);
+  if (trace.some(row => row.step === 'setup')) return 'setup';
+  if (trace.some(row => row.step === 'skip' && row.script === hooks[0])) return 'skip';
+  return runs.some(row => row.script === hooks[0]) ? 'run' : null;
 }
 
 function messageText(content) {
@@ -685,9 +695,7 @@ async function revisions(host, trial) {
   // The original root, on the same server, after a fresh root already saw the upgrade.
   await session(phases[2].prompt, '-s', first.root);
   const resumed = check({ pid: host.pid, installed: updated.installed, root: first.root, same: true });
-  trial.notes.push(resumed.restarted
-    ? 'The resumed turn ran the session start hook again, so the bridge re-initialised the installation.'
-    : 'The resumed turn ran no session start hook, so the original session already held the upgrade.');
+  trial.notes.push(restartNotes[resumed.restarted ?? 'none']);
 }
 
 export async function withInstallCleanup(server, removeHome, prepare) {

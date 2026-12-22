@@ -12,7 +12,7 @@ import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
 import { command, expectation, handoffCall, handoffReminder, installLauncher, knowledgeCall, observeHook, packageVersion, phaseResults,
-  postVerdict, revisionPhases, verifyKnowledge, verifyMode, verifyReset, verifyResumed, verifyRevision, verifyRoots, verifyUpgrade, withInstallCleanup,
+  postVerdict, restartNotes, revisionPhases, verifyKnowledge, verifyMode, verifyReset, verifyResumed, verifyRevision, verifyRoots, verifyUpgrade, withInstallCleanup,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
@@ -301,13 +301,20 @@ test('a resumed turn records a repeated session start and rejects another packag
   const paths = [path.join(installed, 'scripts/hook-session-start.mjs')];
   const run = (script, status = 0) => ({ step: 'run', script, status });
   const helper = [path.join(installed, 'scripts/names-reminder.mjs')];
-  // A repeated start is recorded, not tolerated silently: it would re-initialise the installation.
-  assert.equal(verifyResumed([], [], installed), false);
-  assert.equal(verifyResumed([{ step: 'setup', status: 5 }], [], installed), false);
-  assert.equal(verifyResumed([run('hook-session-start.mjs')], paths, installed), true);
+  const setup = { step: 'setup', status: 5 };
+  // A repeated initialisation is recorded, not tolerated silently, and the trace's strongest mark wins:
+  // a bridge registration and a held start route both count, even with no run of the start hook.
+  assert.equal(verifyResumed([], [], installed), null);
+  assert.equal(verifyResumed([setup], [], installed), 'setup');
+  assert.equal(verifyResumed([setup, run('hook-session-start.mjs')], paths, installed), 'setup');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-session-start.mjs', status: 'cwd' }], [], installed), 'skip');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-subagent-start.mjs', status: 'cwd' }], [], installed), null);
+  assert.equal(verifyResumed([run('hook-session-start.mjs')], paths, installed), 'run');
   // OpenCode 2.6.7 runs the names reminder in a resumed turn. It is not a repeated start.
-  assert.equal(verifyResumed([run('names-reminder.mjs'), run('hook-stop.mjs')], helper, installed), false);
-  assert.equal(verifyResumed([run('hook-session-start.mjs'), run('names-reminder.mjs')], [...paths, ...helper], installed), true);
+  assert.equal(verifyResumed([run('names-reminder.mjs'), run('hook-stop.mjs')], helper, installed), null);
+  assert.equal(verifyResumed([run('hook-session-start.mjs'), run('names-reminder.mjs')], [...paths, ...helper], installed), 'run');
+  // Every mark names itself in the printed verdict, and no two share a sentence.
+  assert.equal(new Set(Object.values(restartNotes)).size, 4);
   for (const rows of [[run('hook-session-start.mjs', 1)], [run('names-reminder.mjs', 2)], [run('hook-prompt.mjs')]]) {
     assert.throws(() => verifyResumed(rows, paths, installed), /unexpected resumed hook run/u);
   }

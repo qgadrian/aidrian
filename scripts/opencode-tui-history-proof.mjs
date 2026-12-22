@@ -47,9 +47,9 @@ export function watchRequests(server, result) {
   return () => assert.equal(extra, 0, 'Unexpected HTTP traffic after history was saved');
 }
 
-async function probe(ctx, directory) {
+export async function probe(ctx, directory) {
   const location = ctx.location ?? ctx.data.location.default();
-  if (ctx.app.version !== '2.6.6' || location.directory !== directory) throw Error();
+  if (location.directory !== directory) throw Error();
   const root = await ctx.client.session.create({ location, title: 'HistoryTrial' });
   if (root.location.directory !== directory || root.parentID != null) throw Error();
   const sessionID = root.id;
@@ -74,7 +74,24 @@ async function probe(ctx, directory) {
   await ctx.data.session.sync(sessionID);
   if (ctx.ui.router.current().sessionID !== sessionID || ctx.data.session.status(sessionID) !== 'idle') throw Error();
   const { tokens, cost } = ctx.data.session.get(sessionID);
-  return { sessionID, pages, text, cancelled, counters: { tokens, cost } };
+  return { version: ctx.app.version, sessionID, pages, text, cancelled, counters: { tokens, cost } };
+}
+
+export function verifyConversation(rows, kinds, terminalVersion) {
+  return stage('the conversation rows', async () => {
+    await verify(rows, kinds);
+    assert.equal(terminalVersion, rows[0].version);
+    return rows[0].version;
+  });
+}
+
+export async function readConversation(dir, requests) {
+  const [rows, result] = stage('reading the evidence files', () => [
+    readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse),
+    JSON.parse(readFileSync(join(dir, 'result'), 'utf8')),
+  ]);
+  const version = await verifyConversation(rows, requests.map(r => r.kind), result?.version);
+  return { rows, result, version };
 }
 
 export function verifyCounters(counters) {
@@ -118,9 +135,8 @@ async function run() {
         throw new TerminalFailure('Terminal failed', { cause });
       });
       stage('requests after the saved history', checkRequests);
-      const [rows, { sessionID, pages, text, cancelled, counters }] = stage('reading the evidence files', () => [
-        readFileSync(join(dir, 'rows'), 'utf8').trim().split('\n').map(JSON.parse), JSON.parse(readFileSync(resultFile, 'utf8'))]);
-      await stage('the conversation rows', () => verify(rows, requests.map(r => r.kind)));
+      const { rows, result, version } = await readConversation(dir, requests);
+      const { sessionID, pages, text, cancelled, counters } = result;
       stage('the session counters', () => verifyCounters(counters));
       stage('the history pages', () => {
         assert.equal(sessionID, rows[0].sessionID);
@@ -131,7 +147,7 @@ async function run() {
         verifyHistory(text, requests);
         assert.equal(JSON.parse(text.split('\n')[1]).boundary, rows[0].data[0].id);
       });
-      console.log(`OpenCode 2.6.6: ${pages.length} live pages, palette estimate 42 → 17, two calls across one compaction.`);
+      console.log(`OpenCode ${version}: ${pages.length} live pages, palette estimate 42 → 17, two calls across one compaction.`);
       console.log('Session: 169 tokens including 102 summary tokens, reported cost 0.');
     });
   } finally {

@@ -50,10 +50,13 @@ test('packaged roles match the documented actions after a control read', () => {
 test('advertisement, successful execution and parentage are independent requirements', () => {
   const check = rows => verify(role, offered, rows, 'after\n');
   assert.deepEqual(check(events).completed, actions);
-  for (const version of ['2.6.4', '2.6.7']) {
+  for (const version of ['2.6.4', '2.6.7', '2.11.0']) {
     assert.equal(check(events.map(event => ({ ...event, version }))).version, version);
   }
   assert.throws(() => check(events.with(0, { ...events[0], version: '2.6.7' })));
+  for (const version of [undefined, '2.11', '3.0.0']) {
+    assert.throws(() => check(events.map(event => ({ ...event, version }))), assert.AssertionError);
+  }
   assert.throws(() => verify(role, offered.with(-1, ['edit']), events, 'after\n'));
   assert.throws(() => verify(role, [], events, 'after\n'));
   assert.throws(() => verify(role, offered, events, 'before\n'));

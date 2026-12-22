@@ -42,6 +42,11 @@ cases use fixture responses.
 
 ## Optional agent definitions
 
+The role, tracker read, terminal history and installed catalog proofs accept stable OpenCode
+2.x releases (`2.minor.patch`, no suffix or leading zeros). They report the observed version
+on success and require matching versions across records from the same run. The versions below
+identify completed trials, not a guarantee for other releases. Each run still checks host behavior.
+
 From a checkout, print the native JSON for selected agents:
 
 ```sh
@@ -225,13 +230,20 @@ Discovery does not mean permission to load. On OpenCode 2.6.6,
 the reviewer saw only the declared skill, while the editor with `Skill` saw both fixtures.
 The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
 attended session for approval; the export does not grant automatic access.
-The 2.6.6 probe also requires the editor's tool list to include `opencode_worktree_remove`.
+
+The probe accepts stable OpenCode 2.x releases. The [CI registration check](../contributing.md#build-and-check)
+has a separate pinned baseline. Each run of the probe must offer the editor both skills
+and `skill`, `edit`, `write`, `read`, `shell`, `question`, `glob`, `grep` and
+`opencode_worktree_remove`, but no delegation.
+The reviewer must see only `knowledge` and the tools `glob`, `grep`, `read` and `skill`.
+The unattended load must fail with `permission.rejected` and `non-interactive run cannot ask`
+without returning the skill body.
 Removal [shares the `edit` permission](#limits). The probe checks the offer only:
 it neither authorizes nor requests removal.
 
 ### Convention scout on a fixed snapshot
 
-Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.6.6 and a private
+Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.x and a private
 temporary directory. The disposable standalone project dispatches `convention-scout`
 with an inline diff. The child loads a synthetic `knowledge` skill and reads two
 read-only files. A third file and another skill must be refused. Only `read` and
@@ -269,6 +281,24 @@ JSON export for roles already installed globally.
 
 A comment records the role and checksum; changing the file ends automatic
 management. Removal checks that comment even for roles dropped from the catalog.
+
+If Settings reports that `aidrian-coordinator` instructions differ, launch stops before
+**Optional native specialists**. The effective prompt alone cannot distinguish an old
+export from a local edit. From the installed `aidrian` package matching the running
+server plugin, preview all installed managed roles, including custom selections:
+
+```sh
+node scripts/opencode-agent-setup.mjs sync --managed
+```
+
+`--managed` works only with `sync`, without other selectors. It never installs missing
+roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
+front matter qualify for instruction updates. `preserve` means review manually: the role
+is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
+Edited or unmanaged files stop discovery because they could override another role.
+Review the preview before deciding whether to repeat with `--apply` before `sync`.
+Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
+and primary mode; for permission differences, inspect effective deny rules instead.
 
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
@@ -2113,7 +2143,8 @@ history is complete. The probe supplies a synthetic end cursor to measure the lo
 paginated history endpoint.
 
 On macOS, `node scripts/opencode-tui-history-proof.mjs` runs that synthetic conversation in an isolated
-OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.message.list(query, { signal })`;
+OpenCode standalone terminal. The terminal version must match all four conversation rows.
+On 2.6.6 the supplied client exposed `ctx.client.message.list(query, { signal })`;
 `ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
 then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
 both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
@@ -2510,13 +2541,14 @@ one consistent host version throughout each run.
   from the project's session start hook in the system message alongside the probe's user request.
   The local human name overrode the project value, the project AI name remained, and the same request
   included the required knowledge document path and a warning naming the main checkout's current branch.
-- On macOS with OpenCode 2.6.6, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs`
-  verified three fresh standalone starts with a disposable local Git install and a loopback model.
-  The first tool-enabled request from the main checkout, from `src/` in a linked worktree using
-  `.aidrian.json` to select `tools/aidrian`, and from an unrelated repository each carried only
-  that checkout's `always` document path in the system message. This checks the reading instruction,
-  not whether the model reads the file. Separate processes and private homes do not test switching
-  checkouts in a running session or what happens when its working directory is removed.
+- On macOS, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs` uses a fresh standalone
+  host and disposable local Git install for each start: the main checkout, `src/` in a linked worktree
+  using `.aidrian.json` to select `tools/aidrian`, and an unrelated repository. The loopback provider
+  scripts both reads, delegation and the reply. The host must deliver only the current checkout's
+  `always` reminder in the first tool-enabled system context of both root and project specialist.
+  Each reader's `read` call must name the exact file and return its fresh marker. The root must receive
+  the matching child completion. This checks delivery and access, not autonomous reading, understanding,
+  upgrades, switching checkouts in a running session or removal of its working directory.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)). The scripted follow-up verifies
   delivery and correction, not whether a model independently chooses to act on the feedback.
@@ -2543,6 +2575,8 @@ one consistent host version throughout each run.
 - On macOS, `node scripts/opencode-draft-proof.mjs` loaded `pr-write` from a disposable Git
   installation on OpenCode 2.6.6. A scripted model created one draft through a local recorder
   and read back its title, body, attribution and draft status. The probe never contacted GitHub.
+  Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
+  and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
   and start review. Required product feedback that cannot run leaves the draft open. OpenCode
   offers neither merge skill. The Human handles merging after review and checks pass.
@@ -2588,6 +2622,7 @@ IDs and descriptions against the bridge tests' independent classification and th
 checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
 and reads the full code style reference from `knowledge`. A second checkout supplies a project
 `knowledge` override and checks that all seven unavailable IDs fail to load.
+Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 
 #### Workflow probes
@@ -2899,7 +2934,9 @@ The probe does not follow skill instructions or test model selection.
   checks both readbacks and the final file. The recorder sees no tracker calls.
   With `--issue`, the parent reads a simulated issue and the developer pushes to a local
   bare repository. The parent verifies the remote head, loads `pr-write`, then creates
-  and reads back a simulated draft. Autonomous implementation, hosted publication and
+  and reads back a simulated draft. Both `--issue` and `--delivery` require the exact draft
+  body, including the observed OpenCode release and `localprobe/probe` in the final footer.
+  Autonomous implementation, hosted publication and
   real tracker updates remain unverified.
   `--delivery` continues from that same draft readback. The installed `aidrian pr review 7`
   returns `fix_required` after a fresh reviewer reports numeric strings concatenating.
@@ -2948,7 +2985,7 @@ The probe does not follow skill instructions or test model selection.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
-  The probe takes the expected hook version from the tested CLI and accepts 2.6.4 and 2.6.6.
+  The probe takes the expected hook version from the tested OpenCode 2.x CLI.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

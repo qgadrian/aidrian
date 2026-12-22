@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
-import { roleProofVersion } from './opencode-proof-version.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { probe as dialogue } from './opencode-agent-defaults-proof.mjs';
@@ -68,7 +68,7 @@ ${source} instructions.
 export function verify(events, offers) {
   assert.equal(events.length, 1);
   const [{ version, agents }] = events;
-  roleProofVersion(version);
+  proofVersion(version);
   const expected = {
     'proof-enabled': 'Global enabled',
     'proof-markdown': 'Project markdown',

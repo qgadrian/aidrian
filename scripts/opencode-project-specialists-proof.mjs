@@ -1,5 +1,6 @@
 // Opt-in: disposable standalone hosts and a loopback model. No editor tools run.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,7 +53,7 @@ Body-${id}-marker`);
 }
 
 export function verifyOffer(version, agent, offered, result) {
-  assert.equal(version, '2.6.6');
+  proofVersion(version);
   assert.ok(offered.text.includes(`Role-${agent}`));
   assert.ok(offered.text.includes('Synthetic-knowledge-marker'));
   assert.equal(offered.text.includes('Synthetic-local-guide-marker'), agent === editor);

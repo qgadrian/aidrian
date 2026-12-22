@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
@@ -71,8 +72,7 @@ async function probe(ctx, record, directory, instruction, fixture) {
     await ctx.data.session.message.sync(sessionID);
     return ctx.data.session.message.list(sessionID).map(m => m.type === 'user' ? [m.type, m.text] : m.type);
   }
-  record(ctx.app.version);
-  if (ctx.app.version !== '2.6.6') throw new Error('Expected OpenCode 2.6.6');
+  record(proofVersion(ctx.app.version));
   const source = await open('SourceRoot');
   let destination;
   await snapshot();
@@ -186,7 +186,7 @@ export function verifyTransition(rows) {
   for (const id of [source, destination]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(source, destination);
   const unchanged = { route: { type: 'session', sessionID: source }, ids: [source] };
-  assert.deepEqual(rows, ['2.6.6',
+  assert.deepEqual(rows, [proofVersion(rows[0]),
     { id: source, parent: null, title: 'SourceRoot' }, unchanged,
     'dismissed', unchanged, 'stay', unchanged, 'fresh',
     { id: destination, parent: null, title: 'DestinationRoot' },
@@ -213,7 +213,7 @@ export async function withHome(base, trial) {
   const dir = mkdtempSync(join(base, 'attended-proof-'));
   let failure;
   try {
-    await trial(dir);
+    return await trial(dir);
   } catch (error) {
     failure = error;
     throw error;
@@ -257,6 +257,8 @@ async function launch(dir, port, requests, mode) {
       import { spawnSync } from 'node:child_process';
       const record = row => appendFileSync(${JSON.stringify(events)}, JSON.stringify(row) + '\\n');
       ${verifiedText.toString()}
+      import assert from 'node:assert/strict';
+      ${proofVersion.toString()}
       ${probe.toString()}
       export default { id: 'trial', setup(ctx) {
         setTimeout(() => probe(ctx, record, ${JSON.stringify(directory)}, ${JSON.stringify(instruction)}, ${JSON.stringify(fixture)})
@@ -264,11 +266,13 @@ async function launch(dir, port, requests, mode) {
       } };
     `);
     await runTerminal(dir, terminal, manual);
+    const rows = readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse);
     if (manual) {
       const copy = join(dir, 'probe-state', `continued-${fixture.sha}.md`);
       assert.equal(verifiedText({ ...fixture, copy }, instruction), expected);
       assert.deepEqual(requests, []);
-    } else verifyDelivery(readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse), requests, dir, expected);
+    } else verifyDelivery(rows, requests, dir, expected);
+    return proofVersion(rows[0]);
 }
 
 export async function runTerminal(dir, program = driver('[(b"TrialComplete", b"")]'), manual = false) {
@@ -306,12 +310,12 @@ async function run(mode) {
   model.listen(0, '127.0.0.1');
   await once(model, 'listening');
   try {
-    await withHome(base, dir => launch(dir, model.address().port, requests, mode));
+    const version = await withHome(base, dir => launch(dir, model.address().port, requests, mode));
+    console.log(`OpenCode ${version}: scripted TUI trial passed: ${mode}. Human consent remains unverified.`);
   } finally {
     model.close();
     model.closeAllConnections();
   }
-  console.log(`Scripted TUI trial passed: ${mode}. Human consent remains unverified.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

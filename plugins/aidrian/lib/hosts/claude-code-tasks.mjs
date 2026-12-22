@@ -3,10 +3,11 @@
 // The host keeps a background shell's output in `<temp>/claude-<uid>/<project>/<session>/tasks/<id>.output`, and ends it
 // with a line of its own once the shell ended: `[exited with code N]`, or `[killed]`. Nothing else records the exit code.
 
-import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { processUid, tailText } from '../fs.mjs';
+import { transcriptFile } from './claude-code-continuation.mjs';
 
 // In seconds: when the host moves a subagent's foreground command to the background, the longest one wait call may
 // last, and the tool timeout that call asks for, each under the one before it in time: wait, toolTimeout, limit.
@@ -38,9 +39,52 @@ function plainFile(file) {
   }
 }
 
-// The output file of the background shell `id` of the session the command runs in, or null. Only that session's own
-// `tasks` folder is searched, whichever project folder of the host's temp folder holds it: the host names the project
-// folder after the folder the session started in, which a command started elsewhere cannot tell.
+// The files of the session's transcript `main`: its own, then its subagents', the last written first.
+function transcripts(main) {
+  const folder = path.join(main.slice(0, -'.jsonl'.length), 'subagents');
+  let names = [];
+  try {
+    names = readdirSync(folder).filter((name) => name.endsWith('.jsonl'));
+  } catch {
+    // A session with no subagent has no such folder.
+  }
+  // The config folder may be reached through a link, as transcriptFile allows; a transcript itself may not be one.
+  const own = names.map((name) => ({ file: path.join(folder, name), stat: orNull(() => lstatSync(path.join(folder, name))) }));
+  return [main, ...own.filter(({ stat }) => stat?.isFile()).sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).map(({ file }) => file)];
+}
+
+// Where the host says it writes the output of the background shell `id`, in the result it recorded for the call that
+// started it in the session `session`: that result's own fields, never its text, which a command prints. Null with none.
+function recordedOutput(id, session, env) {
+  const main = transcriptFile({ session, env });
+  const mark = `"backgroundTaskId":"${id}"`;
+  for (const file of main ? transcripts(main) : []) {
+    const text = orNull(() => readFileSync(file)) ?? Buffer.alloc(0);
+    for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1)) {
+      const end = text.indexOf('\n', at);
+      const row = orNull(() => JSON.parse(text.subarray(text.lastIndexOf('\n', at) + 1, end < 0 ? text.length : end).toString('utf8')));
+      const { backgroundTaskId, backgroundOutputPath } = row?.toolUseResult ?? {};
+      if (row?.type === 'user' && row.sessionId === session && backgroundTaskId === id && typeof backgroundOutputPath === 'string') return backgroundOutputPath;
+    }
+  }
+  return null;
+}
+
+// What `read` gives, or null when it throws: one entry that cannot be read hides no other.
+function orNull(read) {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
+// The output file of the background shell `id` of the session the command runs in, or null. That session's own `tasks`
+// folder is searched, whichever project folder of the host's temp folder holds it: the host names the project folder
+// after the folder the session started in, which a command started elsewhere cannot tell. After a resume the host writes
+// under a new session's name while the environment keeps the old one, so a task not found there is looked for where the
+// session's own transcript says it is (recordedOutput), and only as `<project>/<session>/tasks/<id>.output` of the same
+// temp folder. No other session's folder is searched: its task could be another one of the same id.
 export function findTask({ id, env = process.env, uid = processUid() }) {
   const session = env.CLAUDE_CODE_SESSION_ID;
   if (typeof session !== 'string' || !SESSION.test(session) || !SESSION.test(id)) return null;
@@ -48,7 +92,17 @@ export function findTask({ id, env = process.env, uid = processUid() }) {
     const temp = tempFolder(env, uid);
     if (temp === null) return null;
     const found = readdirSync(temp).map((project) => path.join(temp, project, session, 'tasks', `${id}.output`)).filter(plainFile);
-    return found.length === 1 ? found[0] : null;
+    if (found.length) return found.length === 1 ? found[0] : null;
+    const recorded = recordedOutput(id, session, env);
+    if (recorded === null) return null;
+    const holder = path.dirname(path.dirname(recorded));
+    const project = path.dirname(holder);
+    const place = [path.basename(project), path.basename(holder), 'tasks', `${id}.output`];
+    // The host may name its temp folder through a link, as tempFolder allows; nothing under it may be one.
+    const root = path.dirname(project);
+    if (!SESSION.test(place[1]) || recorded !== path.join(root, ...place) || realpathSync(root) !== temp) return null;
+    const file = path.join(temp, ...place);
+    return plainFile(file) ? file : null;
   } catch {
     return null;
   }

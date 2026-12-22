@@ -9,6 +9,7 @@ import test from 'node:test';
 import { ShutdownUnconfirmed, withHome } from '../scripts/opencode-attended-proof.mjs';
 import { estimateTerminal, historyFailure, TerminalFailure, verifyCounters, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
+import { probe, readConversation, verifyConversation } from '../scripts/opencode-tui-history-proof.mjs';
 
 const kinds = ['primary', 'compaction', 'primary'];
 
@@ -126,6 +127,51 @@ const first = { version: '2.6.4', sessionID: 'ses_probe', id: 'ses_probe', data:
 const assistant = { type: 'assistant', id: 'reply', model: { providerID: 'localprobe', id: 'probe' },
   tokens: { input: 17, output: 5, cache: { read: 0, write: 0 } } };
 const last = { ...first, data: [boundary, { type: 'synthetic', id: 'next' }, assistant] };
+
+test('the serialized terminal records its own release and refuses the wrong directory before creation', async () => {
+  const serialized = Function('readClientUsage', `return (${probe.toString()})`)(async () => 'history');
+  const location = { directory: '/fixture' };
+  let created = 0;
+  const ctx = {
+    location, app: { version: '2.10.0' },
+    client: { session: {
+      create() { created++; return { id: first.id, location }; }, prompt() {},
+    }, message: { async list() { throw Error(); } } },
+    data: { session: {
+      message: { sync() {}, list: () => [assistant, assistant, { type: 'idle' }] },
+      sync() {}, status: () => 'idle', get: () => ({}),
+    } },
+    ui: { router: { navigate() {}, current: () => ({ sessionID: first.id }) } },
+  };
+  await assert.rejects(serialized(ctx, '/wrong'));
+  assert.equal(created, 0);
+  const result = JSON.parse(JSON.stringify(await serialized(ctx, location.directory)));
+  assert.equal(result.version, ctx.app.version);
+  await withHome(tmpdir(), async dir => {
+    const rows = [first, first, last, last].map(row => JSON.stringify({ ...row, version: '2.10.0' }));
+    writeFileSync(join(dir, 'rows'), rows.join('\n'));
+    const requests = kinds.map(kind => ({ kind }));
+    writeFileSync(join(dir, 'result'), JSON.stringify(result));
+    assert.equal((await readConversation(dir, requests)).version, '2.10.0');
+    writeFileSync(join(dir, 'result'), JSON.stringify({ ...result, version: '2.10.1' }));
+    await assert.rejects(readConversation(dir, requests),
+      error => historyFailure(error) === 'OpenCode terminal history proof failed at the conversation rows.');
+  });
+});
+
+test('terminal and all four conversation rows must agree before the release can be reported', async () => {
+  const version = '2.12.34';
+  const rows = [first, first, last, last].map(row => ({ ...row, version }));
+  assert.equal(await verifyConversation(rows, kinds, version), version);
+  const safe = error => historyFailure(error) === 'OpenCode terminal history proof failed at the conversation rows.';
+  for (const bad of [undefined, 'private/path', '2.6.6', '2.12.34-beta', '3.0.0', '2.01.0', [version]]) {
+    await assert.rejects(verifyConversation(rows, kinds, bad), safe);
+    if (bad !== '2.6.6') await assert.rejects(verifyConversation(rows.map(row => ({ ...row, version: bad })), kinds, bad), safe);
+  }
+  for (const i of rows.keys()) {
+    await assert.rejects(verifyConversation(rows.with(i, { ...rows[i], version: '2.6.6' }), kinds, version), safe);
+  }
+});
 
 test('equal idle snapshots demonstrate lost usage only with two confirmed calls in the same session', async () => {
   const rows = [first, first, last, last];

@@ -93,6 +93,12 @@ Project knowledge wins over the plugin.
 The `knowledge` skill lists the defaults a project can change, such as where plans go and the shape of a machine handoff.
 To change one, say so in an `always` doc.
 
+The shared [work defaults](../plugins/aidrian/skills/knowledge/SKILL.md#shared-defaults) apply when
+the skill loads on Claude Code, Codex and OpenCode. For example, use the test runner to count failures
+and send a reviewer only the relevant failures and change. Recheck evidence when the code, configuration
+or review target changes. A required independent review still needs its own reviewer.
+These defaults guide decisions; they impose no spending cap and add no model calls at startup.
+
 ## Default code style
 
 The plugin ships one default knowledge doc, the

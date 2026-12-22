@@ -48,6 +48,8 @@ A project overrides any of these in an `always` doc, and turns the first off onl
 
 - The `code_style` route ends with this plugin's `references/code-style.md`, beneath the project's docs, which win on conflict.
   `knowledge.defaults.codeStyle: false` in config turns it off.
+- Prefer deterministic checks to model calls. Keep context focused. Reuse evidence only while its inputs remain current.
+  Delegate distinct work, bound retries and preserve required tests, independent reviews and approvals.
 - Local plans live in `<state>/plans/`, where `<state>` is the folder `aidrian state` prints. Create task worktrees with `aidrian worktree new`.
 - No `testing` docs: a step that runs the test commands that knowledge names takes them from `package.json` scripts,
   the `Makefile`, or the CI workflow, and says which. None found: say so in `risks`; a check that never ran never passed.

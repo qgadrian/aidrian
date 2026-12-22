@@ -1,11 +1,29 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, contextUsage, meter, promptCache, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
 const reply = { type: 'assistant', model, tokens: { input: 1, output: 20, reasoning: 3, cache: { read: 999, write: 0 } } };
+
+test('session tokens include summary usage even without loaded replies, never descendants', () => {
+  const tokens = { input: 132, output: 19, reasoning: 0, cache: { read: 18, write: 0 } };
+  const child = { parentID: 'root', tokens: reply.tokens };
+  assert.equal(sessionTokenLabel({ tokens, children: [child], messages: [] }), 'Session tokens: 169');
+  assert.equal(sessionTokenLabel(child), 'Session tokens: 1K');
+  const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+  assert.equal(sessionTokenLabel({ tokens: zero }), 'Session tokens: 0');
+});
+
+test('ambiguous history and incomplete or unsafe counters hide the session total', () => {
+  for (const session of [undefined, { messages: [reply] }, { ...reply, fork: {} }, { ...reply, revert: {} }]) {
+    assert.equal(sessionTokenLabel(session), undefined);
+  }
+  for (const input of [undefined, -1, 0.1, '1', Infinity, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(sessionTokenLabel({ tokens: { ...reply.tokens, input } }), undefined);
+  }
+});
 
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);

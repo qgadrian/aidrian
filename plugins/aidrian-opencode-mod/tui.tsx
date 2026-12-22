@@ -5,7 +5,7 @@ import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextUsage, meter, promptCache, tokenLabel } from "./meter.mjs"
+import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -73,11 +73,12 @@ export default Plugin.define({
       const session = () => sessions.get(props.id)
       const cost = () => sessions.cost(props.id)
       const children = () => session()?.parentID ? 0 : cost() - (session()?.cost ?? cost())
+      const sessionTokens = createMemo(() => sessionTokenLabel(session()))
       const usage = createMemo(() => contextUsage(
         sessions.message.list(props.id), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       ))
       return (
-        <Show when={usage() || cost() > 0}>
+        <Show when={usage() || sessionTokens() || cost() > 0}>
           <box flexDirection="column">
             <text fg={context.theme.text.base}><b>Context</b></text>
             <Show when={usage()}>{value => <>
@@ -88,6 +89,7 @@ export default Plugin.define({
               </Show>
               <CacheClock id={props.id} />
             </>}</Show>
+            <Show when={sessionTokens()}>{label => <text fg={context.theme.text.muted}>{label()}</text>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
           </box>

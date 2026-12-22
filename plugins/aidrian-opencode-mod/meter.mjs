@@ -1,3 +1,5 @@
+import { usage } from './profile-outcomes.mjs';
+
 function* replies(messages, boundary, stopAtCompaction = true) {
   const end = boundary ? messages.findIndex(m => m.id === boundary) : messages.length;
   for (let i = end - 1; i >= 0; i--) {
@@ -62,6 +64,12 @@ export function meter(percent, thresholds = [20, 40, 70]) {
 }
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+export function sessionTokenLabel(session) {
+  if (!session || session.fork != null || session.revert != null) return;
+  const { tokens } = usage(session);
+  if (tokens !== null) return `Session tokens: ${compact.format(tokens)}`;
+}
+
 export function tokenLabel({ tokens, capacity }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
   return `${compact.format(tokens)}${total} tokens`;

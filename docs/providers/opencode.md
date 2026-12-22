@@ -401,10 +401,15 @@ It uses the latest assistant reply for model and variant, falling back to the ch
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 
 On macOS with Python 3.11 or later and OpenCode 2.6.6, run
-`node --import ./scripts/test-state.mjs scripts/opencode-coordinator-start-proof.mjs` from the harness checkout.
+`node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
+The proof checks the temporary directory and its parents. It refuses the test suite's automatic
+cleanup because an unconfirmed shutdown must leave the disposable home intact. The terminal
+driver allows five seconds total to reap the leader and confirm the private process group is gone.
 For Build and Plan separately, a standalone terminal in a disposable home opens **Aidrian: Settings → Start orchestrator session**.
-Escape leaves only the original root. Confirmation opens a different `aidrian-coordinator` root
-with the selected loopback model. The probe navigates back and checks both session IDs,
+After Escape the driver waits for the source title to redraw before checking that only the original
+root remains and reopening settings. Confirmation opens a different `aidrian-coordinator` root
+with the stored `localprobe/probe` selection rather than the configured `localprobe/fallback` default.
+The probe navigates back and checks both session IDs,
 the original stored agent and model, and both empty histories. It expects no model request
 through shutdown. This checks stored selections, not the rendered picker or a populated history.
 

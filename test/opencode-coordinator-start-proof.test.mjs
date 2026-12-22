@@ -1,7 +1,53 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-coordinator-start-proof.mjs';
+import { configure, terminal, verify } from '../scripts/opencode-coordinator-start-proof.mjs';
+
+test('the trial refuses a parent that will remove an unconfirmed home on exit', () => {
+  const script = join(import.meta.dirname, '../scripts/opencode-coordinator-start-proof.mjs');
+  const result = spawnSync(process.execPath, [script], {
+    env: { ...process.env, PATH: '' }, timeout: 5000, encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Run directly without test-state cleanup/u);
+});
+
+test('the configured default differs from the stored selection and both use the same local endpoint', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'coordinator-config-'));
+  configure(dir, 'build', 12345);
+  const config = JSON.parse(readFileSync(join(dir, 'opencode.json'), 'utf8'));
+  assert.equal(config.model, 'localprobe/fallback');
+  assert.deepEqual(Object.keys(config.provider.localprobe.models).sort(), ['fallback', 'probe']);
+  assert.equal(config.provider.localprobe.options.baseURL, 'http://127.0.0.1:12345/v1');
+});
+
+test('a source title buffered before Escape cannot signal cancellation', { skip: process.platform !== 'darwin' }, t => {
+  const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
+  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
+  const dir = mkdtempSync(join(tmpdir(), 'coordinator-cancel-'));
+  const stub = String.raw`
+import os, time, tty
+tty.setraw(0)
+os.write(1, b"Start orchestrator session")
+while os.read(0, 1) != b"\r": pass
+os.write(1, b"SourceRoot Start a new orchestrator session")
+assert os.read(0, 1) == b"\x1b"
+open("escaped", "x").close()
+time.sleep(4)
+`;
+  const result = spawnSync('python3', ['-I', '-c', terminal, '1', 'python3', '-I', '-c', stub], {
+    cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, timeout: 10000, encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /TimeoutError: b'SourceRoot'/u);
+  assert.ok(existsSync(join(dir, 'escaped')));
+  assert.ok(existsSync(join(dir, 'stopped')), result.stderr);
+  assert.ok(!existsSync(join(dir, 'cancelled')));
+});
 
 function fixture(agent) {
   const root = (id, name) => ({
@@ -25,7 +71,8 @@ for (const agent of ['build', 'plan']) {
       rows => { rows[2].route.sessionID = 'ses_old'; },
       rows => { rows[2].sessions[1].id = 'ses_other'; },
       rows => { rows[2].sessions[1].agent = agent; },
-      rows => { rows[2].sessions[1].model.id = 'other'; },
+      rows => { rows[2].sessions[1].model.id = 'fallback'; },
+      rows => { rows[3].sessions[0].model.id = 'fallback'; },
       rows => { rows[2].sessions[1].messages++; },
       rows => { rows[3].route.sessionID = 'ses_new'; },
       rows => { rows[3].sessions[0].agent = 'aidrian-coordinator'; },

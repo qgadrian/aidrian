@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { prepareCopy, terminal, verifiedText, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
+import { driver, prepareCopy, ShutdownUnconfirmed, terminal, verifiedText, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
 
 test('shared handoff check and verify preserve the entire printed brief and refuse a changed copy', async () => {
   await withHome(tmpdir(), async dir => {
@@ -113,6 +113,34 @@ for (const [failure, change] of Object.entries({
     assert.throws(() => verifyTransition(rows), assert.AssertionError);
   });
 }
+
+test('a stuck PTY leader exhausts the reap deadline and retains the home', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'pty-reap-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // No real process group: advance a fake clock while the leader stays unreapable.
+  const stub = `
+import os, pty, time
+pty.fork = lambda: (123, os.open(os.devnull, os.O_RDONLY))
+os.killpg = lambda pid, sig: None
+def stuck(pid, flags):
+    assert flags == os.WNOHANG
+    return (0, 0)
+os.waitpid = stuck
+time.monotonic = iter(range(10)).__next__
+`;
+  let home, result;
+  await assert.rejects(withHome(base, async dir => {
+    home = dir;
+    result = spawnSync('python3', ['-I', '-c', stub + driver('[]'), '1'], {
+      cwd: dir, timeout: 5000, encoding: 'utf8',
+    });
+    if (result.error) throw result.error;
+  }), ShutdownUnconfirmed);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /TimeoutError: PTY leader not reaped/u);
+  assert.ok(existsSync(join(home, 'launching')));
+  assert.ok(!existsSync(join(home, 'stopped')));
+});
 
 test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' }, t => {
   const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });

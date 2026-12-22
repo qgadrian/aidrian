@@ -72,15 +72,16 @@ async function observe(ctx, agent, model, cancelled) {
   return [before, cancel, await snapshot(), await back()];
 }
 
-// Allow the terminal to consume Escape before reopening, and mount confirmation before Enter.
-const terminal = driver(String.raw`[
+// Sending Escape clears the driver's buffer. Require a new source redraw before reopening.
+export const terminal = driver(String.raw`[
   (b"Start orchestrator session", b"\x1b[B\x1b[B\x1b[B\r"),
-  (b"Start a new orchestrator session", lambda: (os.write(fd,b"\x1b"),time.sleep(.4),open("cancelled","x").close())),
+  (b"Start a new orchestrator session", b"\x1b"),
+  (b"SourceRoot", lambda: open("cancelled","x").close()),
   (b"Start orchestrator session", b"\x1b[B\x1b[B\x1b[B\r"),
   (b"Start a new orchestrator session", lambda: (time.sleep(.5),os.write(fd,b"\r"))),
   (b"TrialComplete", b"")]`);
 
-function configure(dir, agent, port) {
+export function configure(dir, agent, port) {
   const plugins = join(import.meta.dirname, '../plugins');
   const plugin = join(dir, 'config/opencode/plugins/trial');
   mkdirSync(plugin, { recursive: true });
@@ -89,9 +90,9 @@ function configure(dir, agent, port) {
   delete agents['aidrian-orchestrator'];
   writeFileSync(join(dir, 'opencode.json'), JSON.stringify({
     agents, plugins: [{ package: join(plugins, 'aidrian'), options: { orchestration: true } }],
-    model: 'localprobe/probe', provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
+    model: 'localprobe/fallback', provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
       options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' },
-      models: { probe: { name: 'probe', tool_call: true } } } },
+      models: { fallback: { name: 'fallback', tool_call: true }, probe: { name: 'probe', tool_call: true } } } },
   }));
   writeFileSync(join(dir, 'config/opencode/cli.json'), JSON.stringify({
     plugins: [{ package: join(plugins, 'aidrian-opencode-mod'), options: { providerUsage: { enabled: false } } }],
@@ -131,6 +132,7 @@ async function trial(dir, agent) {
 }
 
 if (isProofEntry(import.meta)) {
+  assert.ok(!process.env.AIDRIAN_TEST_STATE, 'Run directly without test-state cleanup to retain an unconfirmed home.');
   const base = realpathSync(tmpdir());
   checkParents(base);
   for (const agent of ['build', 'plan']) {

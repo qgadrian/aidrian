@@ -174,13 +174,23 @@ export function verify(mode, root, events, children, receipts, steps, markers = 
 }
 
 export function summaryMarker(content, [child, marker]) {
-  const checkpoint = content.match(/<conversation-checkpoint>\s*<summary>([^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>\s*<\/conversation-checkpoint>/su);
+  // OpenCode 2.6.7 puts its own prose between the opening tag and the summary ("The following is a
+  // summary and serialized record of earlier conversation."). Accept that preamble or none, because it
+  // is host text that other releases may omit; `[^<]*` still refuses any other tag in between.
+  const checkpoint = content.match(/<conversation-checkpoint>[^<]*<summary>([^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>\s*<\/conversation-checkpoint>/su);
   const tag = checkpoint?.[1].match(/(?:^|\s)assignment-result:(ses_\w+):(\w+)(?=\s|$)/u);
   assert.deepEqual(tag?.slice(1), [child, marker], 'Missing first receipt in delivered summary');
   // The match accounts for one opening and closing tag of each kind. Reject any others.
   assert.equal(content.match(/<\/?(?:conversation-checkpoint|summary|recent-context)\b/gu).length, 6);
   assert.equal(content.match(/assignment-result:/gu)?.length, 1);
   return tag[2];
+}
+
+function inRecentContext(content, match) {
+  const open = content.indexOf('<recent-context>');
+  const close = content.indexOf('</recent-context>', open + 1);
+  return open !== -1 && close !== -1 &&
+    match.index > open + '<recent-context>'.length - 1 && match.index + match[0].length <= close;
 }
 
 function receiptInHistory(messages, expected, first) {
@@ -208,7 +218,11 @@ function receiptInHistory(messages, expected, first) {
       const end = content.lastIndexOf('</conversation-checkpoint>');
       const before = match.index + match[0].length <= start;
       const after = end > start && match.index > end;
-      assert.ok(before || after, 'Child receipt must be outside the checkpoint');
+      // On the turn that delivers the summary, the host hands the new receipt inside that checkpoint's
+      // recent context, under "[Synthetic context]:". Before any summary, a receipt there is replayed
+      // history, so it stays rejected; its identity is still checked against the expected pair above.
+      assert.ok(before || after || (first && inRecentContext(content, match)),
+        'Child receipt must be outside the checkpoint, or in the delivered summary\'s recent context');
     }
     receipt = message;
   }

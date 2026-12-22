@@ -150,6 +150,7 @@ test('only explicit commitments to continue verification announce work', () => {
     'We will continue reviewing.', 'I will continue verifying the results.',
     '**HAL9K** will continue verification.', 'Merged. _We_ will continue reviewing.',
     'Merged. HAL9K will continue verification. The deadline is tomorrow.',
+    'Merged. Checks passed! **HAL9K** will continue verification.',
     '**I’ll continue testing** for tomorrow’s release.', 'Checks passed! _We will continue reviewing._'];
   assert.deepEqual(promises.filter(message => !fires(message)), []);
   assert.ok(!fires(promises[0], { running: true }));
@@ -159,6 +160,11 @@ test('only explicit commitments to continue verification announce work', () => {
     'Tomorrow, HAL9K will continue verification.',
     'Tomorrow, **HAL9K** will continue verification.', '**HAL9K** will continue verification tomorrow.',
     'The cancelled plan said ‘HAL9K will continue verification.’',
+    'The cancelled plan said “Review complete? I will continue testing.”',
+    'The plan said "Merged. **HAL9K** will continue verification."',
+    'The note read ‘Checks passed! We will continue reviewing.’',
+    'Example: `Merged. I’ll continue verifying.`',
+    '> Checks passed! I will continue testing.',
     'Tomorrow, **I’ll continue testing.**', 'Later,\nwe will continue reviewing.',
     'Merged. HAL9K will continue verification tomorrow.',
     'HAL9K will continue verification once Adrian approves.', 'We will continue reviewing. Agreed?',

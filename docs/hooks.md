@@ -2510,6 +2510,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 - "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
 - “I'll continue testing”, “we will continue reviewing” and promises to continue verification or verifying.
   These forms must start a sentence with “I”, “we” or the configured AI name, optionally with Markdown emphasis.
+  Earlier sentences in the last paragraph may precede the promise only if they contain no quotation marks,
+  apostrophes, backticks or `>` markers. This keeps quoted plans from triggering a reminder.
   Neither “Tomorrow, we'll continue testing” nor “Verification continues” counts;
 - "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.
 

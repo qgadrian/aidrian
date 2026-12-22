@@ -26,7 +26,11 @@ function project(t) {
   mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
   mkdirSync(subagents, { recursive: true });
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  writeFileSync(path.join(base, 'sessions/s1.jsonl'), '');
+  // A session's transcript, as Claude Code starts it: with an `agent-setting` line only when it runs as an agent.
+  const runsAs = (agent) => writeFileSync(path.join(base, 'sessions/s1.jsonl'), [
+    { type: 'last-prompt', sessionId: 's1' }, ...(agent ? [{ type: 'agent-setting', agentSetting: agent, sessionId: 's1' }] : []),
+  ].map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+  runsAs('aidrian:orchestrator');
   const saved = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = path.join(base, 'state');
   t.after(() => (saved === undefined ? delete process.env.XDG_STATE_HOME : (process.env.XDG_STATE_HOME = saved)));
@@ -40,14 +44,16 @@ function project(t) {
   const recorded = JSON.parse(fixture('claude-code/side-agent-stop.json')
     .replaceAll('<sessions>', path.join(base, 'sessions')).replaceAll('<session>', 's1').replaceAll('<cwd>', dir));
   const stop = (input, env = {}) => hookCall(SCRIPT, { input: JSON.stringify(input), cwd: dir, env: { ...process.env, ...env } });
-  return { base, dir, subagents, rows, recorded, stop, filed: () => lessons(pluginInboxPath()) };
+  return { base, dir, subagents, rows, recorded, runsAs, stop, filed: () => lessons(pluginInboxPath()) };
 }
 
 test('Claude Code: the stop of an agent the host runs for itself is logged apart, never sent back, and files no lesson', async (t) => {
-  const { rows, recorded, stop, filed } = project(t);
-  for (const input of [recorded.post, recorded.pre, { ...recorded.post, agent_type: '' }]) {
-    assert.deepEqual(await stop(input, recorded.env), { status: 0, stdout: '', stderr: '' });
-  }
+  const { rows, recorded, runsAs, stop, filed } = project(t);
+  const quiet = async (input) => assert.deepEqual(await stop(input, recorded.env), { status: 0, stdout: '', stderr: '' });
+  await quiet(recorded.post);
+  await quiet(recorded.pre);
+  runsAs(null);
+  await quiet({ ...recorded.post, agent_type: '' });
   assert.deepEqual(rows().map((row) => [row.event, row.session_id, row.agent_id, row.agent_type]), [
     ['side_stop', 's1', 'a8a80d93277de48f0', 'aidrian:orchestrator'],
     ['side_stop', 's1', 'a83d155ff4e14fffc', 'aidrian:orchestrator'],
@@ -70,6 +76,18 @@ test('Claude Code: a dispatched agent keeps the delivery check, whichever of its
   assert.equal((await stop(input, recorded.env)).status, 2, 'no transcript of the session either');
   assert.deepEqual(rows().map((row) => [row.event, row.sent_back]), Array(4).fill(['stop', true]));
   assert.deepEqual(filed().map((lesson) => [lesson.key, lesson.seen]), [['delivery-check:aidrian:orchestrator', 4]]);
+});
+
+// A dispatched agent's files can be lost while the session's own transcript stands. Its type still tells it apart.
+test('Claude Code: a dispatched agent of another type is checked with both its files lost', async (t) => {
+  const { rows, recorded, runsAs, stop } = project(t);
+  const type = 'aidrian:backend-developer';
+  assert.equal((await stop({ ...recorded.post, agent_type: type }, recorded.env)).status, 2, 'beside a session that runs as an agent');
+  runsAs(null);
+  for (const agent of [type, 'general-purpose', 'aidrian:orchestrator']) {
+    assert.equal((await stop({ ...recorded.post, agent_type: agent }, recorded.env)).status, 2, `${agent}, beside a session with none`);
+  }
+  assert.deepEqual(rows().map((row) => [row.event, row.sent_back]), Array(4).fill(['stop', true]));
 });
 
 // OpenCode's bridge sends no transcript path, and Codex may send a path of a transcript this plugin cannot read: neither

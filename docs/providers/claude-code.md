@@ -169,11 +169,13 @@ manual or automatic, whose message is the whole summary. Such a stop:
 - names an `agent_transcript_path` whose file, and the `.meta.json` beside it, Claude Code never writes, while an agent a
   session dispatched had both on disk when it stopped.
 
-The adapter reads that last mark as `capabilities.sideAgentStop`, and only while the session's own transcript is on disk, so
-a session that keeps no transcripts has every stop checked. The stop hook then checks nothing and logs a
+The adapter reads the last two marks as `capabilities.sideAgentStop`. It takes the session's agent from the `agent-setting`
+line at the start of the session's own transcript, so an agent of any other type is checked even when its files are lost,
+and a session that keeps no transcripts has every stop checked. The stop hook then checks nothing and logs a
 [`side_stop`](../dispatch-log.md#side_stop-when-an-agent-the-host-runs-for-itself-ends) row. A summary names the files and
 test runs of the whole session, so the delivery check once sent such stops back and filed each as the main agent's
-lesson. In one month's logs none of them stopped a second time, so the send-back changed nothing.
+lesson. In one month's logs none of them stopped a second time, so the send-back changed nothing. There the session's
+agent matched 2,819 of 2,824 such stops, and differed for 23,539 of 23,777 dispatched agents.
 Not seen live: another side agent, such as the recap after the user was away.
 
 ## Quorum participation

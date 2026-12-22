@@ -21,13 +21,30 @@ import { shellAliases } from './claude-code-shell.mjs';
 import { FOREGROUND, findTask, readTask } from './claude-code-tasks.mjs';
 import { trustProblem } from './claude-code-trust.mjs';
 import { responseObjects } from './response.mjs';
+import { readOwnText } from '../fs.mjs';
 
 const agentName = (env) => env.CLAUDE_CODE_AGENT || null;
 const onDisk = (file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
-function sideAgentStop({ agent_id: id, agent_transcript_path: own, transcript_path: main }) {
+// The agent the session of the transcript `main` runs as, by the `agent-setting` line in its first 8 KB: null with none,
+// as in a session with no --agent, and undefined when the transcript cannot be read.
+function sessionAgent(main) {
+  const head = readOwnText(main, 8 * 1024);
+  if (head === null) return undefined;
+  for (const line of head.split('\n')) {
+    if (!line.includes('"agent-setting"')) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry.type === 'agent-setting') return entry.agentSetting || null;
+    } catch {
+      // A line the cap cut, or no JSON: read the next.
+    }
+  }
+  return null;
+}
+function sideAgentStop({ agent_id: id, agent_type: type, agent_transcript_path: own, transcript_path: main }) {
   if (typeof id !== 'string' || typeof own !== 'string' || typeof main !== 'string') return false;
-  if (path.basename(own) !== `agent-${id}.jsonl` || !onDisk(main)) return false;
-  return !onDisk(own) && !onDisk(own.replace(/\.jsonl$/u, '.meta.json'));
+  if (path.basename(own) !== `agent-${id}.jsonl` || onDisk(own) || onDisk(own.replace(/\.jsonl$/u, '.meta.json'))) return false;
+  return sessionAgent(main) === (type || null);
 }
 const effort = (env) => env.CLAUDE_EFFORT || null;
 // What a session in a linked worktree reads from the main checkout (the adapter's `mainCheckoutPaths`, below).
@@ -482,7 +499,9 @@ export default {
     // Whether a SubagentStop comes from an agent the host runs for itself: a prompt suggestion after a turn, or a
     // compaction's summary. It fires no SubagentStart, carries the main session's agent type, and names a transcript the
     // host never writes, nor its `.meta.json`, while a dispatched agent has both when it stops (seen on 2.1.355). The
-    // session's own transcript must exist, so a host that keeps no transcripts at all has no stop left unchecked.
+    // session's own transcript must say it runs as that type, so a dispatched agent of another type is checked even with
+    // its files lost, and a host that keeps no transcripts at all has no stop left unchecked.
+    // Accepted residual: a dispatched agent of the session's own type whose two files are both lost reads as the host's own.
     // docs/providers/claude-code.md#side-agents.
     sideAgentStop,
     // A background shell's end reaches the subagent that started it as a task notification, and starts it again after it

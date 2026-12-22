@@ -359,7 +359,7 @@ export function settings(context) {
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
     const session = sourceSession(context);
-    const current = session === null ? '' : ` · This session: ${profileName(context.data.session, session) ?? 'no named profile'}`;
+    const current = session === null ? '' : ` · This session: ${profileName(context.data?.session, session) ?? 'no named profile'}`;
     const name = await dialog.select({
       title: `Model profiles · Default: ${label ?? 'unknown'}${current}`,
       options: [

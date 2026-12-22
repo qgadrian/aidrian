@@ -25,7 +25,7 @@
 // counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true }
 // to that file as it loads, and the file fails there when it cannot, then { file, ms, git, other } when the process exits,
 // if it can: the script fails a run in which a file that started left no row. It removes the variable, so nothing a test
-// starts inherits it; without it, node:child_process stays as it is.
+// starts inherits it; without it, it counts nothing.
 import childProcess from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';

@@ -17,12 +17,17 @@
 // budget, naming each such file and the two ways out on stderr, or when the budget file cannot be read. It exits 1 too
 // when a file that started left no row, naming the file, or when the log cannot be read, as when it was removed or
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
+//
+// Summary: the last lines on stderr name each failing file's first failure, what the budget check found, and the exit
+// status (test-failures.mjs), so a run read through `tail` keeps why it failed.
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { formatSummary, reporterArgs } from './test-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;
@@ -116,35 +121,36 @@ function rowsLost(lines) {
   return [...count(isStart)].flatMap(([file, starts]) => (starts > (rows.get(file) ?? 0) ? [`${file} left no row of its child processes in the test log, so its budget cannot be judged: run it again.`] : []));
 }
 
-// The lines that name each file over its budget, and the two ways out, or none when every file is within it.
+// The lines that name each file over its budget, or none when every file is within it.
 function overBudget(rows, budget) {
-  const over = rows.filter(isRow).flatMap((row) => {
+  return rows.filter(isRow).flatMap((row) => {
     const name = path.basename(row.file);
     const allowed = budget.files[name] ?? budget.default;
     const count = row.git + row.other;
     return count > allowed ? [`${row.file} started ${count} child processes (${row.git} git, ${row.other} other), over its budget of ${allowed} in ${BUDGET_FILE}.`] : [];
   });
-  if (!over.length) return [];
-  return [
-    '',
-    ...over,
-    "Run its commands and hooks in the test's process (docs/test-processes.md, Commands in the test's process, and docs/contributing.md, Hooks in the test's process),",
-    `or add or raise its entry in ${BUDGET_FILE}, by the rule in docs/test-processes.md, Child-process budget, in the same pull request, and say why in the pull request's description.`,
-    '',
-  ];
 }
+
+// What a file over its budget can do, on stderr after the lines that name it.
+
+const WAYS_OUT = [
+  "Run its commands and hooks in the test's process (docs/test-processes.md, Commands in the test's process, and docs/contributing.md, Hooks in the test's process),",
+  `or add or raise its entry in ${BUDGET_FILE}, by the rule in docs/test-processes.md, Child-process budget, in the same pull request, and say why in the pull request's description.`,
+];
 
 const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-test-log-'));
 const log = path.join(dir, 'files.jsonl');
 // Created and held open before the runner starts: readLog reads the starts through it once the log's path is gone.
 writeFileSync(log, '');
 const held = openSync(log, 'r');
+const report = path.join(dir, 'failures.jsonl');
 const args = process.argv.slice(2);
 // Limit contention per local invocation without raising Node's default or masking an invalid override.
 if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg === '--test-concurrency' || arg.startsWith('--test-concurrency='))) {
   args.unshift('--test-concurrency=2');
 }
-const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...args], {
+const reporters = reporterArgs(args, report, { tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
+const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...reporters, ...args], {
   stdio: 'inherit',
   env: { ...process.env, AIDRIAN_TEST_LOG: log },
 });
@@ -165,11 +171,11 @@ function attempt(what, step) {
 }
 
 // The budget, judged only when the runner passed: a file over it, a file that left no row, a log that cannot be read,
-// or a budget that cannot be read fails the run.
+// or a budget that cannot be read fails the run. Gives the problems the summary repeats, or none.
 function judge(lines, unreadable) {
   if (unreadable) {
     attempt('name the log it could not read', () => process.stderr.write(`Could not read the test log ${log}: ${unreadable.message}\n`));
-    return 1;
+    return ['The test log could not be read, so no budget was judged.'];
   }
   const lost = rowsLost(lines);
   if (lost.length) attempt('name the files that left no row', () => process.stderr.write(`\n${lost.join('\n')}\n`));
@@ -178,13 +184,22 @@ function judge(lines, unreadable) {
     over = overBudget(lines, readBudget());
   } catch (error) {
     attempt('name the budget it could not read', () => process.stderr.write(`Could not read the child-process budget ${BUDGET_FILE}: ${error.message}\n`));
-    return 1;
+    return [...lost, `The child-process budget ${BUDGET_FILE} could not be read.`];
   }
-  if (over.length) attempt('name the files over their budget', () => process.stderr.write(over.join('\n')));
-  return lost.length || over.length ? 1 : 0;
+  if (over.length) attempt('name the files over their budget', () => process.stderr.write(['', ...over, ...WAYS_OUT, ''].join('\n')));
+  return [...lost, ...over];
 }
 
-runner.on('exit', (code) => {
+// The failures the reporter wrote, or none when it wrote no file.
+function readFailures() {
+  try {
+    return parseLines(readFileSync(report, 'utf8')).filter((failure) => typeof failure?.file === 'string' && typeof failure.kind === 'string');
+  } catch {
+    return [];
+  }
+}
+
+runner.on('exit', (code, signal) => {
   let status = code ?? 1;
   try {
     let lines = [];
@@ -196,9 +211,12 @@ runner.on('exit', (code) => {
     }
     const rows = lines.filter((line) => !isStart(line));
     attempt('print the table of test files', () => process.stderr.write(formatTable(rows)));
-    if (status === 0) status = judge(lines, unreadable);
+    const problems = status === 0 ? judge(lines, unreadable) : [];
+    if (problems.length) status = 1;
+    const failed = readFailures();
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+    attempt('print the run summary', () => process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems })));
   } finally {
     process.exit(status);
   }

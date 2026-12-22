@@ -9,6 +9,7 @@ The rest of how the suite runs is in [contributing.md](contributing.md#build-and
 processes together, as the table after a run counts them: `{ "default": 300, "files": { "<name>.test.mjs": <count> } }`.
 A file with no entry is held to the default. After a run whose tests passed, `scripts/run-tests.mjs` exits 1 when a file
 that ran is over its budget, and names the file, its count, and its budget; a file that did not run is not judged.
+The [run summary](contributing.md#build-and-check) repeats those lines last.
 A budget file that cannot be read or has another shape fails a run whose tests passed too, and names the budget file.
 Each file's preload logs the file's start as it loads, and a file whose start it cannot log fails there; its row of counts
 it logs as the file exits, if it can. A file that started and left no row fails a run whose tests passed, named on stderr,

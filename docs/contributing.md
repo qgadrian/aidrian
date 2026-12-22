@@ -56,7 +56,11 @@ and passes the runner's output through. After the run it prints on stderr the te
 each with its seconds, its `git` calls, and its other child processes, and a line of totals summed over every file that ran, one shard's in CI:
 the numbers a change to the suite's time moves. The counts cover the processes a test file's own process starts:
 a command or hook a test starts counts as one, and the processes it starts in turn are not counted.
-A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table.
+The last lines on stderr are the run summary: for each failing file its first failure, by its line in the source, its
+error class, and the cause of a failed command, such as `(disk full)`; what the budget check found; and `Result: exit N` with the reason.
+It is at most 32 lines and 4 KB, so `npm test -- <files> 2>&1 | tail -40` keeps all of it. It holds no error message, argument, or output, which can carry a
+secret or a private path: read those above it. When only the budget check fails, the summary adds `ℹ fail 1`, so the counts show no pass either.
+A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
 
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention

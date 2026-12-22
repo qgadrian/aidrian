@@ -54,10 +54,19 @@ function changedCalls(source, addedAt) {
   for (const [i, token] of tokens.entries()) {
     if (token.type !== 'word' || tokens[i + 1]?.value !== '(') continue;
     const end = pairs.get(i + 1);
-    if (end === undefined || tokens[i - 1]?.value === 'function' || tokens[end + 1]?.value === '{') continue;
-    const fixture = token.value === 'repo' && !['.', '?.'].includes(tokens[i - 1]?.value)
+    if (end === undefined || tokens[i - 1]?.value === 'function') continue;
+    const member = ['.', '?.'].includes(tokens[i - 1]?.value);
+    const fixture = token.value === 'repo' && !member
       && tokens[i + 2]?.value === 't' && [',', ')'].includes(tokens[i + 3]?.value);
     if (!fixture && !heavy.has(token.value) && !isWrapper(token.value, i)) continue;
+    if (tokens[end + 1]?.value === '{' && !member && tokens[i + 2]?.type !== 'str') {
+      if (tokens[end + 1].line === tokens[end].line || tokens[i - 1]?.value === '*') continue;
+      // A newline can end a call at top level or in a statement block, but not in an object or class body.
+      const open = tokens.findLastIndex(({ value }, j) => j < i && value === '{' && pairs.get(j) > i);
+      const blockAfter = ['=>', ')', '{', '}', ';', 'else', 'try', 'finally', 'do', 'static'];
+      if (open > 0 && !blockAfter.includes(tokens[open - 1].value)) continue;
+    }
+    // Review edits confined to the interior of a multiline string or template segment: only its start has a token.
     if (tokens.slice(i, end + 1).some(({ line }) => added.has(line))) calls.push(token);
   }
   return calls;
@@ -186,6 +195,18 @@ test('only added token lines in the call count, even when only a nested argument
   assert.match(problems[0], /:2\b.*spawnSync/u);
   assert.deepEqual(findings([sample(source, [4, 5, 10])]), []);
   assert.deepEqual(findings([sample(source, [])]), []);
+});
+
+test('calls before standalone blocks still need proof', () => {
+  for (const call of ['spawn(cmd)', 'r.git(cmd)', 'spawn("node")']) {
+    const problems = findings([sample(`${call}\n{ check(); }`)]);
+    assert.equal(problems.length, 1, call);
+    assert.match(problems[0], /:1\b.*process-proof:/u);
+  }
+  assert.equal(findings([sample('test("case", () => { spawn(cmd)\n{ check(); } });')]).length, 1);
+  assert.deepEqual(findings([sample('function spawn(cmd)\n{}')]), []);
+  assert.deepEqual(findings([sample('const obj = { spawn(cmd)\n{} };')]), []);
+  assert.deepEqual(findings([sample('class Runner { spawn(cmd)\n{} }')]), []);
 });
 
 test('declarations, examples and ordinary in-process calls need no proof', () => {

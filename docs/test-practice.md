@@ -42,8 +42,9 @@ request needs a merge commit. Push and release check the latest commit only, not
 version files. Missing history or unreadable inputs fail the check. Run the focused test explicitly when
 the changed-test selection omits it.
 
-The guard checks added token lines from the callee through the closing parenthesis, including edits to
-multiline arguments. Blank and comment-only lines do not count. It recognizes `spawnSync`, `spawn`,
+The guard checks added lines where a token starts, from the callee through the closing parenthesis,
+including in multiline arguments. Review edits confined to the interior of a single multiline string
+or template segment by hand. Blank and comment-only lines do not count. It recognizes `spawnSync`, `spawn`,
 `execFileSync`, `execFile`, `execSync`, `fork`, `git`, `.git`, `runGit`, `runProcess`, `runFixture`, `routeRepo`,
 bare `repo(t, …)` and calls to simple same-file arrows that directly return a child launch.
 For a bare call, a local arrow takes precedence over a same-named launcher in another block.

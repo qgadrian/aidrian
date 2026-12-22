@@ -6,6 +6,40 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+## Check readiness before dispatch
+
+From a built harness checkout with the local OpenCode V2 service running:
+
+```sh
+node scripts/opencode-readiness.mjs /absolute/project --agent aidrian-explorer --agent translator --skill aidrian:knowledge
+```
+
+Repeat either flag for the exact IDs needed. A packaged skill such as `aidrian:knowledge` maps to
+its OpenCode ID `knowledge`. Add `--session ses_ID` for a specific root in that same directory.
+The script reads only selected inventory types and the optional root through `opencode api`.
+It uses the managed local service discovered from the caller's home and XDG directories.
+OpenCode authenticates through the discovered endpoint. An explicit `--server` connection
+is outside this check, so the script leaves `OPENCODE_PASSWORD` and `OPENCODE_SERVER_PASSWORD`
+out of the child environment. See [OpenCode 2.6.6 connection selection](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/services/server-connection.ts#L27-L63).
+It prints JSON, not prompts, paths, permission rules, model choices or service errors.
+It never installs roles, grants permissions, changes a session or calls a specialist.
+
+`packaged` means the definition passed catalog inspection; `native` means a project specialist
+passed profile inspection. For `missing`, check the exact ID and installation in that directory.
+For `conflict` or `ineligible`, compare the active definition, mode, visibility and permissions.
+A `visible` skill is listed, not necessarily permitted. `unknown` is not absence: check the service,
+directory and root ID and rerun. An empty inventory gets one retry.
+
+Build and native inheritance make no named-profile claim. For a named coordinator, `confirmed`
+means a local replay selected a model for a fresh direct call assuming orchestration is enabled.
+The check cannot verify that the running service registered the hook or will dispatch the role.
+For `outside profile`, preview and reapply the profile while idle, explicitly selecting native roles.
+Unverified choices remain `unknown`. A read-only OpenCode 2.6.6 trial from a different worktree
+used `x-opencode-directory` to select the launch root. Both `agent.list` and `skill.list` returned
+that `location.directory` and a `data` array. `session.get` returned the Build root under `data`.
+The check identified a packaged role, a visible skill and Build without dispatch. Named profile
+cases use fixture responses.
+
 ## Optional agent definitions
 
 From a checkout, print the native JSON for selected agents:
@@ -347,6 +381,8 @@ reflects removal, new direct calls to that specialist stop.
 Older sessions and roles not covered by the confirmation
 need a new preview and profile application while idle.
 
+For a custom subagent, a missing role in the confirmed profile means the session cannot
+authorize the call, not that the agent is uninstalled. Check OpenCode's agent list first.
 For installed custom subagents, select individual names in **Optional native specialists**,
 then **Review assignments**. None start selected. The confirmation groups names by fixed
 profile fallback model and ordered permissions (resource patterns omitted). Native model
@@ -406,6 +442,8 @@ The preview lists one role per line without the `aidrian-` prefix, or two lines 
 too long for the dialog. It names a source only for assignments that the chosen profile did not set.
 Confirmations use the same table, except adaptive effort and model alternatives, which show exact identifiers.
 The picker's title shows the saved default and, separately, the open session's profile.
+Home omits the session label. A child shows its root's profile but cannot apply changes.
+`no named profile` differs from a profile named `none`.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
@@ -432,7 +470,9 @@ selections to native inheritance. Existing sessions keep their original assignme
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
 session launched with a named profile or had one applied, in that session and its children. The
 label names the profile last applied, so it stays after a manual model switch or a later profile edit.
-OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
+`no named profile` means the root has no named profile. `profile (unavailable)` means the
+cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
+OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
 plugin slot in the row that shows the agent and model.

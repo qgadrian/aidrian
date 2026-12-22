@@ -26,6 +26,11 @@ export function preferences(options, saved = {}) {
   };
 }
 
+export function resolveProviderOptions(options, enabled, codex) {
+  const usage = options.providerUsage;
+  return { ...usage, enabled, codexLimits: codex ?? usage?.codexLimits };
+}
+
 export function parseField(key, input) {
   const value = input.trim();
   if (key === 'ticketPrefixes') {

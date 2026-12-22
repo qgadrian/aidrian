@@ -8,11 +8,6 @@ import { usage } from './profile-outcomes.mjs';
 
 export const usageThresholds = [40, 60, 85];
 
-export function resolveProviderOptions(options, prefs, codex) {
-  const usage = options.providerUsage;
-  return { ...usage, enabled: prefs.providers, codexLimits: codex ?? usage?.codexLimits };
-}
-
 export function codexEnabled(options) {
   return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
 }

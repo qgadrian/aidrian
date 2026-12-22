@@ -129,6 +129,16 @@ test('the profile label reads what the root session launched with, from the root
   assert.equal(profileLabel(sessions, undefined), undefined);
 });
 
+// Solid runs in the host. Check the dependency boundary without loading the TUI.
+test('limit refresh tracks provider visibility rather than the whole settings object', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  assert.match(source, /const providersEnabled = createMemo\(\(\) => prefs\(\)\.providers\)/u);
+  assert.match(source, /resolveProviderOptions\(context\.options, providersEnabled\(\), account\.codex\)/u);
+  const refresh = source.slice(source.indexOf('revision()'), source.indexOf('void refreshLimits()'));
+  assert.match(refresh, /providerOptions\(\)/u);
+  assert.doesNotMatch(refresh, /prefs\(\)/u);
+});
+
 // OpenCode hashes this whole graph twice at every terminal start. Load command-only modules with load.mjs instead.
 test('the cockpit start graph stays small', () => {
   const seen = new Set();

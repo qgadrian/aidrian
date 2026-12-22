@@ -1,8 +1,8 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configure, preferences, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { providerUsage, resolveProviderOptions, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { configure, preferences, resolveProviderOptions, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 test('only navigate after confirming stored child assignments', async () => {
@@ -134,7 +134,7 @@ test('saved provider visibility overrides CLI defaults for totals, pins and limi
   const sessions = { root: () => 'root', get: () => ({}), message: { list: () => [reply] } };
   const resolve = providers => {
     const cli = { providerUsage: { enabled: !providers, alwaysShowProviders: ['pinned'] } };
-    return resolveProviderOptions(cli, preferences(cli, { providers }), null);
+    return resolveProviderOptions(cli, preferences(cli, { providers }).providers, null);
   };
   const enabled = resolve(true);
   assert.deepEqual(sessionUsage(sessions, 'root', enabled, false), [

@@ -522,7 +522,9 @@ Omit `alwaysShowProviders` for session providers only, or set it to `true` to pi
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
-default in either direction for totals, pins and all limit reads. Go checks for available limits even before the
+default in either direction for totals, pins and all limit reads. Changing unrelated cockpit
+settings does not restart limit reads. **Refresh cockpit** requests fresh limits.
+Go checks for available limits even before the
 first model reply; Codex and Claude need a used or pinned provider.
 
 Subscription meters are independent of the Context meter:

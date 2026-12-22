@@ -18,7 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { attended, excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1306,7 +1306,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [29, 8, 3]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [33, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1414,10 +1414,12 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), false, id);
+    assert.equal(manual.has(id), attended.includes(id), id);
+    assert.equal(entry.autoinvoke, manual.has(id) ? false : undefined, id);
+    const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
     assert.equal(readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n'),
-      `---\nname: ${entry.name}\ndescription: ${entry.description}\n---\n\n${entry.content}`);
+      `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n${entry.content}`);
   }
   const skill = skills.get('knowledge');
   assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));

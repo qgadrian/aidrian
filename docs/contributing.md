@@ -32,6 +32,9 @@ as a pass when no test matches, so the pass count alone cannot prove registratio
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
 
+`test/repository-contracts.test.mjs` holds the checks of every tracked file, such as the names no file may hold. No changed
+file's name leads to it, so keep it to about a second: it is the file [`testing.changedAlso`](config.md#testing) can add to every change.
+
 For **advisory local feedback** while editing, run `node scripts/local-feedback.mjs plugins/aidrian/opencode/call.mjs`.
 Put `--list` before the paths to preview the selection. Supply explicit repository-relative paths: top-level
 `test/*.test.mjs` files run directly, and `.mjs` sources anywhere under `plugins/aidrian/` select top-level tests

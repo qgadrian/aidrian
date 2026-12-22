@@ -358,12 +358,28 @@ live definition, including instructions, permission order and request settings. 
 nor request headers enter the picker or profile metadata. After changes, apply the profile again
 while idle and select the role again. With **Native inheritance**, verify availability in OpenCode.
 
-On a confirmed coordinator root, a correction must resolve to the original direct child in the
-same directory, not a fork. Supply its original agent ID and session ID. The bridge checks the
+On a confirmed coordinator root, a correction must resolve to the original direct child.
+Supply its original agent ID and session ID. The bridge checks the
 stored agent even when the call omits the agent, rejects conflicting names or native model
 choices and never rewrites a correction or starts a replacement. Packaged children keep their
 native model behavior. Consent checks the current live role, not files on disk or the child's
 history. Do not resume across a definition change, even after confirming a new profile.
+
+The usual location is the coordinator's directory. A packaged author can also continue from
+the root of a registered linked Git worktree when the coordinator remains at the main checkout.
+Use the original role and child session ID together and omit any model override. The plugin
+checks the same local project, reciprocal Git registration, attached branches, matching named
+profile assignment and current model, and identical live role definitions including ordered
+permission rules at both locations. It rechecks both sessions and registration before returning.
+Forks, reverts, archived sessions, session permission overrides, native specialists and remote
+workspaces cannot use this exception. Missing evidence stops the correction.
+The registration check supports canonical paths and ordinary non-bare Git layouts.
+It declines configuration includes, worktree-specific configuration and relocated Git directories.
+
+The check never moves a session, starts a replacement or grants permissions. Native permissions
+still apply. Before continuing, the owner must verify the intended checkout, branch, reviewed
+files and outstanding authorization. Git registration alone cannot establish approval to publish.
+Install the updated server plugin at the coordinator location before relying on this check.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.

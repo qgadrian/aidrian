@@ -2,6 +2,7 @@
 
 import { setup } from './bridge.mjs';
 import { applyChoices, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
+import { linkedCheckout } from '../lib/linked-checkout.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
@@ -51,7 +52,7 @@ export async function install(context, client) {
   await setup(context, { guards, client });
   if (context.options?.orchestration === true) {
     const catalog = readCatalog();
-    await context.tool.hook('execute.before', event => applyChoices(context, event, catalog));
+    await context.tool.hook('execute.before', event => applyChoices(context, event, catalog, linkedCheckout));
     await context.rpc.register(profileRpc, {
       inspect: async () => {
         const directory = context.location.directory;

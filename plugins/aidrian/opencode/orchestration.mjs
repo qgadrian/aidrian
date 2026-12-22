@@ -314,14 +314,51 @@ async function confirmedNative(context, catalog, session, id) {
   if (!role.ref || nativeName(role.ref) === model) return model;
 }
 
-async function checkResume(context, catalog, session, { sessionID, input }) {
+// A linked checkout cannot inherit location-bound consent for a native role.
+// Compare the entire live packaged role, including ordered permission rules.
+async function linkedAuthor(context, catalog, root, child, input, inspectLinked) {
+  const { agent: id, projectID, model } = child;
+  const from = root.location.directory;
+  const to = child.location?.directory;
+  if (!inspectLinked || !to || !projectID || projectID !== root.projectID || projectID === 'global' ||
+      context.location.workspaceID || !specialist(id) || !Object.hasOwn(catalog, id) ||
+      input.agent !== id || input.model !== undefined || !model ||
+      [root, child].some(s => s.fork || s.revert || s.time?.archived != null || s.location.workspaceID ||
+        s.subpath || s.permissions?.length)) return false;
+  const choice = root.metadata.aidrianModels?.[id];
+  if (!choice || root.metadata.coordinatorProfile !== child.metadata?.coordinatorProfile ||
+      digest(choice) !== digest(child.metadata?.aidrianModels?.[id]) ||
+      nativeName(model) !== nativeName(reference(choice, id))) return false;
+  if (!inspectLinked(from, to)) return false;
+  const target = await context.agent.list({ location: { directory: to } });
+  if (target?.location?.directory !== to || target.location.workspaceID) return false;
+  const source = await context.agent.list({});
+  if (source.location?.directory !== from || source.location.workspaceID) return false;
+  const matching = list => list.data.filter(a => a.id.toLowerCase() === id);
+  const a = matching(source);
+  const b = matching(target);
+  if (a.length !== 1 || b.length !== 1 || a[0].disabled || a[0].hidden !== false ||
+      !Array.isArray(a[0].permissions) || digest(a[0]) !== digest(b[0])) return false;
+  const [role] = inspectRoles(a, catalog).roles;
+  if (!role || (role.ref && nativeName(role.ref) !== nativeName(model))) return false;
+  const [current, author] = await Promise.all([root, child].map(s => context.session.get({ sessionID: s.id })));
+  return digest(current) === digest(root) && digest(author) === digest(child) && inspectLinked(from, to);
+}
+
+async function checkResume(context, catalog, session, { sessionID, input }, inspectLinked) {
   const child = await context.session.get({ sessionID: input.sessionID });
   const id = child?.agent;
   if (!input.sessionID || child?.id !== input.sessionID || child.parentID !== sessionID ||
-      !context.location?.directory || child.location?.directory !== context.location.directory ||
+      !context.location?.directory ||
       session.location?.directory !== context.location.directory || child.fork ||
       !id || (input.agent !== undefined && input.agent !== id)) {
     throw new Error('Cannot verify the original direct child for this correction.');
+  }
+  if (child.location?.directory !== context.location.directory) {
+    if (session.id !== sessionID || !await linkedAuthor(context, catalog, session, child, input, inspectLinked)) {
+      throw new Error('Cannot verify the original direct child in a linked worktree. Check checkout, profile and role identity.');
+    }
+    return;
   }
   if (specialist(id) && Object.hasOwn(catalog, id)) return;
   const model = await confirmedNative(context, catalog, session, id);
@@ -330,7 +367,7 @@ async function checkResume(context, catalog, session, { sessionID, input }) {
 }
 
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
-export async function applyChoices(context, event, catalog) {
+export async function applyChoices(context, event, catalog, inspectLinked) {
   if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
   const resume = input?.sessionID !== undefined;
@@ -351,7 +388,7 @@ export async function applyChoices(context, event, catalog) {
   }
   if (session.parentID || session.agent !== coordinator) return;
   if (resume) {
-    if (session.metadata?.coordinatorProfile) await checkResume(context, catalog, session, event);
+    if (session.metadata?.coordinatorProfile) await checkResume(context, catalog, session, event, inspectLinked);
     return;
   }
   if (session.metadata?.coordinatorProfile) {

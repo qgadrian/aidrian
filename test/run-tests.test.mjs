@@ -285,6 +285,16 @@ test('a file one child process over its budget fails the run, naming the file, i
   assert.equal(runStatus(runCounts(run.stdout + run.stderr), false), 'failed');
 });
 
+test('the run ends only once stderr took the summary, however late a pipe takes it', (t) => {
+  const where = folder(t);
+  const slow = path.join(where.dir, 'slow-stderr.mjs');
+  writeFileSync(slow, 'const write = process.stderr.write.bind(process.stderr);\nprocess.stderr.write = (text, done) => { setTimeout(() => write(text, done), 100); return false; };\n');
+  // process-proof: only the ended process shows what its own exit cut off its stderr.
+  const run = runTests(where, ['fails.test.mjs'], ['--import', slow]);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /\nResult: exit 1, the test runner failed\n$/u);
+});
+
 test('a file at its budget passes', (t) => {
   const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);

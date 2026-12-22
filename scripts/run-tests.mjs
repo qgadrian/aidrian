@@ -216,8 +216,10 @@ runner.on('exit', (code, signal) => {
     const failed = readFailures();
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-    attempt('print the run summary', () => process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems })));
-  } finally {
+    // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
+    process.stderr.on('error', () => {});
+    process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems }), () => process.exit(status));
+  } catch {
     process.exit(status);
   }
 });

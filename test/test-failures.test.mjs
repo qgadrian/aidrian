@@ -2,8 +2,11 @@
 // test/run-tests.test.mjs holds a real run's.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import failures, { failureOf, formatSummary, reporterArgs } from '../scripts/test-failures.mjs';
 
@@ -32,6 +35,17 @@ test('a failure keeps where it is, its source line, and its class, and never its
   assert.equal(kindOf(thrown(() => assert.equal(SECRET, 'x'))), 'AssertionError strictEqual', 'text values stay out');
   for (const error of [thrown(() => assert.equal(SECRET, 'x')), new Error(SECRET), Object.assign(new Error('x'), { name: SECRET, code: SECRET, operator: SECRET, signal: SECRET }), SECRET, null]) {
     assert.doesNotMatch(kindOf(error), /token|private/u);
+  }
+});
+
+test('a failure is placed at its assertion in a checkout or file whose path holds a space or a letter outside ASCII', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian checkout é ')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'a file.test.mjs');
+  writeFileSync(file, '\nassert.ok(x);\n');
+  for (const frame of [`${pathToFileURL(file)}:2:8`, `TestContext.<anonymous> (${pathToFileURL(file)}:2:8)`, `${file}:2:8`]) {
+    const read = failureOf(failed(Object.assign(new Error('x'), { stack: `Error: x\n    at ${frame}` }), { file }), { root });
+    assert.deepEqual([read.at, read.source], ['a file.test.mjs:2', 'assert.ok(x);'], frame);
   }
 });
 

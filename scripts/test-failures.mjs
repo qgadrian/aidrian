@@ -8,6 +8,7 @@
 // words of CAUSES get out.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const MAX_FILES = 10;
 const MAX_PROBLEMS = 5;
@@ -62,9 +63,19 @@ function shown(file, root) {
   return relative.startsWith('..') || path.isAbsolute(relative) ? path.basename(file) : relative;
 }
 
+// The path a stack names: a module's is a URL, which writes a space or a letter outside ASCII as its codes.
+function framePath(url, file) {
+  try {
+    return url ? fileURLToPath(`${url}${file}`) : file;
+  } catch {
+    return file;
+  }
+}
+
 // The first line of the project's own code in an error's stack, { file, line }, or null.
 function frameOf(stack, root) {
-  for (const [, file, line] of String(stack ?? '').matchAll(/^\s+at .*?(?:file:\/\/)?(\/[^\n]*?):(\d+):\d+\)?$/gmu)) {
+  for (const [, url, named, line] of String(stack ?? '').matchAll(/^\s+at .*?(file:\/\/)?(\/[^\n]*?):(\d+):\d+\)?$/gmu)) {
+    const file = framePath(url, named);
     if (file.startsWith(`${root}${path.sep}`) && !file.includes('/node_modules/')) return { file, line: Number(line) };
   }
   return null;

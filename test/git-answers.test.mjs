@@ -353,6 +353,23 @@ test('a git that never names the system`s config holds back no other call', POSI
   assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
 });
 
+test('once a git was stopped, no later call waits for the lookup of the system`s config', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
+  t.after(resetGitStall);
+  const looked = () => {
+    // process-proof: the log of a real git says whether the lookup ran after another call was stopped
+    for (let i = 0; i < 6; i += 1) assert.equal(runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout, `${dir}\n`);
+    return / var GIT_CONFIG_SYSTEM/u.test(readFileSync(path.join(base, 'log'), 'utf8'));
+  };
+  // process-proof: only a git that does not end is stopped by the limit of its own call
+  assert.equal(runGit(['status'], dir, { env, timeout: 300 }).error?.code, 'ETIMEDOUT');
+  assert.equal(looked(), false);
+  resetGitStall();
+  assert.equal(looked(), true);
+});
+
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {
   const { base, dir } = folder(t, INIT);
   const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;

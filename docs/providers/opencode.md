@@ -51,8 +51,10 @@ Both checkout commands reject malformed frontmatter, YAML warnings and non-scala
 without printing parser excerpts. Only exporter stdout contains definitions.
 Review stderr for omitted tools, model settings, MCP servers
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
-registers nothing and writes no files. Compare with existing definitions before manually copying
-missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
+registers nothing and writes no files. For the comparison below, manually add reviewed entries
+to `agents` in the project root's `opencode.json` (strict JSON). Check existing definitions
+first to avoid built-in or configured name collisions. OpenCode also accepts `opencode.jsonc`,
+but the comparison cannot verify entries there. Do not duplicate them across files.
 
 V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, then ask for
 mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,

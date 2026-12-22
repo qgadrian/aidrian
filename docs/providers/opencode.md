@@ -2302,6 +2302,18 @@ one consistent host version throughout each run.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
   guidance but still permits loading a skill by ID. The bridge therefore omits manual-only skills
   from its catalog; it cannot prevent another source from supplying them.
+
+#### Installed skill catalog
+
+On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2.6.6
+standalone with disposable plugin copies and a scripted loopback provider. It checks initial
+IDs and descriptions, loads all 29 offered skills by ID, compares their bodies and base directories,
+and reads the full code style reference from `knowledge`. A second checkout supplies a project
+`knowledge` override and checks that all 11 manual-only or excluded IDs fail to load.
+The probe does not follow skill instructions or test model selection.
+
+#### Workflow probes
+
 - `node scripts/opencode-challenge-proof.mjs` verifies the complete skill and plan schema and a scripted
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report

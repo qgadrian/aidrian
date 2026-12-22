@@ -82,3 +82,23 @@ export function profileLabel(sessions, id) {
   const name = profileName(sessions, id);
   return name && `profile ${name}`;
 }
+
+export function agentRows(data, root) {
+  const owners = new Set();
+  try {
+    for (const job of data.job?.list(root) ?? []) {
+      if (job?.kind === 'shell' && job.status === 'running') owners.add(job.sessionID);
+    }
+  } catch {
+    // The experimental job cache can be unavailable. Keep showing running sessions.
+    owners.clear();
+  }
+  const active = [];
+  const waiting = [];
+  for (const id of new Set(data.session.family(root))) {
+    if (id === root) continue;
+    if (data.session.status(id) === 'running') active.push(id);
+    else if (owners.has(id)) waiting.push(id);
+  }
+  return active.concat(waiting);
+}

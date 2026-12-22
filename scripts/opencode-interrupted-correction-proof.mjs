@@ -1,6 +1,6 @@
 import './test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { isProofEntry, runEmbedded } from './opencode-embedded-history-proof.mjs';
@@ -8,10 +8,31 @@ import { stream } from './opencode-proof.mjs';
 
 const agent = 'aidrian-architect';
 const description = 'Review fixture architecture';
+const correction = 'The hook will not write it.';
+const content = m => typeof m.content === 'string' ? m.content : m.content.map(p => p.text).join('');
 
 export function originalMarker(text, folder) {
-  return text.includes('The hook will not write it.') && text.includes(`\`${folder}/initial-architect.json\``) &&
+  return text.split(correction).length === 2 && text.includes(`\`${folder}/initial-architect.json\``) &&
     text.match(/[\w-]+-architect\.json/gu)?.length === 1;
+}
+
+// Only the parent compacts. The child's corrections replay unchanged, including the interrupted one.
+export function validCorrections(rows, folder) {
+  const { correlation, messages } = rows.at(-1);
+  const prior = rows.slice(0, -1).findLast(row => row.kind === 'primary' && row.correlation === correlation);
+  const reasons = history => history.filter(m => m.role === 'user').map(content).filter(t => t.includes(correction));
+  const expected = reasons(prior?.messages ?? []);
+  const last = messages.at(-1);
+  if (last.role === 'user' && content(last).includes(correction)) expected.push(content(last));
+  const actual = reasons(messages);
+  return actual.length === expected.length && actual.every((text, i) => text === expected[i] && originalMarker(text, folder));
+}
+
+// Sample at close, not at verification: a later intent must not repair an early disconnect.
+export function watchClose(response, intent) {
+  let afterIntent;
+  response.once('close', () => { afterIntent = existsSync(intent); });
+  return () => afterIntent;
 }
 
 export function receipt(text, child) {
@@ -25,10 +46,12 @@ export function receipt(text, child) {
   return 'unexpected';
 }
 
-export function verify({ root, child, launches, interrupted, events, turns, traffic, files }) {
+export function verify({ root, child, launches, pending, closedAfterIntent, interrupted, events, turns, traffic, files }) {
   for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
   assert.notEqual(root, child);
   assert.deepEqual(launches, [[root, child, false, false], [root, child, true, true]]);
+  assert.deepEqual(pending, [child, 'session.execution.started']);
+  assert.equal(closedAfterIntent, true);
   assert.equal(interrupted, true);
   assert.deepEqual(events, [child]);
   const [first, second] = turns.at(-1);
@@ -45,7 +68,8 @@ export function verify({ root, child, launches, interrupted, events, turns, traf
 // Runs inside the disposable SDK host. Only a verified launch can unlock the interrupt.
 async function trial({ agent, prompts, node }) {
   const events = [], launches = [], turns = [];
-  let root, child, context, interrupted, finished = false;
+  const execution = new Map();
+  let root, child, context, pending, interrupted, finished = false;
   const plugin = { id: 'interrupted-correction', async setup(ctx) {
     context = ctx;
     await ctx.session.hook('http.request', e => {
@@ -59,6 +83,7 @@ async function trial({ agent, prompts, node }) {
     });
     void (async () => {
       for await (const event of ctx.event.subscribe()) {
+        if (event.type.startsWith('session.execution.')) execution.set(event.data.sessionID, event.type);
         if (event.type === 'session.execution.interrupted') events.push(event.data.sessionID);
       }
     })();
@@ -98,6 +123,9 @@ async function trial({ agent, prompts, node }) {
     await until(() => child && launches.length === 1 && existsSync(`held-${child}`));
     await snapshot();
     if (turns[0].length !== 1) throw Error('Ambiguous child turn');
+    pending = [child, execution.get(child)];
+    if (pending[1] !== 'session.execution.started') throw Error('Child execution not pending');
+    writeFileSync(`intent-${child}`, '', { flag: 'wx' });
     ({ interrupted } = await host.sessions.interrupt({ sessionID: child }));
     if (interrupted !== true) throw Error('Interrupt not acknowledged');
     await until(() => events.includes(child) && existsSync(`cancelled-${child}`));
@@ -108,7 +136,7 @@ async function trial({ agent, prompts, node }) {
   } finally {
     await host.close();
   }
-  console.log(JSON.stringify({ root, child, launches, interrupted, events, turns }));
+  console.log(JSON.stringify({ root, child, launches, pending, interrupted, events, turns }));
 }
 
 function prepare(dir, cwd) {
@@ -122,13 +150,13 @@ function prepare(dir, cwd) {
   const prompts = ['initial', 'replacement'].map(name => `Check ${name}.\nHandoff file: ${folder}/${name}-architect.json`);
   const plugin = name => JSON.stringify(new URL(`../plugins/aidrian/opencode/${name}.mjs`, import.meta.url).href);
   const program = `
-    import { existsSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
     import { OpenCode } from '@opencode/sdk';
     import { setup } from ${plugin('bridge')};
     import { GUARDS } from ${plugin('routes')};
     await (${trial})(${JSON.stringify({ agent, prompts, node: process.execPath })});`;
   const traffic = [];
-  let held, launched = false, resumed = false;
+  let held, closeEvidence, launched = false, resumed = false;
   function signal(stage) {
     writeFileSync(join(cwd, `${stage}-${held}`), '');
   }
@@ -137,7 +165,7 @@ function prepare(dir, cwd) {
     const { messages, correlation: session } = rows.at(-1);
     const last = messages.at(-1);
     // History repeats on subsequent requests. Compaction can drop the cancellation.
-    const content = m => typeof m.content === 'string' ? m.content : m.content.map(p => p.text).join('');
+    if (!validCorrections(rows, folder)) traffic.push(['unexpected corrections']);
     const results = messages.filter(m => m.role === 'user').map(content)
       .filter(text => text.includes('<background-result')).map(text => receipt(text, held));
     if (!['', 'cancelled', 'fresh', 'cancelled,fresh'].includes(results.join(','))) traffic.push(['unexpected history']);
@@ -155,12 +183,14 @@ function prepare(dir, cwd) {
       stream(res, { role: 'assistant', content: `DRAFT-${index}` });
       return true;
     }
-    if (text.includes('The hook will not write it.')) {
+    if (text.includes(correction)) {
       const original = originalMarker(text, folder);
       traffic.push([session, original ? 'original marker' : 'wrong marker']);
       if (!original || !/^ses_[a-zA-Z0-9]+$/u.test(session)) return false;
       if (!held) {
         held = session;
+        if (res.destroyed || res.writableEnded || res.socket?.destroyed) return false;
+        closeEvidence = watchClose(res, join(cwd, `intent-${session}`));
         signal('held');
       } else stream(res, { role: 'assistant', content: 'FRESH' });
       return true;
@@ -177,7 +207,7 @@ function prepare(dir, cwd) {
     return true;
   }
   return { program, withhold, permissions: [{ action: 'subagent', resource: agent, effect: 'allow' }],
-    check(result) { verify({ ...result, traffic, files: readdirSync(folder).length }); } };
+    check(result) { verify({ ...result, closedAfterIntent: closeEvidence?.(), traffic, files: readdirSync(folder).length }); } };
 }
 
 if (isProofEntry(import.meta)) {

@@ -1,12 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { originalMarker, receipt, verify } from '../scripts/opencode-interrupted-correction-proof.mjs';
+import { originalMarker, receipt, validCorrections, verify, watchClose } from '../scripts/opencode-interrupted-correction-proof.mjs';
 
 const root = 'ses_root', child = 'ses_child';
 function sample() {
   return {
     root, child, launches: [[root, child, false, false], [root, child, true, true]],
+    pending: [child, 'session.execution.started'], closedAfterIntent: true,
     interrupted: true, events: [child], turns: [['msg_first'], ['msg_first', 'msg_next']],
     traffic: [[child, 'initial'], [child, 'original marker'], [root, 'cancelled', child],
       [root, 'resume'], [child, 'replacement'], [child, 'original marker'], [root, 'fresh', child]],
@@ -18,6 +23,8 @@ test('requires affirmative interruption, same-child resume, completed compaction
   verify(sample());
   for (const change of [
     { interrupted: false }, { events: [] }, { events: [root] }, { child: root }, { files: 1 },
+    { closedAfterIntent: false }, { pending: [root, 'session.execution.started'] },
+    { pending: [child, 'session.execution.succeeded'] }, { pending: [child, 'session.execution.failed'] },
     { turns: [['msg_first'], ['msg_first', 'msg_first']] },
     { turns: [['msg_first'], ['msg_other', 'msg_next']] },
   ]) assert.throws(() => verify({ ...sample(), ...change }));
@@ -31,6 +38,19 @@ test('requires affirmative interruption, same-child resume, completed compaction
     data.launches[1][index] = index < 2 ? 'ses_wrong' : false;
     assert.throws(() => verify(data));
   }
+});
+
+test('a later interrupt intent cannot repair an early response close', () => {
+  const intent = join(mkdtempSync(join(tmpdir(), 'close-')), 'intent');
+  const early = new EventEmitter(), pending = new EventEmitter();
+  const disconnected = watchClose(early, intent);
+  const held = watchClose(pending, intent);
+  early.emit('close');
+  writeFileSync(intent, '');
+  assert.equal(disconnected(), false);
+  assert.equal(held(), undefined);
+  pending.emit('close');
+  assert.equal(held(), true);
 });
 
 test('rejects missing, duplicate, misrouted and stale deliveries or corrections', () => {
@@ -53,6 +73,28 @@ test('a replaced or additional architect marker cannot own the correction', () =
   for (const text of [replacement, reason + replacement, reason + reason, reason.replace('fixture', 'other')]) {
     assert.ok(!originalMarker(text, '/fixture'));
   }
+});
+
+test('raw provider history permits replay but not bundled new corrections on either turn', () => {
+  const reason = 'The hook will not write it. `/fixture/initial-architect.json`';
+  const user = content => ({ role: 'user', content });
+  const original = user(reason);
+  const replacement = user([{ type: 'text', text: reason.replace('initial', 'replacement') }]);
+  const request = (...messages) => ({ kind: 'primary', correlation: child, messages });
+  const initial = [user('Initial'), { role: 'assistant', content: 'DRAFT-0' }];
+  const first = request(...initial, original);
+  const resume = request(...first.messages, user('Replacement'));
+  const history = [first, { ...request(user('RESUME')), correlation: root }, resume];
+  const next = [...resume.messages, { role: 'assistant', content: 'DRAFT-1' }];
+  assert.ok(validCorrections([first], '/fixture'));
+  assert.ok(validCorrections(history, '/fixture'));
+  assert.ok(validCorrections([...history, request(...next, original)], '/fixture'));
+  for (const extra of [original, replacement]) {
+    assert.ok(!validCorrections([request(...initial, extra, original)], '/fixture'));
+    assert.ok(!validCorrections([...history, request(...next, extra, original)], '/fixture'));
+    assert.ok(!validCorrections([first, request(...first.messages, extra, user('Replacement'))], '/fixture'));
+  }
+  assert.ok(!validCorrections([...history, request(...next, replacement)], '/fixture'));
 });
 
 test('receipt binds state, exact fresh body and child to one result', () => {

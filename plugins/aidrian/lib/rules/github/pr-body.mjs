@@ -192,8 +192,9 @@ export function lineWrites(top) {
     else vars.delete(name);
   };
   // A word the command reads resolves in the folder it runs in, and a redirect's target in its shell's, which opens it
-  // before a wrapper such as `env -C` moves (shell-lex walkCommands `shell`).
-  const fileOf = (each, entry, folder = entry.folder) => {
+  // before a wrapper such as `env -C` moves (shell-lex walkCommands `shell`). After a later `cd` joined by `&&`, only
+  // `chained` names that folder.
+  const fileOf = (each, entry, folder = entry.folder ?? entry.chained ?? null) => {
     const known = token(each, entry);
     return known && !known.dynamic && known.text && known.text !== '-' ? joinedIn(folder, known.text) : null;
   };

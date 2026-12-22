@@ -84,6 +84,10 @@ test('every post that takes a body file is read, and one that posts no file of t
   for (const command of [`git push && cd ${DIR} && gh pr comment 3 -F ${old}`, `git push && cd ${DIR} && gh pr comment 3 -F body.md`, `cd "$W" && gh pr comment 3 -F ${old}`, `cd ${DIR}; gh pr comment 3 -F ${old}`]) {
     assert.match(run(command) ?? '', /^Blocked: the body file/u, command);
   }
+  // And there too, a body the line writes by a relative name is this command's own.
+  for (const write of ['cp body.md copy.md', 'cp gone.md body.md', 'node gen.mjs body.md']) {
+    assert.equal(run(`git push && cd ${DIR} && ${write} && gh pr comment 3 -F ${write.split(' ').at(-1)}`), null, write);
+  }
   // The deny names what to do, and the copy it names is this command's own.
   assert.match(run('gh pr comment 3 -F body.md'), /`cat > body\.md <<'EOF' && gh …`.*`cp body\.md <new file> && gh pr comment … --body-file <new file>`/u);
 });

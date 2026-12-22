@@ -21,8 +21,14 @@ export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at
 // A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
 
+// A quote or fence can span paragraphs. Ignore only clear inline code and apostrophes inside words.
+function directPromise(prefix) {
+  const prose = prefix.replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, ' ').replace(/(?<=\p{L})['’](?=\p{L})/gu, '');
+  return !/[\p{Quotation_Mark}`>]|~{3}/u.test(prose);
+}
+
 // The phrases that announce imminent work, for the AI named `ai`. `actor` is the AI by name, "I", or "we".
-function announceMatches(actor, paragraph) {
+function announceMatches(actor, paragraph, message) {
   const will = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|re))\\s+going\\s+to)`;
   const patterns = [
     // "unless the Human says otherwise", "unless told otherwise", "unless the Human objects".
@@ -39,9 +45,8 @@ function announceMatches(actor, paragraph) {
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
   const matches = patterns.map(pattern => pattern.exec(paragraph)).filter(Boolean);
-  // Only direct verification promises count. Reject quote markers before the sentence rather than parsing quotes.
   const promise = new RegExp(`(?<=(?:^|[.!?]\\s+)([*_]{0,3}))(?:${actor})\\1?${will}\\s+continue\\s+(?:verification|verifying|testing|reviewing)\\b`, 'iu').exec(paragraph);
-  if (promise && !/[\p{Quotation_Mark}`>]/u.test(paragraph.slice(0, promise.index))) matches.push(promise);
+  if (promise && directPromise(message.slice(0, message.lastIndexOf(paragraph) + promise.index))) matches.push(promise);
   return matches;
 }
 
@@ -63,7 +68,7 @@ export function announceReason({ message, ai = null, human = 'the Human', runnin
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase is the one quoted back.
-  const [match] = announceMatches(actor, paragraph).sort((a, b) => a.index - b.index);
+  const [match] = announceMatches(actor, paragraph, message).sort((a, b) => a.index - b.index);
   if (!match && !priority) return null;
   if (priority || /\bcontinue\b/iu.test(paragraph)) {
     // Only the first announced action can defer itself. Dates in a later sentence do not defer it.

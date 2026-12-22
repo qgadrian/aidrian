@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { run } from './opencode-identity-proof.mjs';
+import { roleProofVersion } from './opencode-proof-version.mjs';
 
 const sources = ['json', 'md'];
 
@@ -40,7 +41,7 @@ function configure(dir, write) {
 export function verify(events, offer) {
   assert.equal(events.length, 1);
   const [{ version, agents }] = events;
-  assert.equal(version, '2.6.6');
+  roleProofVersion(version);
   const expected = sources.flatMap(source => ['control', 'hidden', 'partial'].map(kind => {
     const id = `proof-${source}-${kind}`;
     return { id, mode: 'subagent', description: kind === 'partial' ? 'Changed' : 'Original',
@@ -48,11 +49,12 @@ export function verify(events, offer) {
   }));
   assert.deepEqual(agents.toSorted((a, b) => a.id.localeCompare(b.id)), expected);
   assert.deepEqual(offer, expected.filter(a => !a.hidden).map(a => `- ${a.id}: ${a.description}`));
+  return version;
 }
 
 if (isProofEntry(import.meta)) {
   let offer;
-  await run({
+  const version = await run({
     configure,
     calls: () => [],
     observe({ tools }, { root, index }) {
@@ -60,9 +62,9 @@ if (isProofEntry(import.meta)) {
       const catalog = tools?.find(t => t.function.name === 'subagent')?.function.description ?? '';
       offer = catalog.split('\n').filter(line => line.includes('proof-')).sort();
     },
-    verify(_, events) { verify(events, offer); },
+    verify(_, events) { return verify(events, offer); },
   }).catch(() => {
     throw new Error('OpenCode JSONC visibility proof failed. Check host version, effective roles and first offer.');
   });
-  console.log('OpenCode 2.6.6: six effective roles, four advertised, both project overrides inherited instructions.');
+  console.log(`OpenCode ${version}: six effective roles, four advertised, both project overrides inherited instructions.`);
 }

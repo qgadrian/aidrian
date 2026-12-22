@@ -19,6 +19,13 @@ function fixture() {
   ];
 }
 
+test('one precedence trial must observe one host version', () => {
+  const [events, offers] = fixture();
+  events[0].version = '2.6.7';
+  assert.throws(() => verify(events, offers), assert.AssertionError);
+  verify(events.map(event => ({ ...event, version: '2.6.7' })), offers);
+});
+
 test('prompt discovery distinguishes visible overrides from disabled IDs', () => {
   verify(...fixture());
   const [events, offers] = fixture();

@@ -102,19 +102,29 @@ test('project defaults require the original directory and identity through the s
   assert.notEqual(id, other);
   const before = { [id]: 'openai', [other]: 'openai-low' };
   for (const action of ['project', 'clear-project']) {
-    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'storage identity', 'none']) {
+    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'storage identity', 'deadline', 'none']) {
       origin('first');
       const state = { projects: {}, selections: { ...before } };
       const location = { directory: change === 'unknown' ? '/' : directory };
       let session = { id: 'ses_test', location: { directory } };
       const keys = action === 'project' ? ['profiles', 'inherit', 'project'] : ['profiles', 'clear-project'];
       const alerts = [];
+      let ticks = 0;
+      let continued = false;
       const menu = settings({
         location,
         storage: { store: () => [state, fn => {
           if (change === 'storage') location.directory = '/';
           if (change === 'storage identity') origin('second');
-          fn(state);
+          if (change !== 'deadline') return fn(state);
+          // Start at zero, allow the first Git read, expire before the next.
+          const clock = t.mock.method(performance, 'now', () => ticks++ * 250);
+          try {
+            fn(state);
+            continued = true;
+          } finally {
+            clock.mock.restore();
+          }
         }] },
         data: { session: { get: () => session, root: id => id },
           location: { model: { sync() {}, list: () => [] } } },
@@ -140,6 +150,11 @@ test('project defaults require the original directory and identity through the s
       await menu.commands[0].run();
       assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
       assert.deepEqual(keys, [], `${action}: ${change}: ${alerts.join()}`);
+      if (change === 'deadline') {
+        assert.match(alerts[0], /Cannot verify the original project\. Reopen Model profiles\./);
+        assert.equal(ticks, 3, 'Git reads share one deadline and stop at expiry');
+        assert.equal(continued, false);
+      }
       if (change.endsWith('identity')) assert.equal(projectId(project), other);
       const expected = action === 'project' ? { ...before, [id]: 'inherit' } : { [other]: before[other] };
       assert.deepEqual(state.selections, change === 'none' ? expected : before);

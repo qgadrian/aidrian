@@ -236,7 +236,10 @@ function loggingGit(t) {
   writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
   const before = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${before}`;
+  // Every call reaches git: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
+  stubGitSpawn(spawnSync);
   t.after(() => {
+    stubGitSpawn();
     process.env.PATH = before;
     rmSync(bin, { recursive: true, force: true });
   });

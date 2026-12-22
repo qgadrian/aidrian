@@ -25,6 +25,13 @@ test('unrestricted roles reject additional denials, including wildcard and scope
   }
 });
 
+test('packaged denials retain their order after the baseline', () => {
+  const agents = nativeCatalog();
+  const { permissions } = agents.find(a => a.permissions.length > 2);
+  [permissions[1], permissions[2]] = [permissions[2], permissions[1]];
+  assert.throws(() => verifyCatalog(agents), assert.AssertionError);
+});
+
 test('the baseline must precede packaged restrictions, with no scoped exceptions', () => {
   const agents = nativeCatalog();
   const role = agents.find(a => a.permissions.length > 1);

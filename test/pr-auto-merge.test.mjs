@@ -400,7 +400,7 @@ test('every forge call after the view names the host of the pull request\'s URL'
   });
   assert.equal(result.code, 0);
   const api = result.calls.filter((call) => call[0] !== 'change');
-  assert.equal(api.length, 10, 'with the product feedback check\'s two config reads');
+  assert.equal(api.length, 11, 'with the product feedback check\'s two config reads, and what is based on the head branch');
   for (const call of api) assert.equal(call.at(-1), 'ghe.acme.io', call[0]);
 });
 
@@ -2281,7 +2281,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
     '- review: eve requested changes',
     `- review: ${NO_RECORD}`,
   ]);
-  assert.deepEqual(plain.calls.map(([name]) => name), ['change', 'repository', 'contents', 'contents', 'contents'], 'the reads the first refusal took, and no other');
+  assert.deepEqual(plain.calls.map(([name]) => name), ['change', 'repository', 'contents', 'contents', 'contents', 'changesOnto'], 'the reads the first refusal took, then what is based on the head branch, for a merge the Human asks for, and no other');
   const asJson = json(run(t, r, ['7', '--json'], { view }));
   assert.deepEqual([asJson.reason, asJson.why, asJson.othersComplete], ['paths', guardedWhy('AGENTS.md'), false]);
   assert.deepEqual(asJson.others.map(({ reason }) => reason), ['paths', 'paths', 'local', 'review', 'review', 'review']);

@@ -11,7 +11,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
-import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset,
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset, verifyRevision,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
@@ -411,13 +411,33 @@ test('Git install requires successful production runs from one unmodified cached
     'opencode/agents/aidrian-one.md': '---\nname: one\n---\nFirst prompt\n',
     'opencode/agents/aidrian-two.md': '---\nname: two\n---\nSecond prompt\n',
   };
-  const { dir, source, installed, paths, files } = packagePair(t, scripts, Object.keys(catalog));
+  const { dir, source, installed, paths, files } = packagePair(t, scripts, [...Object.keys(catalog), 'bin/aidrian']);
   for (const root of [source, installed]) {
     for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
   }
   const trace = [{ step: 'setup', status: 5 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
+  const revision = (steps, pinned) => verifyRevision(dir, paths, steps, ['installed-probe-ok'], pinned);
+  const resolved = path.join(dir, 'resolved');
+  writeFileSync(resolved, path.join(installed, 'bin/aidrian'));
+  writeFileSync(path.join(dir, 'revisions'), '');
+  observeHook(dir, paths[0]);
+  revision(trace);
+  revision(trace.slice(1), installed);
+  assert.throws(() => revision(trace.slice(1), source), /tag install moved/u);
+  assert.throws(() => revision(trace, installed), /unexpected hook trace/u);
+  assert.throws(() => revision(trace.slice(1)), /unexpected hook trace/u);
+  writeFileSync(path.join(source, files[0]), 'second');
+  assert.throws(() => revision(trace), /hook-session-start.mjs differs/u);
+  writeFileSync(paths[0], 'second');
+  // The cache now matches Git, but the observer saw the old bytes at launch.
+  assert.throws(() => revision(trace), { message: 'session start bytes at launch differ from Git' });
+  writeFileSync(path.join(dir, 'entry-digest'), '');
+  observeHook(dir, paths[0]);
+  revision(trace);
+  writeFileSync(resolved, path.join(source, 'bin/aidrian'));
+  assert.throws(() => revision(trace), /shell and hooks disagree/u);
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });
   assert.throws(() => check(paths, trace.slice(0, 2)), { message: 'unexpected hook trace' });
   assert.throws(() => check(paths, trace.with(2, { ...trace[2], status: 1 })), { message: 'hook-bash-post.mjs failed' });

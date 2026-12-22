@@ -79,8 +79,13 @@ test('every post that takes a body file is read, and one that posts no file of t
   for (const command of [`cd ${DIR} && gh pr comment 3 -F body.md`, `env -C ${DIR} gh pr comment 3 -F body.md`]) {
     assert.match(run(command, { cwd: ROOT }) ?? '', /^Blocked: the body file/u, `from outside a project: ${command}`);
   }
+  // The folder gh runs in is known only from the chain, or not at all: the file is still judged.
+  const old = path.join(DIR, 'body.md');
+  for (const command of [`git push && cd ${DIR} && gh pr comment 3 -F ${old}`, `git push && cd ${DIR} && gh pr comment 3 -F body.md`, `cd "$W" && gh pr comment 3 -F ${old}`, `cd ${DIR}; gh pr comment 3 -F ${old}`]) {
+    assert.match(run(command) ?? '', /^Blocked: the body file/u, command);
+  }
   // The deny names what to do, and the copy it names is this command's own.
-  assert.match(run('gh pr comment 3 -F body.md'), /`cat > body\.md <<'EOF'`.*`cp body\.md <new file> && gh pr comment … --body-file <new file>`/u);
+  assert.match(run('gh pr comment 3 -F body.md'), /`cat > body\.md <<'EOF' && gh …`.*`cp body\.md <new file> && gh pr comment … --body-file <new file>`/u);
 });
 
 test('a file moved or copied into place counts from then, whatever its modification time', () => {

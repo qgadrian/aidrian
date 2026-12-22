@@ -359,7 +359,8 @@ What each rule matches:
   as every Bash rule does. Verified by `node --test` (`test/stale-body.test.mjs`) on each host's payload shape. On OpenCode 2.6.7, with session guards and a scripted loopback
   model, it refused a comment from a file older than the session and let the same file post once the session had written it
   (2026-12-22); no live Claude Code or Codex session has run it.
-  Accepted residuals: a stale text this same session wrote still posts, since nothing dates the text itself; a file
+  Accepted residuals: a stale text this same session wrote still posts, since nothing dates the text itself;
+  so does one whose rewrite on the same line failed while gh still ran, which joining the two with `&&` prevents; a file
   another process touched since the session began reads as new; `gh pr review`, `gh release`, and `gh api` are not read;
   and a session that starts afresh, as after a clear, refuses a body its predecessor wrote, until it is written or copied again.
 - Public text: with a pattern from config.json `github.publicText.patterns` or the git-ignored `.banned-terms.local`,
@@ -2977,7 +2978,7 @@ can name it. A run in a folder of another project, as `cd <worktree> && node --t
 from a session opened elsewhere, goes to that project too, under the same session, read with that project's `testing`
 config, since its pull request body rule reads the record there: another project's command on the line takes no run, and
 one project's test command is no run in another. Two worktrees of one repository share a state folder, so a run in the
-other one is filed once, read with that worktree's own config. When the call's folder holds no project, as when another session removed the worktree a session
+other one is filed once, read with that worktree's own config, or with the session's when only that one names the suite. When the call's folder holds no project, as when another session removed the worktree a session
 started in and the host sends the home folder as its cwd, the run goes only to the project of the folder it runs in.
 There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any

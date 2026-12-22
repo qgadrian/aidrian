@@ -821,6 +821,10 @@ test('a run in another worktree of the session\'s own repository is filed once',
   writeFileSync(path.join(tree, '.aidrian/config.json'), JSON.stringify({ version: 1, testing: { fullSuite: ['make smoke'] } }));
   await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && make smoke`, { cwd: dir, session: 'linked-2', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
   assert.deepEqual(recorded('linked-2').map(({ command, pass }) => [command, pass]), [['make smoke', 7]]);
+  // Or its branch predates a suite the session's own config names: the run stays on the session's record.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, testing: { fullSuite: ['make verify'] } }));
+  await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && make verify`, { cwd: dir, session: 'linked-3', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
+  assert.deepEqual(recorded('linked-3').map(({ command, pass }) => [command, pass]), [['make verify', 7]]);
 });
 
 test('a call whose output Claude Code kept in a file is counted from that file\'s tail', () => {

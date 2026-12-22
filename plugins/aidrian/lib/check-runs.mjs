@@ -337,7 +337,7 @@ export function outputText(output, persisted = null) {
 // The rows a finished shell call adds, one a test run on its top level: `exitZero` as runStatus takes it, before the
 // line's own reach, and `persisted` as outputText takes it. `tree` reads a folder's trees (workingTree), once a folder;
 // a row whose trees git cannot give keeps them null, so a claim it cannot support names why, and a run whose folder is
-// unknown reads none and says so. `keep` picks the runs by the folder each runs in, null when unknown, as the PostToolUse
+// unknown reads none and says so. `keep` picks the runs by the folder each runs in, null when unknown, and its command, as the PostToolUse
 // hook files each run with the project it runs in; `lineRuns`, how many runs
 // the whole line holds when other projects' configs read some of them, so the line's one count goes to a lone run only.
 export function checkRows({
@@ -349,7 +349,7 @@ export function checkRows({
   const counts = runCounts(outputText(output, persisted));
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
-    if (!keep(folder)) return [];
+    if (!keep(folder, key)) return [];
     if (!trees.has(folder)) trees.set(folder, folder === null ? {} : tree(folder) ?? {});
     const { tree: full = null, trackedTree = null, untrackedCode = [] } = trees.get(folder);
     // One count for the line: with two runs on it, only the one whose status the line carries is judged by its exit.

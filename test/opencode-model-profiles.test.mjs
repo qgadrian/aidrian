@@ -102,7 +102,7 @@ test('project defaults require the original directory and identity through the s
   assert.notEqual(id, other);
   const before = { [id]: 'openai', [other]: 'openai-low' };
   for (const action of ['project', 'clear-project']) {
-    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'none']) {
+    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'storage identity', 'none']) {
       origin('first');
       const state = { projects: {}, selections: { ...before } };
       const location = { directory: change === 'unknown' ? '/' : directory };
@@ -113,6 +113,7 @@ test('project defaults require the original directory and identity through the s
         location,
         storage: { store: () => [state, fn => {
           if (change === 'storage') location.directory = '/';
+          if (change === 'storage identity') origin('second');
           fn(state);
         }] },
         data: { session: { get: () => session, root: id => id },
@@ -139,7 +140,7 @@ test('project defaults require the original directory and identity through the s
       await menu.commands[0].run();
       assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
       assert.deepEqual(keys, [], `${action}: ${change}: ${alerts.join()}`);
-      if (change === 'identity') assert.equal(projectId(project), other);
+      if (change.endsWith('identity')) assert.equal(projectId(project), other);
       const expected = action === 'project' ? { ...before, [id]: 'inherit' } : { [other]: before[other] };
       assert.deepEqual(state.selections, change === 'none' ? expected : before);
     }

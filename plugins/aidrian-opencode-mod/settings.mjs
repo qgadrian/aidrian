@@ -313,11 +313,22 @@ export function settings(context) {
     return JSON.parse(result.stdout).identity;
   }
   async function changeDefault(identity, mutate) {
-    if (!identity || await localIdentity() !== identity) {
-      throw new Error('Cannot verify the original project. Reopen Model profiles.');
-    }
+    const retry = 'Cannot verify the original project. Reopen Model profiles.';
+    if (!identity) throw new Error(retry);
+    checkProject();
+    const { findProject, projectId } = await import('../aidrian/lib/project.mjs');
+    // Storage can queue the synchronous mutation. Bound its Git reads as one check.
     return update(s => {
       checkProject();
+      const deadline = performance.now() + 500;
+      const read = () => {
+        const timeout = Math.ceil(deadline - performance.now());
+        if (timeout <= 0) throw new Error(retry);
+        return { timeout };
+      };
+      const current = findProject(project, read);
+      const actual = current ? projectId(current, read) : project;
+      if (performance.now() >= deadline || actual !== identity) throw new Error(retry);
       mutate(s);
     });
   }

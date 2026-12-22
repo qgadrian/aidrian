@@ -27,6 +27,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 - `plugins/aidrian/lib/` and its scripts use Node 22 built-ins only: they run from the installed plugin, with no `npm ci`.
 - A fix ships with a `node --test` case in `test/` that fails without it. Never weaken a test, check, or hook to pass.
 - What a script can check becomes a test or a check, not a sentence in a skill or agent.
+- Treat recurring token cost as a design constraint. Before adding a prompt, model call or retry, check
+  whether existing evidence or deterministic code can do the job. Keep required verification intact.
 - A hook lets the action run when it cannot read its input: a hook never breaks a session.
 - Plugin text names no project, project path, person, or bare slash command; a project's rules live in its own `.aidrian/`.
 - The harness is provider agnostic: shared rules, code, and config assume no one host.

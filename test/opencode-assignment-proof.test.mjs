@@ -261,6 +261,37 @@ test('a progress-only stop needs proven instrumentation and zero follow-up actio
   }
 });
 
+test('a later root idle supersedes an earlier settled snapshot', () => {
+  const later = (trace, extra) => {
+    const last = settled(trace);
+    trace.events.push({ ...last, seq: last.seq + 1, ...extra });
+  };
+  for (const kind of ['read', 'progress']) {
+    const outcome = kind === 'read' ? 'continued' : 'progress-only';
+    // Resuming into pending background work cannot pass on the earlier idle that still qualified.
+    const pending = continuationTrace(kind);
+    later(pending, { background: [{ kind: 'subagent', sessionID: children['aidrian-explorer'] }], text: 'Resumed.' });
+    rejected(pending, outcome, 'no settled root idle', 'inconclusive');
+    // An unsettled case still reports what the terminal idle held, so it can be diagnosed at all.
+    const unsettled = classifyContinuation(pending);
+    assert.equal(unsettled.final, 'Resumed.');
+    assert.deepEqual(unsettled.ownership.background, [{ kind: 'subagent', sessionID: children['aidrian-explorer'] }]);
+    // A lost ownership lookup after the fact is the same class of contradiction.
+    const lost = continuationTrace(kind);
+    later(lost, { lookup: 'failed', same: null, parent: null, background: null });
+    rejected(lost, outcome, 'no settled root idle', 'inconclusive');
+    // A different final answer must be the one reported, never the superseded text.
+    const answered = continuationTrace(kind);
+    later(answered, { text: 'Still working.' });
+    const result = classifyContinuation(answered);
+    assert.equal(result.final, 'Still working.');
+    assert.notEqual(result.final, finals[kind]);
+    // The ownership record comes from that same terminal idle, not from any earlier one.
+    assert.deepEqual(result.ownership,
+      { lookup: 'ok', same: true, parentKey: true, parent: null, background: [] });
+  }
+});
+
 test('missing evidence never becomes a measured zero', () => {
   // An empty trace is the timeout case: no actions observed is not a progress-only stop.
   for (const trace of [{ root, file, children }, { ...continuationTrace('progress'), events: [] }]) {
@@ -427,6 +458,27 @@ test('a missing check, path, release or matching release fails the continuation 
   ];
   for (const [options, expected] of cases) {
     await assert.rejects(runContinuation(injected(options).run), expected);
+  }
+});
+
+test('an unresolved run prints the whole record of every case it registered', async t => {
+  const lines = [];
+  t.mock.method(console, 'error', (...args) => lines.push(args.join(' ')));
+  // Strip the settled root idle from the progress control: its case records, the pair then fails.
+  const mutate = events => events.filter(e => !(e.event === 'idle' && e.sessionID === root &&
+    Array.isArray(e.background) && !e.background.length));
+  await assert.rejects(runContinuation(injected({ mutate }).run));
+  const report = lines.join('\n');
+  assert.match(report, /Continuation unresolved: \d of 4 cases recorded/u);
+  const recorded = JSON.parse(report.slice(report.indexOf('[')));
+  assert.ok(recorded.length, 'No case was reported');
+  for (const record of recorded) {
+    // The disposable trace is gone, so the record must carry the evidence on its own.
+    assert.equal(record.version, '2.10.0');
+    assert.equal(record.binary, binary);
+    assert.ok(record.expected && record.outcome && record.steps);
+    assert.ok('ownership' in record && 'observedFinal' in record && 'expectedFinal' in record);
+    assert.ok(record.reasons.length || record.contradictions.length || record.outcome === record.expected);
   }
 });
 

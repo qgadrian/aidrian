@@ -103,9 +103,14 @@ export function classifyContinuation({ root, file, children, marks = [], events 
     if (event.tool === 'read' && delivery && event.seq < delivery.seq) wrong.push('read before the actionable delivery');
     if (event.event === 'after' && event.status !== 'completed') wrong.push(`${event.tool} ${event.status}`);
   }
-  const settled = delivery && idles.find(e => e.seq > delivery.seq && e.sessionID === root &&
-    e.lookup === 'ok' && e.same === true && e.parent === null &&
-    Array.isArray(e.background) && e.background.length === 0);
+  // The terminal root idle by sequence carries the verdict, and the ownership, background and final
+  // response all come from that one idle. An earlier snapshot that qualified cannot stand in for it:
+  // a root that resumes and then reports pending work or a different answer must contradict, not pass.
+  const terminal = idles.filter(e => e.sessionID === root)
+    .reduce((latest, event) => (latest && latest.seq > event.seq ? latest : event), undefined);
+  const settled = delivery && terminal && terminal.seq > delivery.seq && terminal.lookup === 'ok' &&
+    terminal.same === true && terminal.parent === null &&
+    Array.isArray(terminal.background) && terminal.background.length === 0 ? terminal : undefined;
   if (delivery && !settled) missing.push('no settled root idle owning an empty background after delivery');
   const post = [...starts, ...afters].filter(e => delivery && e.seq > delivery.seq);
   const reply = marks.find(m => m.action === 'reply');
@@ -147,11 +152,11 @@ export function classifyContinuation({ root, file, children, marks = [], events 
     outcome = 'progress-only';
     if (reply) wrong.push('tool reply without an observed read');
   }
-  const final = settled ? settled.text ?? null : null;
-  // The last root idle, settled or not, says which session shape the host returned for an inconclusive verdict.
-  const last = idles.findLast(e => e.sessionID === root);
-  const ownership = last ? { lookup: last.lookup, same: last.same ?? null, parentKey: last.parentKey ?? null,
-    parent: last.parent ?? null, background: last.background ?? null } : null;
+  // Reported from the same terminal idle the verdict rests on, so the evidence cannot contradict it.
+  const final = terminal ? terminal.text ?? null : null;
+  const ownership = terminal ? { lookup: terminal.lookup, same: terminal.same ?? null,
+    parentKey: terminal.parentKey ?? null, parent: terminal.parent ?? null,
+    background: terminal.background ?? null } : null;
   if (missing.length) return { outcome: 'inconclusive', reasons: missing, contradictions: wrong, final, ownership };
   return { outcome: outcome ?? 'inconclusive', reasons: outcome ? [] : ['no classifiable outcome'],
     contradictions: wrong, final, ownership };
@@ -384,10 +389,16 @@ export async function runContinuation(run = runBrief) {
     return versions[0];
   } catch (error) {
     // The run may end before check: unrecorded cases stay inconclusive, never a measured zero.
+    // The disposable home carrying the event trace is gone by now, so every case prints the whole
+    // record it did register: the release, the runner, the ownership the terminal idle reported and
+    // the final text, not only the verdict. A case that never reached check has no record at all,
+    // and for that one the thrown assertion below is the only diagnosis.
     const seen = recorded();
     console.error(`Continuation unresolved: ${seen.length} of 4 cases recorded, ${4 - seen.length} inconclusive`,
-      JSON.stringify(seen.map(({ mode, case: name, outcome, reasons, contradictions }) =>
-        ({ mode, case: name, outcome, reasons, contradictions }))));
+      JSON.stringify(seen.map(({ mode, case: name, expected, outcome, reasons, contradictions, version, binary, evidence }) =>
+        ({ mode, case: name, expected, outcome, reasons, contradictions, version, binary,
+          ownership: evidence?.ownership ?? null, expectedFinal: evidence?.expectedFinal ?? null,
+          observedFinal: evidence?.observedFinal ?? null, steps: evidence?.steps ?? null })), null, 1));
     throw error;
   }
 }

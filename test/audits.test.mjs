@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +13,47 @@ import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const AIDRIAN = path.join(ROOT, 'plugins/aidrian/bin/aidrian');
+
+test('OpenCode pre-import check refuses uncertain mode and post-pause drift without writing', async t => {
+  const { confirmTriage } = await import('../plugins/aidrian/opencode/triage-confirm.mjs');
+  const root = auditsDir(t);
+  const folder = path.join(root, '.aidrian');
+  mkdirSync(folder);
+  const config = path.join(folder, 'config.json');
+  const put = value => writeFileSync(config, JSON.stringify(value));
+  const snapshot = () => readdirSync(root, { recursive: true, withFileTypes: true })
+    .map(entry => [entry.name, entry.isFile() && readFileSync(path.join(entry.parentPath, entry.name), 'utf8')]);
+  function refused(expected) {
+    const before = snapshot();
+    assert.equal(confirmTriage(root, expected), null);
+    assert.deepEqual(snapshot(), before);
+  }
+  refused();
+  mkdirSync(config);
+  refused();
+  rmSync(config, { recursive: true });
+  writeFileSync(config, '{');
+  refused();
+  for (const settings of [{ version: 2 }, { requires: { aidrian: '999.0.0' } }, { typo: true },
+    { audits: { triage: { issueCreation: 'auto' } } }, { audits: { triage: { issueCreation: 'bad' } } }]) {
+    put({ version: 1, ...settings });
+    refused();
+  }
+  put({ version: 1 });
+  const fingerprint = confirmTriage(root);
+  assert.match(fingerprint, /^[a-f0-9]{64}$/u);
+  assert.equal(confirmTriage(root, fingerprint), fingerprint);
+  refused('');
+  const other = auditsDir(t);
+  mkdirSync(path.join(other, '.aidrian'));
+  copyFileSync(config, path.join(other, '.aidrian/config.json'));
+  assert.equal(confirmTriage(other, fingerprint), null);
+  put({ version: 1, audits: { triage: { issueCreation: 'confirm', labels: ['custom'] } } });
+  refused(fingerprint);
+  assert.match(confirmTriage(root), /^[a-f0-9]{64}$/u);
+  writeFileSync(path.join(root, '.aidrian.json'), '{');
+  refused();
+});
 // A synthetic report in the shape of a real walk: 11 findings, a run that replaces an earlier report, Not reached and
 // doc gap sections, and screenshots cited by suffix alone (`-24.jpg`), as reports written before sidecars did.
 const FIXTURES = path.join(ROOT, 'test/fixtures/persona-audit');

@@ -18,7 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { attended, excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1269,15 +1269,21 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
-    'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs']);
+    'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'triage-confirm.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
   allowed.delete('./agent-export.mjs');
+  // Only the standalone Node check loads project settings, never the bridge.
+  allowed.delete('./triage-confirm.mjs');
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'agent-export.mjs'), 'utf8'))
     .filter(each => !each.startsWith('node:')), ['./agents.mjs']);
   for (const name of files.filter((each) => each.endsWith('.mjs'))) {
     const text = readFileSync(path.join(dir, name), 'utf8');
-    for (const specifier of specifiersOf(text)) assert.ok(specifier.startsWith('node:') || allowed.has(specifier), `${name} imports ${specifier}`);
+    if (name === 'triage-confirm.mjs') {
+      assert.deepEqual(specifiersOf(text), ['node:crypto', 'node:fs', 'node:path', '../lib/config.mjs', '../lib/project.mjs', '../lib/fs.mjs']);
+    } else {
+      for (const specifier of specifiersOf(text)) assert.ok(specifier.startsWith('node:') || allowed.has(specifier), `${name} imports ${specifier}`);
+    }
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
@@ -1307,7 +1313,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [33, 8, 3]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [35, 8, 1, 6, 5]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1367,11 +1373,12 @@ test('a deferred skill transform survives a rejected entry and preserves a proje
   let apply;
   await server.setup({ ...fakeContext(), skill: { transform(fn) { apply = fn; } } });
   const added = [];
-  apply({ get: (id) => id === 'lesson', add({ id }) {
+  const existing = ['lesson', ...limited];
+  apply({ get: (id) => existing.includes(id), add({ id }) {
     if (id === 'adr-writer') throw new Error('unavailable');
     added.push(id);
   } });
-  assert.deepEqual(added, offeredSkills.filter(id => id !== 'lesson' && id !== 'adr-writer'));
+  assert.deepEqual(added, offeredSkills.filter(id => !existing.includes(id) && id !== 'adr-writer'));
 });
 
 test('the server offers knowledge with its own references, preserves existing skills and tolerates registration failures', async () => {
@@ -1415,12 +1422,21 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), attended.includes(id), id);
-    assert.equal(entry.autoinvoke, manual.has(id) ? false : undefined, id);
+    assert.equal(manual.has(id), attended.includes(id) && !limited.includes(id), id);
+    assert.equal(entry.autoinvoke, attended.includes(id) ? false : undefined, id);
     const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
-    assert.equal(readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n'),
-      `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n${entry.content}`);
+    const header = `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n`;
+    const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');
+    assert.ok(source.startsWith(header));
+    const body = source.slice(header.length);
+    if (!limited.includes(id)) assert.equal(entry.content, body);
+    else {
+      assert.ok(entry.content.endsWith(`\n\n${body}`));
+      checkNotice(id, entry.content.slice(0, -body.length));
+      const other = limited.find(name => name !== id);
+      assert.throws(() => checkNotice(other, entry.content.slice(0, -body.length)));
+    }
   }
   const skill = skills.get('knowledge');
   assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));

@@ -1,0 +1,85 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { commitReviewed, pushReviewed, reviewTree } from '../scripts/supervised-locales/publication.mjs';
+
+test('only the reviewed locale commit reaches the attended branch through normal hooks', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'publication-')));
+  const cwd = join(root, 'work');
+  const remote = join(root, 'remote');
+  const branch = 'translations';
+  const file = join(cwd, 'locale');
+  // process-proof: the working checkout needs a real index and executable hooks.
+  execFileSync('git', ['init', '-q', '-b', branch, cwd]);
+  // process-proof: a separate receive-pack destination exposes unexpected ref updates.
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  // process-proof: exercise Git's local transport without network or developer configuration.
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  // process-proof: bind the origin push destination independently of the approval.
+  git('remote', 'add', 'origin', remote);
+  writeFileSync(file, 'original');
+  // process-proof: seed a tracked regular file in the initial index.
+  git('add', 'locale');
+  // process-proof: create an actual parent object for the publication.
+  git('commit', '-qm', 'base');
+  // process-proof: establish the predecessor on the bare branch.
+  git('push', '-q', 'origin', branch);
+  // process-proof: distinguish the approved remote tip from the local parent.
+  const earlier = git('rev-parse', 'HEAD');
+  writeFileSync(file, 'local');
+  // process-proof: reproduce an outgoing change invisible in the candidate diff.
+  git('commit', '-qam', 'local');
+  // process-proof: pin the approval to the checkout's exact starting object.
+  const base = git('rev-parse', 'HEAD');
+  const input = { cwd, remote, branch, base, paths: ['locale'] };
+  writeFileSync(file, 'reviewed');
+  assert.throws(() => reviewTree(input), /unpublished/);
+  // process-proof: align the remote independently before approving a single new commit.
+  git('push', '-q', 'origin', branch);
+  const remoteHead = base;
+  assert.throws(() => reviewTree({ ...input, branch: 'other' }));
+  assert.throws(() => reviewTree({ ...input, remote: cwd }));
+  writeFileSync(join(cwd, 'extra'), 'unrelated');
+  assert.throws(() => reviewTree(input));
+  unlinkSync(join(cwd, 'extra'));
+  process.env.GIT_INDEX_FILE = join(root, 'redirect');
+  const approval = { ...input, ...reviewTree(input), message: 'Locales\n\nAgent-Tool: test' };
+  delete process.env.GIT_INDEX_FILE;
+  assert.equal(approval.remoteHead, remoteHead);
+  writeFileSync(file, 'drift');
+  assert.throws(() => commitReviewed(approval));
+  // process-proof: neither preview nor a stale approval may stage files.
+  assert.equal(git('diff', '--cached', '--name-only'), '');
+  writeFileSync(file, 'reviewed');
+  const hook = join(cwd, '.git/hooks/pre-commit');
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.throws(() => commitReviewed(approval));
+  // process-proof: a hook veto must leave the attempted index for inspection.
+  assert.equal(git('write-tree'), approval.tree);
+  assert.throws(() => reviewTree(input));
+  unlinkSync(hook);
+  // process-proof: the fixture operator explicitly restores the index after inspection.
+  git('restore', '--staged', 'locale');
+  const ready = { ...approval, commit: commitReviewed(approval) };
+  assert.throws(() => pushReviewed({ ...ready, commit: base }));
+  assert.throws(() => pushReviewed({ ...ready, tree: base }));
+  assert.throws(() => pushReviewed({ ...ready, remoteHead: earlier }));
+  const veto = join(cwd, '.git/hooks/pre-push');
+  writeFileSync(veto, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.throws(() => pushReviewed(ready));
+  // process-proof: no failed attempt may advance the receiving branch.
+  assert.equal(git('--git-dir', remote, 'rev-parse', branch), remoteHead);
+  unlinkSync(veto);
+  // process-proof: an annotated tag would hitch a ride with followTags enabled.
+  git('tag', '-am', 'private', 'private');
+  // process-proof: reproduce implicit tag publication from user defaults.
+  git('config', 'push.followTags', 'true');
+  assert.equal(pushReviewed(ready), 'pushed');
+  assert.equal(pushReviewed(ready), 'already-pushed');
+  // process-proof: verify the entire receiving namespace, not just the requested ref.
+  assert.equal(git('--git-dir', remote, 'show-ref'), `${ready.commit} refs/heads/${branch}`);
+});

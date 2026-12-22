@@ -46,7 +46,8 @@ const flagsOf = (args, allowed) => args.filter(isFlag).every((arg) => allowed.in
 // and config, as { refs, none, remotes }, or null for a form that is not kept. `refs` are the refs it resolves; `none` says
 // whether its exit 1, "there is none", comes from those files alone: true, or 'absent' when the ref is nowhere; `remotes`
 // that it reads a remote, which an old repository may keep in files beside its config; `index` that it reads the index; and
-// `path` that it names a path in a commit, which a commit lacks for good (NO_PATH).
+// `path` the path it names in a commit, which a commit lacks for good (NO_PATH), though git's words for it say whether the
+// working tree has it.
 const QUESTIONS = {
   'rev-parse'(args) {
     if (args.length && args.every((arg) => FOLDER_FLAGS.has(arg))) return { refs: [] };
@@ -73,7 +74,7 @@ const QUESTIONS = {
     return flagsOf(args, ['--quiet', '-q', '--short']) && names.length === 1 && IS_REF.test(names[0]) && !names[0].includes('..') ? { refs: names, none: true } : null;
   },
   // A file at a commit, whole: `git show` of a commit itself is a diff, which attributes and more config shape.
-  show: (args) => (args.length === 1 && args[0].includes(':') ? wrap(revisions(args), { path: true }) : null),
+  show: (args) => (args.length === 1 && args[0].includes(':') ? wrap(revisions(args), { path: args[0].slice(args[0].indexOf(':') + 1) }) : null),
   'cat-file': (args) => (args.length === 2 && ['-e', '-t', '-p', '-s'].includes(args[0]) ? wrap(revisions(args.slice(1))) : null),
   'ls-tree'(args) {
     const end = args.includes('--') ? args.indexOf('--') : args.length;
@@ -153,7 +154,7 @@ const placeOf = (stat) => `${stat.dev}:${stat.ino}:${stat.uid}`;
 // A setting that brings in another config file, moves the work tree, or keeps refs in another format.
 const UNPLAIN = /include|refstorage|worktree\s*=/iu;
 
-// What the answer to `question` in the repository `cwd` is in is read from: { seen, absent, outside }, a list of texts to
+// What the answer to `question` in the repository `cwd` is in is read from: { seen, absent, outside }, a list of values to
 // compare one by one, whether the ref it names is nowhere, and whether `cwd` is in no repository, with no `.git` in it or
 // above it. Null when that is not a plain repository: a `.git` that is a link, a folder that could itself be a bare
 // repository, an UNPLAIN config, or remotes in files of their own. `configs` are the config files outside the repository.
@@ -192,6 +193,7 @@ function evidence(cwd, question, configs) {
   seen.push(textOf(path.join(own, 'HEAD')), textOf(path.join(common, 'HEAD')));
   for (const file of ['shallow', 'info/grafts', 'objects/info/alternates']) seen.push(textOf(path.join(common, file)));
   if (question.remotes && ['remotes', 'branches'].some((name) => entry(path.join(common, name)) && readdirSync(path.join(common, name)).length)) return null;
+  if (question.path) seen.push(entry(path.resolve(question.path.startsWith('./') ? cwd : top, question.path)) !== null);
   if (question.index) seen.push(textOf(path.join(own, 'index')));
   let absent = false;
   for (const ref of question.refs) {
@@ -236,7 +238,7 @@ const systemFiles = new Map();
 
 // Forgets every answer, as a new process starts. For a test that counts the git calls one process makes.
 export function forgetGitAnswers() {
-  for (const each of [kept, askedOnce, systemFiles, texts, parsed]) each.clear();
+  for (const each of [kept, askedOnce, systemFiles, texts]) each.clear();
   size = 0;
 }
 
@@ -281,7 +283,7 @@ function orNull(act) {
 function isAnswer({ status, stderr }, { none, path: named }, { absent, outside }) {
   if (status === 0) return true;
   if (status === 1) return none === true || (none === 'absent' && absent === true);
-  return status === 128 && (outside ? /^fatal: not a git repository/u.test(stderr) : named === true && NO_PATH.test(stderr));
+  return status === 128 && (outside ? /^fatal: not a git repository/u.test(stderr) : named !== undefined && NO_PATH.test(stderr));
 }
 
 // `ask()`'s result, which runs `git <args>` in `cwd` under `env`, or a kept one that is still true. `form` names the options
@@ -301,22 +303,5 @@ export function keptAnswer(call, ask, systemConfig) {
   if (!after || !same(before.seen, after.seen)) return result;
   size += at.key.length + result.stdout.length;
   kept.set(at.key, { seen: before.seen, result: { ...result } });
-  return result;
-}
-
-const parsed = new Map();
-
-// `ask()`'s result, which has git parse the config file `file` alone, or a kept one for the same text under the same PATH:
-// a file named to `git config --file` brings in no other. Kept as keptAnswer keeps one.
-export function keptParse(file, env, ask) {
-  if (size > MOST_HELD) forgetGitAnswers();
-  const text = orNull(() => textOf(file));
-  if (typeof text !== 'string') return ask();
-  const key = `${env.PATH}\0${text}`;
-  if (parsed.has(key)) return { ...parsed.get(key) };
-  const result = ask();
-  if (result.error || result.status !== 0 || orNull(() => textOf(file)) !== text) return result;
-  size += key.length + result.stdout.length;
-  parsed.set(key, { ...result });
   return result;
 }

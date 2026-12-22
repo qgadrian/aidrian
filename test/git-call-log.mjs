@@ -22,7 +22,13 @@ export const READING_MARK = 'forge reading';
 // test's PATH finds now. `path` is the PATH value with that folder first.
 function logFolder(t) {
   const bin = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-git-log-')));
-  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  // Every call reaches git for the rest of the test: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in
+  // for one, and a count of none means none was needed.
+  stubGitSpawn(spawnSync);
+  t.after(() => {
+    stubGitSpawn();
+    rmSync(bin, { recursive: true, force: true });
+  });
   const log = path.join(bin, 'calls.log');
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s %s\\n' "$(pwd -P)" "$*" >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
@@ -45,12 +51,9 @@ export function factReads(t, act) {
   const { log, path: value, calls } = logFolder(t);
   const before = process.env.PATH;
   process.env.PATH = value;
-  // Each read that reaches git counts: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
-  stubGitSpawn(spawnSync);
   try {
     act(() => writeFileSync(log, `${READING_MARK}\n`, { flag: 'a' }));
   } finally {
-    stubGitSpawn();
     process.env.PATH = before;
   }
   return calls().flatMap((line) => {

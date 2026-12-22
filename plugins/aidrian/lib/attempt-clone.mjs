@@ -31,10 +31,8 @@
 // under the same checks (confinedRun).
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-
-import { keptParse } from './git-answers.mjs';
 
 // A path inside an attempt's folder: the state folder, the run, the issue, the attempt, and the part after it.
 const ATTEMPT = /^(.+)\/runs\/([a-z0-9][a-z0-9-]{0,63})\/attempts\/((?:[A-Z][A-Z0-9]{0,15}-)?[1-9][0-9]{0,8})\.([1-9][0-9]{0,2})(\/.*)?$/u;
@@ -418,6 +416,31 @@ function placeholderHeld(file, text) {
   }
 }
 
+// git's parse of each config text already read, by the PATH git came from and the text: a file named to `git config
+// --file` brings in no other, so the same text always parses the same. Past MOST_PARSED all are dropped.
+const parsed = new Map();
+const MOST_PARSED = 200;
+
+// `parse()`'s result for the config file `file`, or the one the same text gave before. Kept only when git exited 0 and the
+// file held the same text before and after.
+export function parseOnce(file, from, parse) {
+  const text = () => {
+    try {
+      return readFileSync(file, 'latin1');
+    } catch {
+      return null;
+    }
+  };
+  const before = text();
+  const key = `${from}\0${before}`;
+  if (before !== null && parsed.has(key)) return parsed.get(key);
+  const result = parse();
+  if (before === null || result.error || result.status !== 0 || text() !== before) return result;
+  if (parsed.size >= MOST_PARSED) parsed.clear();
+  parsed.set(key, result);
+  return result;
+}
+
 // Why a call in the folder `cwd` may not run because the attempt clone it lies in sets, in its own git config, a key
 // that makes git run a program (PROGRAM_KEYS), or null. The config is the file in the attempt's git folder, beside the
 // clone, read with `git config --file` and no other git call; a config that cannot be read refuses.
@@ -434,7 +457,7 @@ export function cloneConfigProblem(cwd) {
     return error.code === 'ENOENT' ? null : `the attempt clone's git config, ${file}, cannot be read`;
   }
   const parse = () => spawnSync('git', ['config', '--file', file, '--list', '-z'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
-  const read = keptParse(file, process.env, parse);
+  const read = parseOnce(file, process.env.PATH, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {
     const at2 = pair.indexOf('\n');

@@ -219,9 +219,13 @@ test('the run exits with the runner`s status, and 1 when a signal ended the runn
     'Result: exit 1, the test runner failed',
     '',
   ].join('\n'), 'the last lines name the file, its first failure, and the exit status');
+  // process-proof: only node's own option reader shows that a run with its own reporter still starts and keeps its status.
+  const chosen = runTests(where, ['--test_reporter=dot', 'fails.test.mjs']);
+  assert.equal(chosen.status, 1, chosen.stderr);
+  assert.equal(chosen.stderr.split('\nRun summary:\n')[1], "No failing test file is named here: read the test runner's own output.\nResult: exit 1, the test runner failed\n");
   const killed = runTests(where, ['kills.test.mjs']);
   assert.equal(killed.status, 1, killed.stderr);
-  assert.match(killed.stderr, /\nNo failing test file is named here: read the output above\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
+  assert.match(killed.stderr, /\nNo failing test file is named here: read the test runner's own output\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
   assert.deepEqual(readdirSync(where.temp), []);
 });
 

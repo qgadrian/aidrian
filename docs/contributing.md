@@ -60,6 +60,8 @@ The last lines on stderr are the run summary: for each failing file its first fa
 error class, and the cause of a failed command, such as `(disk full)`; what the budget check found; and `Result: exit N` with the reason.
 It is at most 32 lines and 4 KB, so `npm test -- <files> 2>&1 | tail -40` keeps all of it. It holds no error message, argument, or output, which can carry a
 secret or a private path: read those above it. When only the budget check fails, the summary adds `ℹ fail 1`, so the counts show no pass either.
+A run that names its own `--test-reporter`, in its arguments or `NODE_OPTIONS`, keeps that output alone: its summary names no failing file, only the
+budget check and the exit status.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
 
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),

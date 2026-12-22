@@ -119,10 +119,10 @@ export default async function* failures(events) {
 }
 
 // The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
-// none when `args` or `env`, the NODE_OPTIONS text, may name a reporter. Node pairs reporters with destinations in order
+// none when `args` or `env`, the NODE_OPTIONS text, may name a reporter, in either spelling node takes. Node pairs reporters with destinations in order
 // across both, so the run then keeps exactly what it asked for, and its summary names no failing file.
 export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
-  if ([...args, env].some((text) => text.includes('--test-reporter'))) return [];
+  if ([...args, env].some((text) => /--test[-_]reporter/u.test(text))) return [];
   return [`--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout'];
 }
 
@@ -152,7 +152,7 @@ export function formatSummary({ status, code, signal = null, ran = 0, failed = [
     ? (status === 0 ? (ran ? 'the tests and the child-process budget passed' : 'no test file ran') : 'the tests passed and the child-process budget check failed')
     : signal ? `${signal} ended the test runner` : 'the test runner failed';
   const lines = [...failureLines(failed), ...some(problems.map((line) => clip(line, 240)), MAX_PROBLEMS, (more) => `and ${more} more`)];
-  if (!passed && !failed.length) lines.push('No failing test file is named here: read the output above.');
+  if (!passed && !failed.length) lines.push('No failing test file is named here: read the test runner\'s own output.');
   while (Buffer.byteLength(lines.join('\n')) > MAX_BYTES - 300) lines.splice(-1, 1);
   if (passed && status !== 0) lines.push('ℹ fail 1');
   return ['', 'Run summary:', ...lines, `Result: exit ${status}, ${reason}`, ''].join('\n');

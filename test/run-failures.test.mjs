@@ -102,7 +102,7 @@ test('the reporter joins the default one, and stays out of a run that may name i
   for (const [options, name] of [[{ major: 22 }, 'tap'], [{ major: 22, tty: true }, 'spec'], [{ major: 24, env: '--no-warnings' }, 'spec']]) {
     assert.deepEqual(reporterArgs(['--test-only', 'a.test.mjs'], '/t/f', options), [...own, `--test-reporter=${name}`, '--test-reporter-destination=stdout']);
   }
-  for (const [args, env] of [[['--test-reporter', 'dot']], [['--test-reporter=dot', '--test-reporter-destination=out']], [['a.test.mjs', '--test-reporter=dot']], [[], '--test-reporter=dot'],
+  for (const [args, env] of [[['--test-reporter', 'dot']], [['--test_reporter=dot']], [[], '--test_reporter=dot'], [['--test-reporter=dot', '--test-reporter-destination=out']], [['a.test.mjs', '--test-reporter=dot']], [[], '--test-reporter=dot'],
     [['--test-reporter-destination=out'], '--test-reporter=dot'], [['--test-name-pattern', '--test-reporter']]]) {
     assert.deepEqual(reporterArgs(args, '/t/f', { major: 24, env }), [], `${args.join(' ')} ${env}`);
   }

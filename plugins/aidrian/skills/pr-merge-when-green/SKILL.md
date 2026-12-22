@@ -33,7 +33,7 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 
 ## Project setup
 
-Run this skill from a checkout of the pull request's repository. Read `references/project-setup.md`, which says why,
+Run this skill from a checkout of the pull request's repository. Read `references/project-setup.md`
 when a verdict surprises you or `aidrian pr auto-merge` says off. Never add an entry on your own during a merge run.
 
 ## 0. Preflight
@@ -101,12 +101,12 @@ Read the hard rules again. Right before each merge attempt, the retry too:
 Then run this once:
 
 ```bash
-gh pr merge <url> --<strategy> --match-head-commit <sha>   # step 0's <url>; add --delete-branch when the run deletes it
+gh pr merge <url> --<strategy> --match-head-commit <sha>   # step 0's <url>; add --delete-branch to delete it
 ```
 
 With `--dry-run`, print the command and stop.
 A strategy-not-allowed error ends the run. If the merge fails for a new commit, a race, or a branch-protection mismatch,
-rerun step 1, and retry once with the `<sha>` it printed when still ready; otherwise stop and report.
+rerun step 1, and retry once with the `<sha>` it printed when still ready; else stop and report.
 
 ## 3. Confirm
 
@@ -115,8 +115,7 @@ Once `gh pr merge` succeeded, run § Confirm of `references/after-merge.md`: it 
 ## 4. On a stop
 
 Report the `aidrian pr checks` line as printed, the detail from `aidrian pr checks <n> -R <owner>/<repo> --json`,
-`mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase.
-Then end the run.
+`mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase. The run ends.
 
 ## 5. Cleanup
 

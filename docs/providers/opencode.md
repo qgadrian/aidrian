@@ -44,8 +44,11 @@ Create `assignment.json` there with these fields:
 
 - `directory` (absolute launch location), `parent` (root session ID), `session` (direct child ID),
   `owner` (exact translator ID) and `request` (fresh unique string agreed with the child).
-- `cwd` (absolute real worktree root), `branch` (short name), `base` (full HEAD), `remote` (exact
-  origin push destination without credentials) and `message` (reviewed commit message with trailers).
+- `cwd` (absolute real worktree root), `branch` (short name), `base` (full HEAD), `remote` (absolute
+  real path to a disposable local bare Git repository) and `message` (reviewed commit message with trailers).
+  The sole effective origin push destination must match that path. URLs, relative paths and symlink
+  aliases are refused. Before reading remote refs during `sync`, the operator script verifies the bare
+  repository root. It repeats that check for publication. Keep the receiver on local storage.
 - `source` (for example `en`), `targets` (other locale folder names), `namespaces` (JSON stems)
   and `generated` (tracked relative declaration path). Every selected file must change.
 

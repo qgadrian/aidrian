@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { checkoutEnv } from './workspace.mjs';
 
 function requireMatch(ok, subject) {
@@ -21,13 +21,15 @@ function checkout({ cwd, branch, paths, base, remote }, index) {
   requireMatch(realpathSync(cwd) === cwd, 'real worktree root required');
   requireMatch(typeof branch === 'string' && branch && !['main', 'master', 'HEAD', '(detached)'].includes(branch)
     && !branch.startsWith('refs/'), 'nondefault short branch required');
-  requireMatch(typeof remote === 'string' && remote && !/[\r\n]/.test(remote), 'invalid destination');
+  requireMatch(typeof remote === 'string' && isAbsolute(remote) && !/[\r\n]/.test(remote)
+    && realpathSync(remote) === remote && statSync(remote).isDirectory(), 'expected an absolute local receiver');
   requireMatch(Array.isArray(paths) && paths.length && new Set(paths).size === paths.length, 'expected unique paths');
   for (const path of paths) {
     const file = `${cwd}/${path}`;
     requireMatch(typeof path === 'string' && realpathSync(file) === file && statSync(file).isFile(), 'regular file required');
   }
   const env = checkoutEnv();
+  env.GIT_ALLOW_PROTOCOL = 'file';
   if (index) env.GIT_INDEX_FILE = index;
   return (...args) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -54,6 +56,9 @@ function inspect(run, { cwd, branch, paths }, head, state) {
 function predecessor(run, { branch, remote }) {
   requireMatch(run('remote', 'get-url', '--push', '--all', 'origin') === remote
     && run('ls-remote', '--get-url', '--', remote) === remote, 'origin destination changed');
+  // -C can discover a parent repository. Require the exact bare root before transport.
+  requireMatch(run('-C', remote, 'rev-parse', '--is-bare-repository', '--absolute-git-dir') === `true\n${remote}`,
+    'expected a local bare receiver root');
   const ref = `refs/heads/${branch}`;
   const rows = run('ls-remote', '--symref', '--', remote, 'HEAD', ref).split('\n');
   requireMatch(!rows.includes(`ref: ${ref}\tHEAD`), 'remote default branch');

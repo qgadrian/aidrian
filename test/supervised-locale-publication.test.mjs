@@ -43,6 +43,18 @@ test('only the reviewed locale commit reaches the attended branch through normal
   const remoteHead = base;
   assert.throws(() => reviewTree({ ...input, branch: 'other' }));
   assert.throws(() => reviewTree({ ...input, remote: cwd }));
+  for (const destination of [`file://${remote}`, '../remote']) {
+    assert.throws(() => reviewTree({ ...input, remote: destination }), /absolute local receiver/);
+  }
+  // process-proof: Git resolves an explicit push URL independently of the fetch URL.
+  git('config', 'remote.origin.pushurl', cwd);
+  assert.throws(() => reviewTree(input), /origin destination changed/);
+  assert.throws(() => reviewTree({ ...input, remote: cwd }), /local bare receiver root/);
+  // process-proof: discovery from a subdirectory can report a bare parent.
+  git('config', 'remote.origin.pushurl', join(remote, 'objects'));
+  assert.throws(() => reviewTree({ ...input, remote: join(remote, 'objects') }), /local bare receiver root/);
+  // process-proof: restore the sole fixture destination for the attended publication.
+  git('config', '--unset', 'remote.origin.pushurl');
   writeFileSync(join(cwd, 'extra'), 'unrelated');
   assert.throws(() => reviewTree(input));
   unlinkSync(join(cwd, 'extra'));

@@ -306,12 +306,13 @@ test('ready for manual merge goes straight to reporting, not merge recovery or a
   const ready = read('references/phases.md').match(/2\. Once step 1 marked it ready.*?(?=3\. Write the last checkpoint)/u)?.[0];
   assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry/u);
   assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*`gh pr view <n> --json url,headRefOid` afresh/u);
-  assert.match(ready, /Only when both full SHAs match exactly, report the pull request URL and reviewed head for manual merge/u);
+  assert.match(ready, /Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding, report the pull request URL and reviewed head for manual merge/u);
+  assert.match(ready, /Otherwise report every unmet prerequisite without recommending merge, even on a matching head/u);
   assert.match(ready, /If the head moved or either SHA is unavailable, report outstanding review, never recommend merge/u);
   assert.match(ready, /Go to step 3\. .*record `pr_open` .*that `stop`; omit `stopCause`.* Otherwise run the `pr-auto-merge` skill/u);
   assert.doesNotMatch(ready, /this run, run the `pr-auto-merge`|host_denied_merge/u);
   assert.match(read('references/entry-task.md'), /Neither manual merge nor an actual host permission denial runs `stop-action`/u);
-  assert.match(read('SKILL.md'), /manual merge with the matching reviewed head/u);
+  assert.match(read('SKILL.md'), /manual merge only per § 4 step 2 with the reviewed head, or unmet prerequisites without recommending merge/u);
 });
 
 test('manual merge intake keeps the reported review SHA even when the forge head moved before wait', (t) => {

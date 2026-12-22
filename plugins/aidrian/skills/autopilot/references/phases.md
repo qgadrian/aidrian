@@ -131,8 +131,11 @@ Then:
    - Take `<reviewed>` from the final signed-off review record for this pull request: the full `head` of the
      review round (`head_sha` for a specialist manifest). Never substitute the checkout or a later forge read.
      Immediately before reporting, read `gh pr view <n> --json url,headRefOid` afresh.
-   - Only when both full SHAs match exactly, report the pull request URL and reviewed head for manual merge.
-     In a project run, when only manual merge remains, use `manual merge required; reviewed head <reviewed>` as `stop`.
+   - Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding,
+     report the pull request URL and reviewed head for manual merge. In a project run, use
+     `manual merge required; reviewed head <reviewed>` as `stop` only then.
+   - Otherwise report every unmet prerequisite without recommending merge, even on a matching head.
+     Keep each blocker, decision, and required sign-off on its existing route.
    - If the head moved or either SHA is unavailable, report outstanding review, never recommend merge.
      Use `review outstanding; head moved or unavailable` as `stop`, appending `; reviewed head <reviewed>` only
      when the signed-off SHA is known.

@@ -367,8 +367,9 @@ registration is removed; and a `push` workflow filtered to branches a pull reque
 ### When the host blocks the merge
 
 If the host requires manual merge or lacks `pr-auto-merge`, the issue session compares the final signed-off
-review's full SHA with a fresh forge head. Only an exact match yields a manual handoff with the URL and SHA.
-A changed or unavailable head leaves review outstanding. Neither case attempts a merge. With no other blocker
+review's full SHA with a fresh forge head. A manual handoff with the URL and SHA requires both an exact match
+and no outstanding blocker, decision, or required sign-off. Otherwise the session lists the unmet prerequisites
+without recommending merge. A changed or unavailable head leaves review outstanding. Neither case attempts a merge. With no other blocker
 the session records `pr_open`, not a permission denial. The result file's stop text preserves the reported
 review SHA when known, not proof of the head the driver later reads. The summary lists the recorded pull request as
 unchecked. Dependent issues wait, independent work continues, and a later run's `init` checks for the merge.

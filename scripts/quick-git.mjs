@@ -3,8 +3,8 @@
 //
 // It knows only the shapes below, in a plain repository. Anything else goes to git: another option or setting, a hook, an
 // ignore rule past plain names, an attributes file, a linked worktree, a fake git on PATH, and every call whose result is
-// an error. The plugin's own calls carry settings no shape here takes (lib/git.mjs GATE_CONFIG), so the code under test
-// always runs git.
+// an error. The plugin's own calls carry settings no shape here takes (lib/git.mjs GATE_CONFIG), and its few
+// direct ones ask what no shape here answers, so the code under test always runs git.
 // With AIDRIAN_TEST_GIT=real every call goes to git: CI runs one of its Node versions that way.
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';

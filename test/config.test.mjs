@@ -10,6 +10,7 @@ import { commandConfig, committedConfig, committedDecisions, committedQuorumProd
 import { CONTINUE_ROUTES, SCHEMA } from '../plugins/aidrian/lib/config-schema.mjs';
 import { linksOutside } from '../plugins/aidrian/lib/fs.mjs';
 import { loadVocab } from '../plugins/aidrian/lib/decisions.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { committedConfigFile, findProject } from '../plugins/aidrian/lib/project.mjs';
 import { expandTracker, trackerById } from '../plugins/aidrian/lib/trackers/index.mjs';
 
@@ -693,6 +694,34 @@ test('committedQuorumProduct reads the commit\'s block, and is off for a commit 
   assert.deepEqual(at({ version: 1, quorum: 'on' }), off, 'a group that is no object');
   assert.deepEqual(at({ version: 1, quorum: { product: on, plan: { maxDispatches: 1 } } }), { ...DEFAULTS.quorum.product, ...on }, 'an error elsewhere in quorum leaves this block readable');
   assert.deepEqual(committedQuorumProduct(findProject(dir), 'HEAD', null), off, 'no config file named');
+});
+
+test('the lookup of a commit\'s project folder asks for its options before each read, and a failed read is no answer', (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-config-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => stubGitSpawn());
+  // What git says to `ls-tree`, then to `show`; an answer left out must not be asked for.
+  const lookup = (...answers) => {
+    const limits = [];
+    stubGitSpawn((program, args, { timeout }) => {
+      assert.ok(answers.length, 'one read too many');
+      limits.push(timeout);
+      return { status: 0, stdout: '', stderr: '', ...answers.shift() };
+    });
+    let left = 3000;
+    const git = () => ({ timeout: (left -= 1000) });
+    try {
+      return [committedConfigFile({ root }, 'HEAD', git), limits];
+    } catch (error) {
+      return [error.message, limits];
+    }
+  };
+  const named = { stdout: '.aidrian.json\0' };
+  assert.deepEqual(lookup({}), ['.aidrian/config.json', [2000]]);
+  assert.deepEqual(lookup({ status: 128 }), ['.aidrian/config.json', [2000]], 'no such commit');
+  assert.deepEqual(lookup(named, { stdout: '{"dir":"harness"}' }), ['harness/config.json', [2000, 1000]], 'the second read has only the time left');
+  assert.deepEqual(lookup({ status: null, signal: 'SIGKILL' }), ['git ls-tree HEAD -- .aidrian.json failed', [2000]], 'a stopped list ends the lookup');
+  for (const failed of [{ status: 128 }, { status: null }]) assert.deepEqual(lookup(named, failed), ['git show HEAD:./.aidrian.json failed', [2000, 1000]], 'a file the commit has, and git cannot read');
 });
 
 test('the committed decisions of a project below the repository root are its own file\'s, not the ask-only block', (t) => {

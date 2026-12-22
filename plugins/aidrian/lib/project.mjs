@@ -327,14 +327,16 @@ export function configFiles(project) {
 // The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
 // folder's when that commit has none; null when its `.aidrian.json` cannot be read or names no usable folder. What a
 // working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
-// git itself fails, stopped by a timeout or the like. 128 is git saying the commit has no such file.
+// git does not answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is
+// git saying there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's two
+// reads end inside the time it has.
 // Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
 // process keeps (git-answers.mjs), and its failure to show a missing file is not.
-export function committedConfigFile(project, commit, options) {
-  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, options);
+export function committedConfigFile(project, commit, git = () => undefined) {
+  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, git());
   if (listed.status === 128 || (listed.status === 0 && listed.stdout === '')) return `${DEFAULT_DIR}/config.json`;
-  const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, options);
-  if (shown.status === 128) return `${DEFAULT_DIR}/config.json`;
+  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${OVERRIDE} failed`);
+  const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, git());
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
   let raw;
   try {

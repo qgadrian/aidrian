@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -207,6 +207,30 @@ test('the profile label reads what the root session launched with, from the root
   assert.equal(profileLabel(sessions, 'ses_child'), 'profile claude');
   assert.equal(profileLabel(sessions, 'ses_native'), undefined);
   assert.equal(profileLabel(sessions, undefined), undefined);
+});
+
+test('an idle child stays visible until its last background shell ends', () => {
+  const shell = sessionID => ({ sessionID, kind: 'shell', status: 'running', command: 'private' });
+  const jobs = ['root', 'other', 'busy', 'child', 'child'].map(shell);
+  const data = {
+    session: {
+      family: () => ['root', 'child', 'busy', 'done'],
+      status: id => id === 'busy' ? 'running' : 'idle',
+    },
+    job: { list: root => root === 'root' ? jobs : [] },
+  };
+  const visible = () => agentRows(data, 'root');
+  assert.deepEqual(visible(), ['busy', 'child']);
+  jobs.at(-1).status = 'error';
+  assert.deepEqual(visible(), ['busy', 'child']);
+  jobs.at(-2).status = 'completed';
+  assert.deepEqual(visible(), ['busy']);
+  jobs.at(-2).status = 'cancelled';
+  assert.deepEqual(visible(), ['busy']);
+  data.job.list = () => { throw new Error('unavailable'); };
+  assert.deepEqual(visible(), ['busy']);
+  delete data.job;
+  assert.deepEqual(visible(), ['busy']);
 });
 
 // Solid runs in the host. Check the dependency boundary without loading the TUI.

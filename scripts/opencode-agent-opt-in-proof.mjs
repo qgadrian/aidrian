@@ -190,7 +190,7 @@ function dispatchProbe(project = false, explicit = false, override = false) {
 if (process.argv[1] === import.meta.filename) {
   const version = await run(probe());
   assert.equal(await run(probe(true)), version);
-  console.log('JSON and managed Markdown exposed the full packaged catalog on the first primary request.');
+  console.log('JSON and managed Markdown exposed the full packaged catalog.');
   await run(dispatchProbe());
   if (process.argv.includes('--project')) {
     for (const args of [[true], [true, true], [true, false, true]]) await run(dispatchProbe(...args));

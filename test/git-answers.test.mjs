@@ -14,6 +14,7 @@ import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers
 import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
+// process-proof: the one place this file starts git, past everything lib/git.mjs keeps
 const real = (args, cwd, env = process.env) => spawnSync('git', args, { cwd, env, encoding: 'utf8' });
 const shown = ({ status, stdout, stderr }) => ({ status, stdout, stderr });
 

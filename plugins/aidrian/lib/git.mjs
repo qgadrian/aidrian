@@ -160,8 +160,9 @@ function thenDone(run, done) {
 
 // `body()`, with each answer of the four repository-fact reads below (readFact) remembered until it returns, or until
 // the promise it returns settles: the facts a review step reads many times, which nothing in the step changes. With a
-// call already open, `body` runs in that one. A read outside any call asks git every time, so a test may change a
-// repository between two calls; nothing opens one for a whole process. A long wait inside one runs in withoutGitFacts.
+// call already open, `body` runs in that one. A read outside any call goes through runGit every time, which gives a kept
+// answer only after it checks the files it came from, so a test may change a repository between two calls; nothing opens
+// one for a whole process. A long wait inside one runs in withoutGitFacts.
 export function withGitFacts(body) {
   if (gitFacts.getStore()?.open) return body();
   const scope = { answers: new Map(), open: true };

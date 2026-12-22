@@ -35,7 +35,7 @@ answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`,
 `update-ref` of a remote branch, and `config` of an identity. It writes what git writes, and `test/quick-git.test.mjs`
 holds the two to the same ids, index, refs, logs, and config. They count as no child process.
 
-Any other shape starts git: another option or setting, a hook, an ignore or attributes file, a linked worktree, a call
+Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
 from a subfolder, a set date, or a fake `git` on `PATH`. The code under test always runs git, since the plugin's calls carry settings the
 helper does not take. So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
 

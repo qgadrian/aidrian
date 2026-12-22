@@ -2,8 +2,9 @@
 // repositories. It writes the files git writes, so the objects, their ids, and the refs are the same ones.
 //
 // It knows only the shapes below, in a plain repository. Anything else goes to git: another option or setting, a hook, an
-// ignore or attributes file, a linked worktree, a fake git on PATH, and every call whose result is an error. The plugin's
-// own calls carry settings no shape here takes (lib/git.mjs GATE_CONFIG), so the code under test always runs git.
+// ignore rule past plain names, an attributes file, a linked worktree, a fake git on PATH, and every call whose result is
+// an error. The plugin's own calls carry settings no shape here takes (lib/git.mjs GATE_CONFIG), so the code under test
+// always runs git.
 // With AIDRIAN_TEST_GIT=real every call goes to git: CI runs one of its Node versions that way.
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -206,13 +207,34 @@ function fileEntry(dir, name) {
   return { stat, mode, id: idOf('blob', body).id, body };
 }
 
-// Every file under `name` (the whole working copy for ''), or git's when a folder holds a rule about files or a repository.
-function filesUnder(dir, name, out = []) {
+// Whether the ignore file at the top of `dir` names an entry, from its name and whether it is a folder: plain names, `*.ext`,
+// and `folder/`, each of which holds at any depth. Any other rule is git's.
+function ignores(dir) {
+  const rules = lines(textOf(path.join(dir, '.gitignore'))).filter((line) => !line.startsWith('#'));
+  need(rules.every((rule) => /^(?:\*\.)?[A-Za-z0-9._-]+\/?$/u.test(rule)));
+  const named = (name, isFolder, held) => held.some((rule) => {
+    if (rule.endsWith('/') && !isFolder) return false;
+    const plain = rule.replace(/\/$/u, '');
+    return plain.startsWith('*') ? name.endsWith(plain.slice(1)) : name === plain;
+  });
+  const lower = rules.map((rule) => rule.toLowerCase());
+  return (name, isFolder) => {
+    const found = named(name, isFolder, rules);
+    // Whether another case of a name matches depends on the disk, so git says.
+    need(found === named(name.toLowerCase(), isFolder, lower));
+    return found;
+  };
+}
+
+// Every file under `name` (the whole working copy for '') that `ignored` does not name, or git's when a folder holds
+// another rule about files or a repository.
+function filesUnder(dir, name, ignored, out = []) {
   for (const entry of readdirSync(path.join(dir, name), { withFileTypes: true })) {
     if (name === '' && entry.name === '.git') continue;
-    need(!['.git', '.gitignore', '.gitattributes', '.gitmodules'].includes(entry.name.toLowerCase()));
+    if (ignored(entry.name, entry.isDirectory())) continue;
+    need((name === '' && entry.name === '.gitignore') || !['.git', '.gitignore', '.gitattributes', '.gitmodules'].includes(entry.name.toLowerCase()));
     const each = name === '' ? entry.name : `${name}/${entry.name}`;
-    if (entry.isDirectory()) filesUnder(dir, each, out);
+    if (entry.isDirectory()) filesUnder(dir, each, ignored, out);
     else out.push(each);
   }
   return out;
@@ -226,20 +248,24 @@ function add(call, args) {
   const whole = words.length > 0 && words.every((word) => ['-A', '--all', '.'].includes(word));
   const { entries, mtime } = readIndex(git);
   const fresh = [];
+  const ignored = ignores(dir);
+  // A tracked file stays tracked whatever a rule says.
+  need(![...entries.keys()].some((name) => name.split('/').some((part, i, parts) => ignored(part, i < parts.length - 1))));
   if (whole) {
-    for (const name of filesUnder(dir, '')) fresh.push([name, fileEntry(dir, name)]);
+    for (const name of filesUnder(dir, '', ignored)) fresh.push([name, fileEntry(dir, name)]);
     entries.clear();
   } else {
     need(words.length > 0);
     // A rule in a folder above a named file, up to the top, holds for it too: read the whole copy for them.
-    filesUnder(dir, '');
+    filesUnder(dir, '', ignored);
     for (const word of words) {
       need(!/^[-:]|[*?[\]\\]/u.test(word) && !path.isAbsolute(word) && path.posix.normalize(word) === word && !word.startsWith('..') && !word.endsWith('/'));
       const parts = word.split('/');
+      need(!parts.some((part) => ignored(part, true)));
       for (let i = 1; i < parts.length; i += 1) need(lstatSync(path.join(dir, ...parts.slice(0, i)), { throwIfNoEntry: false })?.isDirectory());
       const at = lstatSync(path.join(dir, word), { throwIfNoEntry: false });
       need(at);
-      for (const name of at.isDirectory() ? filesUnder(dir, word) : [word]) fresh.push([name, fileEntry(dir, name)]);
+      for (const name of at.isDirectory() ? filesUnder(dir, word, ignored) : [word]) fresh.push([name, fileEntry(dir, name)]);
       for (const name of [...entries.keys()]) if (name === word || name.startsWith(`${word}/`) || word.startsWith(`${name}/`)) entries.delete(name);
     }
     // An entry as new as the index it is in may have changed since with the same times: git compares such a file's content,

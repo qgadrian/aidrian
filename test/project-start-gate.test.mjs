@@ -1811,9 +1811,13 @@ test('a fetch of the base that fails after the forge named its head retries the 
   const fx = runFixture(t);
   const rows = fx.rows().length;
   const gone = { ...fx.env, FIXTURE_REMOTE: path.join(fx.root, 'no-such-remote.git') };
+  // process-proof: the answer of a start that fetches nothing must name the commit git has here
   const tip = fx.git('rev-parse', 'HEAD').trim();
   assert.deepEqual(forgeBase(fx.project, fx.run().init.repository, fx.forge, gone), { tip, main: 'main' }, 'the commit is here already, so nothing is fetched');
-  fx.git('push', '-q', fx.bare, `${fx.git('commit-tree', '-p', 'HEAD', '-m', 'next', 'HEAD^{tree}').trim()}:refs/heads/main`);
+  // process-proof: only a commit the forge has and this repository's branch lacks makes the start fetch
+  const next = fx.git('commit-tree', '-p', 'HEAD', '-m', 'next', 'HEAD^{tree}').trim();
+  // process-proof: a real push puts that commit on the forge's branch, which the start then reads
+  fx.git('push', '-q', fx.bare, `${next}:refs/heads/main`);
   const retried = fx.cmd(['start', 'launch', 'ENG-1'], { env: gone });
   assert.equal(retried.exitCode, 75, retried.err.join('\n'));
   assert.match(retried.out[0], /^retry: git could not fetch the default branch main from origin \(/u);

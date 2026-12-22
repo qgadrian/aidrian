@@ -105,21 +105,6 @@ export const ORIGIN = 'https://github.com/acme/widgets.git';
 
 const gitIn = (dir) => (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe' });
 
-// The git folder of a new repository on `main` whose origin is ORIGIN, made once a process, to copy: a copy takes a fraction
-// of the time of the git calls that make one.
-let empty = null;
-function emptyRepository() {
-  if (empty) return empty;
-  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-git-empty-'));
-  const git = gitIn(dir);
-  git('init', '-q', '-b', 'main');
-  git('remote', 'add', 'origin', ORIGIN);
-  rmSync(path.join(dir, '.git/hooks'), { recursive: true, force: true });
-  mkdirSync(path.join(dir, '.git/hooks'));
-  empty = path.join(dir, '.git');
-  return empty;
-}
-
 // A stand-in for the forge facade: the default branch `main` at the commit `head()` gives, the committed config at
 // `.aidrian/config.json` (`config`, as text), or at `configFile`, with the text of each file of `texts` (none by default), the pull requests in `views`, by number, the push
 // permission `push()` gives, and the forge CLI's login token `token()` gives, a fine-grained one by default; a `token`
@@ -303,17 +288,16 @@ export function runFixture(t, { projectRun = { allow: true, unverifiedHosts: tru
   }
   writeFileSync(path.join(dir, 'README.md'), '# widgets\n');
   const git = gitIn(dir);
-  const own = path.join(dir, '.git');
-  cpSync(emptyRepository(), own, { recursive: true });
+  git('init', '-q', '-b', 'main');
+  git('remote', 'add', 'origin', ORIGIN);
   git('add', '.');
   git('commit', '-q', '-m', 'config');
-  mkdirSync(path.join(own, 'refs/remotes/origin'), { recursive: true });
-  cpSync(path.join(own, 'refs/heads/main'), path.join(own, 'refs/remotes/origin/main'));
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   // The remote answers from a local bare copy, through the environment's git exec path (fixtureExecPath), so origin's
   // URL stays the pinned one and no git config of the repository names a program, which the start gate refuses
   // (lib/project-trust.mjs repositoryProblem).
   const bare = path.join(root, 'remote.git');
-  for (const each of ['HEAD', 'objects', 'refs/heads', 'refs/tags']) cpSync(path.join(own, each), path.join(bare, each), { recursive: true });
+  for (const each of ['HEAD', 'objects', 'refs/heads', 'refs/tags']) cpSync(path.join(dir, '.git', each), path.join(bare, each), { recursive: true });
   writeFileSync(path.join(bare, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n');
   if (local) writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify(local));
   writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });

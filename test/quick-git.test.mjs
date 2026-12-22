@@ -17,7 +17,8 @@ function start(args, cwd, more = {}, options = {}) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...more }, ...options });
   return { quick: result.pid === process.pid, status: result.status, out: result.stdout, err: result.stderr };
 }
-const git = (cwd, ...args) => {
+// What git itself says.
+const truth = (cwd, ...args) => {
   const { status, out, err } = start(args, cwd, REAL);
   assert.equal(status, 0, `git ${args.join(' ')}: ${err}`);
   return out;
@@ -38,11 +39,11 @@ const write = (dir, files) => {
 
 // What a repository is, as git reads it and as its files hold it.
 const facts = (dir) => ({
-  status: git(dir, 'status', '--porcelain', '--branch', '--ignored'),
-  staged: git(dir, 'ls-files', '--stage'),
-  refs: git(dir, 'for-each-ref', '--format=%(refname) %(objectname)'),
-  log: git(dir, 'log', '--all', '--format=raw'),
-  fsck: git(dir, 'fsck', '--strict', '--no-dangling'),
+  status: truth(dir, 'status', '--porcelain', '--branch', '--ignored'),
+  staged: truth(dir, 'ls-files', '--stage'),
+  refs: truth(dir, 'for-each-ref', '--format=%(refname) %(objectname)'),
+  log: truth(dir, 'log', '--all', '--format=raw'),
+  fsck: truth(dir, 'fsck', '--strict', '--no-dangling'),
   ...Object.fromEntries(['HEAD', 'config', 'COMMIT_EDITMSG', 'logs/HEAD', 'logs/refs/heads/main', 'logs/refs/remotes/origin/main', 'info/exclude']
     .map((name) => [name, existsSync(path.join(dir, '.git', name)) ? readFileSync(path.join(dir, '.git', name), 'utf8') : null])),
 });
@@ -100,8 +101,13 @@ test('each call answered in process leaves what git itself leaves: the same ids,
   change((dir) => write(dir, { 'lib/deep/one.txt': '1\n', 'lib/deep/two.txt': '2\n', 'other.txt': 'o\n' }));
   both('add', 'lib/deep', 'other.txt');
   same('a folder and a file added by name');
+  // Ignored names, at the top and further down, and a folder of them.
+  change((dir) => write(dir, { '.gitignore': '# a note\n.local.json\n*.input\nout/\n', '.local.json': '{}', 'lib/x.input': 'x', 'out/a': 'a', 'lib/out/b': 'b', 'lib/kept': 'k', 'lib/deep/out': 'a file' }));
+  both('add', '.');
+  both('commit', '-q', '-m', 'with an ignore file');
+  same('an ignore file');
   // git goes on in the repository the quick calls made.
-  for (const dir of twins) git(dir, 'mv', 'other.txt', 'moved.txt');
+  for (const dir of twins) truth(dir, 'mv', 'other.txt', 'moved.txt');
   both('commit', '-q', '-m', 'moved');
   same('after a change git staged');
 });
@@ -118,7 +124,7 @@ test('a file changed in the same moment it was added is still seen as changed', 
   writeFileSync(path.join(dir, 'one'), 'bbb\n');
   utimesSync(path.join(dir, 'one'), soon, soon);
   assert.equal(start(['add', 'two'], dir).quick, true);
-  assert.equal(git(dir, 'status', '--porcelain'), 'AM one\nA  two\n');
+  assert.equal(truth(dir, 'status', '--porcelain'), 'AM one\nA  two\n');
 });
 
 test('git itself answers whatever is not a plain call in a plain repository', OFF, (t) => {
@@ -140,18 +146,21 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
   const cases = [
     ['a hook', COMMIT, hook, {}, {}, 1],
     ['nothing to commit', COMMIT, (dir) => start(COMMIT, dir), {}, {}, 1],
-    ['an ignore file', ['add', '.'], (dir) => write(dir, { '.gitignore': 'file\n' })],
+    ['an ignore file with a rule this does not know', ['add', '.'], (dir) => write(dir, { '.gitignore': '!file\n' })],
+    ['a name in another case than its rule', ['add', '.'], (dir) => write(dir, { '.gitignore': 'Notes\n', notes: 'x' })],
+    ['an ignored file that is tracked', ['add', '.'], (dir) => write(dir, { '.gitignore': 'file\n' })],
+    ['an ignored file added by name', ['add', 'x.input'], (dir) => write(dir, { '.gitignore': '*.input\n', 'x.input': 'x' }), {}, {}, 1],
     ['an ignore file further down', ['add', 'a/b'], (dir) => write(dir, { 'a/b': 'x', 'c/.gitignore': 'x' })],
     ['an attributes file', ['add', '-A'], (dir) => write(dir, { '.gitattributes': '* text\n' })],
     ['an exclude rule', ['add', '-A'], (dir) => write(dir, { '.git/info/exclude': 'file\n' })],
-    ['a repository inside', ['add', '-A'], (dir) => (start(['init', '-q', 'in'], dir), git(dir, '-C', 'in', 'commit', '-q', '--allow-empty', '-m', 'in'))],
+    ['a repository inside', ['add', '-A'], (dir) => (start(['init', '-q', 'in'], dir), truth(dir, '-C', 'in', 'commit', '-q', '--allow-empty', '-m', 'in'))],
     ['a missing file', ['add', 'gone'], null, {}, {}, 128],
     ['a pattern', ['add', '*'], null],
     ['a name past ASCII', ['add', '-A'], (dir) => write(dir, { 'café': 'x' })],
-    ['a setting this does not know', ['add', '-A'], (dir) => git(dir, 'config', 'core.autocrlf', 'input')],
-    ['a merge under way', COMMIT, (dir) => (start(COMMIT, dir), write(dir, { '.git/MERGE_HEAD': `${start(['rev-parse', 'HEAD'], dir).out}`, file: 'more\n' }), git(dir, 'add', 'file'))],
+    ['a setting this does not know', ['add', '-A'], (dir) => truth(dir, 'config', 'core.autocrlf', 'input')],
+    ['a merge under way', COMMIT, (dir) => (start(COMMIT, dir), write(dir, { '.git/MERGE_HEAD': `${start(['rev-parse', 'HEAD'], dir).out}`, file: 'more\n' }), truth(dir, 'add', 'file'))],
     ['a ref that is not there', ['rev-parse', 'HEAD'], null, {}, {}, 128],
-    ['two refs of one name', ['rev-parse', 'main'], (dir) => (start(COMMIT, dir), git(dir, 'tag', 'main'))],
+    ['two refs of one name', ['rev-parse', 'main'], (dir) => (start(COMMIT, dir), truth(dir, 'tag', 'main'))],
     ['a folder inside the repository', ['rev-parse', 'HEAD'], (dir) => (start(COMMIT, dir), mkdirSync(path.join(dir, 'in'))), {}, { sub: 'in' }],
     ['a message git cleans up', ['commit', '-q', '-m', 'x  \n'], null],
     ['a commit that prints', ['commit', '-m', 'x'], null],

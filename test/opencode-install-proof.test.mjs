@@ -421,6 +421,8 @@ test('Git install requires successful production runs from one unmodified cached
   const revision = (steps, pinned) => verifyRevision(dir, paths, steps, ['installed-probe-ok'], pinned);
   const resolved = path.join(dir, 'resolved');
   writeFileSync(resolved, path.join(installed, 'bin/aidrian'));
+  writeFileSync(path.join(dir, 'revisions'), '');
+  observeHook(dir, paths[0]);
   revision(trace);
   revision(trace.slice(1), installed);
   assert.throws(() => revision(trace.slice(1), source), /tag install moved/u);
@@ -429,6 +431,10 @@ test('Git install requires successful production runs from one unmodified cached
   writeFileSync(path.join(source, files[0]), 'second');
   assert.throws(() => revision(trace), /hook-session-start.mjs differs/u);
   writeFileSync(paths[0], 'second');
+  // The cache now matches Git, but the observer saw the old bytes at launch.
+  assert.throws(() => revision(trace), { message: 'session start bytes at launch differ from Git' });
+  writeFileSync(path.join(dir, 'entry-digest'), '');
+  observeHook(dir, paths[0]);
   revision(trace);
   writeFileSync(resolved, path.join(source, 'bin/aidrian'));
   assert.throws(() => revision(trace), /shell and hooks disagree/u);

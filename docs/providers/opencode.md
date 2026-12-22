@@ -574,6 +574,11 @@ in a second local commit on `main`. After `plugin check` and `plugin update` aga
 a new session on `#v1.0.0` ran the original hook from the same directory. The `#main` session ran the
 changed bytes. The probe checks the actual start, shell post and Stop scripts and their exit statuses,
 and matches `command -v aidrian` to the executable in their package, not the update command's message.
+The hook process records a SHA-256 digest just before loading the session start script. The probe compares
+it with the expected Git revision so a later cache change cannot stand in for the bytes observed at launch.
+Each server and its explicit `--server` clients share a fresh `OPENCODE_SERVER_PASSWORD`.
+[OpenCode 2.6.6's CLI configuration](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/env.ts#L7-L13)
+accepts that legacy name for both roles when `OPENCODE_PASSWORD` is absent.
 Neither case contacts a public repository or the shared service.
 
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.

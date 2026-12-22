@@ -1,6 +1,7 @@
 // Opt-in macOS Git install proof. No plugin test seams or external network.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import { once } from 'node:events';
@@ -232,11 +233,18 @@ export function stopVerdict(bytes, version = '2.6.4', checkSample = false) {
   return 'invalid';
 }
 
+function entryDigest(script) {
+  return createHash('sha256').update(readFileSync(script)).digest('hex') + '\n';
+}
+
 // Preload in the hook process itself so the bridge deadline terminates the hook directly.
 export function observeHook(dir, entry, files = fs, candidate = false, observeStop = false, version) {
   const script = realpathSync(entry);
   appendFileSync(path.join(dir, 'paths'), JSON.stringify(script) + '\n');
   const name = path.basename(script);
+  if (name === hooks[0] && fs.existsSync(path.join(dir, 'revisions'))) {
+    appendFileSync(path.join(dir, 'entry-digest'), entryDigest(script));
+  }
   const stop = observeStop && name === stopGuard.script;
   if (!stop && name !== hooks[1] && !(candidate && name === bash)) return;
   const read = files.readFileSync;
@@ -456,6 +464,9 @@ export function verifyRevision(dir, paths, trace, results, pinnedRoot) {
   assert.ok(readFileSync(executable).equals(readFileSync(path.join(dir, 'source/plugins/aidrian/bin/aidrian'))),
     new ProbeFailure('unexpected executable bytes'));
   verifyInstall(dir, paths, trace, results, pinnedRoot);
+  const expected = entryDigest(path.join(dir, 'source/plugins/aidrian/scripts', hooks[0]));
+  assert.equal(readFileSync(path.join(dir, 'entry-digest'), 'utf8'), expected,
+    new ProbeFailure('session start bytes at launch differ from Git'));
 }
 
 async function revisions({ cwd, env, opencode, local, tag, check }) {
@@ -601,7 +612,7 @@ async function run(candidate, mode, revision) {
         assert.equal(readFileSync(file('before'), 'utf8'), 'present', new ProbeFailure('missing PATH'));
         assert.equal(readFileSync(file('verdict'), 'utf8'), 'verified\n', new ProbeFailure('unexpected shell payload'));
         results = undefined;
-        for (const name of ['before', 'paths', 'trace', 'verdict', 'resolved']) writeFileSync(file(name), '');
+        for (const name of ['before', 'paths', 'trace', 'verdict', 'resolved', 'entry-digest']) writeFileSync(file(name), '');
         return root;
       } });
     }

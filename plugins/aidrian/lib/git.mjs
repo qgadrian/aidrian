@@ -100,7 +100,16 @@ export function runGit(args, cwd, options = {}) {
   const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
   const plain = !spawnGit && spawnSync === nodeSpawn && Object.keys(options).every((name) => KEPT_OPTIONS.includes(name));
   const form = plain && (Object.hasOwn(options, 'encoding') ? options.encoding : 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
-  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, options, env), mayLook(options) ? () => systemConfig(env) : null);
+  let spent = 0;
+  const look = () => {
+    const from = performance.now();
+    const files = systemConfig(env);
+    spent = performance.now() - from;
+    return files;
+  };
+  // The lookup's time comes off a limit the caller set, so both together keep it.
+  const left = () => (spent && options.timeout ? { ...options, timeout: Math.max(1, Math.floor(options.timeout - spent)) } : options);
+  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, left(), env), mayLook(options) ? look : null);
 }
 
 // The options of a call whose answer may be kept: none of them changes what git answers, only how long it may take and
@@ -109,9 +118,9 @@ const KEPT_OPTIONS = ['timeout', 'env', 'encoding', 'maxBuffer', 'killSignal'];
 // Node's own spawnSync, as this module loaded it: a test that replaces it sees every call.
 const nodeSpawn = spawnSync;
 
-// Whether a call with `options` may wait for the lookup below first: not one held to less than the lookup may take, as a
-// hook's read with little time left, nor one stopped by a signal of its own.
-const mayLook = ({ timeout, killSignal: signal }) => !signal && (!timeout || timeout >= GIT_TIMEOUT_MS);
+// Whether a call with `options` may wait for the lookup below first: not one whose limit would leave it less than git's
+// usual time after a lookup that is stopped, as a hook's read with little time left, nor one with a signal of its own.
+const mayLook = ({ timeout, killSignal: signal }) => !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
 
 // The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
 // so that this extra call, when it is stopped, holds back no other one (startGit).

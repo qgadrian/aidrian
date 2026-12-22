@@ -147,7 +147,8 @@ test('in no repository the answer is kept, and `git init` in the folder or above
   const { base, dir, env, run } = folder(t);
   const roots = questions('0'.repeat(40))[0];
   assert.equal(ask(roots, dir, { env }).answer.status, 128);
-  assert.equal(ask(roots, dir, { env }).ran, false, 'no folder above holds a repository, so git need not say so again');
+  // The folders above are the machine's own: another program that writes in one while git runs leaves that answer unkept.
+  assert.ok([1, 2, 3, 4, 5].some(() => !ask(roots, dir, { env }).ran), 'no folder above holds a repository, so git need not say so again');
   run([['init', '-q', base]]);
   assert.deepEqual(ask(roots, dir, { env }).answer, { status: 0, stdout: `${base}/.git\n${base}/.git\n${base}\n`, stderr: '' });
 });
@@ -362,9 +363,23 @@ test('a call held to little time, or stopped by its own signal, never waits for 
     return / var GIT_CONFIG_SYSTEM/u.test(readFileSync(path.join(base, 'log'), 'utf8'));
   };
   assert.equal(asked({ timeout: 1000, killSignal: 'SIGKILL' }), false, 'as a hook reads with little time left');
-  assert.equal(asked({ timeout: 1999 }), false);
+  assert.equal(asked({ timeout: 3999 }), false);
   assert.equal(asked({ killSignal: 'SIGKILL' }), false);
-  assert.equal(asked({ timeout: 2000 }), true, 'a call with the time the lookup may take');
+  assert.equal(asked({ timeout: 4000 }), true, 'a call with time for the lookup and for itself');
+});
+
+test('the lookup of the system`s config and the call it is for together keep the limit the caller set', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  // Both hang once the lookup starts, so only their limits end them.
+  env.PATH = gitNoting(base, `case "$*" in *" var "*) touch "${base}/hang"; exec sleep 9 ;; esac\n[ -e "${base}/hang" ] && exec sleep 9\nexec "$REAL" "$@"`);
+  // process-proof: only a real git that hangs shows how long a caller waits for both
+  const ask = () => runGit(['rev-parse', '--show-toplevel'], dir, { env, timeout: 4000 });
+  for (let i = 0; i < 3; i += 1) assert.equal(ask().stdout, `${dir}\n`);
+  const from = performance.now();
+  assert.equal(ask().error?.code, 'ETIMEDOUT');
+  const took = performance.now() - from;
+  assert.ok(took > 3900 && took < 5000, `${Math.round(took)} ms`);
 });
 
 

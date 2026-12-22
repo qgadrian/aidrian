@@ -882,6 +882,10 @@ test('preflight takes the team\'s acceptance of workflow secrets only when the d
     const { out } = fx.cmd(['preflight']);
     assert.ok(out.includes('ok policy'), out.join('\n'));
     assert.equal(reads, expectedReads, 'only acceptance on both refs skips the workflow secrets read');
+    if (expectedReads === 0) {
+      const workflow = out.filter((line) => /^\S+ workflow-secrets(?::|$)/u.test(line));
+      assert.deepEqual(workflow, ['ok workflow-secrets']);
+    }
     return out.find((line) => line.startsWith('blocker workflow-secrets:')) ?? null;
   };
   const accepted = { ...READY.projectRun, workflowSecretsAccepted: true };

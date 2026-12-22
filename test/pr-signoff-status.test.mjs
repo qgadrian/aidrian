@@ -77,6 +77,9 @@ test('signoff-status never counts legacy or other-host approvals for identical o
   legacy.flows.payments.head = HEAD.toUpperCase();
   writeFileSync(file, JSON.stringify(legacy));
   assert.match(check(r, forge, 3).why, /unknown or different forge host/u);
+  legacy.flows.payments.host = identity.host;
+  writeFileSync(file, JSON.stringify(legacy));
+  assert.deepEqual(check(r, forge, 0), clear, 'a matching forge host and uppercase full SHA identify the same approval');
   recordHumanSignoff({ ...entry, host: 'github.com' });
   assert.deepEqual(check(r, forge, 0), clear);
   r.git('remote', 'set-url', 'origin', 'git@other.example:acme/notes.git');

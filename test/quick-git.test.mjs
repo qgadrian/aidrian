@@ -154,6 +154,7 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
     ['an attributes file', ['add', '-A'], (dir) => write(dir, { '.gitattributes': '* text\n' })],
     ['an exclude rule', ['add', '-A'], (dir) => write(dir, { '.git/info/exclude': 'file\n' })],
     ['a repository inside', ['add', '-A'], (dir) => (start(['init', '-q', 'in'], dir), truth(dir, '-C', 'in', 'commit', '-q', '--allow-empty', '-m', 'in'))],
+    ['a submodule', ['add', '-A'], (dir) => (start(COMMIT, dir), mkdirSync(path.join(dir, 'sub')), truth(dir, 'update-index', '--add', '--cacheinfo', `160000,${start(['rev-parse', 'HEAD'], dir).out.trim()},sub`))],
     ['a missing file', ['add', 'gone'], null, {}, {}, 128],
     ['a pattern', ['add', '*'], null],
     ['a name past ASCII', ['add', '-A'], (dir) => write(dir, { 'café': 'x' })],

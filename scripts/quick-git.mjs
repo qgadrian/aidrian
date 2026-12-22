@@ -247,6 +247,8 @@ function add(call, args) {
   const words = args.filter((arg) => !['-q', '--'].includes(arg));
   const whole = words.length > 0 && words.every((word) => ['-A', '--all', '.'].includes(word));
   const { entries, mtime } = readIndex(git);
+  // A submodule's entry stands for a folder git looks into itself.
+  need([...entries.values()].every((entry) => entry.mode !== 0o160000));
   const fresh = [];
   const ignored = ignores(dir);
   // A tracked file stays tracked whatever a rule says.

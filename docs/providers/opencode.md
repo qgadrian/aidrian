@@ -65,8 +65,10 @@ and absence of fixed models. For each role, the native rules for `*`, `edit`, `s
 `subagent` had to match the fixture's wildcard allow followed by the packaged denials in order.
 Extra scoped rules fail this comparison even on unrestricted roles. Other actions are ignored.
 This checks configuration; the separate execution proof exercises six representative roles.
-The primary's first subagent tool
-listed each role and its description exactly once, without the separate coordinator alias.
+The observed `subagent` tool listed each role and its description exactly once, without the
+separate coordinator alias. The probe checks the offer, not whether it came on the first
+primary request. It cannot independently distinguish a title request, a first primary
+request with no tools and a retry.
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
@@ -1328,8 +1330,9 @@ reconcile completed actions and outstanding obligations, then launch a fresh chi
 Resume the same child only with unchanged markers when the handback omits needed history.
 
 Missed launches, restart and eviction can leave
-no markers to check. `node scripts/opencode-launch-proof.mjs --bridge` verified one correction
-per turn for the original missing file across compaction, despite a different marker on resume.
+no markers to check. In `node scripts/opencode-launch-proof.mjs --bridge`, Stop recorded one
+send-back per turn across compaction. The last user message on each correction request named
+the original missing file, despite a different marker on resume.
 `node scripts/opencode-marker-proof.mjs` verified one correction for a
 missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
@@ -1342,9 +1345,10 @@ socket can close between intent and the SDK call. The public session interrupt m
 the verified child, emit its interruption event and deliver a cancelled result to the parent.
 Silence or a timeout is inconclusive. The proof checks completed parent compaction at resume,
 a new user turn on the same child and one correction per turn naming only the original marker,
-despite a changed brief. The child must replay the earlier correction in place between the first
-draft and the new brief. Two corrections after the second draft fail even if the total count is
-right. Only the fresh corrected reply may reach the parent as completed.
+despite a changed brief. The child's history must retain the earlier correction before the new
+brief. Moving both corrections after the second draft fails even if the total count is right.
+This checks correction order, not whether each correction immediately follows the actual draft
+the provider sent. Only the fresh corrected reply may reach the parent as completed.
 The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
 neither when to retire the original assignment nor how to give a fresh assignment its own marker.
 
@@ -1375,9 +1379,11 @@ is inconclusive, not evidence of rejection or queuing.
 `node scripts/opencode-launch-proof.mjs --fresh` tests a new assignment, not a resume.
 After the first child completes in chat, the fixture places a late `done` file at the old path.
 The scripted parent explicitly retires that assignment. After parent compaction, the same role
-launches under a different child ID with a new marker. Each child gets one correction for its
-own marker and delivers one exact chat result. Neither delivers a file: the old file does not
-satisfy the new request. The script chooses retirement; this does not test model judgment.
+launches under a different child ID with a new marker. For each child, the probe saw one correction
+naming that child's marker and one exact chat result at the parent. Like `--bridge`, it counts
+only the last user message in each primary request. That can hide bundled corrections or duplicate
+deliveries, so it cannot establish exact counts. Neither child delivers a file: the old file
+does not satisfy the new request. The script chooses retirement; this does not test model judgment.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
@@ -2980,8 +2986,10 @@ The probe does not follow skill instructions or test model selection.
   On 2.6.6 and 2.6.7 `node scripts/opencode-jsonc-visibility-proof.mjs` checked project `opencode.jsonc` over
   global JSON and Markdown without registration or reload. For both sources, changing only the description
   preserved subagent mode and instructions. Disabled roles appeared in neither the prompt-time
-  `ctx.agent.list` result nor the first primary subagent catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)
-  remained in the list with `hidden: true` but not in the catalog. Visibility alone grants no permission.
+  `ctx.agent.list` result nor the observed `subagent` catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)
+  remained in the list with `hidden: true` but not in the catalog. Like the opt-in probe, this checks
+  the offer without independently establishing whether it came on the first primary request.
+  Visibility alone grants no permission.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.

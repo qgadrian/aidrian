@@ -17,7 +17,7 @@ Load `product_sensitive` for critical flows and `security` for sensitive surface
 ```
 
 - A plan path: absolute or from the repository root. An issue key or URL: that issue's plan, as step 1 finds it.
-- `--findings-only`: critique without a proposed diff. The run ends at step 4 with nothing to approve, and a calling skill gets the report back.
+- `--findings-only`: no proposed diff and no ask: step 4 ends the run.
 - `--apply`: the Human approves the diff this session proposed earlier; go to step 5. Valid only as step 5 says.
 - `--extended`: allow one refinement pass more than step 6 does.
 - `--quorum`: run step 3b on any plan. `--no-quorum`: skip it.
@@ -94,7 +94,7 @@ Then report, in this order, and stop:
 4. **Findings**: blocking, important, then improvements, each with its anchor.
 5. **Open questions** from the plan, word for word, then **escalations**: product or architecture decisions, scope growth, disputes.
 6. **Proposed diff** with its revision-history line, unless `--findings-only`.
-7. **Ask**: `apply`, `apply with edits: <edits>`, or `skip`. Under `--findings-only`, ask nothing.
+7. **Ask**: `apply`, `apply with edits: <edits>`, or `skip`.
 
 ## 5. Apply
 
@@ -113,13 +113,12 @@ A consult that returns a dispute stops the run: escalate both positions and the 
 
 ## Close
 
-A `--findings-only` run is done when each gate is cleared or not applicable and step 4 reported every finding and no dispute is open.
-Any other run is done only when each gate is cleared or not applicable, the Human answered step 4, an applied plan passed step 5.4,
+The run is done only when each gate is cleared or not applicable, the Human answered any step 4 ask, an applied plan passed step 5.4,
 the report names each carried finding, and no dispute or blocked consult was dropped.
-Otherwise report `blocked` or `needs_input` with the step to resume from.
+Otherwise report `blocked` or `needs_input` and the resume step.
 
 End with the next step: the `issue-implement` skill for an issue-anchored plan, `plan-implement` for any other,
-design imports included. The report names a changed design-import plan as a file change.
+design imports included. Report a changed design-import plan as a file change.
 
 ## Do not
 

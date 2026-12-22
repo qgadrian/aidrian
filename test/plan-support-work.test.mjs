@@ -31,8 +31,8 @@ test('plan review blocks a check that cannot run and questions support work', ()
 
 test('a findings-only plan review ends without asking for an approval', () => {
   const review = flat(text('skills/plan-review/SKILL.md'));
-  assert.match(review, /Under `--findings-only`, ask nothing/u);
-  assert.match(review, /A `--findings-only` run is done when .*Any other run is done only when each gate/u);
+  assert.match(review, /`--findings-only`: no proposed diff and no ask: step 4 ends the run/u);
+  assert.match(review, /the Human answered any step 4 ask/u);
 });
 
 test('support work is questioned before a slice is dispatched and before each fix pass on it', () => {

@@ -105,14 +105,6 @@ export function patternsOf(file) {
   });
 }
 
-// The files of `candidates` on disk that name one of `files` (patternsOf).
-function naming(root, candidates, files) {
-  const patterns = [...new Set(files.flatMap(patternsOf))];
-  if (!patterns.length) return [];
-  const names = new RegExp(patterns.join('|'), 'u');
-  return candidates.filter((file) => isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
-}
-
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
@@ -131,25 +123,28 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   // for: run alone it can pass with no test in it. So is a file left out of `own`.
   const runs = new Set(own.filter((file) => NAMED_TEST.test(file)));
   const searched = files.filter((file) => !runs.has(file));
-  const needles = [...new Set(searched.flatMap(needlesOf))];
   // Go tests a package from the same folder, and names no file: every `_test.go` beside a changed `.go` file.
   const goFolders = new Set(files.filter((file) => file.endsWith('.go') && !file.endsWith('_test.go')).map((file) => path.posix.dirname(file)));
   const beside = nodeOnly ? [] : all.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
-  // One fixed-string search finds the files that hold a needle, which git does in a fraction of a pattern's time; then the
-  // test files among them are read for the needle as a name.
-  const held = needles.length
-    ? git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root, WHOLE)
-    : { status: 1 };
-  if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
   const inFolder = (file) => TEST_FILE.test(file) && !nested(file);
-  const found = naming(root, (listed(held) ?? []).filter(inFolder), searched);
+  // The files of the test folders that name one of `files`. One fixed-string search finds the ones that hold a needle, which
+  // git does in a fraction of a pattern's time; then only those are read for the needle as a name.
+  const naming = (files) => {
+    if (!files.length) return [];
+    const needles = [...new Set(files.flatMap(needlesOf))].flatMap((needle) => ['-e', needle]);
+    const held = git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles, '--'], root, WHOLE);
+    if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
+    const names = new RegExp([...new Set(files.flatMap(patternsOf))].join('|'), 'u');
+    return (listed(held) ?? []).filter((file) => inFolder(file) && isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
+  };
+  const found = naming(searched);
   const named = found.filter(isTest);
   // A file in a test folder that names a changed file and is no test itself, such as a helper that imports it, brings the
   // files that name it in turn, and so on, through data files too. Only code files reached that way go to the runner.
   const inputs = (files) => files.filter((file) => !NAMED_TEST.test(file));
   const reached = new Set(found);
   for (let next = inputs(found); next.length;) {
-    const users = naming(root, all.filter((file) => inFolder(file) && !reached.has(file)), next);
+    const users = naming(next).filter((file) => !reached.has(file));
     for (const file of users) reached.add(file);
     named.push(...users.filter((file) => isTest(file) && CODE_FILE.test(file) && !file.endsWith('.json')));
     next = inputs(users);

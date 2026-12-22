@@ -154,7 +154,7 @@ test('a changed file with a short common name selects the tests that name it as 
   });
   assert.deepEqual(touched(['lib/call.mjs'], { nodeOnly: true }),
     ['bare', 'fixture', 'import', 'joined', 'template', 'through'].map((name) => `test/${name}${name === 'fixture' ? '' : '.test'}.mjs`), 'a test reaches the file through its fixture too');
-  assert.deepEqual(calls, ['ls-files', 'grep'], 'one search, whatever it finds');
+  assert.deepEqual(calls, ['ls-files', 'grep', 'grep', 'grep'], 'one search a step of the chain: the file, its helpers, and the data file that names one');
   assert.ok(touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'under a configured command too, whose runner can pass a helper with no test in it');
   assert.ok(!touched(['lib/call.mjs']).includes('test/fixtures/uses.json'), 'a data file that names the helper is no test');
   const data = checkout(t, { 'lib/order.mjs': '', 'test/make-order.mjs': "import '../lib/order.mjs';\n", 'test/fixtures/cases.json': '["make-order.mjs"]\n', 'test/cases.test.mjs': "read('fixtures/cases.json');\n" });

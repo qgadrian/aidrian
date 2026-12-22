@@ -76,15 +76,19 @@ export function providerNames(value) {
   ]);
 }
 
+export function parseAgentSource(text, label) {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+  if (!match) throw new Error(`${label}: missing frontmatter`);
+  return { meta: parseYaml(match[1]) ?? {}, body: match[2].trim() };
+}
+
 // Each agent source with its add-ons: { file, group, meta, body, addons: { <provider>: text } }, where file is the path
 // under agents-src/, such as build/doc-updater.md.
 export function readAgents({ sourcesDir = SOURCES, addonsDir = ADDONS, skillsDir = SKILLS } = {}) {
   const agents = sourceFiles(sourcesDir)
     .map((file) => {
       const text = readFileSync(path.join(sourcesDir, file), 'utf8');
-      const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
-      if (!match) throw new Error(`agents-src/${file}: missing frontmatter`);
-      const agent = { file, group: path.dirname(file), meta: parseYaml(match[1]) ?? {}, body: match[2].trim(), addons: {} };
+      const agent = { file, group: path.dirname(file), ...parseAgentSource(text, `agents-src/${file}`), addons: {} };
       checkSource(agent, skillsDir);
       return agent;
     });
@@ -284,7 +288,7 @@ function namesAgent(body, name) {
 }
 
 // V2 derives the agent ID from the filename and inherits the parent's model when model is absent.
-function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgents) {
+export function openCodeFields({ file, meta }, settings) {
   if (settings.permissions !== undefined && !Array.isArray(settings.permissions)) {
     throw new Error(`agents-src/${file}: OpenCode permissions must be an array`);
   }
@@ -295,6 +299,11 @@ function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgent
   if (meta.deny?.includes('delegation')) denied.push('subagent');
   if (meta.access === 'read-only') denied.push('edit');
   if (denied.length) fields.permissions = [...(settings.permissions ?? []), ...denied.map((action) => ({ action, resource: '*', effect: 'deny' }))];
+  return fields;
+}
+
+function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgents) {
+  const fields = openCodeFields({ file, meta }, settings);
   const yaml = Object.entries(fields).map(([key, value]) => `${key}: ${yamlValue(value)}`).join('\n');
   if (!isDeepStrictEqual(parseYaml(yaml), fields)) throw new Error(`agents-src/${file}: its OpenCode frontmatter does not read back as written`);
   const text = addons.opencode ? `${body}\n\n${addons.opencode}` : body;

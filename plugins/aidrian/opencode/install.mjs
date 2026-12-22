@@ -40,6 +40,12 @@ const skills = {
   'pr-product-feedback': new URL('../skills/pr-product-feedback/SKILL.md', import.meta.url),
 };
 
+export function projectSkillId(source) {
+  if (/^[\w-]+$/.test(source)) return source;
+  const id = source.slice('aidrian:'.length);
+  return source.startsWith('aidrian:') && Object.hasOwn(skills, id) ? id : null;
+}
+
 export async function install(context, client) {
   const guards = context?.options?.sessionGuards === true ? SESSION_GUARDS : undefined;
   await setup(context, { guards, client });

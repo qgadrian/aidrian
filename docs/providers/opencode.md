@@ -24,6 +24,47 @@ in a private global configuration and checked their instructions and last matchi
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
+### Project specialists
+
+From a checkout with `npm ci` complete, print selected `.claude/agents/<name>.md` files
+as a project `agents` JSON snippet. Use the original names, without a plugin prefix:
+
+```sh
+node scripts/opencode-project-specialists.mjs /path/to/project local-reviewer local-editor
+```
+
+Each ID must start with a lowercase ASCII letter or digit and contain only lowercase ASCII
+letters, digits and hyphens. The filename stem and frontmatter `name` must match it exactly.
+OpenCode built-ins (including hidden agents) and the `aidrian-` prefix are reserved.
+Use a trusted, stable project root. Both directories below it must be real directories, and
+each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
+Duplicate IDs or any failed selection leave stdout empty.
+
+Only stdout contains definitions. Review stderr for omitted tools, model settings, MCP servers
+and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
+registers nothing and writes no files. Compare with existing definitions before manually copying
+missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
+
+V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, then ask for
+mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
+Glob and Grep. Edit and Write must both be present for editing (including patch), shell or
+delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
+and non-default permission modes stop export. Each successful export warns on stderr to review
+permissions before installation: agent `ask` rules can override global denials. Shell access
+is not sandboxed. No live dispatch is part of this check.
+
+Declared `skills` get exact `ask` rules unless `Skill` is already available generally or
+explicitly excluded. Plain IDs keep their names. Only skills in the plugin's OpenCode catalog
+lose the `aidrian:` prefix (`aidrian:knowledge` becomes `knowledge`). Check the installed
+skill behind each ID before use. Every exported prompt requires reporting unavailable skills
+and unsupported checks as unresolved, even when no skill can load. No skill is installed or preloaded.
+
+Discovery does not mean permission to load. On OpenCode 2.6.6,
+`node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
+the reviewer saw only the declared skill, while the editor with `Skill` saw both fixtures.
+The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
+attended session for approval; the export does not grant automatic access.
+
 ### Managed global setup
 
 **Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`

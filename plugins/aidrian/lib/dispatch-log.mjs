@@ -168,7 +168,9 @@ export function coverage(rows, config, { sinceMs = 0 } = {}) {
 // the view that shows them.
 export function coverageLines(cover, { docReads = true, hookDenies = false, sendBacks = false } = {}) {
   const lines = [];
-  if (docReads && cover.runs_without_usage) lines.push(`Partial: usage and doc reads unknown for ${cover.runs_without_usage} agent runs without transcripts.`);
+  if (docReads && cover.runs_without_usage) {
+    lines.push(`Partial: usage unknown for ${cover.runs_without_usage} agent runs without transcripts: tokens, cost, requests, tool calls and doc reads.`);
+  }
   if (!cover.enabled) lines.push('Telemetry is off (telemetry.enabled is false): the hooks write no rows, so this shows only older ones.');
   else {
     if (docReads && !cover.doc_reads) lines.push('Doc reads are off (telemetry.docReads is false): new rows do not record them.');

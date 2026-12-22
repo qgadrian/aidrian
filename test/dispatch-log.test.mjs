@@ -1138,6 +1138,26 @@ test('aidrian report docs prints the doc view, --json all of it; a stray word or
   assert.deepEqual([report(['docs', 'more']).status, report(['docs', '--prs', '1']).status], [1, 1]);
 });
 
+test('report docs distinguishes missing usage, partial observations and measured zero', (t) => {
+  const { dir, env, state } = project(t);
+  const folder = state();
+  mkdirSync(folder, { recursive: true });
+  const render = (...rows) => {
+    writeFileSync(path.join(folder, 'dispatch-log.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    const result = spawnSync(CLI, ['report', 'docs'], { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const zero = { event: 'stop', ts: new Date().toISOString(), agent_id: 'a', docs_read: [] };
+  const missing = { ...zero, agent_id: 'b', usage_missing: true };
+  const unknown = render(missing);
+  assert.match(unknown, /Partial: .*tokens, cost, requests, tool calls and doc reads\./);
+  assert.match(unknown, /Knowledge doc reads unknown\.\n$/);
+  assert.doesNotMatch(unknown, /No knowledge|never read/);
+  assert.match(render(missing, zero), /No knowledge doc reads recorded in measured rows\.\nIndexed docs never read in measured rows since/);
+  assert.match(render(zero), /none read a knowledge doc\.\nIndexed docs never read since/);
+});
+
 test('missing usage marks only absent, unreadable and empty transcripts, not readable zero or historical zeros', (t) => {
   const { base, dir } = project(t);
   const file = path.join(base, 'agent.jsonl');

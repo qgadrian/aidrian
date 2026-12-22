@@ -471,8 +471,9 @@ Indexed docs never read since 30d, 2:
   A doc that every reader opens costs as much as an `always` doc, so keep it as short as one.
 - `?` marks a doc whose reads were all logged before sizes were.
 - **Indexed docs never read**: the docs the knowledge index lists that no agent or main conversation read in the window,
-  in index order, at most 20. A tagged doc here is routed to and never opened; drop it from the index or fix its tags.
-  The list is left out when no row in the window recorded doc reads.
+  in index order, at most 20. When usage is missing, the warning names tokens, cost, requests, tool calls and doc reads.
+  Unread claims then apply only to measured rows. With no measured rows and missing usage, doc reads are unknown.
+  The text leaves out the list whenever no row in the window recorded doc reads.
 
 `--since` works as above; `--json` prints every doc, not only the top ten, with the totals, `always`, and every unread doc in `never_read`.
 
@@ -514,6 +515,8 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
   or a tagged doc passes `taggedDocBytes`. Fix: `split-doc`.
 - **Doc reads**, over the agent and session rows that recorded doc reads: a problem when the doc with the most bytes read
   takes over `topDocPercent` of them, of two docs read or more, or when a tagged doc was never read. Fix: `split-doc`.
+  With missing usage, the unread count covers only measured rows. Without any measured rows, the signal reports
+  unknown reads rather than zero unread docs.
 - **Agents**, per agent type, over its dispatches and its runs with a known send-back: a problem when over `redispatchPercent`
   of its dispatches repeat a task, or the stop hook sent back over `sentBackPercent` of those runs. Fix: `agent-prompt`.
   The signal names the leading [send-back cause](hooks.md#send-back-causes), as `most often background task` and in

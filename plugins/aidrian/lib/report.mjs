@@ -108,7 +108,8 @@ export const commands = {
           config,
         });
         const notes = coverageLines(cover, { hookDenies: true, sendBacks: true });
-        console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, ...health }) : formatHealth(health, { file, since, skipped, notes }));
+        const options = { file, since, skipped, notes, runsWithoutUsage: cover.runs_without_usage };
+        console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, ...health }) : formatHealth(health, options));
         return 0;
       }
       if (view === 'sessions') {
@@ -121,7 +122,8 @@ export const commands = {
         const { indexed, always } = knowledgeOf(project, config);
         const docs = summarizeDocs(rows, { sinceMs, indexed });
         const notes = coverageLines(cover);
-        console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, always, ...docs }) : formatDocs(docs, { file, since, skipped, notes, always }));
+        const options = { file, since, skipped, notes, always, runsWithoutUsage: cover.runs_without_usage };
+        console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, always, ...docs }) : formatDocs(docs, options));
         return 0;
       }
       const summary = summarize(rows, { sinceMs });

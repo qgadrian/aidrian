@@ -56,16 +56,20 @@ export function knowledgeOf(project, config) {
   return { indexed, always: checkBudgets(project.root, buckets, config.knowledge.budgets).always, tags };
 }
 
-export function formatDocs({ docs, totals, never_read: neverRead }, { file, since, skipped, notes = [], always }) {
+export function formatDocs({ docs, totals, never_read: neverRead }, { file, since, skipped, notes = [], always, runsWithoutUsage = 0 }) {
   const lines = [`Knowledge docs read, from ${file}, since ${since}${skipped ? ` (${skipped} unreadable rows skipped)` : ''}`, ...notes];
   if (always) {
     const buckets = Object.entries(always.buckets).map(([id, bytes]) => `${id} ${bytes}`).join(', ');
     const over = always.bytes > always.budget ? ', over knowledge.budgets.alwaysBytes' : '';
     lines.push(`Always docs: ${always.bytes} of ${always.budget} bytes${over}, read by every session and subagent${buckets ? ` (${buckets})` : ''}`);
   }
-  if (!totals.rows) return [...lines, 'No knowledge doc reads yet.'].join('\n');
+  if (!totals.rows) {
+    const message = runsWithoutUsage ? 'Knowledge doc reads unknown.' : 'No knowledge doc reads yet.';
+    return [...lines, message].join('\n');
+  }
   const kb = (bytes) => (bytes === null ? '?' : `${(bytes / 1024).toFixed(1)} KB`);
-  if (!docs.length) lines.push(`${totals.rows} agent and session rows recorded doc reads, and none read a knowledge doc.`);
+  if (!docs.length && runsWithoutUsage) lines.push('No knowledge doc reads recorded in measured rows.');
+  else if (!docs.length) lines.push(`${totals.rows} agent and session rows recorded doc reads, and none read a knowledge doc.`);
   else lines.push(
     `${totals.reads} reads of ${totals.docs} docs, ${kb(totals.read_bytes)} in all, by ${totals.readers.length} readers: ${totals.readers.join(', ')}`,
     `Most bytes read (reads × size), top ${Math.min(TOP_DOCS, docs.length)}:`,
@@ -77,8 +81,9 @@ export function formatDocs({ docs, totals, never_read: neverRead }, { file, sinc
     lines.push('Read by the most readers:', ...shared.map((doc) => `  ${doc.readers.length} of ${totals.readers.length}  ${doc.path}`));
   }
   if (neverRead?.length) {
+    const scope = runsWithoutUsage ? ' in measured rows' : '';
     lines.push(
-      `Indexed docs never read since ${since}, ${neverRead.length}:`,
+      `Indexed docs never read${scope} since ${since}, ${neverRead.length}:`,
       ...neverRead.slice(0, NEVER_READ).map((doc) => `  ${kb(doc.bytes).padStart(9)}  ${doc.path}`),
       ...(neverRead.length > NEVER_READ ? [`  and ${neverRead.length - NEVER_READ} more; --json lists them all`] : []),
     );

@@ -10,7 +10,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -49,13 +49,15 @@ function started(t, options, make = runFixture) {
   // A result handed over, then the driver's wait that takes it in: the wait's lines but `idle`, and but the `lingering`
   // line of the session the fixture's host still lists working after it handed its result over (project-linger.mjs).
   // `wait` is the wait's --max-wait, 0 s by default.
-  const recorded = (value, session = CHILD, wait = '0') => {
-    const handed = result(value, session);
-    if (handed.exitCode !== 0) return handed;
+  const waitForResult = (wait = '0') => {
     const waited = fx.cmd(['wait', 'launch', '--max-wait', wait]);
     return { ...waited, out: waited.out.filter((line) => line !== 'idle' && !line.startsWith('lingering ')) };
   };
-  return { ...fx, file, result, recorded };
+  const recorded = (value, session = CHILD, wait) => {
+    const handed = result(value, session);
+    return handed.exitCode === 0 ? waitForResult(wait) : handed;
+  };
+  return { ...fx, file, result, recorded, waitForResult };
 }
 
 // Writes a drop of the running ENG-1 of `fx` as its session could by hand, its stopCause the JSON text `stopCause`.
@@ -121,7 +123,19 @@ test('a result that parks the issue records the head the forge shows its branch 
       reads += 1;
       return reads === 1 ? head : later();
     };
-    assert.deepEqual(open.recorded({ status: 'pr_open', pr: 12, stop: 'review', ...cause }).out, ['result ENG-1 pr_open -> parked pr-open']);
+    const stop = cause.stopCause ? 'review' : manualStop.replace('<reviewed>', head);
+    assert.equal(open.result({ status: 'pr_open', pr: 12, stop, ...cause }).exitCode, 0);
+    if (!cause.stopCause) {
+      // Take the same drop into a copy of the running ledger with a later forge head, before the real wait.
+      const state = path.join(open.root, 'moved');
+      cpSync(runFolder(open.state, 'launch'), runFolder(state, 'launch'), { recursive: true });
+      const moved = 'c'.repeat(40);
+      const forge = { ...open.forge, branchHead: () => moved, change: (...args) => ({ ...open.forge.change(...args), headRefOid: moved }) };
+      assert.deepEqual(ingestDrops({ state, run: 'launch', found: readRun(state, 'launch'), forge, now: Date.now() }), ['result ENG-1 pr_open -> parked pr-open']);
+      checkManualHandoff(state, moved, stop);
+    }
+    assert.deepEqual(open.waitForResult().out, ['result ENG-1 pr_open -> parked pr-open']);
+    if (!cause.stopCause) checkManualHandoff(open.state, head, stop);
     const row = open.rows().find((each) => each.event === 'result');
     assert.equal(row.head, head);
     assert.deepEqual([row.status, row.verified, row.stopCause], ['pr_open', false, cause.stopCause]);
@@ -300,6 +314,8 @@ test('an environment result names its cause from the closed list, and no other s
   for (const status of ['merged', 'pr_open', 'parked', 'blocked', 'failed']) assert.deepEqual(validateResult({ ...named, status, cause: 'network' }), { result: null, problems: ['"cause" is for an environment result alone'] }, status);
 });
 
+const manualStop = 'manual merge required; reviewed head <reviewed>';
+
 test('ready for manual merge goes straight to reporting, not merge recovery or a host denial', () => {
   const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot');
   const read = (file) => readFileSync(path.join(skill, file), 'utf8').replace(/\s+/gu, ' ');
@@ -308,6 +324,7 @@ test('ready for manual merge goes straight to reporting, not merge recovery or a
   assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*`gh pr view <n> --json url,headRefOid` afresh/u);
   assert.match(ready, /Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding, report the pull request URL and reviewed head for manual merge/u);
   assert.match(ready, /Otherwise report every unmet prerequisite without recommending merge, even on a matching head/u);
+  assert.ok(ready.includes(`\`${manualStop}\``));
   assert.match(ready, /If the head moved or either SHA is unavailable, report outstanding review, never recommend merge/u);
   assert.match(ready, /Go to step 3\. .*record `pr_open` .*that `stop`; omit `stopCause`.* Otherwise run the `pr-auto-merge` skill/u);
   assert.doesNotMatch(ready, /this run, run the `pr-auto-merge`|host_denied_merge/u);
@@ -315,28 +332,15 @@ test('ready for manual merge goes straight to reporting, not merge recovery or a
   assert.match(read('SKILL.md'), /manual merge only per § 4 step 2 with the reviewed head, or unmet prerequisites without recommending merge/u);
 });
 
-test('manual merge intake keeps the reported review SHA even when the forge head moved before wait', (t) => {
-  const reviewed = '0123456789abcdef0123456789abcdef01234567';
-  const phases = readFileSync(path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/references/phases.md'), 'utf8');
-  const template = 'manual merge required; reviewed head <reviewed>';
-  assert.ok(phases.includes(`\`${template}\``));
-  const stop = template.replace('<reviewed>', reviewed);
-  for (const head of [reviewed, 'c'.repeat(40)]) {
-    const fx = started(t);
-    const own = fx.forge.change;
-    fx.forge.change = (ref, ...args) => ref === '12' ? {
-      state: 'OPEN', headRefName: 'feat/eng-1-export', headRefOid: head, url: 'https://github.com/acme/widgets/pull/12', isCrossRepository: false,
-    } : own(ref, ...args);
-    fx.forge.branchHead = () => head;
-    assert.deepEqual(fx.recorded({ status: 'pr_open', pr: 12, stop }).out, ['result ENG-1 pr_open -> parked pr-open']);
-    const row = fx.rows().find((each) => each.event === 'result');
-    assert.deepEqual([row.head, row.verified, row.stopCause], [head, false, undefined]);
-    assert.deepEqual(rereadResult(fx.state, 'launch', 'ENG-1', row), { result: { status: 'pr_open', pr: 12, decisions: [], stop } });
-    const summary = summaryText('launch', fx.run());
-    assert.match(summary, /not checked:/u);
-    assert.ok(!summary.includes(reviewed));
-  }
-});
+function checkManualHandoff(state, head, stop) {
+  const found = readRun(state, 'launch');
+  const row = found.rows.find((each) => each.event === 'result');
+  assert.deepEqual([row.head, row.verified, row.stopCause], [head, false, undefined]);
+  assert.deepEqual(rereadResult(state, 'launch', 'ENG-1', row), { result: { status: 'pr_open', pr: 12, decisions: [], stop } });
+  const summary = summaryText('launch', found);
+  assert.match(summary, /not checked:/u);
+  assert.ok(!summary.includes(stop.slice(-40)));
+}
 
 test('the issue session\'s instructions name the cause for the host\'s own denial alone, and ask for no second attempt', () => {
   const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/references');

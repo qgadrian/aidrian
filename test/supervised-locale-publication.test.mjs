@@ -69,10 +69,12 @@ test('only the reviewed locale commit reaches the attended branch through normal
   assert.throws(() => reviewTree(input));
   unlinkSync(join(cwd, 'extra'));
   process.env.GIT_INDEX_FILE = join(root, 'redirect');
-  const approval = { ...input, ...reviewTree(input), message: 'Locales\n\nAgent-Tool: test' };
+  // Default Git cleanup would strip the approved leading blank line and trailing spaces.
+  const approval = { ...input, ...reviewTree(input), message: '\nLocales  \n\nAgent-Tool: test\n' };
   assert.equal(inspections().length, 1);
   delete process.env.GIT_INDEX_FILE;
   assert.equal(approval.remoteHead, remoteHead);
+  assert.throws(() => commitReviewed({ ...approval, message: 'Invalid\0message' }), /valid message required/);
   writeFileSync(file, 'drift');
   assert.throws(() => commitReviewed(approval));
   // process-proof: neither preview nor a stale approval may stage files.

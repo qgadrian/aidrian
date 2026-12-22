@@ -97,7 +97,8 @@ function verifyCommit(run, input, commit) {
 
 export function commitReviewed(input) {
   const { tree, remoteHead, message } = input;
-  requireMatch(typeof message === 'string' && message.trim(), 'message required');
+  requireMatch(typeof message === 'string' && message.trim() && message.isWellFormed() && !message.includes('\0'),
+    'valid message required');
   const preview = reviewTree(input);
   requireMatch(preview.tree === tree && preview.remoteHead === remoteHead, 'review drift');
   const run = checkout(input);
@@ -105,7 +106,7 @@ export function commitReviewed(input) {
   run('add', '--', ...input.paths);
   inspect(run, input, input.base, 'M.');
   requireMatch(run('write-tree') === tree && predecessor(run, input) === remoteHead, 'staging drift');
-  run('commit', '-m', message);
+  run('commit', '--cleanup=verbatim', '-m', message);
   const commit = run('rev-parse', 'HEAD');
   verifyCommit(run, input, commit);
   return commit;

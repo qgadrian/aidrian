@@ -811,6 +811,44 @@ test('paired product: no unindexed, reserved, repeated, external or unnormalized
   }
 });
 
+test('paired product: a nested project supplies the pair and current evidence exclusions in checkout paths', async (t) => {
+  const d = pairedProject(t);
+  const nested = path.join(d.root, 'src');
+  write(nested, '.aidrian/config.json', '{"version":1}');
+  indexPersonas(nested);
+  const paths = PAIR.map((file) => `src/${file}`);
+  const record = {
+    ...d.ledger, persona_docs: paths,
+    witness: { ...d.ledger.witness, persona: paths[0] },
+    second_witness: { ...d.ledger.second_witness, persona: paths[1] },
+    plan_hash: writeQuestion(d, PAIRED_QUESTION.replace(JSON.stringify(PAIR), JSON.stringify(paths))),
+  };
+  const open = await d.check({ ...record, status: 'open', ruling: null, outcome: null });
+  assert.equal(open.status, 0, open.stderr);
+  indexPersonas(nested, [...PAIR, 'people/clerk.md']);
+  const answered = { ...record, human_answer: 'Keep one ledger' };
+  const replay = await d.check(answered);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.deepEqual(replay.ledger, answered);
+  const cases = [stand('A', [cite('doc', 'src/people/clerk.md#Who', 'Shopper')]), record.cases[1]];
+  await d.refuses({ ...record, cases }, /rests only on the persona doc/u);
+});
+
+test('paired product: two buckets indexing another persona save one path after the selected pair', async (t) => {
+  const other = 'people/support/clerk.md';
+  const d = pairedProject(t, [...PAIR, other]);
+  write(d.root, '.aidrian/knowledge/support.json', JSON.stringify({
+    dir: 'people/support', description: 'Support', docs: { 'clerk.md': { summary: 'A clerk', tags: ['personas'] } },
+  }));
+  const paths = [...PAIR, other];
+  const result = await d.check({ ...d.ledger, persona_docs: [...paths, other] });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.ledger.persona_docs, paths);
+  for (const persona_docs of [[other, ...PAIR], [...paths, PAIR[0]], [...PAIR, `./${other}`]]) {
+    await d.refuses({ ...d.ledger, persona_docs }, /persona_docs/u);
+  }
+});
+
 test('paired product: inventory changes preserve the answer but neither old nor new personas can back the winner', async (t) => {
   const old = 'people/clerk.md';
   const added = 'people/manager.md';

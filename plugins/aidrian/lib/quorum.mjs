@@ -169,7 +169,7 @@ export const commands = {
         const product = modeOf(ledger) === 'product';
         const decide = modeOf(ledger) === 'decide';
         const invalid = product ? productStops(ledger, () => (ledger.status === 'open' ? quorum().product.maxLoops : undefined)) : schemaProblems(ledger, schemaOf(ledger));
-        const question = !invalid.length && product ? checkProductQuestion(ledger, { root, plan, bytes, env }) : null;
+        const question = !invalid.length && product ? checkProductQuestion(ledger, { cwd, root, plan, bytes, env }) : null;
         if (question) invalid.push(...question.problems);
         if (!invalid.length && !product) invalid.push(...(decide ? decideIdProblems(ledger) : idProblems(ledger)));
         if (!invalid.length && !product) {

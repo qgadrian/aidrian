@@ -268,7 +268,10 @@ The fields marked optional are absent on a ledger written before them, which sta
   - `sizing.not_run`: optional. Why there is no result, such as no source, a refused read, or no number that could change the pick.
 - `counts`: optional. Each count the ruling round ran, with the fields of `sizing`. An entry stays when a later ruling drops the fact it settled, and it holds what an escalation's count found.
 - `trace`: what the tracer found, word for word, for the report and the grillers.
-- `persona_docs`: every row of `aidrian-knowledge index` whose tags hold `personas`, inside the repository, other than `product-access`, from the repository root. Include both selected paths in order for a pair. On paired replay keep this list intact and recheck the selected pair. Neither recorded nor currently indexed personas can independently back a winner, even through aliases.
+- `persona_docs`: list each normalized repository-relative path once across buckets. Use the nearest project's
+  `aidrian-knowledge index` entries tagged `personas`, excluding `product-access` and local sources. For a pair
+  put the selected paths first in order. On paired replay keep this list intact and recheck the selected pair.
+  Neither recorded nor currently indexed personas can independently back a winner, even through aliases.
 - `premise`: why the decision is open.
   - `premise.summary`: the framer's answer.
   - `premise.citations`: its evidence, never a `plan` citation; with none passing, `quorum check` names the premise invalid.

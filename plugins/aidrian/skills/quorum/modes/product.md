@@ -49,7 +49,9 @@ Never pass the selector to the CLI. Reject malformed selections, file arguments 
 
 Before every dispatch and redispatch, including a restart, resolve both ids again with `aidrian-knowledge index`
 and `aidrian lint personas`. Each must name one valid repository doc tagged `personas`, never `all`, `product-access`
-or a local source. Check canonical paths inside the checkout and distinct regular files (device and inode).
+or a local source. Count a doc indexed by multiple buckets once. Resolve index paths from the nearest
+project root and record them relative to the checkout root. Check canonical paths inside the checkout
+and distinct regular files (device and inode).
 On ambiguity, aliases, changed targets or missing or invalid docs, stop without replacement before dispatch.
 
 Use the same rounds, premise exits and separate data counts. A full pass costs 11 dispatches before retries.
@@ -151,7 +153,8 @@ The product owner has no shell: for the Evidence block's `route` and `search`, i
    Write the question file as § Files says, and show the Human the path. It never changes from here: a later change is a condition on the ruling.
 5. **Open the ledger.** Write every field `references/ledger.md` § Product-mode fields lists, `status: open`, and run
    `quorum check`. `trigger` is `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`.
-   `persona_docs` lists every such row, other than `product-access`, from the repository root, whether or not it lints clean.
+   In `persona_docs` list each normalized repository-relative path once across buckets. Include all docs tagged
+   `personas` even if lint fails, except `product-access` and local sources.
    For a pair put the selected paths first in order. Write `witness`, `second_witness` and `interview_questions`.
    `sizing` holds the count's `question`, with `result` and `source`, or `not_run`; `quorum check` refuses an open ledger without it.
    A `premise: invalid` line goes back to the product owner once, on

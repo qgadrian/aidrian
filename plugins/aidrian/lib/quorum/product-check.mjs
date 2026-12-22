@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { MAX_PLAN_OBJECTIONS } from '../config.mjs';
 import { isDecisionId } from '../decisions.mjs';
-import { insidePath, readRegularFile } from '../fs.mjs';
+import { insidePath, joinedInside, readRegularFile } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { loadKnowledge } from '../knowledge.mjs';
 import { ACCESS_DOC, personaDocs, personaProblems } from '../personas.mjs';
@@ -30,8 +30,9 @@ function pairProblems(ledger) {
   if (ledger.human_answer !== null && (ledger.status !== 'complete' || !saysText(ledger.human_answer))) problems.push('human_answer: only a complete pair can hold a nonblank answer');
   if (ledger.loops.length) problems.push('loops: paired personas have no second pass');
   if (ledger.status === 'complete' && !saysText(ledger.draft?.walkthrough)) problems.push('draft.walkthrough: a complete pair needs the proposal shown to both personas');
-  const first = docs.indexOf(witness.persona);
-  if (first < 0 || docs.indexOf(second.persona) <= first || new Set(docs).size !== docs.length) problems.push('persona_docs: include both personas once in order');
+  const selected = [witness.persona, second.persona];
+  if (selected.some((doc, at) => docs[at] !== doc || docs.lastIndexOf(doc) !== at)) problems.push('persona_docs: put both selected personas first, once each in order');
+  if (docs.some((doc) => joinedInside('', doc) !== doc)) problems.push('persona_docs: expected normalized repository-relative paths');
   for (const role of ['witness', 'second_witness']) {
     const { interview, walkthrough } = ledger[role];
     if (interview.length !== questions.length || interview.some(({ question, answer }, i) => question !== questions[i] || !saysText(answer))) {
@@ -46,7 +47,7 @@ function pairProblems(ledger) {
 const context = /^## Context\r?$/mu;
 export const hasPersonaHeader = (plan) => /^[ \t]*#{2,}[ \t]*Personas\b/imu.test(plan.split(context, 1)[0]);
 
-export function checkProductQuestion(ledger, { root, plan, bytes, env }) {
+export function checkProductQuestion(ledger, { cwd, root, plan, bytes, env }) {
   if (!paired(ledger)) return { problems: hasPersonaHeader(plan) ? ['Personas header requires both paired fields'] : [] };
   const [header, body] = plan.split(context, 2);
   const lines = header.split(/\r?\n/u).filter((line) => line.trim());
@@ -62,10 +63,12 @@ export function checkProductQuestion(ledger, { root, plan, bytes, env }) {
   if (hash.status !== 0 || hash.stdout.trim() !== ledger.plan_hash) return { problems: ['plan_hash: cannot verify the full paired question'] };
 
   // The selected pair must still be eligible. Other additions affect backing, not the saved question or its answer.
-  const { buckets, errors } = loadKnowledge(projectAt(root));
+  const project = projectAt(cwd);
+  const { buckets, errors } = loadKnowledge(project);
   if (errors.length) return { problems: ['personas: cannot verify the knowledge index'] };
-  const docs = personaDocs(root, buckets);
-  const currentPersonas = docs.filter(({ id, shown }) => id !== ACCESS_DOC && !path.isAbsolute(shown)).map(({ shown }) => shown);
+  const docs = personaDocs(project.root, buckets);
+  const currentPersonas = docs.filter(({ id, shown }) => id !== ACCESS_DOC && !path.isAbsolute(shown))
+    .map(({ file }) => path.relative(root, file));
   return { problems: eligibilityProblems(root, pair, docs, currentPersonas), currentPersonas };
 }
 
@@ -189,6 +192,8 @@ const MARKER_KEEPS_EXEMPTION = Object.freeze(['unconfirmed', 'confirmed']);
 // and a persona is a hypothesis, so a rule whose winner rests only on the persona's own doc goes back.
 // `ctx.markerStatus` is what the docs on record say of a provisional ledger's marker, or null with none.
 export function checkProductLedger(ledger, ctx) {
+  // Two buckets can list the same doc. pairProblems already rejected repeated witnesses.
+  if (paired(ledger)) ledger.persona_docs = [...new Set(ledger.persona_docs)];
   const { problems, escapes, stale: decideStale } = checkDecideLedger(decideView(ledger), ctx);
   // The Human's answer settles a product ledger, and acting on it often changes the code a case quoted. So does
   // implementing a provisional recommendation, which settles nothing and yet must not void itself, while its marker stands.

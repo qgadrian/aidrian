@@ -568,8 +568,10 @@ array of two normalized repository-relative paths in selection order, then `## C
 is not metadata. `check` requires this header and the paired fields together. Before reuse, even with an answer,
 it checks `plan_hash` with `git hash-object --stdin` on the full question and rechecks the selected personas.
 Use that same raw byte hash for the question filename's seven-character suffix, the ledger filename and lookup.
-`witness` and `second_witness` name distinct regular files inside the checkout, in header order and in
-`persona_docs`. Adding an unrelated persona neither changes that list nor invalidates an answer. Neither recorded
+`check` reads the nearest project's index and compares paths relative to the checkout root.
+`witness` and `second_witness` name distinct regular files inside the checkout and come first in
+`persona_docs`, once each in header order. `check` saves repeated paths for other personas only once,
+even when several buckets index the same doc. Adding an unrelated persona neither changes that list nor invalidates an answer. Neither recorded
 nor currently indexed personas can independently support a winner, even through aliases. Each interview repeats
 `interview_questions` in order with one nonblank answer per question. Completion requires both walkthroughs
 and a nonblank `draft.walkthrough`. Every pair needs `sizing`; at completion each flipping fact needs

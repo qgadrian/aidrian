@@ -882,6 +882,13 @@ test('paired product: use one raw hash for both filenames, ledger creation and r
   assert.match(files, /For a pair.*raw bytes.*standard input.*`git hash-object`.*`<h7>`.*`plan_hash`.*ledger filename.*reuse/u);
 });
 
+test('paired product: inventory instructions count paths, not index rows', () => {
+  for (const file of ['modes/product.md', 'references/ledger.md']) {
+    const text = flat(`plugins/aidrian/skills/quorum/${file}`);
+    assert.match(text, /`persona_docs`[^.]*each normalized repository-relative path once[^.]*across buckets\..*selected paths first in order/u, file);
+  }
+});
+
 test('product mode round 9 resolves in the ruling\'s own domain and keeps approval separate under decide', () => {
   const text = readFileSync(path.join(PLUGIN, 'skills/quorum/modes/product.md'), 'utf8').replace(/\s+/g, ' ');
   const round = text.slice(text.indexOf('9. **Ask the Human.**'), text.indexOf('## Asking the Human'));

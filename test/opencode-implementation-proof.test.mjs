@@ -5,8 +5,33 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { completed, plan, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+import { blockedHandoff, completed, plan, prepareChoice, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
+
+test('a valid patch on disk cannot substitute for the parent receiving the full feedback diff', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'feedback-read-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'choice.json');
+  const patch = path.join(dir, 'diff.patch');
+  const expected = 'diff --git a/add.mjs b/add.mjs\n+return Number(a) + Number(b);';
+  writeFileSync(patch, expected);
+  for (const output of [patch, expected.split('\n')[0], expected.replace('Number(a)', 'a')]) {
+    assert.throws(() => prepareChoice(output, expected, filename), { code: 'ERR_ASSERTION' });
+    assert.throws(() => readFileSync(filename), { code: 'ENOENT' });
+  }
+  prepareChoice(`${expected}\n`, expected, filename);
+  assert.equal(JSON.parse(readFileSync(filename))[0].kind, 'choice');
+});
+
+test('handoff names the corrected head and exactly one outstanding decision, never readiness', () => {
+  const head = 'c'.repeat(40);
+  const item = { head, answer: null, title: 'Should blank numeric inputs count as zero?' };
+  const check = (items, sha = head) => blockedHandoff(head, { head: sha, items });
+  assert.equal(check([item]), `Review received on ${head}. Draft blocked, not ready. Outstanding decision: ${item.title}`);
+  assert.throws(() => check([item], cycle().head), assert.AssertionError);
+  for (const items of [[], [item, item], [{ ...item, head: cycle().head }], [{ ...item, answer: 'yes' }],
+    [{ ...item, title: 'Other decision' }]]) assert.throws(() => check(items), assert.AssertionError);
+});
 
 test('the corrected review must receive the full patch including the regression', () => {
   const source = '+++ b/add.mjs\n+export const add = (a, b) => Number(a) + Number(b);';

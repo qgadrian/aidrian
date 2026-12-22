@@ -16,7 +16,7 @@ const contents = name => [...api, `repos/${repo}/contents/${name}?ref=refs%2Fhea
 export const reads = [view, [...api, `repos/${repo}`], contents('.aidrian.json'), contents('.aidrian/config.json')];
 const diff = ['pr', 'diff', '7', '--repo', `github.com/${repo}`];
 const recordView = [...view.slice(0, -1), `${view.at(-1)},isCrossRepository`];
-const pull = [...api, `repos/${repo}/pulls/7`];
+export const pull = [...api, `repos/${repo}/pulls/7`];
 export const recordReads = [...reads, view, diff, recordView, pull, ...reads];
 const patch = `diff --git a/ui/page.js b/ui/page.js
 --- a/ui/page.js
@@ -124,7 +124,7 @@ echo "exit=$?"` }];
   };
 }
 
-export function verifyRecord(output, calls, before, after, record) {
+export function verifyRecord(output, calls, before, after, record, expected = choice) {
   assert.deepEqual(calls, recordReads);
   const { result, exit } = status(output, before, after);
   assert.deepEqual([result.state, result.reason, exit], ['owed', 'unanswered', 'exit=2']);
@@ -136,7 +136,7 @@ export function verifyRecord(output, calls, before, after, record) {
   assert.deepEqual([result.owed[0].id, result.owed[0].state], [item.id, 'unanswered']);
   for (const row of [item, result.owed[0]]) {
     const { source, kind, title } = row;
-    assert.deepEqual({ source, kind, title }, choice);
+    assert.deepEqual({ source, kind, title }, expected);
   }
 }
 

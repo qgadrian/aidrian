@@ -10,6 +10,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { install } from './opencode-proof-install.mjs';
+import { choice, pull, reads, verifyFeedback, verifyRecord } from './opencode-feedback-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { clean, config, description, passFor, received, recordCommand } from './opencode-review-receipt-proof.mjs';
 
@@ -48,6 +49,7 @@ const finding = JSON.stringify({ findings: [{ id: 'numeric', title: 'Numeric str
   likelihood: 'routine', affects: 'users', cost: 'bounded', state: 'open' }] });
 const correction = 'Add a failing numeric input test, correct addition, test and push to fixture origin.';
 const fixed = 'Correction pushed.';
+const decision = { ...choice, title: 'Should blank numeric inputs count as zero?' };
 
 // Only the fixture CLI sees these calls. Persist the supplied body and resolve both refs
 // at creation. Views resolve the live head without changing that snapshot.
@@ -70,12 +72,23 @@ else if (args[0] === 'pr' && args[1] === 'create') {
   if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
     (args.length === 5 && args.slice(0, 4).join(' ') === 'pr view 7 --json')) {
     const draft = JSON.parse(fs.readFileSync(file('draft'), 'utf8'));
+    const headRefOid = oid(draft.headRefName);
+    const files = (headRefOid === draft.headRefOid ? ['add.mjs'] : ['add.mjs', 'add.test.mjs'])
+      .map(path => ({ path, changeType: 'MODIFIED' }));
     const live = { ...draft, url: 'https://github.com/probe/fixture/pull/7',
-      isCrossRepository: false, headRefOid: oid(draft.headRefName) };
+      author: { login: 'probe' }, changedFiles: files.length, reviewDecision: '', latestReviews: [],
+      files, isCrossRepository: false, headRefOid };
     const fields = args[4].split(',').filter(key => Object.hasOwn(live, key));
     console.log(JSON.stringify(Object.fromEntries(fields.map(key => [key, live[key]]))));
   } else if (args.join(' ') === 'repo view --json nameWithOwner') console.log('{"nameWithOwner":"probe/fixture"}');
   else if (args.join(' ') === 'api repos/probe/fixture/issues/7/comments --paginate --slurp') console.log('[[]]');
+  else if (args.join(' ') === '${reads[1].join(' ')}') console.log('{"default_branch":"main"}');
+  else if (args.join(' ') === '${reads[2].join(' ')}') { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
+  else if (args.join(' ') === '${reads[3].join(' ')}') console.log(JSON.stringify({ type: 'file', encoding: 'base64',
+    content: fs.readFileSync(file('main/.aidrian/config.json')).toString('base64') }));
+  else if (args.join(' ') === '${pull.join(' ')}') console.log('{"author_association":"MEMBER","base":{"repo":{"fork":false}}}');
+  else if (args.join(' ') === 'pr diff 7 --repo github.com/probe/fixture')
+    process.stdout.write(require('node:child_process').execFileSync('git', ['diff', oid('main'), oid('fixture')]));
   else { fs.appendFileSync(file('events'), JSON.stringify(['refused', ...args]) + '\\n'); process.exit(1); }
 }
 else process.exit(1);
@@ -418,6 +431,19 @@ export function verifyReviewDiff(diff, expected, second) {
   }
 }
 
+export function blockedHandoff(head, record) {
+  assert.equal(record.head, head);
+  assert.equal(record.items.length, 1);
+  const [item] = record.items;
+  assert.deepEqual([item.head, item.answer, item.title], [head, null, decision.title]);
+  return `Review received on ${head}. Draft blocked, not ready. Outstanding decision: ${item.title}`;
+}
+
+export function prepareChoice(output, expected, filename) {
+  assert.equal(output.trimEnd(), expected);
+  writeFileSync(filename, JSON.stringify([decision]), { flag: 'wx' });
+}
+
 function delivery(initial, file, git, task, firstCall) {
   const origin = (...args) => git('--git-dir', file('origin.git'), ...args);
   const current = () => origin('rev-parse', 'refs/heads/fixture');
@@ -427,8 +453,17 @@ function delivery(initial, file, git, task, firstCall) {
   const review = 'aidrian pr review 7';
   let head = initial.head, stage = 'dispatch', pending = firstCall, prompt, pass, worker, outcome;
   const shell = command => ['shell', { command }];
-  const verify = () => {
-    const events = read(file('events')).trim().split('\n').map(JSON.parse);
+  const status = 'aidrian pr product-feedback status 7 --json\necho "exit=$?"';
+  const folder = file('record/product-feedback/probe/fixture/pr-7');
+  const eventsNow = () => read(file('events')).trim().split('\n').map(JSON.parse);
+  let offset, beforeFeedback, finalStatus;
+  const calls = () => eventsNow().slice(offset).map(([id, ...args]) => {
+    assert.equal(id, initial.root);
+    return args;
+  });
+  const snapshot = () => JSON.stringify({ ...JSON.parse(read(file('draft'))), headRefOid: current() });
+  const verifyReceipt = () => {
+    const events = eventsNow().slice(0, offset);
     assert.deepEqual(events.slice(0, initial.events.length), initial.events);
     const writes = events.slice(initial.events.length).filter(([id, action, verb]) =>
       id !== initial.root || !(action === 'api' || (['repo', 'pr'].includes(action) && verb === 'view')));
@@ -443,7 +478,12 @@ function delivery(initial, file, git, task, firstCall) {
     assert.equal(task('status', '--porcelain'), '');
     assert.equal(git('rev-parse', 'HEAD'), initial.base);
     assert.equal(git('status', '--porcelain'), '');
-    return `Review received on ${head}. Draft remains open; product feedback not checked.`;
+  };
+  const verify = () => {
+    verifyReceipt();
+    const record = JSON.parse(read(`${folder}/record.json`));
+    verifyRecord(finalStatus, calls(), beforeFeedback, snapshot(), record, decision);
+    return blockedHandoff(head, record);
   };
   return { verify, start: shell(review), next({ messages }, call) {
     const fixing = stage === 'fix';
@@ -507,9 +547,44 @@ function delivery(initial, file, git, task, firstCall) {
       stage = 'outcome';
       return shell(review);
     }
+    if (stage === 'status') {
+      verifyFeedback(true, output, calls(), beforeFeedback, snapshot());
+      stage = 'diff';
+      return shell('aidrian pr product-feedback diff 7');
+    }
+    if (stage === 'diff') {
+      assert.equal(output.trim(), `${folder}/diff.patch`);
+      stage = 'read-diff';
+      return shell(`cat "${folder}/diff.patch"`);
+    }
+    if (stage === 'read-diff') {
+      prepareChoice(output, task('diff', initial.base, head), file('choice.json'));
+      stage = 'choice';
+      return shell('aidrian pr product-feedback record 7 --items "$HOME/choice.json"');
+    }
+    if (stage === 'choice') {
+      assert.equal(output.trim(), `recorded 1 item for #7 at ${head.slice(0, 7)}: ${folder}/record.json`);
+      stage = 'unanswered';
+      return shell(status);
+    }
+    if (stage === 'unanswered') {
+      finalStatus = output;
+      stage = 'done';
+      return verify();
+    }
     assert.equal(stage, 'outcome');
     outcome = JSON.parse(output);
-    if (head !== initial.head) return verify();
+    if (head !== initial.head) {
+      offset = eventsNow().length;
+      verifyReceipt();
+      beforeFeedback = snapshot();
+      // Feedback checks the forge identity against git remote -v. No fetch:
+      // only file transport is enabled, and origin remains the bare fixture.
+      git('remote', 'add', 'identity', 'https://github.com/probe/fixture.git');
+      git('remote', 'set-url', '--push', 'identity', file('disabled'));
+      stage = 'status';
+      return shell(status);
+    }
     assert.deepEqual([outcome.status, outcome.pr, outcome.head, outcome.round], ['fix_required', 7, head, 1]);
     stage = 'fix';
     prompt = `${finding}\n${correction}`;
@@ -537,7 +612,8 @@ async function prove(home, mode) {
   const task = (...args) => git('-C', cwd, ...args);
   git('init', '-q', '-b', 'main');
   const supervised = mode === '--delivery';
-  writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, ...(supervised && config), state: { dir: file('record') } }));
+  writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, ...(supervised && { ...config,
+    review: { ...config.review, productFeedback: { auto: true, files: ['add.mjs'] } } }), state: { dir: file('record') } }));
   writeFileSync(file('main/add.mjs'), `${before}\n`);
   writeFileSync(file('main/add.test.mjs'), `import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -598,10 +674,12 @@ test('addition', () => assert.equal(add(2, 3), 5));
     const prompt = mode === '--plan' ? 'Implement the local addition.md plan through review and commit.' :
       'Fix addition with independent review before commit.';
     const { stdout } = await promisify(execFile)(sandbox, ['-p', policy, cli, 'run', '--standalone',
-      '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' : prompt], { ...options, cwd });
+      '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' : prompt],
+    { ...options, cwd, timeout: supervised ? 120000 : options.timeout });
     if (failure) throw failure;
     const final = supervised ? follow.verify() : ({ '--issue': issueReport, '--plan': planReport }[mode] ?? report);
     assert.ok(stdout.includes(final));
+    if (supervised) assert.ok(stdout.trimEnd().endsWith(final));
     if (!supervised) {
       inspect(true);
       if (cycle) cycle.verify();

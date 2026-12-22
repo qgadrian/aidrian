@@ -10,10 +10,17 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
+import { offeredRoles } from './opencode-design-import-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const agent = 'aidrian-architect';
 const snippet = agentSnippet([agent]);
+const projectSystem = 'Project architect: check ownership of module.txt.';
+const question = 'Should the project keep module.txt in the shared layer?';
+
+export function reviewer(offered, name) {
+  return [name, `aidrian-${name}`].find(candidate => offered.has(candidate));
+}
 const description = 'Review fixture architecture';
 const key = 'fixture:architect';
 const read = file => readFileSync(file, 'utf8');
@@ -73,16 +80,20 @@ function provider(next) {
   return { server, check() { if (failure) throw failure; } };
 }
 
-function review({ request, mode, head, base, diff, saved, verified, state, marker, skill }) {
+export function review({ request, mode, head, base, diff, saved, verified, state, marker, skill, source }) {
+  const project = mode === 'project';
+  const missing = mode === 'missing';
   const target = route(saved[key], verified, head, mode === 'stop');
   const prompt = `${mode}: review fixture against main ${base} at ${head}. Check module boundaries.\n${diff}`;
-  const reply = JSON.stringify({ status: 'done', decision: `Reviewed ${head}`, findings: [] });
+  const reply = JSON.stringify(project ? { status: 'needs_input', open_questions: [question] } :
+    { status: 'done', decision: `Reviewed ${head}`, findings: [] });
   const updated = { ...saved };
   delete updated[key];
   let dispatch, child, report;
   function next({ messages, tools }, id) {
     const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(request));
-    const architect = messages.some(m => m.role === 'system' && m.content.includes(snippet.agents[agent].system.trim()));
+    const system = project ? projectSystem : snippet.agents[agent].system.trim();
+    const architect = messages.some(m => m.role === 'system' && m.content.includes(system));
     if (architect) {
       assert.ok(dispatch && target);
       const at = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(prompt));
@@ -102,6 +113,27 @@ function review({ request, mode, head, base, diff, saved, verified, state, marke
     const results = turn.filter(m => m.role === 'tool').map(m => m.content);
     if (!results.length) return ['skill', { id: 'specialist-review' }];
     assert.ok(results[0].includes(skill));
+    const offered = offeredRoles(tools);
+    const owner = reviewer(offered, missing ? 'fixture-auditor' : 'architect');
+    assert.ok(offered.has(agent));
+    if (missing) {
+      assert.equal(owner, undefined);
+      assert.equal(results.length, 1);
+      report = `Blocked: fixture-auditor unavailable. Available: ${[...offered].join(', ')}`;
+      return report;
+    }
+    assert.equal(owner, project ? 'architect' : agent);
+    if (project) {
+      const installed = results[0].split('\nBase directory for this skill: ')[1].split('\n')[0];
+      const refs = ['scope-resolver', 'lenses', 'render'];
+      for (const [i, ref] of refs.entries()) {
+        const relative = `references/${ref}.md`;
+        if (results.length === i + 1) return ['read', { path: path.join(installed, relative) }];
+        assert.deepEqual(results[i + 1].split('\n').filter(line => /^\d+: /u.test(line)),
+          read(path.join(source, relative)).trimEnd().split('\n').map((line, n) => `${n + 1}: ${line}`));
+      }
+      results.splice(1, refs.length);
+    }
     if (results.length === 1) return shell('git rev-parse HEAD');
     assert.equal(results[1].trim(), head);
     if (results.length === 2) return shell('git diff main -- module.txt');
@@ -109,9 +141,8 @@ function review({ request, mode, head, base, diff, saved, verified, state, marke
     if (results.length === 3) return shell('cat "$HOME/record/reviews/specialist-agents.json"');
     assert.deepEqual(JSON.parse(results[3]), saved);
     if (target && !dispatch) {
-      assert.ok(tools.find(t => t.function.name === 'subagent').function.description.includes(agent));
       dispatch = id;
-      return ['subagent', { agent, description, prompt, ...target }];
+      return ['subagent', { agent: owner, description, prompt, ...target }];
     }
     if (target && !updated[key]) {
       const agent_id = completion(turn, dispatch, reply, target.sessionID);
@@ -127,11 +158,14 @@ function review({ request, mode, head, base, diff, saved, verified, state, marke
     }
     assert.deepEqual(JSON.parse(read(state)), updated);
     report = target ? `${mode}: Reviewed ${head} with ${updated[key].agent_id}` : `Forgot ${key}`;
+    if (project) report = `architect review of fixture: needs input\n${question}\nAnswer then rerun. Agent: ${updated[key].agent_id}`;
     return report;
   }
   return { next, verify(stdout) {
     assert.ok(report && stdout.includes(report));
-    assert.equal(Boolean(dispatch), mode !== 'stop');
+    assert.equal(Boolean(dispatch), !missing && mode !== 'stop');
+    if (missing) assert.deepEqual(JSON.parse(read(state)), saved);
+    if (project) assert.ok(!stdout.includes(`Reviewed ${head}`));
     return updated[key];
   } };
 }
@@ -152,7 +186,8 @@ async function prove(root) {
   const cli = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
   assert.equal(run(cli, '--version').trim(), 'opencode v2.6.6');
   const spec = install(root, run);
-  const skill = read(file('source/plugins/aidrian/skills/specialist-review/SKILL.md')).split('\n---\n')[1].trim();
+  const source = file('source/plugins/aidrian/skills/specialist-review');
+  const skill = read(path.join(source, 'SKILL.md')).split('\n---\n')[1].trim();
   writeFileSync(file('config/opencode/opencode.json'), JSON.stringify(snippet));
   writeFileSync(file('project/.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: file('record') } }));
   const state = file('record/reviews/specialist-agents.json');
@@ -179,12 +214,17 @@ async function prove(root) {
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
-    for (const mode of ['cold', 'refresh', 'stop']) {
+    for (const mode of ['cold', 'refresh', 'stop', 'missing', 'project']) {
+      if (mode === 'project') {
+        mkdirSync(file('project/.opencode/agents'), { recursive: true });
+        writeFileSync(file('project/.opencode/agents/architect.md'),
+          `---\ndescription: Review project architecture\nmode: subagent\n---\n${projectSystem}\n`);
+      }
       const marker = `module ${mode}`;
       const head = mode === 'stop' ? verified.head_sha : commit(marker);
-      const request = mode === 'stop' ? 'specialist-review arch --base main --stop' : 'specialist-review arch --base main';
+      const request = `specialist-review ${mode === 'missing' ? 'fixture-auditor' : 'arch'} --base main${mode === 'stop' ? ' --stop' : ''}`;
       const diff = git('diff', 'main', '--', 'module.txt');
-      active = review({ request, mode, head, base, diff, saved: JSON.parse(read(state)), verified, state, marker, skill });
+      active = review({ request, mode, head, base, diff, saved: JSON.parse(read(state)), verified, state, marker, skill, source });
       const resume = verified ? ['--continue'] : [];
       const { stdout } = await promisify(execFile)('/usr/bin/sandbox-exec',
         ['-p', policy, cli, 'run', '--standalone', '-m', 'localprobe/probe', ...resume, request], options);
@@ -198,9 +238,9 @@ async function prove(root) {
       verified = entry;
       assert.equal(git('rev-parse', 'HEAD'), head);
       assert.equal(git('status', '--short', '--untracked-files=no'), '');
-      console.log(`Architect ${mode} verified.`);
+      if (mode === 'stop') assert.deepEqual(JSON.parse(read(state)), other);
+      console.log(`Specialist review ${mode} verified.`);
     }
-    assert.deepEqual(JSON.parse(read(state)), other);
   } finally {
     server.close();
     server.closeAllConnections();

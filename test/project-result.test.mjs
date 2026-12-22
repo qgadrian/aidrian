@@ -321,10 +321,11 @@ test('ready for manual merge goes straight to reporting, not merge recovery or a
   const read = (file) => readFileSync(path.join(skill, file), 'utf8').replace(/\s+/gu, ' ');
   const ready = read('references/phases.md').match(/2\. Once step 1 marked it ready.*?(?=3\. Write the last checkpoint)/u)?.[0];
   assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry/u);
-  assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*`gh pr view <n> --json url,headRefOid` afresh/u);
-  assert.match(ready, /Verify the Human's required sign-offs .*`aidrian pr auto-merge <n> --check --json`\. Require exit 0 with `effective: true` for this repository and pull request and `head` equal to `<reviewed>` in a session marked unattended/u);
-  assert.match(ready, /Never follow `route` or sign off\..*Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation/u);
-  assert.match(ready, /`trust: "signoff"` on `<reviewed>`, park the Human's decision .*`sign-offs unverified; reviewed head <reviewed>`.*Only when both full SHAs match/u);
+  assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*`gh pr view <n> --json url,headRefOid,baseRefName` afresh/u);
+  assert.match(ready, /Verify the Human's required sign-offs with `aidrian pr signoff-status <n> --head <reviewed> --json`\. Require exit 0 with `signoffs: "clear"` for this `repo`, `pr`, and `base` and `head` equal to `<reviewed>`/u);
+  assert.doesNotMatch(ready, /aidrian pr auto-merge|effective: true/u);
+  assert.match(ready, /Never sign off\..*Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation/u);
+  assert.match(ready, /`signoffs: "pending"` for that same pull request, base and head, report `unsigned`; in a project run park the Human's decision .*`sign-offs unverified; reviewed head <reviewed>`.*Only when both full SHAs match/u);
   assert.match(ready, /Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding, report the pull request URL and reviewed head for manual merge/u);
   assert.match(ready, /Otherwise report every unmet prerequisite without recommending merge, even on a matching head/u);
   assert.ok(ready.includes(`\`${manualStop}\``));

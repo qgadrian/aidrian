@@ -98,7 +98,7 @@ const isEntry = (entry) => isObject(entry) && typeof entry.head === 'string' && 
 // The Human's sign-offs of pull request `pr` of `repo` on this machine: { flows: { <flow>: { head, by, at } } }, or
 // { problem }. No file is no sign-off. The file is read without following a link, only when it and every folder above it
 // to the store's are this user's alone, and only entries of the shape the store writes count.
-export function readHumanSignoffs({ repo, pr, env = process.env }) {
+export function readHumanSignoffs({ repo, pr, env = process.env, strict = false }) {
   const file = signoffFile(repo, pr, { env });
   if (!file) return { problem: `${JSON.stringify(String(repo))}#${pr} names no repository and pull request the sign-off store keeps` };
   const above = storePathProblem(file, stateRoot(env));
@@ -110,6 +110,8 @@ export function readHumanSignoffs({ repo, pr, env = process.env }) {
   if (!isObject(value) || value.version !== 1 || value.pr !== pr || String(value.repo).toLowerCase() !== String(repo).toLowerCase() || !isObject(value.flows)) {
     return { problem: `${file} is not a sign-off store file of ${repo}#${pr}` };
   }
+  // A status report must not describe a malformed entry as a confirmed missing sign-off.
+  if (strict && !Object.values(value.flows).every(isEntry)) return { problem: 'invalid sign-off store entry' };
   return { flows: Object.fromEntries(Object.entries(value.flows).filter(([, entry]) => isEntry(entry))) };
 }
 

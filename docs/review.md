@@ -2022,6 +2022,26 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   second run writes it before it acts on the answer, so a refusal is final for the head whatever the dispatch log later
   holds, and no other judge's report stands there. It stays on this machine: no posted copy holds it.
 
+### Checking Human sign-offs
+
+`aidrian pr signoff-status <n> --head <full-sha> --json` reads only the flow sign-off part of
+[merge trust](#merge-trust). Run it in the reviewed project's checkout with the full 40-character lowercase
+commit from the review. Unlike the auto-merge gate it checks sign-offs regardless of host, attendance and
+merge switches. It neither records approval nor authorizes a merge. It does not check CI or review completion.
+
+The command checks the checkout's origin and any session hold, not cross-project delegation. It combines the
+review record's flows for that head with those required by the changed files under both branch policies,
+including both paths of a rename. Only the Human's sign-off store supplies approvals.
+
+| Exit | JSON `signoffs` | Meaning |
+| --- | --- | --- |
+| 0 | `clear` | No required flow lacks an approval on that exact head. |
+| 1 | `pending` | `unsigned` lists the missing flows, `flow` names the first, and `signoffClass` classifies the decision. |
+| 3 | `unverified` | `why` describes the uncertainty, such as a moved head, missing review flow list, incomplete policy or unreadable store. |
+
+Both verified answers include `repo`, `pr`, `head` and `base`. Match all four before relying on the result.
+Neither a missing answer nor a clean review stands in for `clear`.
+
 ### Merge trust
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may

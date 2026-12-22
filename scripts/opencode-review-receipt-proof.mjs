@@ -9,8 +9,8 @@ import { runSkillProof } from './opencode-health-proof.mjs';
 
 export const config = { version: 1, github: { markReady: 'ask' }, review: { engine: 'self', record: 'local' } };
 const agent = 'aidrian-code-reviewer';
-const description = 'Review local change';
-const clean = '{"findings":[]}';
+export const description = 'Review local change';
+export const clean = '{"findings":[]}';
 export const blocking = JSON.stringify({ findings: [{ id: 'value', title: 'Wrong app value',
   file: 'src/app.js', line: 1, body: 'Expected 3 but got 2.', severity: 'high', likelihood: 'routine',
   affects: 'users', cost: 'bounded', state: 'open' }] });
@@ -37,6 +37,15 @@ export function completed(messages, id, verdict = clean) {
 ${verdict}
 </background-result>`;
   return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected);
+}
+
+export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
+  const findings = pass.record.match(/--findings-file '([^']+)'$/u)?.[1];
+  assert.equal(path.dirname(findings), path.join(state, `tmp/review-7-${repo}`));
+  assert.equal(pass.record, `aidrian pr attest 7 --pass agent:code-reviewer --head ${head} --reviewer code-reviewer --findings-file '${findings}'`);
+  const data = JSON.stringify(JSON.parse(verdict).findings);
+  assert.ok(!data.includes("'"));
+  return `printf '%s' '${data}' > '${findings}' && ${pass.record} && echo recorded`;
 }
 
 function install({ dir, file, run }) {
@@ -130,11 +139,8 @@ function prepare(project) {
       }
       if (!completed(messages, id, verdict)) return;
       assert.ok(seen.has('diff'));
-      const findings = pass.record.match(/--findings-file '([^']+)'$/u)?.[1];
-      assert.equal(path.dirname(findings), path.join(state, 'tmp/review-7-o--r'));
-      assert.equal(pass.record, `aidrian pr attest 7 --pass agent:code-reviewer --head ${head} --reviewer code-reviewer --findings-file '${findings}'`);
-      const data = JSON.stringify(JSON.parse(verdict).findings);
-      if (results.length === 4) return ['shell', { command: `printf '${data}' > '${findings}' && ${pass.record} && echo recorded` }];
+      const command = recordCommand(pass, head, state, verdict);
+      if (results.length === 4) return ['shell', { command }];
       assert.match(results[4], /recorded\s*$/u);
       if (results.length === 5) return ['shell', { command: review }];
       const outcome = JSON.parse(results[5]);

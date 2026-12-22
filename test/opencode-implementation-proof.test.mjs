@@ -1,7 +1,67 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { completed, plan, verifyCycle, verifyPlan, verifyState } from '../scripts/opencode-implementation-proof.mjs';
+import { completed, plan, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+  from '../scripts/opencode-implementation-proof.mjs';
+
+test('the corrected review must receive the full patch including the regression', () => {
+  const source = '+++ b/add.mjs\n+export const add = (a, b) => Number(a) + Number(b);';
+  const patch = `${source}\n+++ b/add.test.mjs\n+test('numeric input', () => assert.equal(add('2', '3'), 5));`;
+  verifyReviewDiff(patch, patch, true);
+  for (const partial of [source, patch.replace('5));', '23));'), patch.slice(patch.indexOf('+++ b/add.test'))]) {
+    assert.throws(() => verifyReviewDiff(partial, patch, true), assert.AssertionError);
+    assert.throws(() => verifyReviewDiff(partial, partial, true), assert.AssertionError);
+  }
+});
+
+test('all draft views project requested fields from origin without rewriting creation evidence', t => {
+  const home = mkdtempSync(path.join(tmpdir(), 'draft-view-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const options = { cwd: home, encoding: 'utf8', env: { HOME: home, PATH: process.env.PATH,
+    GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' } };
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid',
+    '--git-dir=origin.git', ...args], options).trim();
+  git('init', '--bare', '-q');
+  const tree = git('write-tree');
+  const { draft, events } = cycle();
+  writeFileSync(path.join(home, 'draft'), JSON.stringify(draft));
+  writeFileSync(path.join(home, 'gh.cjs'), recorder);
+  const view = (...args) => JSON.parse(execFileSync(process.execPath, ['gh.cjs', 'pr', 'view', '7', '--json', ...args], options));
+  const fields = events[4].at(-1);
+  for (const stage of ['initial', 'corrected']) {
+    const headRefOid = git('commit-tree', tree, '-m', stage);
+    git('update-ref', 'refs/heads/fixture', headRefOid);
+    assert.deepEqual(view(fields), { ...draft, headRefOid });
+    writeFileSync(path.join(home, 'reviewing'), '');
+    assert.deepEqual(view('number,headRefOid,unsupported'), { number: 7, headRefOid });
+    assert.deepEqual(view('number,unknown'), { number: 7 });
+    assert.deepEqual(view('baseRefName', '--repo', 'probe/fixture'), { baseRefName: 'main' });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(home, 'draft'), 'utf8')), draft);
+  }
+});
+
+test('delivery needs two fresh reviewers, a corrected origin receipt and one owner update', () => {
+  const initial = cycle();
+  const { owner, peer, head, base } = initial;
+  const current = 'c'.repeat(40);
+  const receipt = { status: 'received', pr: 7, head: current, round: 2 };
+  const writes = [[owner, 'post-commit', current],
+    [owner, 'pre-push', 'origin', `refs/heads/fixture ${current} refs/heads/fixture ${head}`]];
+  const check = ({ reviewers = ['ses_first', 'ses_second'], outcome = receipt, events = writes,
+    refs = `${current} refs/heads/fixture\n${base} refs/heads/main` } = {}) =>
+    verifyDelivery(initial, reviewers, outcome, current, refs, events);
+  check();
+  for (const change of [
+    { refs: initial.refs }, { outcome: { ...receipt, head } }, { outcome: { ...receipt, round: 1 } },
+    { outcome: { ...receipt, status: 'fix_required' } }, { events: [...writes, writes[1]] },
+    { events: [[peer, 'post-commit', current], writes[1]] }, { events: writes.slice(0, 1) },
+    ...[owner, peer, initial.root, 'ses_first'].map(id => ({ reviewers: ['ses_first', id] })),
+  ]) assert.throws(() => check(change), assert.AssertionError);
+});
 
 test('local plan requires the exact plan read and only the reviewed owner commit', () => {
   const { root, owner, peer, head, events } = cycle();

@@ -205,7 +205,12 @@ test('the profile label reads what the root session launched with, from the root
   const sessions = { get: id => all[id], root: id => all[id]?.parentID ?? id };
   assert.equal(profileLabel(sessions, 'ses_named'), 'profile claude');
   assert.equal(profileLabel(sessions, 'ses_child'), 'profile claude');
-  assert.equal(profileLabel(sessions, 'ses_native'), undefined);
+  assert.equal(profileLabel(sessions, 'ses_native'), 'no named profile');
+  assert.equal(profileLabel(sessions, 'ses_missing'), 'profile (unavailable)');
+  all.ses_named.metadata.coordinatorProfile = 'private\ntext';
+  assert.equal(profileLabel(sessions, 'ses_child'), 'profile (unavailable)');
+  delete all.ses_named;
+  assert.equal(profileLabel(sessions, 'ses_child'), 'profile (unavailable)');
   assert.equal(profileLabel(sessions, undefined), undefined);
 });
 

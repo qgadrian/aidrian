@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { install } from './opencode-proof-install.mjs';
 
@@ -55,7 +55,7 @@ function prepare({ dir, file, run, env }, name) {
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isProofEntry(import.meta)) {
   for (const name of checkouts) {
     try {
       await runSkillProof(project => prepare(project, name), { separateCheckout: true });

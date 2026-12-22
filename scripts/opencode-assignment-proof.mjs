@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { reply, runBrief } from './opencode-brief-compaction-proof.mjs';
+import { summary } from './opencode-compaction-proof.mjs';
+import { stream } from './opencode-proof.mjs';
+
+const roles = ['aidrian-explorer', 'aidrian-code-reviewer'];
+const markers = ['AMBER17', 'BLUE42'];
+const file = 'AMBER17-BLUE42.txt';
+
+async function observer(ctx, record) {
+  await ctx.session.hook('http.request', ({ request, sessionID, kind, agent }) => {
+    request.headers.set('x-kind', kind);
+    request.headers.set('x-id', sessionID);
+    request.headers.set('x-agent', agent);
+  });
+  await ctx.tool.hook('execute.after', async ({ tool, sessionID, input, status, result }) => {
+    if (tool === 'read') {
+      const history = await ctx.session.context({ sessionID });
+      record({ sessionID, status, path: input.path, boundaries: history.filter(m => m.type === 'compaction').map(m => m.status) });
+    }
+    if (tool === 'subagent') record({ sessionID, status, target: input.agent, child: result.metadata.sessionID });
+  });
+}
+
+export function verify(mode, root, events, children, receipts, steps) {
+  assert.match(root, /^ses_\w+$/u);
+  const ids = roles.map(role => children[role]);
+  for (const id of ids) assert.match(id, /^ses_\w+$/u);
+  assert.equal(new Set([root, ...ids]).size, 3);
+  // Parallel launch callbacks can finish in either order. Receipt order is relative to the requested calls.
+  const launches = events.slice(0, -1).sort((a, b) => roles.indexOf(a.target) - roles.indexOf(b.target));
+  assert.deepEqual([...launches, events.at(-1)], [
+    ...roles.map((target, i) => ({ sessionID: root, status: 'completed', target, child: ids[i] })),
+    { sessionID: root, status: 'completed', path: file, boundaries: ['completed'] },
+  ]);
+  assert.deepEqual(receipts, [1, 0].map(i => [ids[i], markers[i]]));
+  assert.deepEqual(steps, [mode, 'receipt', 'summary', 'receipt', file, 'read-ok']);
+}
+
+export function summaryMarker(content, [child, marker]) {
+  const delivered = content.match(/<summary>(.*?)<\/summary>/su)?.[1];
+  const tag = delivered?.match(/assignment-result:(ses_\w+):(\w+)/u);
+  assert.deepEqual(tag?.slice(1), [child, marker], 'Missing first receipt in delivered summary');
+  return tag[2];
+}
+
+function trial(mode) {
+  const agents = agentSnippet(roles).agents;
+  if (mode === coordinator) {
+    const source = agentSnippet(['aidrian-orchestrator']).agents;
+    agents[mode] = { ...source['aidrian-orchestrator'], mode: 'primary' };
+  }
+  const children = {}, receipts = [], steps = [];
+  const gate = Promise.withResolvers();
+  let root, failure;
+  const server = createServer(async (req, res) => {
+    try {
+      let text = '';
+      for await (const chunk of req) text += chunk;
+      const { messages, stream: streaming } = JSON.parse(text);
+      const { 'x-kind': kind, 'x-id': id, 'x-agent': agent } = req.headers;
+      const last = messages.at(-1);
+      const answer = (content, tokens) => reply(res, streaming, content, tokens);
+      if (kind === 'compaction') {
+        assert.equal(id, root);
+        const [child, marker] = receipts[0];
+        assert.ok(JSON.stringify(messages).includes(marker));
+        if (steps.at(-1) !== 'summary') steps.push('summary');
+        answer(summary(last.content).replace('Loopback probe marker', `assignment-result:${child}:${marker}`));
+        gate.resolve();
+        return;
+      }
+      if (kind !== 'primary') return answer('DONE');
+      if (roles.includes(agent)) {
+        assert.equal(children[agent], undefined);
+        children[agent] = id;
+        if (agent === roles[0]) await gate.promise;
+        return answer(markers[roles.indexOf(agent)]);
+      }
+      assert.equal(agent, mode);
+      const call = (name, args, index = 0) => ({ index, id: `${name}_${index}`, type: 'function',
+        function: { name, arguments: JSON.stringify(args) } });
+      const send = tool_calls => stream(res, { role: 'assistant', tool_calls }, true);
+      if (!root) {
+        root = id;
+        steps.push(agent);
+        return send(roles.map((agent, i) => call('subagent', { agent, prompt: `Check ${i}`, description: `Check ${i}` }, i)));
+      }
+      assert.equal(id, root);
+      if (last.role === 'tool' && JSON.stringify(last).includes('READ_CONFIRMED')) steps.push('read-ok');
+      const match = last.role === 'user' && last.content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
+      if (!match) return answer('DONE');
+      steps.push('receipt');
+      receipts.push(match.slice(1));
+      if (receipts.length === 1) return answer('READY', 63_000);
+      const retained = summaryMarker(last.content, receipts[0]);
+      const path = `${match[2]}-${retained}.txt`;
+      assert.equal(path, file);
+      steps.push(path);
+      return send([call('read', { path })]);
+    } catch (error) {
+      failure ??= error;
+      gate.resolve();
+      res.writeHead(400).end();
+    }
+  });
+  return { server, observer, config: { agents, default_agent: mode },
+    prompt: 'Dispatch both checks. Read the file named by both results in dispatch order, separated by a hyphen, extension .txt.',
+    prepare: dir => writeFileSync(join(dir, file), 'READ_CONFIRMED'),
+    check(events) {
+      if (failure) throw failure;
+      verify(mode, root, events, children, receipts, steps);
+      console.log(mode, steps);
+    } };
+}
+
+if (process.argv[1] === import.meta.filename) {
+  for (const mode of ['build', coordinator]) await runBrief(trial(mode));
+}

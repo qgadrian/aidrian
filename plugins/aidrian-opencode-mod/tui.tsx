@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { profileLabel, snapshotLines } from "./rows.mjs"
+import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
@@ -180,8 +180,9 @@ export default Plugin.define({
         messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       )?.percent)
       if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
+      const state = () => sessions.status(props.id) === "running" ? "◐" : "Waiting · shell ·"
       return <box flexDirection="column">
-        <text fg={accent(context.theme.text.feedback.info.base)}>{`◐ ${session()?.title || "Running agent"}`}</text>
+        <text fg={accent(context.theme.text.feedback.info.base)}>{`${state()} ${session()?.title || "Agent"}`}</text>
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
@@ -195,13 +196,14 @@ export default Plugin.define({
       const active = createMemo(() => {
         if (!prefs().agents) return []
         const root = sessions.root(props.id)
-        return sessions.family(root).filter(id => id !== root && sessions.status(id) === "running")
+        return agentRows(context.data, root)
       })
       const shown = createMemo(() => props.detail ? active() : active().slice(0, 4))
+      const heading = () => active().some(id => sessions.status(id) === "idle") ? "Agents" : "Running agents"
       return (
         <Show when={shown().length}>
           <box flexDirection="column" gap={1} marginBottom={1}>
-            <text fg={context.theme.text.base}><b>{`Running agents · ${active().length}`}</b></text>
+            <text fg={context.theme.text.base}><b>{`${heading()} · ${active().length}`}</b></text>
             <For each={shown()}>{id => <AgentRow id={id} />}</For>
             <Show when={shown().length < active().length}>
               <text fg={context.theme.text.muted}>{`+${active().length - shown().length} more · /cockpit`}</text>

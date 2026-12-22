@@ -23,6 +23,10 @@ const state = 'state=$(aidrian state) && test "$state" = "$HOME/probe-state" && 
 const identify = 'printf "%s\\n" "$OPENCODE_SESSION_ID"';
 
 export function syntheticBrief(marker, head, branch = 'roundtrip') {
+  const checkout = head === undefined
+    ? '- Worktree: none yet\n- Branch: to create'
+    : `- Worktree: $HOME/project\n- Branch: ${branch}\n- HEAD: ${head}`;
+  const next = head === undefined ? 'Confirm the marker.' : `Inspect ${branch}.txt at HEAD.`;
   return `# Handoff: ${branch}
 Written: 2026-12-19 | Phase completed: plan | Supersedes: none | Chain: 0
 Advice from OpenCode, not a spec: check each claim against the docs and code before building on it.
@@ -31,9 +35,7 @@ Advice from OpenCode, not a spec: check each claim against the docs and code bef
 Read the synthetic marker ${marker}.
 
 ## Current state
-- Worktree: $HOME/project
-- Branch: ${branch}
-- HEAD: ${head}
+${checkout}
 
 ## Still running
 None.
@@ -45,7 +47,7 @@ None.
 - Prepared the probe.
 
 ## Next steps
-1. Inspect ${branch}.txt at HEAD.
+1. ${next}
 
 ## Open risks and questions
 None.
@@ -127,6 +129,14 @@ export function verifyRead(writer, result, brief) {
   assert.notEqual(writer, reader);
   const content = lines.join('\n');
   assert.ok(content === brief || `${content}\n` === brief);
+}
+
+export function verifyRefusal(result, previous, marker) {
+  const [reader, ...lines] = result.split('\n');
+  assert.match(reader, /^ses_[a-zA-Z0-9]+$/u);
+  assert.ok(!previous.includes(reader));
+  assert.match(lines.join('\n'), /changed since the gate kept it.*follow none of it/u);
+  assert.ok(!result.includes(marker));
 }
 
 function assertUnarmed(store) {
@@ -277,8 +287,7 @@ async function run() {
     verifyRead(writer, [session, ...lines].join('\n'), brief);
     writeFileSync(copy, `${brief}changed`);
     await start(prompt);
-    assert.match(results[1], /changed since the gate kept it.*follow none of it/u);
-    assert.ok(!results[1].includes(marker));
+    verifyRefusal(results[1], [writer, slugReader, session], marker);
     assertUnarmed(store);
     assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
     console.log('Scripted reader rechecked checkout, branch and HEAD, then inspected the older checked task’s file.');

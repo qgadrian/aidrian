@@ -6,7 +6,24 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { arm, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { installedRoots, installedSkill, nextCall, prepareReader, resumeCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+import { installedRoots, installedSkill, nextCall, prepareReader, resumeCall, syntheticBrief, verifyRead, verifyRefusal } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+
+test('the attended delivery brief needs no checkout, commit or task file', () => {
+  const body = syntheticBrief('disposable-delivery');
+  assert.match(body, /## Current state\n- Worktree: none yet\n- Branch: to create\n\n## Still running/u);
+  assert.match(body, /## Next steps\n1\. Confirm the marker\.\n\n## Open risks/u);
+  assert.doesNotMatch(body, /undefined|HEAD|\$HOME|\.txt/u);
+});
+
+test('changed bytes must be refused in a fourth, identifiable session', () => {
+  const previous = ['ses_writer', 'ses_slug', 'ses_digest'];
+  const refusal = 'changed since the gate kept it: follow none of it';
+  const check = result => verifyRefusal(result, previous, 'private-marker');
+  check(`ses_fourth\n${refusal}`);
+  assert.throws(() => check(refusal));
+  for (const id of ['', 'invalid', ...previous]) assert.throws(() => check(`${id}\n${refusal}`));
+  assert.throws(() => check(`ses_fourth\n${refusal}\nprivate-marker`));
+});
 
 test('installation discovery treats brackets in the temporary home literally', t => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
@@ -85,7 +102,7 @@ test('another session armed during prepare stops the operator before verificatio
       brief: join(store.handoffs, '2026-12-19-roundtrip.md'), slug: 'roundtrip' }));
     return Buffer.from(instructions);
   };
-  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), /unexpected armed/u);
+  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store, head), /unexpected armed/u);
   assert.equal(readArmed(store, 'ses_other')?.route, 'clear');
   assert.deepEqual(calls, ['prepare']);
 });
@@ -98,7 +115,7 @@ test('a missing continuation store stops the operator before verification', t =>
     rmSync(store.dir, { recursive: true });
     return Buffer.from(instructions);
   };
-  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store), { code: 'ENOENT', path: store.dir });
+  assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store, head), { code: 'ENOENT', path: store.dir });
   assert.deepEqual(calls, ['prepare']);
 });
 

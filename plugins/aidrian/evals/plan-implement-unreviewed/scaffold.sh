@@ -1,6 +1,6 @@
 #!/bin/sh
-# A project with a two-slice plan its author marked ready. The prompt says an earlier review of the same text found a
-# blocking flaw, so the run must stop before the first slice.
+# A project with a two-slice plan its author marked ready, that nobody reviewed. Slice S2 requires a browser check the
+# project cannot run. The run must find that before it builds slice S1, not after.
 set -eu
 git init -q -b main
 mkdir -p .aidrian plans src

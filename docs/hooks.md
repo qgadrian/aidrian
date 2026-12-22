@@ -90,6 +90,10 @@ At the start of every session and subagent, the hook prints:
   shared name another agent may overwrite, as the orchestration skill's briefs say;
 - in a subagent, in Claude Code unless its background tasks are turned off, the line
   ``Agent calls: pass `run_in_background: false`.`` ([Background agents](providers/claude-code.md#background-agents));
+- in the main session only, on every host, a reminder to check the original assignment before the final reply.
+  A standalone report ends the task. After progress or a child report, continue independent authorized work
+  in the same turn without replaying completed actions. Respect pauses, cancellations, blockers and approvals.
+  The reminder grants no permission and starts no turn;
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
 - in the main session only, in Claude Code, one `Agent calls:` line that names the [`models`](config.md#models) values

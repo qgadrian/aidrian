@@ -153,7 +153,7 @@ function observeLink(runner, child, parent, blocking) {
   runner.folders.delete(child);
   const uncertain = blocking || previous?.children === null;
   const descendants = uncertain ? [null] : [child, ...(previous?.children ?? [])];
-  remember(runner, linkedRoot(runner, parent), null, descendants);
+  remember(runner, linkedRoot(runner, parent), null, descendants, true);
   if (runner.roots.size > ROOTS_MAX) runner.roots.delete(runner.roots.keys().next().value);
 }
 
@@ -193,18 +193,27 @@ function use(runner, child, parent) {
 
 // Keeps `dir`, the folder a finished walk gave the root session `root`, for its SessionEnd (endCall), which runs once the
 // session can no longer be read. Even an incomplete walk can identify descendants.
-function remember(runner, root, dir, descendants) {
-  if (runner.historyLost || (!absolute(dir) && !descendants.length)) return;
-  if (runner.folders.size >= ROOTS_MAX && !runner.folders.has(root)) {
-    const empty = [...runner.folders].find(([, record]) => record.children?.size === 0);
-    if (!empty) {
-      runner.historyLost = true;
-      runner.folders.clear();
-      return;
+function remember(runner, root, dir, descendants, pending = false) {
+  if (runner.historyLost) return;
+  const previous = runner.folders.get(root);
+  if (!absolute(dir) && !descendants.length && !previous?.pending) return;
+  // Promote the live record only when the walk ends, including an unreadable
+  // parent. A concurrent walk must never demote an already retained root.
+  if (!pending && previous?.pending) runner.folders.delete(root);
+  if (!runner.folders.has(root) && runner.folders.size >= ROOTS_MAX) {
+    const peers = [...runner.folders].filter(([, record]) => record.pending === pending);
+    if (peers.length >= ROOTS_MAX) {
+      const empty = !pending && peers.find(([, record]) => record.children?.size === 0);
+      if (!empty) {
+        runner.historyLost = true;
+        runner.folders.clear();
+        return;
+      }
+      runner.folders.delete(empty[0]);
     }
-    runner.folders.delete(empty[0]);
   }
-  const record = runner.folders.get(root) ?? { children: new Set() };
+  const record = previous ?? { children: new Set(), pending };
+  if (!pending) record.pending = false;
   // The host can remove a whole tree from session.list before the bridge consumes the root's deletion.
   // Keep the observed descendants until their own deletion events. On overflow leave cleanup to the sweep.
   for (const child of descendants) {

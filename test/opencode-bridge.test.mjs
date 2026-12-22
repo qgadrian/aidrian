@@ -3407,7 +3407,7 @@ test('resolving a missing middle session retains descendant overflow after the m
 
 for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], [256, true]]) {
   const capacity = protectedRoots ? `${count} protected roots` : `${count} childless roots`;
-  test(`a grandchild resolving to a cached root shares the folder limit at ${capacity}`, async () => {
+  test(`a grandchild of a cached root preserves unrelated cleanup at ${capacity}`, async () => {
     const sessions = { ...ROOT_AND_CHILD, ses_leaf: { ...ROOT_AND_CHILD.ses_kid, parentID: 'ses_kid' } };
     const { calls, fire, stream } = await endBridge(`end-grandchild-${count}-${protectedRoots}`, { sessions });
     for (let n = 0; n < count; n++) {
@@ -3422,29 +3422,69 @@ for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], 
     await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
     assert.deepEqual(ends(calls), []);
     assert.deepEqual(present('ses_end'), [true, true, true]);
-    // Rediscovery cannot reverse the sweep fallback after protected saturation.
     if (protectedRoots) {
       await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_child0' } }]);
       await fire(shellEvent({ sessionID: 'ses_root0' }));
     }
     writeEndFiles('ses_root0');
-    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
-    if (count === 256) {
-      assert.deepEqual(ends(calls), []);
-      assert.deepEqual(present('ses_root0'), [true, true, true]);
-      if (protectedRoots) return;
-      // The second-oldest record still permits cleanup without rediscovery.
+    const checkSecond = count === 256 && !protectedRoots;
+    if (checkSecond) {
       writeEndFiles('ses_root1');
       await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root1' } }]);
       assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root1']);
       assert.deepEqual(present('ses_root1'), [false, false, false]);
       assert.deepEqual(present('ses_root0'), [true, true, true]);
-      await fire(shellEvent({ sessionID: 'ses_root0' }));
-      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
     }
-    const expected = count === 256 ? ['ses_root1', 'ses_root0'] : ['ses_root0'];
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    const expected = checkSecond ? ['ses_root1', 'ses_root0'] : ['ses_root0'];
     assert.deepEqual(ends(calls).map((call) => sent(call).session_id), expected);
     assert.deepEqual(present('ses_root0'), [false, false, false]);
+  });
+}
+
+test('an unreadable parent takes a retained slot only after its read fails', async () => {
+  const sessions = { ...ROOT_AND_CHILD, ses_end: new Error('unavailable') };
+  const { calls, fire, stream } = await endBridge('end-unreadable-capacity', { sessions });
+  for (let n = 0; n < 256; n++) await fire(shellEvent({ sessionID: `ses_root${n}` }));
+  await fire(shellEvent({ sessionID: 'ses_kid' }));
+  await stream.send(['ses_root0', 'ses_root1'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+  assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root1']);
+  sessions.ses_end = ROOT_AND_CHILD.ses_end;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+  assert.deepEqual(present('ses_end'), [true, true, true]);
+});
+
+for (const count of [256, 257]) {
+  test(`${count} simultaneous provisional parents have a separate bound from retained roots`, { timeout: 10_000 }, async () => {
+    const sessions = { ...ROOT_AND_CHILD };
+    const { calls, fire, stream } = await endBridge(`end-pending-bound-${count}`, { sessions });
+    await fire(shellEvent({ sessionID: 'ses_other' }));
+    writeEndFiles('ses_other');
+    const release = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let waiting = 0;
+    const walks = Array.from({ length: count }, (_, n) => {
+      sessions[`ses_mid${n}`] = async () => {
+        if (++waiting === count) started.resolve();
+        await release.promise;
+        return ROOT_AND_CHILD.ses_kid;
+      };
+      sessions[`ses_leaf${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID: `ses_mid${n}` };
+      return fire(shellEvent({ sessionID: `ses_leaf${n}` }));
+    });
+    await started.promise;
+    try {
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_other' } }]);
+      assert.deepEqual(present('ses_other'), Array(3).fill(count > 256));
+    } finally {
+      release.resolve();
+      await Promise.all(walks);
+    }
+    await fire(shellEvent({ sessionID: 'ses_fresh' }));
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_fresh' } }]);
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), count > 256 ? [] : ['ses_other', 'ses_fresh']);
   });
 }
 

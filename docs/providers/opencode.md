@@ -1227,13 +1227,12 @@ If the parent link falls out of the cache during the read, restoring it also tra
 guarded uncertainty recorded against the middle session. A child not yet
 seen by the bridge and absent from the host's list can still escape detection.
 
-The 256 folder records include provisional parents. A grandchild can need a slot for its middle
-session before the bridge learns that the middle session belongs to an already cached root.
-At capacity this evicts the oldest record with no pending descendants, even for an unrelated root.
-That root needs rediscovery before deletion for immediate cleanup. If every record has pending or
-uncertain descendants, the bridge clears the folder history and leaves all further cleanup to the
-sweep for the rest of this setup. Neither resolving the middle session nor rediscovering a root
-reverses that fallback.
+The bridge keeps up to 256 retained roots and 256 provisional parents in one map. A parent awaiting
+a read does not displace a retained root. If it names another parent, the bridge transfers its live
+descendants. Otherwise the walk retains its root, even when the parent read fails. At capacity a new
+retained root evicts the oldest retained record with no pending descendants. If none is eligible,
+or a 257th distinct provisional parent is needed at once, the bridge clears the history and leaves
+all further cleanup to the sweep for the rest of this setup.
 A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. A child reaching
 a blocking tool route also leaves its root's records for the sweep, even if the child is deleted first.
 Deletion alone cannot confirm that the tool settled. This trades immediate cleanup for retention until the

@@ -67,6 +67,33 @@ delivered the exported explorer instructions to the same child on both turns.
 
 ### Project specialists
 
+#### Unpublished locale preview (synthetic experiment)
+
+`scripts/supervised-locales/unpublished-locale-preview.mjs` is an import-only rehearsal, separate
+from the attended operator below. It reads two synthetic answers from one pinned translator child,
+not a live OpenCode session. Only the test fixture reads Git or writes files, in a disposable repository
+with no origin. It checks the baseline, freezes the two source files, adds the same keys to twelve
+targets and compares the tracked declaration with an independent prediction after simulated generation
+and again after simulated typecheck regenerates it. The fixture spends each attempt, then compares
+the checkout with the last verified snapshot before writing, including before regeneration.
+An interruption blocks continuation and replay even if the files are repaired. Discard the fixture.
+
+The result is always **blocked and unpublished**. The digest identifies the data, not an approval.
+No receiver, real validator, review or publication runs. The following evidence remains external:
+
+1. Establish independent isolation from the translator, including credentials and write access.
+   Independently verify the fixed validators and their evidence sources before use. Hook installation
+   proves setup only, not isolation or successful validation.
+2. Retain the baseline and final JSON audit reports separately. Measure **zero missing keys in scope**
+   in each. Require the general and site audits, declaration generation and key checks, typecheck,
+   lint and a nonempty run of affected Jest tests without coverage. Reinspect the declaration against
+   the independent prediction after generation and again after typecheck, which can regenerate it.
+   Reject missing, unreadable, stale, failed, skipped or ambiguous evidence.
+3. Authenticate three independent reviews of the same candidate digest: a fresh translator checks
+   language, ICU and markup; product checks meaning; code review checks the exact diff and declaration.
+   Any drift invalidates all evidence and reviews. Only the designated human publisher can publish,
+   outside the experiment.
+
 #### Supervised locale proposals (experimental)
 
 Use only with disposable data and a local bare remote during validation. No installation or registration

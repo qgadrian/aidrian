@@ -48,6 +48,12 @@ export const TYPES = {
   // Path globs as review globs take them (review/plan.mjs pathPattern), checked by review/config.mjs pathsProblem, which
   // also refuses an empty `re:`, since it would match every path.
   globs: [(value) => isTexts(value) && !pathsProblem(value), (value) => `a list of globs${isTexts(value) ? `, and it ${pathsProblem(value)}` : ''}`],
+  // The tests `aidrian test changed` adds by changed path (lib/test-changed.mjs alsoTests), each a file from the checkout's top.
+  testRules: [
+    (value) => Array.isArray(value) && value.every((rule) => hasOnly(rule, ['paths', 'tests']) && [rule.paths, rule.tests].every((list) => isTexts(list) && list.length > 0) &&
+      !pathsProblem(rule.paths) && rule.tests.every((file) => !path.isAbsolute(file) && !file.split('/').includes('..'))),
+    'a list of { "paths": [globs], "tests": [test files] }, each list with at least one entry, and each test file a path from the top of the checkout with no ".."',
+  ],
   someTexts: [(value) => isTexts(value) && value.length > 0, 'a non-empty list of non-empty strings'],
   // Repositories as `owner/name`, each in GitHub's characters, or `sha256:` and 64 lower-case hex digits, the hash of one's
   // lower-cased `host/owner/name` (review/from-projects.mjs projectHash), such as `github.autoMerge.fromProjects` lists them.

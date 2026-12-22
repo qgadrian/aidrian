@@ -15,7 +15,6 @@ import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs'
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
-import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 
@@ -296,53 +295,6 @@ test('plugin content holds no project-specific paths or leftover template marker
     for (const pattern of banned) if (pattern.test(text)) hits.push(`${path.relative(ROOT, file)}: ${pattern}`);
   }
   assert.deepEqual(hits, []);
-});
-
-// The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
-// appears only in the license attribution and the repository slug where needed for installation.
-// Private words (source projects, their tracker keys, people) are never written here, where they would be public:
-// they live in the git-ignored `.banned-terms.local`, one case-insensitive regular expression per line, `#` for a comment.
-// Without that file only the public patterns run (scripts/banned-terms.mjs). The owner comes from the manifest, so this
-// file never names it.
-function outsideCopyright(file, text, owner) {
-  if (file !== 'LICENSE') return text;
-  return text.replace(`\n   Copyright 2026-present ${owner}\n`, '\n');
-}
-
-test('only the single license attribution may name the repository owner', () => {
-  const notice = '\n   Copyright 2026-present example\n';
-  assert.equal(outsideCopyright('LICENSE', notice, 'example'), '\n');
-  assert.equal(outsideCopyright('LICENSE', notice + notice, 'example'), '\n' + notice);
-  assert.equal(outsideCopyright('README.md', notice, 'example'), notice);
-  assert.equal(outsideCopyright('LICENSE', notice + 'example', 'example'), '\nexample');
-});
-
-test('no tracked file names a source project, its tracker keys, a person, or a third-party skill', () => {
-  const { repository } = json('plugins/aidrian/plugin.json');
-  const slug = new URL(repository).pathname.replace(/^\/|\.git$/g, '');
-  const owner = slug.split('/')[0];
-  const installFiles = [
-    'README.md', 'NOTICE', 'docs/adopting.md', 'examples/consumer/.claude/settings.json', 'plugins/aidrian/.claude-plugin/plugin.json',
-    'plugins/aidrian/plugin.json', 'plugins/aidrian-claude-mod/.claude-plugin/plugin.json',
-    'plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json',
-  ];
-  const banned = bannedPatterns(ROOT);
-  const hits = [];
-  for (const file of execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)) {
-    const text = `${file}\n${readFileSync(path.join(ROOT, file), 'utf8')}`;
-    for (const pattern of banned) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
-    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCopyright(file, text, owner);
-    if (outsideInstall.toLowerCase().includes(owner.toLowerCase())) hits.push(`${file}: the owner's GitHub name`);
-  }
-  assert.deepEqual(hits, []);
-});
-
-test('only the repository root and the example name a file AGENTS.md or CLAUDE.md, in any case', () => {
-  // On a case-insensitive disk Claude Code loads docs/agents.md as a nested AGENTS.md into every session that reads in docs/.
-  const instructionFiles = ['AGENTS.md', 'CLAUDE.md', 'examples/consumer/AGENTS.md', 'examples/consumer/CLAUDE.md'];
-  const named = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0')
-    .filter((file) => /^(agents|claude)\.md$/i.test(path.basename(file)));
-  assert.deepEqual(named.filter((file) => !instructionFiles.includes(file)), []);
 });
 
 test('a skill that runs the pr-review-loop skill says when it marks the pull request ready', () => {

@@ -3116,7 +3116,8 @@ file must also be a module `node --test` loads with no flag, `.js`, `.mjs`, or `
 file in a test folder, such as a fixture or a `.jsx` file named like a test, counts as a changed file named by its path or
 its file name, so the tests that name it run instead of the fixture itself. A configured command gets every changed file
 in a test folder as it is, with no search for the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
-A project with `.ts` tests sets `testing.changedCommand`.
+A project with `.ts` tests sets `testing.changedCommand`. [`testing.changedAlso`](config.md#testing) adds the tests that name
+none of the files they read, by changed path.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

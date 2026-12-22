@@ -60,7 +60,7 @@ In a group such as `github`, set only the keys you change; the others keep their
   },
   "review": { "engine": null, "record": "comment", "rules": [], "ignore": ["<lockfiles, snapshots, generated, vendored, minified>"], "nonBehaviour": ["<Markdown, LICENSE, NOTICE, raster images, fonts>"], "flows": {}, "planCommand": null, "reviewers": {}, "approvals": { "allow": false }, "fixSmallGaps": false, "productFeedback": { "auto": false, "files": null, "maxPersonas": 2, "allWidths": null, "decidedBy": "human" } },
   "docs": { "wrapLimit": 155 },
-  "testing": { "fullSuite": ["npm test", "npm run test"], "changedCommand": null, "pushFirstMinutes": 0 },
+  "testing": { "fullSuite": ["npm test", "npm run test"], "changedCommand": null, "changedAlso": [], "pushFirstMinutes": 0 },
   "terms": { "file": null },
   "knowledge": { "budgets": { "alwaysBytes": 16384, "taggedDocBytes": 24576, "untaggedDocBytes": null, "enforce": "warn", "baseline": {} }, "defaults": { "codeStyle": true } },
   "skills": { "descriptionChars": 160, "listingBytes": 9216 },
@@ -194,6 +194,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `docs.wrapLimit` | The longest line, in characters, allowed in a Markdown file an agent writes; `0` turns the check off. |
 | `testing.fullSuite` | The commands that run the whole test suite, as written: [Testing](#testing). |
 | `testing.changedCommand` | The command `aidrian test changed` gives the touched test files; `null`, the default, is `npm test --` when package.json has a test script, given only the `.js`, `.mjs`, and `.cjs` test files: [Testing](#testing). |
+| `testing.changedAlso` | The tests `aidrian test changed` adds by changed path, each entry `{ "paths": [globs], "tests": [test files] }`; `[]`, the default, adds none: [Testing](#testing). |
 | `testing.pushFirstMinutes` | How old a commit the branch's remote copy lacks may be before a full suite is refused; `0`, the default, turns the refusal off: [Testing](#testing). |
 | `knowledge.budgets.alwaysBytes` | The bytes all `always` knowledge docs may add up to: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.budgets.taggedDocBytes` | The bytes one tagged knowledge doc may have: [Knowledge budgets](#knowledge-budgets). |
@@ -3618,6 +3619,21 @@ An older plugin rejects the `testing` keys as unknown, so set [`requires.aidrian
 ```json
 { "testing": { "fullSuite": ["npm run check"], "changedCommand": "node --test --import ./scripts/test-state.mjs", "pushFirstMinutes": 5 } }
 ```
+
+`aidrian test changed` finds a test by the changed file's name in it, so it misses a test that names no file it reads,
+such as one that walks a whole folder or an import graph. `testing.changedAlso` names those tests by path:
+
+```json
+{ "testing": { "changedAlso": [
+  { "paths": ["**"], "tests": ["test/repository-rules.test.mjs"] },
+  { "paths": ["skills/**"], "tests": ["test/skill-texts.test.mjs"] }
+] } }
+```
+
+When a changed file, a removed one included, matches one of an entry's `paths`, the entry's `tests` run too, and `--list`
+shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
+checkout. A test there that is no file stops the command with exit 2, so a renamed test never leaves a rule that guards
+nothing. Each entry runs before every push that matches it: give `**` only tests that take about a second.
 
 ## Session snapshot
 

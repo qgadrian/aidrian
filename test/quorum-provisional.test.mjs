@@ -6,7 +6,10 @@ import test from 'node:test';
 
 import { commands, inferenceProblems, routeAfterRuling, routeFor } from '../plugins/aidrian/lib/quorum.mjs';
 import { isDecisionId, parseDecisions } from '../plugins/aidrian/lib/decisions.mjs';
-import { cli, temp, write, cite, PASSING, stand, tested, decision, decideLedger, decideProject, productLedger, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, flip, ruled, SIZED, ROUTE_DECIDE, routeLedger, ledgerRoute } from './quorum-fixture.mjs';
+import {
+  cli, temp, write, cite, PASSING, stand, tested, decision, decideLedger, decideProject, productLedger, OPEN_DECISIONS, routeRepo, productConfig,
+  pickRoute, flip, ruled, SIZED, ROUTE_DECIDE, routeLedger, ledgerRoute, indexPersonas, pairFields, PAIRED_QUESTION, QUESTION, writeQuestion,
+} from './quorum-fixture.mjs';
 
 // A whole product ledger that `quorum check` reads, with every optional field a product ruling may leave behind.
 const MARKED = { provisional: { marker: 'keep-one-ledger' } };
@@ -279,6 +282,35 @@ const bare = (over = {}) => {
   const { provisional, ...rest } = carrying(over);
   return rest;
 };
+
+test('paired product: review later never writes provisional, even with a forged trigger or a header alone', async (t) => {
+  const d = markedProject(t);
+  const index = path.join(d.root, '.aidrian/knowledge/10-docs.json');
+  const bucket = JSON.parse(readFileSync(index, 'utf8'));
+  for (const file of ['rules.md', 'decisions/0001-store.md']) bucket.docs[file] = { summary: 'Rules' };
+  writeFileSync(index, JSON.stringify(bucket));
+  indexPersonas(d.root);
+  const plan_hash = writeQuestion(d);
+  const paired = bare({ ...pairFields(), plan_hash });
+  paired.outcome.flips_if[0].settles_from_data = false;
+  const checked = await d.check(paired);
+  assert.equal(checked.status, 0, checked.stderr);
+  for (const ledger of [paired, { ...paired, trigger: ROUTE_DECIDE }, { ...paired, ...MARKED }, bare({ plan_hash })]) {
+    const r = await provisionalOn(d, ledger);
+    assert.deepEqual([r.status, r.untouched], [1, true], r.stderr);
+    assert.match(r.stderr, /persona/iu);
+  }
+  const file = d.file;
+  const original = JSON.stringify(bare({ plan_hash }));
+  writeFileSync(file, original);
+  const result = await cli(['quorum', 'provisional', file, '--plan', d.question, '--marker', MARKED.provisional.marker], { cwd: d.root, asProcess: true });
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(readFileSync(file, 'utf8'), original);
+  writeFileSync(d.question, PAIRED_QUESTION.replace('## Personas', '## Personas\n[]\n## Personas'));
+  assert.equal((await provisionalOn(d, bare())).status, 1);
+  writeFileSync(d.question, QUESTION.replace('## Context', '## Context\n## Personas\n[]'));
+  assert.equal((await provisionalOn(d, bare())).status, 0);
+});
 
 test('quorum provisional writes the field only on a ledger that passes the check with no exemption, and check then holds it', async (t) => {
   const d = markedProject(t);

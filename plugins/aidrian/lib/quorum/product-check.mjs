@@ -1,18 +1,108 @@
 // The product-mode checks of `aidrian quorum check`: the decide checks with no rebuttal round, the premise, the persona,
 // and the provisional record.
 
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { MAX_PLAN_OBJECTIONS } from '../config.mjs';
 import { isDecisionId } from '../decisions.mjs';
+import { insidePath, joinedInside, readRegularFile } from '../fs.mjs';
+import { runGit } from '../git.mjs';
+import { loadKnowledge } from '../knowledge.mjs';
+import { ACCESS_DOC, personaDocs, personaProblems } from '../personas.mjs';
+import { projectAt } from '../project.mjs';
 import { passing, refParts, shown } from './citations.mjs';
 import { checkDecideLedger, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
 import { sameModelProblems, saysText, schemaProblems } from './ledger.mjs';
-import { MAX_PRODUCT_POSITIONS, PRODUCT_CROSS_ID, PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
+import { MAX_PRODUCT_POSITIONS, paired, PRODUCT_CROSS_ID, PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
 import { continueGap, rulingGap } from './route.mjs';
 
 // A product ledger as the decide rules see it: no rebuttal round, and no final ruling.
 const decideView = (ledger) => ({ ...ledger, rebuttals: [], final_ruling: null });
+
+function pairProblems(ledger) {
+  const { witness, second_witness: second, interview_questions: questions, persona_docs: docs } = ledger;
+  if (!witness || !second) return ['paired personas require witness and second_witness'];
+  if (!questions?.length || !questions.every(saysText)) return ['interview_questions: expected nonblank Prepare questions'];
+  const problems = [];
+  if (ledger.trigger !== 'the Human asked') problems.push('trigger: only the Human starts a two-persona discussion');
+  if (ledger.provisional !== undefined) problems.push('provisional: paired personas require a Human answer');
+  if (ledger.human_answer !== null && (ledger.status !== 'complete' || !saysText(ledger.human_answer))) problems.push('human_answer: only a complete pair can hold a nonblank answer');
+  if (ledger.loops.length) problems.push('loops: paired personas have no second pass');
+  if (ledger.status === 'complete' && !saysText(ledger.draft?.walkthrough)) problems.push('draft.walkthrough: a complete pair needs the proposal shown to both personas');
+  const selected = [witness.persona, second.persona];
+  if (selected.some((doc, at) => docs[at] !== doc || docs.lastIndexOf(doc) !== at)) problems.push('persona_docs: put both selected personas first, once each in order');
+  if (docs.some((doc) => joinedInside('', doc) !== doc)) problems.push('persona_docs: expected normalized repository-relative paths');
+  for (const role of ['witness', 'second_witness']) {
+    const { interview, walkthrough } = ledger[role];
+    if (interview.length !== questions.length || interview.some(({ question, answer }, i) => question !== questions[i] || !saysText(answer))) {
+      problems.push(`${role}.interview: answer each interview_questions entry exactly once in order`);
+    }
+    if (ledger.status === 'complete' && !saysText(walkthrough)) problems.push(`${role}.walkthrough: missing response`);
+  }
+  return problems;
+}
+
+// Only the prefix can declare a pair. Context can quote an entire other question.
+const context = /^## Context\r?$/mu;
+export const hasPersonaHeader = (plan) => /^[ \t]*#{2,}[ \t]*Personas\b/imu.test(plan.split(context, 1)[0]);
+
+export function checkProductQuestion(ledger, { cwd, root, plan, bytes, env }) {
+  if (!paired(ledger)) return { problems: hasPersonaHeader(plan) ? ['Personas header requires both paired fields'] : [] };
+  const [header, body] = plan.split(context, 2);
+  const lines = header.split(/\r?\n/u).filter((line) => line.trim());
+  const pair = [ledger.witness.persona, ledger.second_witness.persona];
+  const malformed = { problems: ['Personas: expected the two ordered paths immediately after the title and before Context'] };
+  if (body === undefined || lines.length !== 3 || !/^# \S/u.test(header) || lines[1] !== '## Personas') return malformed;
+  try {
+    if (JSON.stringify(JSON.parse(lines[2])) !== JSON.stringify(pair)) return malformed;
+  } catch {
+    return malformed;
+  }
+  const hash = runGit(['hash-object', '--stdin'], root, { env, input: bytes });
+  if (hash.status !== 0 || hash.stdout.trim() !== ledger.plan_hash) return { problems: ['plan_hash: cannot verify the full paired question'] };
+
+  // The selected pair must still be eligible. Other additions affect backing, not the saved question or its answer.
+  const project = projectAt(cwd);
+  const { buckets, errors } = loadKnowledge(project);
+  if (errors.length) return { problems: ['personas: cannot verify the knowledge index'] };
+  const docs = personaDocs(project.root, buckets);
+  const currentPersonas = docs.filter(({ id, shown }) => id !== ACCESS_DOC && !path.isAbsolute(shown))
+    .map(({ file }) => path.relative(root, file));
+  return { problems: eligibilityProblems(root, pair, docs, currentPersonas), currentPersonas };
+}
+
+// Compare the same physical file across symlinks, case aliases and hard links. Use the same contained
+// spelling as the citation reader, which accepts a trailing slash even for a file.
+function fileKey(root, relative) {
+  try {
+    const stat = statSync(path.join(root, relative), { bigint: true });
+    return stat.isFile() ? `${stat.dev}:${stat.ino}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function eligibilityProblems(root, pair, docs, currentPersonas) {
+  const identities = new Set();
+  for (const [at, doc] of pair.entries()) {
+    const invalid = [`Personas[${at}]: expected a unique, eligible repository persona`];
+    const id = path.basename(doc, '.md');
+    if (!id || id === 'all' || !currentPersonas.includes(doc) || docs.filter((entry) => entry.id === id).length !== 1) return invalid;
+    if (insidePath(root, '', doc) !== doc) return invalid;
+    const key = fileKey(root, doc);
+    if (!key || identities.has(key)) return invalid;
+    identities.add(key);
+    const file = path.join(root, doc);
+    try {
+      // The question pins the canonical name. A link retargeted to a different valid persona must not pass.
+      if (realpathSync(file) !== file || personaProblems(readRegularFile(file)).length) return invalid;
+    } catch {
+      return invalid;
+    }
+  }
+  return [];
+}
 
 // Why a count does not say what it found, as the end of a line, or null: it holds a result with its source, or why it was not run.
 function countGap(count) {
@@ -24,10 +114,11 @@ function countGap(count) {
 // The counts a product ledger owes, as lines that stop the check. An open ledger says how often the problem happens before
 // anyone argues it, and a complete one, the state in which the Human is asked, has run or explained the count of each
 // flipping fact that real data could settle: one that does not say counts as one, as its brief tells the judge, on a ledger
-// with `sizing`. A ledger written before these fields has none of them, and once complete stays valid; one with `counts` owes a `sizing`.
-function countProblems({ status, sizing, counts, outcome }) {
+// with `sizing`. Only an ordinary ledger can predate these fields; one with `counts` owes a `sizing`.
+function countProblems(ledger) {
+  const { status, sizing, counts, outcome } = ledger;
   const problems = [];
-  const older = status !== 'open' && sizing === undefined && counts === undefined;
+  const older = !paired(ledger) && status !== 'open' && sizing === undefined && counts === undefined;
   const sized = older ? null : countGap(sizing);
   if (sized) problems.push(`sizing ${sized}: before the debate, count how often this happens and to whom, or say why not`);
   for (const [at, count] of (counts ?? []).entries()) {
@@ -35,7 +126,7 @@ function countProblems({ status, sizing, counts, outcome }) {
     if (gap) problems.push(`counts[${at}] ${gap}: say what "${shown(count.question)}" found, or why it was not run`);
   }
   for (const [at, { fact, settles_from_data: countable, count }] of (outcome?.flips_if ?? []).entries()) {
-    const gap = count !== undefined || (status === 'complete' && (countable ?? sizing !== undefined)) ? countGap(count) : null;
+    const gap = count !== undefined || (status === 'complete' && (countable ?? !older)) ? countGap(count) : null;
     if (gap) problems.push(`outcome.flips_if[${at}].count ${gap}: count "${shown(fact)}" in real data, or say why not, before the Human is asked`);
   }
   return problems;
@@ -61,6 +152,7 @@ export function productProblems(ledger, maxLoops = MAX_PLAN_OBJECTIONS) {
   }
   if (ledger.premise.citations.some(({ kind }) => kind === 'plan')) problems.push('premise cites the question file, which only repeats it');
   const persona = ledger.witness?.persona;
+  if (paired(ledger)) problems.push(...pairProblems(ledger));
   if (persona !== undefined && (path.isAbsolute(persona) || path.normalize(persona).startsWith('..'))) problems.push(`witness.persona "${shown(persona)}" is not a path inside the repository`);
   if (ledger.loops.length > maxLoops) problems.push(`loops: ${ledger.loops.length}, more than the ${maxLoops} allowed`);
   if (ledger.witness === null && ledger.loops.some(({ back_to }) => back_to === 'interview')) problems.push('loops: back to an interview, but no end user took part');
@@ -100,6 +192,8 @@ const MARKER_KEEPS_EXEMPTION = Object.freeze(['unconfirmed', 'confirmed']);
 // and a persona is a hypothesis, so a rule whose winner rests only on the persona's own doc goes back.
 // `ctx.markerStatus` is what the docs on record say of a provisional ledger's marker, or null with none.
 export function checkProductLedger(ledger, ctx) {
+  // Two buckets can list the same doc. pairProblems already rejected repeated witnesses.
+  if (paired(ledger)) ledger.persona_docs = [...new Set(ledger.persona_docs)];
   const { problems, escapes, stale: decideStale } = checkDecideLedger(decideView(ledger), ctx);
   // The Human's answer settles a product ledger, and acting on it often changes the code a case quoted. So does
   // implementing a provisional recommendation, which settles nothing and yet must not void itself, while its marker stands.
@@ -112,17 +206,23 @@ export function checkProductLedger(ledger, ctx) {
     if (complete && holdsToEvidence) stale.push(line);
   };
   if (!passing(ledger.premise.citations, 'premise', ctx, problems, escapes).length) invalid('premise: invalid: no citation passes');
-  const personas = [...ledger.persona_docs, ...(ledger.witness ? [ledger.witness.persona] : [])].map((doc) => path.normalize(doc));
+  const personas = new Set([...ledger.persona_docs, ...(ctx.currentPersonas ?? []), ledger.witness?.persona, ledger.second_witness?.persona]
+    .map((doc) => insidePath(ctx.root, '', doc)).filter(Boolean));
   const { ruling } = ledger;
   if (ruling?.decision === 'rule' && ledger.outcome === null && !complete) problems.push('ruling: invalid: a rule has no outcome');
-  if (personas.length && ruling?.decision === 'rule') {
+  if (personas.size && ruling?.decision === 'rule') {
     const won = ledger.cases.find(({ position }) => position === ruling.winner);
     const held = passing(won?.citations ?? [], `case ${ruling.winner}`, ctx, [], []);
     const backing = ruling.tested
       .filter((verdict) => verdict.of === ruling.winner && verdict.supports)
       .map((verdict) => won?.citations[verdict.citation])
       .filter((citation) => held.includes(citation));
-    if (backing.length && backing.every((citation) => personas.includes(path.normalize(refParts(citation).path ?? '')))) invalid('ruling: invalid: the winner rests only on the persona doc, which is a hypothesis');
+    const identities = new Set([...personas].map((doc) => fileKey(ctx.root, doc)).filter(Boolean));
+    const hypothesis = (citation) => {
+      const doc = insidePath(ctx.root, '', refParts(citation).path);
+      return doc && (personas.has(doc) || identities.has(fileKey(ctx.root, doc)));
+    };
+    if (backing.length && backing.every(hypothesis)) invalid('ruling: invalid: the winner rests only on the persona doc, which is a hypothesis');
   }
   // A deferred question must not be asked again on dead evidence, under a rule or an escalation alike.
   if (complete && holdsToEvidence) {

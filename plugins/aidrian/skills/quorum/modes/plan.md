@@ -34,7 +34,8 @@ in the adversary's order.
 The cap is the `maxDispatches` that `roles` prints, 8 by default: one is reserved for the proportionality pass, and no
 other dispatch may spend it.
 
-1. **Objections.** A and B in parallel, each with the plan, the gate verdicts, and its brief.
+1. **Objections.** A and B independently in parallel, each with the plan, the gate verdicts, and its brief.
+   For all rounds use ledger.md § Participation for receipt matching and exact data relay.
 2. Write the ledger with `mode: plan` and `status: open`, and run `quorum check`.
 3. **Merge**, by the coordinator, with no dispatch. Two backed objections of different adversaries are duplicates when
    they anchor on the same plan section and ask for the same change, judged by their claims' text, never by whether
@@ -77,7 +78,9 @@ flag's reason as the deciding reason. The answer settles it: the change as accep
 
 ## Report
 
-After the core's Ledger item, which also lists every note dropped:
+In the core's Ledger item trace one objection through the ruling and any rebuttal to the change, concession,
+rejection or open dispute. Say when no objection or response exists. List every note dropped.
+Use safe diagnostics for failures, including the proportionality pass. Then:
 
 1. **Accepted**: each id with its plan change, including the accepted part of every valid partial accept, even escalated.
    A flagged objection the Human has not answered is left out: it shows under Escalated and Proportionality.
@@ -86,7 +89,7 @@ After the core's Ledger item, which also lists every note dropped:
 3. **Escalated**: each id with both positions, their citations, and the Human's answer, or `deferred`.
 4. **Merged**: each merged id with its survivor; a merged objection's outcome is its survivor's. Or `no duplicates`.
 5. **Proportionality**: each flagged id with its reason, the smaller change, and the Human's answer or `deferred`;
-   or `none flagged`; or `pass failed`, with what it returned when this run dispatched it.
+   or `none flagged`; or `pass failed`, with what it returned when this run dispatched it (safe category only).
 
 Footnotes, beside the core's: **Notes**, each with its `by`, claim, and citations; context, never a plan change.
 
@@ -132,7 +135,7 @@ As an agent, B gets this brief with `The plan under review follows this brief.` 
 ## Architect: ruling
 
 The first ruling lists every backed objection that is not merged; the final ruling lists only the rebutted ones, each
-with its rebuttal. A retry lists only the rulings `quorum check` named invalid, each with the reason it printed, and the
+with its rebuttal. A retry lists only the rulings `quorum check` named invalid, each with a safe diagnostic, and the
 backed objections the architect left without a ruling.
 
 ```text

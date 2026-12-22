@@ -14,6 +14,7 @@ Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensiti
 
 ```text
 [plan | decide | product] <plan path | question path | question text>
+product <two-persona selector> <question text> (Human only)
 ```
 
 Mode: leading keyword, never a flag. First match wins:
@@ -29,8 +30,7 @@ Mode: leading keyword, never a flag. First match wins:
 With no path, find the plan as the `plan-review` skill's step 1 does.
 Read `modes/<mode>.md` once the mode is selected, and only that one.
 Modes: [modes/plan.md](modes/plan.md), [modes/decide.md](modes/decide.md), [modes/product.md](modes/product.md).
-A calling skill also passes the gate verdicts and the trigger, the plan line or gate that started the run;
-run by the Human, the trigger is `the Human asked`.
+A caller passes gate verdicts and trigger (plan line or gate). For a Human start use `the Human asked`.
 
 In decide mode, `<plan>` in every command and brief means the input question file:
 `<state>/quorum/questions/<slug>-<h7>.md` (format and name: decide.md § Question file).
@@ -42,12 +42,11 @@ If misnamed, copy it to the `<slug>-<h7>.md` its content gives and run from the 
 
 Before round 1, run `aidrian quorum roles <mode>`; use the roles, fallbacks, judge, and caps it prints;
 the mode file's named values are the defaults. Pick each owner by the agent rule in the `knowledge` skill.
-The mode file gives each role's brief; [references/briefs.md](references/briefs.md) holds the parts every brief
-pastes: read it before the first dispatch, and fill each placeholder.
+Before dispatch, read [references/briefs.md](references/briefs.md) and fill every placeholder in the mode's briefs.
 
 A Codex role runs through `aidrian quorum codex`. On the Codex host, or once a `codex` call exits non-zero, that run and
 every later run of the role go to the fallback agent `roles` names, with the same brief.
-`same_model` records whether two arguing sides ran on one model, as ledger.md says.
+`same_model` records runner overlap, not model identity.
 The judge rules and never votes to agree.
 
 ## Commands
@@ -79,8 +78,7 @@ each with the ref form the briefs' Evidence block gives, and a verbatim quote of
 - A ruling `check` names invalid goes back to the judge once. A second invalid ruling follows ledger.md § Filling it
   in plan mode, and the mode file's rounds in decide mode.
 
-Hold every agent's answer to its schema before writing it, as [references/ledger.md](references/ledger.md) § Agent answers says.
-When `quorum check` still exits 1, stop with `blocked`, quoting what it printed.
+Check answers against their schemas before relay or writing (ledger.md § Agent answers).
 
 ## Moderator
 
@@ -92,14 +90,14 @@ Moderation governs scope and proportion, never which side wins.
 
 ## Ledger
 
-`<state>/quorum/<name>-<plan-hash>.json`, where `<state>` is what `aidrian state` prints and `<plan-hash>` is
-`git hash-object <plan>`. It records the mode in `mode`.
-[references/ledger.md](references/ledger.md) gives every field and what each round writes: read it before round 1.
+`<state>/quorum/<name>-<plan-hash>.json` (`aidrian state`, `git hash-object <plan>`; pairs: product.md).
+Read [references/ledger.md](references/ledger.md) before reuse or round 1. Follow § Participation for
+delivery, relay and reporting. Every diagnostic line below and in briefs means its safe summary only.
 
 Before round 1:
 
 - A `complete` ledger at this hash for which `quorum check` exits 0 is reused: skip the rounds, and report from it,
-  with every line `check` printed in the Ledger item.
+  with every line `check` printed in the Ledger item as a safe diagnostic, never raw.
 - An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over.
 - In plan mode, every other `complete` plan ledger whose `plan` is this input's absolute path gives its Human answers to
   every brief as settled, as ledger.md § Settled answers says. They are never copied into the new ledger.
@@ -115,12 +113,15 @@ Name no objection or position IDs; each position is an option, its citations in 
 The mode file says where an answer goes. An escalation the Human defers stays open and goes into the report's open
 questions; in plan mode, the plan cannot be `status: ready` while it is open.
 
-Then write `status: complete`, and run `quorum check` once more; it must exit 0.
+Then write `status: complete` and check again. Report validated only when the final `aidrian quorum check`
+on this ledger and input in this checkout exits 0. Terminal failure: `blocked` with participation and a safe diagnostic.
 
 ## Report
 
-1. **Ledger**: its path, `mode`, `trigger`, `same_model`, `same_model_reason`, dispatches used of the cap, and each
-   dropped entry or citation.
+A delegated product choice leads (product.md).
+
+1. **Ledger**: path, `mode`, `trigger`, `same_model`, `same_model_reason`, participation, cap used,
+   validation, each dropped entry or citation.
 2. The mode file's items, in its order.
 3. **Open questions**: each deferred escalation; in plan mode, for the plan's `Open questions`.
 4. In plan mode, **Revision-history line**: the objection ids to apply and each Human answer, for the plan change that applies them.

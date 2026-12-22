@@ -379,6 +379,8 @@ the work of a handoff chain now, from the id of any earlier one, and writes noth
 done, to end itself once its turn ends ([handoff.md](handoff.md#ending-the-last-hop)).
 `aidrian report` summarizes the [dispatch log](dispatch-log.md).
 
+### Quorum ledgers
+
 The `quorum` skill runs in one of three modes, and its ledger records which in `mode`.
 A plan-mode ledger, `quorum/<name>-<plan-hash>.json`, records the objections two adversaries raised against a plan,
 the architect's ruling on each, and the Human's answers. `<name>` is the plan's file name without `.md`,
@@ -387,6 +389,20 @@ Its schema, `LEDGER_SCHEMA`, and the schemas of Codex's answers, `OBJECTIONS_SCH
 are defined in `lib/quorum/*-schema.mjs` and exported by `lib/quorum.mjs`.
 Each objection, ruling, and rebuttal cites its evidence as `{kind, ref, quote}`.
 The `quorum` skill's `references/ledger.md` lists every field.
+
+The skill reports **participation** separately from **validation**. For fresh work, the Ledger item gives
+each round's role, runner and outcome, separating agent calls (fresh or resumed) from external calls. Only
+observed child identities count as distinct; missing observations are unknown. `same_model` means runner
+overlap, not model identity. The report traces one claim through a response and its effect, or says what
+was missing. A launch is not a reply. Silence does not establish agreement.
+
+The coordinator checks a complete record against the current input and checkout before reuse. Reuse starts
+no new debate; open or invalid records restart. Only a final `aidrian quorum check` exit 0 validates the
+record. That does not imply approval, a winner or even zero warnings. A terminal failure reports `blocked`
+with the stage, safe field or citation position and reason. Product runs that end before a ledger report
+the premise or remaining options instead. The coordinator summarizes diagnostics, including on retries and
+fallbacks, without private prompts, host IDs, secrets or transcripts. The CLI's own output and the local
+ledger can contain source material. Neither is a public report or a record of host dispatches.
 
 A ledger written by the plan mode of the `quorum` skill carries `mode: plan`, and with it the fields its briefs fill:
 
@@ -505,7 +521,7 @@ Two commands keep a ledger honest, `roles` tells the skill who runs each role, `
   `rejected` objection with no rebuttal or concession, or an invalid ruling or rebuttal, as after cited code changed.
   An unflagged valid partial accept's first ruling counts even on an escalated or answered objection, since its
   accepted part stands. A flagged one does not count: the flag escalated its accepted part too, so it is the Human's.
-  Such a ledger is not written back, so it is not reused. It runs no command but `git ls-files`. PLAN and the ledger
+  Such a ledger is not written back, so it is not reused. Citation checks run no command but `git ls-files`. PLAN and the ledger
   may live anywhere, such as this folder.
   On every ledger, it exits 1 on a `merged` objection with a ruling or a rebuttal, or whose `merged_into` names no
   objection, one of its own adversary, or one that is merged or an opinion, or one whose citations are not all among
@@ -538,14 +554,40 @@ and on a `complete` ledger whose fact has `settles_from_data` true, or left out 
 so the Human is never asked over a count nobody ran. A `complete` ledger written before these fields stays valid.
 An optional `provisional: { marker }` records work continuing on the recommendation under the decision marker `marker` names.
 An optional `second_look: { agent, sign_off, reason }` records the second look on the ruling, which the writer reads.
-`provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings, so it exits 1 on it only in these cases, where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,
-a missing Ruling field or `flips_if` boolean, a `trigger` other than `the route, with resolve's decide`, or a fact with `could_harden_undo` true. With no `provisional`, any `trigger` stays valid. `settles_from_repo` true stays allowed. It also exits 1 on a `marker` no decision marker can hold.
+For an ordinary run `provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings to grant continuation. It exits 1 where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,
+a missing Ruling field or `flips_if` boolean, a `trigger` other than `the route, with resolve's decide`, or a fact with `could_harden_undo` true. With no `provisional`, any ordinary `trigger` stays valid. `settles_from_repo` true stays allowed. It also exits 1 on a `marker` no decision marker can hold.
 Product files live under `quorum/product/`. `check` exits 1 when a `complete` ledger misses a case, the ruling, or a rule's outcome.
 On an unanswered `complete` ledger, it also exits 1 on an invalid premise, a winner resting only on the persona doc, or a winner whose case lost its evidence; on an open one it prints each as a line.
 A `provisional` ledger whose marker is `unconfirmed` or `confirmed` is exempt from those exits, as an answered one is, since implementing the recommendation can change the code its cases quote, and it prints each as a line.
 `check` looks the marker up in the indexed docs: once it is rejected or not on record, as after `aidrian decisions undo` or before the marker is written, the exemption ends, and dead citations exit 1 as on any unanswered ledger, so the next run starts over. A ledger whose citations hold still passes.
 What no code change can cause still exits 1 on a `provisional` ledger: a ruling whose `tested` or `inferences` miss what it rules on, or a rule with no supporting verdict on its winner's case.
 A ledger holding both passes with the full exemption, and `human_answer` governs.
+
+For [two personas](personas.md#comparing-two-personas), the title is followed by `## Personas`, one JSON
+array of two normalized repository-relative paths in selection order, then `## Context`. Text in Context
+is not metadata. `check` requires this header and the paired fields together. Before reuse, even with an answer,
+it checks `plan_hash` with `git hash-object --stdin` on the full question and rechecks the selected personas.
+Use that same raw byte hash for the question filename's seven-character suffix, the ledger filename and lookup.
+`check` reads the nearest project's index and compares paths relative to the checkout root.
+`witness` and `second_witness` name distinct regular files inside the checkout and come first in
+`persona_docs`, once each in header order. `check` saves repeated paths for other personas only once,
+even when several buckets index the same doc. Adding an unrelated persona neither changes that list nor invalidates an answer. Neither recorded
+nor currently indexed personas can independently support a winner, even through aliases. Each interview repeats
+`interview_questions` in order with one nonblank answer per question. Completion requires both walkthroughs
+and a nonblank `draft.walkthrough`. Every pair needs `sizing`; at completion each flipping fact needs
+`count` unless `settles_from_data` is false. Only ordinary ledgers can predate these fields.
+
+`loops` stays empty, `trigger` is `the Human asked`, and only a nonblank Human answer settles the pair.
+`check` rejects a provisional pair. Even on unchecked JSON either paired field makes `route --ledger` wait
+without a settlement dispatch. `provisional` refuses either field or the question header, leaving the ledger unchanged.
+
+A [direct request to decide this product question](../plugins/aidrian/skills/quorum/modes/product.md#decide-this-question)
+changes the reply, not the record. For an ordinary or paired discussion the owner's checked choice leaves
+`human_answer` at `null` and grants no approval or continuation. Reuse rechecks the same question, honors any
+earlier Human answer and never assumes the previous request to decide still applies.
+For an unanswered provisional record, check the route and marker first. A settled marker points to the
+current rule, which may differ from the recommendation. A rejected, missing or unreadable marker blocks
+the choice. An unconfirmed marker still requires live evidence. Delegation never starts settlement or work.
 
 A decide-mode ledger carries `mode: decide`. Advocates argue 2 to 4 positions on a question, and the architect rules
 which one the evidence supports. The question is a file, `quorum/questions/<slug>-<h7>.md`.

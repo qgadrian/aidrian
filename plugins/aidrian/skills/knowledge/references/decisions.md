@@ -137,7 +137,7 @@ A missing or unknown `severity` counts as at or above `minSeverity`.
 A team may let a session start the `quorum` skill's product mode on a hard call,
 with `quorum.product.autoStart`, `approval`, and `maxAutoRuns` at the base branch.
 The route reads them, so a branch cannot raise them. With `autoStart` off it prints `as-today`, and nothing else changes.
-A run the Human starts always asks; only a run the route started continues provisionally.
+A run the Human starts always requires approval before action; only a run the route started continues provisionally.
 
 ### The five answers
 
@@ -186,9 +186,8 @@ Under `resolve`'s `ask` or `approval: "first"`, `wait` is true, and the quorum o
 In a project run's issue session, `route` answers `human` where it would answer `quorum`: that session writes no quorum ledger, and parks the call with its issue.
 
 **Who runs a quorum.** The main session, or a subagent coordinator such as `orchestrator`.
-A coordinator that is itself a subagent stays running while it waits, never ends its turn to wait,
-and brings any question for the Human back in its handoff.
-When it cannot stay running to the end of the run, it starts no quorum, and returns the decision and its answers for the main session to run.
+A subagent coordinator follows [Participation](../../quorum/references/ledger.md#participation) for delivery
+and when to hand coordination back to the parent. It always includes any question for the Human in its handoff to the parent.
 
 ### After a ruling
 
@@ -209,7 +208,9 @@ A class `--vocab` gives a `domain` resolves in that domain, whatever the ruling'
   Give the Ruling that route's class, answers, and docs, and write the authority in the ledger's `trigger`.
   `route --ledger`, the writer, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues:
   a run the Human started, or one whose route asked, prints `human` or waits, whatever the settings.
-- **It waits**, on `wait` true with an empty `settle`. With the Human present, round 9 of the mode asks as usual.
+- **It waits**, on `wait` true with an empty `settle`. With the Human present, round 9 normally asks.
+  A [directly delegated conversational choice](../../quorum/modes/product.md#decide-this-question)
+  makes no request for authorization and never replaces required approval before action.
   With the Human absent, the ledger stays deferred, the question goes in the report with the recommendation and the simulated-user caveat,
   or that no end user took part,
   and independent work continues.

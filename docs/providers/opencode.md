@@ -1097,6 +1097,13 @@ stayed empty at every snapshot. This does not guarantee a separate result per re
 an internal queue policy. One repeat hit the 45 s standalone run limit. A timeout
 is inconclusive, not evidence of rejection or queuing.
 
+`node scripts/opencode-launch-proof.mjs --fresh` tests a new assignment, not a resume.
+After the first child completes in chat, the fixture places a late `done` file at the old path.
+The scripted parent explicitly retires that assignment. After parent compaction, the same role
+launches under a different child ID with a new marker. Each child gets one correction for its
+own marker and delivers one exact chat result. Neither delivers a file: the old file does not
+satisfy the new request. The script chooses retirement; this does not test model judgment.
+
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the

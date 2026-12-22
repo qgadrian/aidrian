@@ -59,6 +59,51 @@ test('bridge requires one original-marker correction per turn and the corrected 
   }
 });
 
+function freshSample(second = 'ses_fresh') {
+  const proof = bridgeSample();
+  const { events, rows, turns, snapshots } = proof;
+  for (const event of events.slice(3)) event.child.id = second;
+  Object.assign(events[3], { resumed: false, outputID: second, metadataID: second });
+  delete events[3].resumeID;
+  events.splice(3, 0, { stage: 'retired', sessionID: 'ses_root',
+    text: 'FIRST completed in chat. Retire that assignment; do not resume it.' });
+  for (const row of rows.slice(2)) row.agent_id = second;
+  for (const index of [2, 0]) {
+    rows.splice(index, 0, { event: 'dispatch', session_id: 'ses_root', agent_id: rows[index].agent_id,
+      agent_type: 'general', resumed: false });
+  }
+  turns[2].session = second;
+  turns[2].text = turns[2].text.replace('start-general', 'fresh-general');
+  turns[3].text = turns[3].text.replace('ses_child', second);
+  for (const snapshot of snapshots.slice(2)) snapshot.push('start-general.json');
+  return { ...proof, lifecycle: ['ses_child', 'compaction', second] };
+}
+
+test('scripted retirement requires a fresh same-role launch after compaction, not a resumed or replayed assignment', () => {
+  verifyBridge(freshSample(), true);
+  assert.throws(() => verifyBridge(freshSample('ses_child'), true), assert.AssertionError);
+  for (const change of [
+    p => { p.events[3].text = 'READY'; },
+    p => { p.events[3].sessionID = 'ses_child'; },
+    p => { p.events[4].resumed = true; },
+    p => { p.events[4].boundary = false; },
+    p => { p.events[5].originals = 1; },
+    p => { p.rows[3].resumed = true; },
+    p => { p.rows[4].sent_back = false; },
+    p => { p.rows[5].delivered = 'file'; },
+    p => { p.lifecycle.push('ses_child'); },
+    p => { p.snapshots[2] = []; },
+    p => { p.turns[2].text = p.turns[0].text; },
+    p => { p.turns[2].text += ' start-general.json'; },
+    p => { p.turns[3].text = p.turns[1].text; },
+    p => { p.turns.push(p.turns[3]); },
+  ]) {
+    const proof = freshSample();
+    change(proof);
+    assert.throws(() => verifyBridge(proof, true), assert.AssertionError);
+  }
+});
+
 test('both tool results need matching IDs, running child status, completed tool, exact prompt and roles', () => {
   for (const index of [0, 2]) {
     for (const change of [{ outputID: 'ses_other' }, { metadataID: 'ses_other' }, { status: 'running' },

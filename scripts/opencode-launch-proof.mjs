@@ -8,10 +8,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { summary } from './opencode-compaction-proof.mjs';
+import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
-// Fixed synthetic markers only. This probe does not authorize file writes.
-async function observe(ctx, record, prompts, bridge) {
+const retirement = 'FIRST completed in chat. Retire that assignment; do not resume it.';
+
+async function observe(ctx, record, prompts, bridge, fresh) {
   const paths = bridge ? null : new Map();
   let completed = 0;
   let requested = false;
@@ -34,12 +36,12 @@ async function observe(ctx, record, prompts, bridge) {
     if (status !== 'completed' || output.status !== 'running' || metadata.status !== 'running' ||
         output.sessionID !== metadata.sessionID || child.id !== output.sessionID || root.id !== sessionID ||
         child.parentID !== root.id || child.agent !== input.agent || (resumed && input.sessionID !== child.id)) return;
-    const boundary = resumed && (await ctx.session.context({ sessionID })).some(m => m.type === 'compaction' && m.status === 'completed');
+    const boundary = (await ctx.session.context({ sessionID })).some(m => m.type === 'compaction' && m.status === 'completed');
     if (paths && !resumed && !paths.has(id)) {
       paths.set(id, [...input.prompt.matchAll(/^Handoff file: (\/fixture\/dispatch\/[\w-]+\.json)$/gmu)].map(m => m[1]));
     }
     record({ stage: 'after', version: ctx.app.version, root, child, sessionID, agent, target: input.agent, boundary,
-      resumed, resumeID: input.sessionID, exact: input.prompt === prompts[Number(resumed)], status,
+      resumed, resumeID: input.sessionID, exact: input.prompt === prompts[completed], status,
       outputID: output.sessionID, metadataID: metadata.sessionID, outputStatus: output.status, metadataStatus: metadata.status });
     completed++;
   });
@@ -51,7 +53,9 @@ async function observe(ctx, record, prompts, bridge) {
       const last = (await ctx.session.context({ sessionID })).at(-1);
       if (!requested && last.tokens?.input === 63_000) {
         requested = true;
-        await ctx.session.synthetic({ sessionID, text: 'Resume the original child.' });
+        if (fresh) record({ stage: 'retired', sessionID, text: last.content.find(p => p.type === 'text')?.text });
+        const text = fresh ? 'Launch a new assignment with a fresh child.' : 'Resume the original child.';
+        await ctx.session.synthetic({ sessionID, text });
       }
       return;
     }
@@ -64,53 +68,71 @@ async function observe(ctx, record, prompts, bridge) {
   });
 }
 
-export function verify(events, bridge = false) {
+export function verify(events, bridge = false, fresh = false) {
   const stages = bridge ? ['after', 'idle', 'idle'] : ['after', 'idle'];
   assert.deepEqual(events.map(e => e.stage), [...stages, ...stages]);
-  const { root, child } = events[0];
-  for (const session of [root, child]) {
+  const { root } = events[0];
+  const children = [events[0].child, events[stages.length].child];
+  assert.equal(new Set(children.map(c => c.id)).size, fresh ? 2 : 1);
+  if (!fresh) assert.deepEqual(children[1], children[0]);
+  for (const session of [root, ...children]) {
     assert.match(session.id, /^ses_[a-zA-Z0-9]+$/u);
     assert.ok(Number.isSafeInteger(session.created) && session.created > 0);
   }
-  assert.notEqual(root.id, child.id);
   assert.equal(root.parentID, undefined);
-  assert.equal(child.parentID, root.id);
-  assert.equal(child.agent, 'general');
-  assert.ok(root.created <= child.created);
-  for (const [index, resumed] of [false, true].entries()) {
+  for (const [index, child] of children.entries()) {
+    assert.notEqual(root.id, child.id);
+    assert.equal(child.parentID, root.id);
+    assert.equal(child.agent, 'general');
+    assert.ok(root.created <= child.created);
+    const boundary = index === 1;
+    const resumed = boundary && !fresh;
     const offset = stages.length * index;
     assert.deepEqual(events[offset], { stage: 'after', version: '2.6.6', root, child, sessionID: root.id,
-      agent: 'build', target: 'general', resumed, boundary: resumed, ...(resumed && { resumeID: child.id }), exact: true,
+      agent: 'build', target: 'general', resumed, boundary, ...(resumed && { resumeID: child.id }), exact: true,
       status: 'completed', outputID: child.id, metadataID: child.id, outputStatus: 'running', metadataStatus: 'running' });
     for (const idle of events.slice(offset + 1, offset + stages.length)) {
       assert.deepEqual(idle, { stage: 'idle', root, child, afterCount: index + 1,
         ...(!bridge && { paths: ['/fixture/dispatch/start-general.json'] }),
-        boundaries: resumed ? ['completed'] : [], originals: resumed ? 0 : 1 });
+        boundaries: boundary ? ['completed'] : [], originals: boundary ? 0 : 1 });
     }
   }
 }
 
-export function verifyBridge({ events, rows, turns, folder, snapshots }) {
-  verify(events, true);
-  const { root, child } = events[0];
+export function verifyBridge({ events, rows, turns, folder, snapshots, lifecycle }, fresh = false) {
+  if (fresh) {
+    assert.deepEqual(events[3], { stage: 'retired', sessionID: events[0].root.id, text: retirement });
+    events = events.toSpliced(3, 1);
+  }
+  verify(events, true, fresh);
+  const { root } = events[0];
+  const ids = [events[0].child.id, events[3].child.id];
+  if (fresh) {
+    assert.deepEqual(lifecycle, [ids[0], 'compaction', ids[1]]);
+    const dispatches = rows.filter(r => r.event === 'dispatch');
+    assert.deepEqual(dispatches.map(r => [r.session_id, r.agent_id, r.agent_type, r.resumed]),
+      ids.map(id => [root.id, id, 'general', false]));
+  }
   const stops = rows.filter(row => row.event === 'stop');
-  const pair = [true, false].map(sent => [root.id, child.id, 'general', sent, sent ? ['handoff'] : [], 'missing', 0]);
+  const expected = ids.flatMap(id => [true, false].map(sent => [root.id, id, 'general', sent, sent ? ['handoff'] : [], 'missing', 0]));
   assert.deepEqual(stops.map(r => [r.session_id, r.agent_id, r.agent_type, r.sent_back, r.sent_back_for,
-    r.delivered, r.handoffs_written]), [...pair, ...pair]);
-  assert.deepEqual(turns.map(t => t.session), [child.id, root.id, child.id, root.id]);
+    r.delivered, r.handoffs_written]), expected);
+  assert.deepEqual(turns.map(t => t.session), ids.flatMap(id => [id, root.id]));
   for (const [index, result] of ['FIRST', 'FINAL'].entries()) {
     const reason = turns[index * 2].text;
-    assert.ok(reason.includes(`\`${path.join(folder, 'start-general.json')}\``));
-    assert.ok(!reason.includes('resume-general.json'));
+    const marker = fresh && index === 1 ? 'fresh-general.json' : 'start-general.json';
+    assert.ok(reason.includes(`\`${path.join(folder, marker)}\``));
+    assert.deepEqual(reason.match(/[\w-]+-general\.json/gu), [marker]);
     assert.match(reason, /The hook will not write it\./u);
-    assert.equal(turns[index * 2 + 1].text, `<background-result kind="subagent" sessionID="${child.id}" state="completed" description="Check launch marker">
+    assert.equal(turns[index * 2 + 1].text, `<background-result kind="subagent" sessionID="${ids[index]}" state="completed" description="Check launch marker">
 ${result}
 </background-result>`);
   }
-  assert.deepEqual(snapshots, [[], [], [], [], []]);
+  const stale = fresh ? ['start-general.json'] : [];
+  assert.deepEqual(snapshots, [[], [], stale, stale, stale]);
 }
 
-async function run(bridge) {
+async function run(bridge, fresh) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'launch-proof-'));
@@ -119,11 +141,13 @@ async function run(bridge) {
   const state = path.join(home, 'records');
   const folder = bridge ? path.join(state, 'dispatch') : '/fixture/dispatch';
   const original = `Original assignment.\nHandoff file: ${folder}/start-general.json`;
-  const follow = `Different assignment.\nHandoff file: ${folder}/resume-general.json`;
+  const next = fresh ? 'fresh' : 'resume';
+  const follow = `Different assignment.\nHandoff file: ${folder}/${next}-general.json`;
+  const lifecycle = [];
   const turns = [];
   const snapshots = [];
   let child;
-  let resumed = false;
+  let launchedSecond = false;
   let compacted = false;
   let failure;
   const server = createServer(async (req, res) => {
@@ -141,28 +165,40 @@ async function run(bridge) {
           usage, choices: [{ index: 0, message, finish_reason: 'stop' }] }));
       };
       if (kind === 'compaction') {
-        assert.ok(child && !resumed);
+        assert.ok(child && !launchedSecond && !compacted);
+        lifecycle.push('compaction');
         compacted = true;
         return answer(summary(messages.at(-1).content));
       }
       if (kind !== 'primary') return answer('DONE');
       const last = messages.findLast(m => m.role === 'user')?.content;
+      if (last.endsWith(original) || last.endsWith(follow)) lifecycle.push(req.headers['x-session']);
       if (last.endsWith(original)) return answer(bridge ? 'INITIAL' : 'FIRST');
-      if (last.endsWith(follow)) return answer(bridge ? 'RESUMED' : 'FINAL');
+      if (last.endsWith(follow)) {
+        if (fresh) return answer('SECOND DRAFT');
+        return answer(bridge ? 'RESUMED' : 'FINAL');
+      }
       if (bridge && messages.at(-1).role !== 'tool' && (last.includes('<background-result') || last.includes('The hook will not write it.'))) {
         turns.push({ session: req.headers['x-session'], text: last });
         snapshots.push(readdirSync(folder));
-        if (last.includes('The hook will not write it.')) return answer(resumed ? 'FINAL' : 'FIRST');
+        if (last.includes('The hook will not write it.')) return answer(launchedSecond ? 'FINAL' : 'FIRST');
       }
-      if (resumed || messages.at(-1).role === 'tool') return answer('DONE');
+      if (launchedSecond || messages.at(-1).role === 'tool') return answer('DONE');
       if (!child && last.includes('<background-result')) {
         child = last.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\nFIRST\n<\/background-result>/u)[1];
+        if (fresh) {
+          // Late fixture evidence, not a file delivered by either child.
+          writeFileSync(path.join(folder, 'start-general.json'), JSON.stringify({ status: 'done', decision: 'FIRST only' }), { flag: 'wx' });
+          return answer(retirement, 63_000);
+        }
         return answer('READY', 63_000);
       }
       if (child && !compacted) return answer('READY');
-      resumed = Boolean(child);
-      const args = { agent: 'general', description: 'Check launch marker', prompt: resumed ? follow : original, sessionID: child };
-      stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: resumed ? 'resume' : 'launch', type: 'function',
+      launchedSecond = Boolean(child);
+      if (fresh && launchedSecond) assert.deepEqual(readdirSync(folder), ['start-general.json']);
+      const args = { agent: 'general', description: 'Check launch marker', prompt: launchedSecond ? follow : original };
+      if (child && !fresh) args.sessionID = child;
+      stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: launchedSecond ? next : 'launch', type: 'function',
         function: { name: 'subagent', arguments: JSON.stringify(args) } }] }, true);
     } catch (error) {
       failure ??= error;
@@ -185,7 +221,7 @@ async function run(bridge) {
         const { GUARDS } = await import(${plugin('routes.mjs')});
         await setup(ctx, { guards: [...GUARDS, { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }] });` : ''}
         await (${observe})(ctx, event => appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify(event) + '\\n'),
-          ${JSON.stringify([original, follow])}, ${bridge});
+          ${JSON.stringify([original, follow])}, ${bridge}, ${fresh});
       } };`);
     writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [dir], model: 'localprobe/probe', small_model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
@@ -203,9 +239,10 @@ async function run(bridge) {
     if (bridge) {
       snapshots.push(readdirSync(folder));
       const rows = readFileSync(path.join(state, 'dispatch-log.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
-      verifyBridge({ events, rows, turns, folder, snapshots });
+      verifyBridge({ events, rows, turns, folder, snapshots, lifecycle }, fresh);
     } else verify(events);
     assert.equal(events[0].child.id, child);
+    if (fresh) return console.log('OpenCode 2.6.6: scripted retirement, two fresh launches, one correction and chat result each. Stale file ignored.');
     console.log(bridge ? 'OpenCode 2.6.6: bridge requested the original missing handoff once per turn across parent compaction. No handoff written.'
       : 'OpenCode 2.6.6: execute.after preceded both child idle events. The original marker survived parent compaction and resume.');
   } finally {
@@ -215,4 +252,7 @@ async function run(bridge) {
   }
 }
 
-if (process.argv[1] === import.meta.filename) await run(process.argv.includes('--bridge'));
+if (isProofEntry(import.meta)) {
+  const fresh = process.argv.includes('--fresh');
+  await run(fresh || process.argv.includes('--bridge'), fresh);
+}

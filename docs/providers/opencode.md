@@ -2724,7 +2724,14 @@ The probe does not follow skill instructions or test model selection.
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
   command in an independent shell. Run Human decisions there too, along with comment updates
-  after a re-check that retained an older record head. The CLI refuses these operations in
+  after a re-check that retained an older record head. For each decision, give the Human the question and the
+  commands that `items --json` lists in the item's `ask`, each value it needs filled in; they run as printed there.
+  Read in the 2.6.7 source on 2026-12-23, not checked live: the [question tool](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
+  asks through a session form and returns the chosen labels as its result, which `execute.after` gives the plugin. But any
+  client with the server's password may answer that form (`POST /api/session/{sessionID}/form/{formID}/reply`), and neither
+  the result nor the [`form.replied` event](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/schema/src/form.ts)
+  says who did. The background service keeps its password in a file the session's shell may read, so a session could answer
+  its own question. No answer is recorded from it, and the refusal stays. The CLI refuses these operations in
   OpenCode's shell and checks current authorship before posting an unrestricted comment. Shell markers
   help prevent mistakes; they cannot confine an arbitrary program or stop a direct forge call.
   On macOS, `node scripts/opencode-product-feedback-proof.mjs` uses a disposable Git install, a scripted

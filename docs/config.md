@@ -1333,7 +1333,13 @@ A choice's command holds the placeholder `<decision>`, and its `decisions` lists
 `needs`, such as `--doc '<path#section>'` for `documented`, or null.
 A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, and its `outcomes` lists `confirmed` and `reopened`.
 Each of the two is null on every other item.
-`status` gives the same, its text prints those values on a line of their own under the command, and the ready hold's deny names them beside it.
+`ask` is how to ask the Human about an `unanswered` item, and null on any other: `question`, the exact text to ask, with a double
+quote inside the title written as a single one, and `options`, one for each decision the item takes now. Each option has its `label`, to
+which only ` (Recommended)` may be added, its `decision`, what it `needs`, and a `command` that records it `--by human`, with the pull
+request's URL, the item, and the decision written out. A decision that needs a value has a quoted placeholder there, such as
+`--reason '<why>'`: fill it in before running or handing over the command. An answer to that question with one of those labels is what the
+[answer rule](hooks.md#bash-rules) takes, on a host whose answers it reads.
+`status` gives each item's command, `decisions`, and `outcomes` too, its text prints those values on a line of their own under the command, and the ready hold's deny names them beside it.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held
 inside the state folder, and prints that path, alone, on stdout: the [pr-product-feedback](personas.md#product-feedback-on-a-pull-request) skill's
 product-manager read takes it, since that agent runs no shell.

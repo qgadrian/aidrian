@@ -14,6 +14,7 @@ import { accessTerms, deriveKind, HANDOVER_WAIT, HUMAN_ACTIONS, issueRefusal, ne
 import { ATTEMPT_ENV } from '../plugins/aidrian/lib/project-registries.mjs';
 import { check as readyCheck } from '../plugins/aidrian/lib/rules/github/ready-hold.mjs';
 import { configPathIn, projectAt, stateRoot, strictConfigPathIn } from '../plugins/aidrian/lib/project.mjs';
+import { personalWords } from '../plugins/aidrian/lib/names.mjs';
 import { check } from '../plugins/aidrian/lib/rules/product-feedback-answer.mjs';
 
 const AIDRIAN = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -776,6 +777,8 @@ test('answer goes through allowedDecisions: a held item takes the Human\'s decis
   assert.equal(heldItem.code, 3);
   assert.match(heldItem.err.join('\n'), /not open.*decided --by human/u);
   assert.match(status(t, r).json.owed[0].command, /^aidrian pr product-feedback answer 7 PF1 decided --by human/u, 'the command names what the held item takes');
+  const { ask } = JSON.parse(run(t, r, ['items', '7', '--json']).out.join('\n')).items[0];
+  assert.deepEqual(ask.options.map(({ label }) => label), ['Duplicate', 'Drop', 'Defer', 'Decided'], 'the question offers only what the held item takes');
   const covered = run(t, r, ['answer', '7', 'PF1', 'covered', '--by', 'human', '--reason', 'x']);
   assert.equal(covered.code, 3);
   assert.match(covered.err.join('\n'), /Not reached line/u);
@@ -1536,6 +1539,48 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   assert.equal(run(t, r, ['answer', '7', 'PF3', 'defer', '--reason', 'later'], later).code, 0);
   const answered = JSON.parse(run(t, r, ['items', '7', '--json'], later).out.join('\n')).items[2];
   assert.deepEqual([answered.state, answered.command, answered.decisions, answered.outcomes], ['answered', null, null, null]);
+});
+
+test('items prints for each open item a question and labels that record on the first ask, and commands the Human\'s own shell runs', (t) => {
+  // process-proof: each command `items` prints must find this checkout's own state folder and write its answer there.
+  const r = repo(t);
+  const at = new Date('2026-11-03T10:00:00.000Z').toISOString();
+  recorded(t, r, [finding('F1', 'The page says "Save your work" and "No table"'), finding('F2', 'No table', { owner: 'product-manager' })],
+    { extra: [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }] });
+  rewrite(r, (value) => { value.recorded_at = at; });
+  const listed = () => JSON.parse(run(t, r, ['items', '7', '--json']).out.join('\n')).items;
+  const [quoted, , plain] = listed();
+  assert.equal(quoted.ask.question, 'Pull request #7, item PF1: what should happen with "The page says \'Save your work\' and \'No table\'"?');
+  assert.deepEqual(personalWords(quoted.ask.question), [], 'a title that quotes the product passes the check on questions');
+  assert.deepEqual(plain.ask.options.map(({ label }) => label), ['Issue', 'Fix now', 'Duplicate', 'Drop', 'Defer', 'Documented']);
+  assert.deepEqual(plain.ask.options[1], { label: 'Fix now', decision: 'fix-now', needs: null, command: `aidrian pr product-feedback answer '${URL7}' PF3 fix-now --by human` });
+
+  const transcript = path.join(r.dir, 'session.jsonl');
+  const held = (command) => check(command, { cwd: r.dir, input: { transcript_path: transcript } });
+  const opencode = { env: { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_probe' } };
+  const words = (command) => [...command.matchAll(/'([^']*)'|(\S+)/gu)].map(([, inner, bare]) => inner ?? bare).slice(3);
+  const stored = () => [recordOf(r), readTriage(r.audits)];
+  // The value a decision needs is the Human's: a session fills each placeholder in before it hands the command over.
+  const filled = (command) => command.replace('<key>', 'A-1').replace('<why>', 'not worth it').replace('<path#section>', 'docs/rules.md#Cancelling');
+  for (const { ask } of listed()) {
+    writeFileSync(transcript, '');
+    assert.match(held(ask.options[0].command) ?? '', /no such answer/u, 'not answered yet');
+    const before = stored();
+    assert.equal(run(t, r, words(filled(ask.options[0].command)), {}, opencode).code, 3, 'refused in OpenCode\'s shell');
+    assert.deepEqual(stored(), before);
+    for (const { label, command } of ask.options) {
+      for (const picked of [label, `${label} (Recommended)`]) {
+        writeFileSync(transcript, `${JSON.stringify({ type: 'user', timestamp: at, toolUseResult: { answers: { [ask.question]: picked } } })}\n`);
+        assert.equal(held(command), null, `${ask.question} ${picked}`);
+      }
+      const own = run(t, r, words(filled(command)), {}, { env: {} });
+      assert.equal(own.code, 0, `${command}: ${own.err.join('\n')}`);
+    }
+  }
+  // Nothing is left to ask on an answered item, and a fix to re-check asks the Human nothing.
+  assert.deepEqual(listed().map(({ state, ask }) => [state, ask]), [['answered', null], ['answered', null], ['answered', null]]);
+  assert.equal(run(t, r, ['answer', '7', 'PF3', 'fix-now', '--by', 'human']).code, 0);
+  assert.deepEqual([listed()[2].state, listed()[2].ask], ['not_rechecked', null]);
 });
 
 test('items names the head the record was written at apart from the head now, and each re-check its own head', (t) => {

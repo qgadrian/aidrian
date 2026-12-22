@@ -510,7 +510,19 @@ What each rule matches:
   [feedback record](config.md#product-feedback) lists, before and after its answer. A call with an `agent_id` is refused, whatever key
   it names. A main session passes only when the transcript holds an AskUserQuestion answer, given after the record was written,
   to a question naming `#<PR>`, not after a `/` or a word character, the item's id, and its title in double quotes, and no other item,
-  whose chosen option is that decision alone: `fix-now` also reads as "Fix now", and "Drop nothing, keep it open" is no drop. A note goes in the option's description: "Fix now, in this pull request" as a label is refused, since a typed reply and a picked label read the same, and the refusal says so.
+  whose chosen option is that decision alone. The accepted labels are the decision, `fix-now` also as "Fix now", in any case and with
+  at most a closing `.` or `!`, and the decision with the exact suffix ` (Recommended)`, as "Fix now (Recommended)". Nothing else
+  may follow it: "Drop nothing, keep it open" is no drop, and "Fix now, in this pull request" is refused, since a typed reply and a
+  picked label read the same. A note goes in the option's description, and the refusal says so.
+  In the question, only the quotes the title itself holds may differ: a double quote dropped or written as another quote mark, and an
+  apostrophe or single quote straight or curly (`titleSpans` in `lib/feedback-record.mjs`). An id or another item's title inside this
+  item's own title names no other item. [`items <PR> --json`](config.md#the-commands) prints, in each open item's `ask`, the question
+  and the labels that pass, so the first ask can be recorded.
+  Host coverage: only Claude Code gives the rule an answer to read, its transcript's AskUserQuestion result, checked with `node --test`
+  on fixtures of its shape. On OpenCode and Codex no answer counts, whatever a tool input, a result, or an environment variable holds: the
+  rule refuses, and on OpenCode the command itself does too. The Human runs the commands `ask` lists in their own shell. What each
+  host's question tool gives, and why it is not read, is in [OpenCode](providers/opencode.md#workflow-probes) and
+  [Codex](providers/codex.md#answers-to-its-question-tool).
   A call whose folder or project it cannot read is refused only while this machine keeps product feedback: a `product-feedback/` folder
   in a project's state folder under the state root, in a state folder that config.json `state.dir` moved, which every
   `aidrian pr product-feedback` command that writes (`record`, `answer`, `recheck`, `post`, `diff`) notes in the state root's
@@ -525,6 +537,8 @@ What each rule matches:
   which project or words it holds. Where this machine keeps none, such a call passes, a subagent's included.
   A deny says why the transcript's answers miss, and names the question to ask. With no such transcript, as on Codex or in an unattended
   run, the Human runs it in their own shell.
+  A call refused for a word the rule cannot read names that word. When it does not say `--by human`, as with `--by session` and the
+  pull request's URL in a shell variable, the deny speaks of that word alone, and asks for each one written out.
   A `--by`, pull request, item, decision, or subcommand it cannot read is refused, and so is any word the shell expands: one holding
   an unquoted `*`, `?`, `[`, or a brace list or range, wherever quotes sit around it, a `--reason` or other prose value included,
   since it can become several words, one of them `--by`. A quoted brace or bracket is a character: `'F{1..1}'` is read as written.
@@ -640,6 +654,10 @@ A command reached only through a script or an interpreter such as `python -c` is
 The product feedback answer rule has limits it accepts, so a reader does not take it for more than it is:
 
 - A session with a shell can forge `record.json` or `triage.json` directly, the limit the review record shares.
+- It reads every AskUserQuestion result of the transcript as the Human's, without the
+  [marks of a terminal answer](providers/claude-code.md#answers-the-human-gave), which the desktop app and versions before 2.1.295 do
+  not write. So an answer an SDK callback or another hook gave to the question tool would count, if the
+  host writes it in that shape.
 - A main session can write `auto: false` to the main checkout's local file, since the guard stops only subagents. The deny never
   names the opt-out as a route, and `aidrian pr product-feedback status --json` then gives `opted_out`.
 - `recheck confirmed` is the session's word that a fix works, and it needs only a different head, so a force-push back counts.
@@ -659,7 +677,7 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 - `answer` checks the form of `--doc`, but not, as `aidrian audits record` does, that the file and section exist.
 - `aidrian pr product-feedback status` run from a folder a session made its own project reads `off`.
 - `post` reads the `product-access` terms from the working copy, so a branch can change what it refuses.
-- On Codex, with no transcript, a `--by human` answer is the Human's to run in their own shell.
+- On OpenCode and Codex, where no answer is read, a `--by human` answer is the Human's to run in their own shell.
 - The post rule holds what `record` stored, so a session that forges `limited: false` in `record.json`, or posts before any record,
   passes it; `post` itself refuses a pull request with no record. On Codex, or with no Human to answer, a post on a pull request
   from outside is the Human's to run in their own shell.

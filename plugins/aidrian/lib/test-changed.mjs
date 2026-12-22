@@ -7,7 +7,7 @@
 // A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
 // files go to `node --test`, so a test file must also be a module node loads with no flag (NODE_MODULE); any other file
 // in a test folder, such as a fixture, is an input, and its tests are the ones that name it. A configured command gets
-// every changed file in a test folder that is a file on disk, outside a nested package, as it is, with no search for its users. With nothing to run it prints the
+// every changed file in a test folder that is a file on disk, outside a nested package, as it is, and the tests that name it. With nothing to run it prints the
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
 // files after it; its exit status is the command's. When that command ends in jest or `node --test` (testRunner), which
@@ -68,7 +68,8 @@ export function changedFiles(root, base, git = runGit) {
 
 // A script named as a test, which no other test imports. A module in a test folder named otherwise, such as a helper, is
 // one tests import, and a fixture named like a test, such as `expected.test.json` or a `.jsx` one `node --test` does not
-// load, one tests read: under the default runner their users are searched for too.
+// load, one tests read: their users are searched for too.
+const SCRIPT = /\.[cm]?[jt]sx?$/u;
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
@@ -90,9 +91,9 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 // The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
 // another word, such as `hookCall` or `hook-call.mjs`:
 // - A path is itself, wherever it stands. A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
-// - A name with no extension stands as an import or a path writes it: after a quote, a quote and the `#` of a package's own
-//   import, a `/`, or a template's `}`, and before a quote, a `.`, a `/`, a query's `?`, or a template's `$`; or as a
-//   command line writes it, after a folder and before a space, such as `node bin/server --port 0`. Where imports are words, or the name is distinct on its own by a
+// - A name with no extension stands as an import or a path writes it: after a quote, a quote and an alias sign such as
+//   `#` or `@`, a `/`, or a template's `}`, and before a quote, a `.`, a `/`, a query's `?`, or a template's `$`; or after
+//   a folder and before anything that ends a word, such as `node bin/server --port 0`. Where imports are words, or the name is distinct on its own by a
 //   capital letter, such as `useAuth` imported from a folder's index, it is any whole word.
 export function patternsOf(file) {
   const extension = path.posix.extname(file);
@@ -101,7 +102,7 @@ export function patternsOf(file) {
     if (needle === file && file.includes('/')) return text;
     if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;
     if (!PATH_IMPORTS.test(file) || /[A-Z]/u.test(needle)) return `(?<!\\w)${text}(?!\\w)`;
-    return `(?<=["'\`/}]|["'\`]#)${text}(?=["'\`./$?])|(?<=[\\w.]/)${text}(?=\\s)`;
+    return `(?<=["'\`][#@~$]?|[/}])${text}(?=["'\`./$?])|(?<=[\\w.}]/)${text}(?![\\w-])`;
   });
 }
 
@@ -116,9 +117,8 @@ function naming(root, candidates, files) {
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
-// `follow`, for a command that ends in `node --test`, which passes a helper with no test in it, also selects a helper's users.
 // It throws when git cannot list or search the files: a failed search is not a change that no test touches.
-export function touchedTests(root, files, git = runGit, { nodeOnly = false, follow = nodeOnly } = {}) {
+export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
   const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
   if (!all) throw new Error('git could not list the files');
   const exists = new Set(all);
@@ -127,9 +127,9 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false, foll
   const ours = (file) => isTest(file) && !packages.some((folder) => file.startsWith(folder));
   // A file on disk too: git still lists a tracked file deleted, or replaced by a folder, until that is staged.
   const own = files.filter((file) => ours(file) && exists.has(file) && isFile(path.join(root, file)));
-  // No search for the users of a file the active runner gets as a test: under a configured command any file of `own`, as it
-  // is; under `follow`, one of them named as a test. A helper `follow` runs, or a file left out of `own`, is searched for.
-  const runs = new Set(own.filter((file) => !follow || NAMED_TEST.test(file)));
+  // No search for the users of a file named as a test, which the runner gets. A helper or a fixture it gets too is searched
+  // for: run alone it can pass with no test in it. So is a file left out of `own`.
+  const runs = new Set(own.filter((file) => NAMED_TEST.test(file)));
   const searched = files.filter((file) => !runs.has(file));
   const needles = [...new Set(searched.flatMap(needlesOf))];
   // Go tests a package from the same folder, and names no file: every `_test.go` beside a changed `.go` file.
@@ -142,11 +142,11 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false, foll
     : { status: 1 };
   if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
   const named = naming(root, (listed(held) ?? []).filter(ours), searched);
-  // A test helper that names a changed file, such as a fixture that imports it, brings the tests that name the helper, and so on.
-  // Under any other configured command it goes as it is, like any other file.
-  const helpers = (found) => (follow ? found.filter((file) => !NAMED_TEST.test(file)) : []);
+  // A test helper that names a changed file, such as a fixture that imports it, brings the scripts that name the helper, and
+  // so on; a data file that names a helper is no test.
+  const helpers = (found) => found.filter((file) => !NAMED_TEST.test(file));
   for (let next = helpers(named); next.length;) {
-    const users = naming(root, all.filter((file) => ours(file) && !named.includes(file)), next);
+    const users = naming(root, all.filter((file) => ours(file) && SCRIPT.test(file) && !named.includes(file)), next);
     named.push(...users);
     next = helpers(users);
   }
@@ -313,7 +313,6 @@ export const commands = {
         return 2;
       }
       const command = testCommand(root, config?.testing);
-      const runner = command && testRunner(root, command);
       const nodeOnly = !config?.testing?.changedCommand;
       const unloadable = nodeOnly ? also.filter((file) => !NODE_MODULE.test(file)) : [];
       if (unloadable.length) {
@@ -322,7 +321,7 @@ export const commands = {
       }
       let touched;
       try {
-        touched = touchedTests(root, files, runGit, { nodeOnly, follow: nodeOnly || runner === 'node' });
+        touched = touchedTests(root, files, runGit, { nodeOnly });
       } catch (error) {
         console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
         return 2;
@@ -346,6 +345,7 @@ export const commands = {
         console.error(`aidrian test changed: no command runs test files here; set config.json testing.changedCommand. The files:\n${tests.join('\n')}`);
         return 2;
       }
+      const runner = testRunner(root, command);
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}: ${line}`);
       const ran = spawnSync(line, { cwd: root, shell: true, stdio: 'inherit' });

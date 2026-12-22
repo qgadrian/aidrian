@@ -284,9 +284,9 @@ export function workingTree(cwd, read = runGit) {
     const tree = read(['write-tree'], cwd, { env });
     return tree.status === 0 ? tree.stdout.trim() : null;
   };
-  const others = read(['ls-files', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
+  const others = read(['ls-files', '-z', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
   const untrackedCode = others.status === 0
-    ? others.stdout.split('\n').filter((file) => file && (CODE_FILE.test(file) || TEST_FILE.test(file))).slice(0, UNTRACKED_MAX)
+    ? others.stdout.split('\0').filter((file) => file && (CODE_FILE.test(file) || TEST_FILE.test(file))).slice(0, UNTRACKED_MAX)
     : [];
   try {
     return { tree: write('-A'), trackedTree: write('-u'), untrackedCode };

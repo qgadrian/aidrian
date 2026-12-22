@@ -83,6 +83,17 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
       stubGitSpawn();
     }
   }
+  // Forced colour writes its codes into a list of names. A helper brings its test through the command itself too.
+  // process-proof: git alone reads this setting of the repository.
+  git('config', 'color.ui', 'always');
+  config([], { changedCommand: 'c8 node --test' });
+  write('lib/served.mjs', '');
+  write('test/helper.mjs', "import '../lib/served.mjs';\n");
+  write('test/served.test.mjs', "import './helper.mjs';\n");
+  // process-proof: the helper and its test must be old, so only the search finds them.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'served']]) git(...args);
+  write('lib/served.mjs', 'export {};\n');
+  assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/served.test.mjs\n');
   write('--test-only.test.mjs', '');
   const dashed = await changed();
   assert.deepEqual([dashed.status, dashed.stdout], [2, '']);
@@ -139,12 +150,12 @@ test('a changed file with a short common name selects the tests that name it as 
     'test/template.test.mjs': 'import(`${LIB}call.${kind}`);\n',
     'test/fixture.mjs': "import '../lib/call.mjs';\n",
     'test/through.test.mjs': "import './fixture.mjs';\n",
+    'test/fixtures/uses.json': '{ "helper": "fixture.mjs" }\n',
   });
   assert.deepEqual(touched(['lib/call.mjs'], { nodeOnly: true }),
     ['bare', 'fixture', 'import', 'joined', 'template', 'through'].map((name) => `test/${name}${name === 'fixture' ? '' : '.test'}.mjs`), 'a test reaches the file through its fixture too');
   assert.deepEqual(calls, ['ls-files', 'grep'], 'one search, whatever it finds');
-  assert.ok(touched(['lib/call.mjs'], { follow: true }).includes('test/through.test.mjs'), 'a configured node runner passes a helper with no test in it');
-  assert.ok(!touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'any other configured command gets the helper as it is');
+  assert.ok(touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'under a configured command too, whose runner can pass a helper with no test in it');
 });
 
 test('a name is matched as each language writes it', () => {
@@ -155,10 +166,12 @@ test('a name is matched as each language writes it', () => {
     ['src/Button.tsx', "jest.mock('../src/Button')"], ['src/page.ts', "import page from './page.js'"], ['src/hosts/index.ts', "from '../src/hosts/index'"],
     ['scripts/sync.sh', 'sh scripts/sync.sh --all'], ['test/fixtures/a.json', "read('a.json')"], ['test/fixtures/notes.md', 'node run.mjs notes.md'],
     ['lib/database.js', "import { db } from '#database'"], ['src/worker.ts', "import('../src/worker?worker')"], ['bin/server.js', "execSync('node bin/server --port 0')"],
+    ...["import { v } from '@database'", "from '~database'"].map((text) => ['src/database.js', text]),
+    ...['execSync(`node ${bin}/server --port 0`)', 'node bin/server; test $? = 0', 'node bin/server|cat', '(node bin/server)'].map((text) => ['bin/server.js', text]),
   ]) assert.ok(names(file, text), `${file} in ${text}`);
   for (const [file, text] of [
     ['app/models.py', 'supermodels = 1'], ['src/Order.java', 'new OrderLine(1)'], ['src/useAuth.ts', 'reuseAuthor()'], ['src/page.ts', 'the page; homepage.js'],
-    ['src/page.ts', "from './page-title'"], ['src/page.ts', 'a page of # page'], ['lib/call.mjs', "from './hook-call.mjs'"],
+    ['src/page.ts', "from './page-title'"], ['src/page.ts', 'a page of # page'], ['src/page.ts', 'src/page-title'], ['src/page.ts', 'src/pages'], ['lib/call.mjs', "from './hook-call.mjs'"],
   ]) assert.ok(!names(file, text), `${file} not in ${text}`);
 });
 
@@ -174,6 +187,7 @@ test('a piped run that states a nonzero exit is no pass, and a stated zero prove
   const status = (output, more) => checkRows({ command: 'aidrian test changed 2>&1 | tail -5', cwd: '/', output, exitZero: true, tree: () => ({ tree: 't', trackedTree: 't' }), ...more })[0].status;
   assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n'), 'failed');
   assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 0\n'), 'passed');
+  assert.equal(status('aidrian test changed: exit 0\nℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n'), 'failed', 'the last one counts');
   assert.equal(status('aidrian test changed: exit 0\n'), 'unjudged');
   assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n', { command: 'aidrian test changed' }), 'passed', 'the host saw the real status');
 });

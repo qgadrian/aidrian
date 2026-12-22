@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import { cliCall } from './cli-call.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
@@ -1183,8 +1184,8 @@ test('missing usage marks only absent, unreadable and empty transcripts, not rea
   assert.deepEqual([dispatched.cost_usd, dispatched.cost_logged_usd, dispatched.cost_per_run_usd], [0, 0, null]);
 });
 
-test('child totals measure only tokens, once at the latest stop even after compaction', t => {
-  const { base, dir, env, state } = project(t);
+test('child totals measure only tokens, once at the latest stop even after compaction', async t => {
+  const { base, dir, env } = project(t);
   const repo = findProject(dir);
   const stop = (child_token_total, agent_transcript_path) => stopRow({ agent_id: 'a', agent_type: 'reader',
     child_token_total, agent_transcript_path }, repo, { delivery: { claims: [], missing: [] } });
@@ -1192,9 +1193,14 @@ test('child totals measure only tokens, once at the latest stop even after compa
   assert.equal(first.child_token_total, 96);
   assert.equal(first.usage_missing, true);
   assert.match(formatReport(summarize([first]), {}), /96 tokens, cost unknown/);
-  mkdirSync(state(), { recursive: true });
-  writeFileSync(path.join(state(), 'dispatch-log.jsonl'), JSON.stringify(first) + '\n');
-  const report = JSON.parse(spawnSync(CLI, ['report', '--json'], { cwd: dir, env, encoding: 'utf8' }).stdout);
+  const state = await cliCall(['state'], { cwd: dir, env });
+  assert.equal(state.status, 0, state.stderr);
+  const folder = state.stdout.trim();
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, 'dispatch-log.jsonl'), JSON.stringify(first) + '\n');
+  const result = await cliCall(['report', '--json'], { cwd: dir, env });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
   assert.deepEqual([report.agents[0].median_tokens, report.coverage.runs_without_tokens, report.coverage.runs_without_usage], [96, 0, 1]);
   assert.deepEqual([report.agents[0].cost_usd, report.agents[0].cost_logged_usd], [null, null]);
   for (const invalid of [undefined, null, -1, 0.1, '96', Number.MAX_SAFE_INTEGER + 1]) {

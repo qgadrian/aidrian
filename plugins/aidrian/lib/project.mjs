@@ -328,7 +328,11 @@ export function configFiles(project) {
 // folder's when that commit has none; null when its `.aidrian.json` cannot be read or names no usable folder. What a
 // working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
 // git itself fails, stopped by a timeout or the like. 128 is git saying the commit has no such file.
+// Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
+// process keeps (git-answers.mjs), and its failure to show a missing file is not.
 export function committedConfigFile(project, commit, options) {
+  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, options);
+  if (listed.status === 128 || (listed.status === 0 && listed.stdout === '')) return `${DEFAULT_DIR}/config.json`;
   const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, options);
   if (shown.status === 128) return `${DEFAULT_DIR}/config.json`;
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);

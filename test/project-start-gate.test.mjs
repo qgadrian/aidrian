@@ -21,7 +21,7 @@ import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
 import { recheckLines } from '../plugins/aidrian/lib/project-preflight.mjs';
-import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { CEILINGS, forgeBase, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { pushCheckoutProblem } from '../plugins/aidrian/lib/issue-push-checkout.mjs';
 import { stopLine } from '../plugins/aidrian/lib/project-stops.mjs';
 import { startUnreadable } from '../plugins/aidrian/lib/pr-auto-merge-docs.mjs';
@@ -1810,7 +1810,11 @@ test('a forge that cannot name the default branch now retries the start, and wri
 test('a fetch of the base that fails after the forge named its head retries the start, and writes nothing', (t) => {
   const fx = runFixture(t);
   const rows = fx.rows().length;
-  const retried = fx.cmd(['start', 'launch', 'ENG-1'], { env: { ...fx.env, FIXTURE_REMOTE: path.join(fx.root, 'no-such-remote.git') } });
+  const gone = { ...fx.env, FIXTURE_REMOTE: path.join(fx.root, 'no-such-remote.git') };
+  const tip = fx.git('rev-parse', 'HEAD').trim();
+  assert.deepEqual(forgeBase(fx.project, fx.run().init.repository, fx.forge, gone), { tip, main: 'main' }, 'the commit is here already, so nothing is fetched');
+  fx.git('push', '-q', fx.bare, `${fx.git('commit-tree', '-p', 'HEAD', '-m', 'next', 'HEAD^{tree}').trim()}:refs/heads/main`);
+  const retried = fx.cmd(['start', 'launch', 'ENG-1'], { env: gone });
   assert.equal(retried.exitCode, 75, retried.err.join('\n'));
   assert.match(retried.out[0], /^retry: git could not fetch the default branch main from origin \(/u);
   assert.ok(fx.forge.calls.some(([kind]) => kind === 'branchHead'), 'the forge named the head');

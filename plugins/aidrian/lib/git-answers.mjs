@@ -7,11 +7,14 @@
 // Only the questions in QUESTIONS are kept, and only in a plain repository, as `evidence` reads one, or in no repository at
 // all. Anything else, such as a config that includes another file, a ref store of another format, or an environment that
 // points git elsewhere, always runs git. So does a read of the working tree. A failed answer is never kept, but for git's
-// own "there is none", where the same files prove it: no repository, no such key or ref, no such path in a commit. A commit, tree, or file named by its full id never changes, so
+// own "there is none", where the same files prove it: no repository, no such key, no such ref. "No such path" in a commit is
+// not among them: git says the same while a fetch has brought the commit and not yet its tree. A commit, tree, or file named by its full id never changes, so
 // a kept answer about one is still right after git drops the object.
 
-import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+
+import { readRegular } from './attempt-clone.mjs';
 
 const SHA = '[0-9a-f]{40}';
 const REF = '(?:HEAD|refs/(?:heads|tags|remotes)/[A-Za-z0-9_][A-Za-z0-9_./+-]*)';
@@ -45,9 +48,7 @@ const flagsOf = (args, allowed) => args.filter(isFlag).every((arg) => allowed.in
 // Each question git's answer is kept for, by subcommand: what its arguments make it read beside the repository's folders
 // and config, as { refs, none, remotes }, or null for a form that is not kept. `refs` are the refs it resolves; `none` says
 // whether its exit 1, "there is none", comes from those files alone: true, or 'absent' when the ref is nowhere; `remotes`
-// that it reads a remote, which an old repository may keep in files beside its config; `index` that it reads the index; and
-// `path` the path it names in a commit, which a commit lacks for good (NO_PATH), though git's words for it say whether the
-// working tree has it.
+// that it reads a remote, which an old repository may keep in files beside its config; and `index` that it reads the index.
 const QUESTIONS = {
   'rev-parse'(args) {
     if (args.length && args.every((arg) => FOLDER_FLAGS.has(arg))) return { refs: [] };
@@ -69,12 +70,13 @@ const QUESTIONS = {
     if (!args.length || (args.length === 1 && args[0] === '-v')) return { refs: [], remotes: true };
     return args[0] === 'get-url' && args.length >= 2 && flagsOf(args, ['--push', '--all']) && !isFlag(args.at(-1)) ? { refs: [], remotes: true } : null;
   },
+  // Never with --short, whose answer turns on every other ref of the same short name.
   'symbolic-ref'(args) {
     const names = args.filter((arg) => !isFlag(arg));
-    return flagsOf(args, ['--quiet', '-q', '--short']) && names.length === 1 && IS_REF.test(names[0]) && !names[0].includes('..') ? { refs: names, none: true } : null;
+    return flagsOf(args, ['--quiet', '-q']) && names.length === 1 && IS_REF.test(names[0]) && !names[0].includes('..') ? { refs: names, none: true } : null;
   },
   // A file at a commit, whole: `git show` of a commit itself is a diff, which attributes and more config shape.
-  show: (args) => (args.length === 1 && args[0].includes(':') ? wrap(revisions(args), { path: args[0].slice(args[0].indexOf(':') + 1) }) : null),
+  show: (args) => (args.length === 1 && args[0].includes(':') ? wrap(revisions(args)) : null),
   'cat-file': (args) => (args.length === 2 && ['-e', '-t', '-p', '-s'].includes(args[0]) ? wrap(revisions(args.slice(1))) : null),
   'ls-tree'(args) {
     const end = args.includes('--') ? args.indexOf('--') : args.length;
@@ -89,25 +91,24 @@ const QUESTIONS = {
     return named.length === 2 && flagsOf(args, ['--is-ancestor']) && named.every((arg) => IS_SHA.test(arg)) ? { refs: [], none: true } : null;
   },
 };
-const wrap = (refs, more) => refs && { refs, ...more };
-// Git's words, exit 128, for a path that a commit it holds does not have. In another language the answer is not kept.
-const NO_PATH = /^fatal: path '[^\n]*' (?:does not exist in|exists on disk, but not in) '[^\n]*'\n$/u;
+const wrap = (refs) => refs && { refs };
 
-// The text of `file` with each byte kept, or ABSENT; anything else, such as a folder or a file it may not read, throws.
+// A file that is not there.
 const ABSENT = Symbol('absent');
 // The last text read of each file, so an unchanged one is held once and compares at once, however many answers use it.
 const texts = new Map();
-// The characters held in `texts` and in the kept answers, and the most of them: past it everything is dropped.
+// About how many characters `texts` and the kept answers hold, and the most of them: past it everything is dropped.
 const MOST_HELD = 64 * 1024 * 1024;
+const EACH_KEPT = 2000;
 let size = 0;
-function textOf(file) {
-  let text;
-  try {
-    text = readFileSync(file, 'latin1');
-  } catch (error) {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-    text = ABSENT;
-  }
+
+// The text of `file` with each byte kept, or ABSENT, with its mark added to `marks` (attempt-clone.mjs readRegular).
+function textOf(file, marks, options) {
+  // The user's config is often this one, which is no regular file.
+  if (file === '/dev/null') return '';
+  const read = readRegular(file, options);
+  marks.push(read?.mark ?? 'none');
+  const text = read ? read.text : ABSENT;
   const last = texts.get(file);
   if (last === text) return last;
   texts.set(file, text);
@@ -115,8 +116,12 @@ function textOf(file) {
   return text;
 }
 
-// A path a git file holds, from its bytes as textOf keeps them.
-const pathIn = (text) => Buffer.from(text, 'latin1').toString('utf8');
+// The folder a git file names, from its bytes as textOf keeps them, against `base`: resolved by the system, as git's own
+// open is, so a `..` after a link climbs from the link's target.
+function folderIn(text, base) {
+  const named = Buffer.from(text, 'latin1').toString('utf8');
+  return realpathSync.native(path.isAbsolute(named) ? named : `${base}/${named}`);
+}
 
 function entry(file) {
   try {
@@ -147,18 +152,22 @@ function userConfigs(env) {
   return [path.join(env.XDG_CONFIG_HOME || path.join(env.HOME, '.config'), 'git/config'), path.join(env.HOME, '.gitconfig')];
 }
 
-// A value that stands for `file` as git finds a folder: its owner, which git checks (safe.directory), and its place on
-// disk, so another folder moved to the same path is not the same one.
-const placeOf = (stat) => `${stat.dev}:${stat.ino}:${stat.uid}`;
+// A value that stands for a folder as git finds it: its owner and mode, which git checks, and its place on disk, so another
+// folder moved to the same path is not the same one.
+const placeOf = (stat) => `${stat.dev}:${stat.ino}:${stat.uid}:${stat.mode}`;
+// What a HEAD holds in a folder git takes for a repository; with any other text git looks further up.
+const HEAD_TEXT = new RegExp(`^(?:ref:[ \\t]*refs/[^ \\t\\n\\r]+|${SHA})[ \\t\\n\\r]*$`, 'u');
 
 // A setting that brings in another config file, moves the work tree, or keeps refs in another format.
 const UNPLAIN = /include|refstorage|worktree\s*=/iu;
 
-// What the answer to `question` in the repository `cwd` is in is read from: { seen, absent, outside }, a list of values to
-// compare one by one, whether the ref it names is nowhere, and whether `cwd` is in no repository, with no `.git` in it or
+// What the answer to `question` in the repository `cwd` is in is read from: { seen, marks, absent, outside }, a list of values to
+// compare one by one, a mark of each file read, which any write changes, whether the ref it names is nowhere, and whether `cwd` is in no repository, with no `.git` in it or
 // above it. Null when that is not a plain repository: a `.git` that is a link, a folder that could itself be a bare
-// repository, an UNPLAIN config, or remotes in files of their own. `configs` are the config files outside the repository.
+// repository or that git would pass over, an UNPLAIN config, or remotes in files of their own. `configs` are the config files outside the repository.
 function evidence(cwd, question, configs) {
+  const marks = [];
+  const text = (file, options) => textOf(file, marks, options);
   let top = cwd;
   let dot;
   for (; ; top = path.dirname(top)) {
@@ -166,92 +175,102 @@ function evidence(cwd, question, configs) {
     dot = entry(path.join(top, '.git'));
     if (dot) break;
     if (path.dirname(top) === top) {
-      const outer = configs.map(textOf);
-      return outer.some((text) => text !== ABSENT && UNPLAIN.test(text)) ? null : { seen: outer, outside: true };
+      const outer = configs.map((file) => text(file, { follow: true }));
+      return outer.some((each) => each !== ABSENT && UNPLAIN.test(each)) ? null : { seen: outer, marks, outside: true };
     }
   }
   const seen = [top, placeOf(lstatSync(top)), placeOf(dot)];
   let own = path.join(top, '.git');
   if (dot.isFile()) {
-    const pointer = textOf(own);
+    const pointer = text(own);
     const target = pointer === ABSENT ? null : /^gitdir: ([^\n]+)\n?$/u.exec(pointer)?.[1];
     if (!target) return null;
-    own = path.resolve(top, pathIn(target));
+    own = folderIn(target, top);
     seen.push(pointer);
   } else if (!dot.isDirectory()) return null;
-  const shared = textOf(path.join(own, 'commondir'));
-  const common = shared === ABSENT ? own : path.resolve(own, pathIn(shared).replace(/\n$/u, ''));
+  const shared = text(path.join(own, 'commondir'));
+  const common = shared === ABSENT ? own : folderIn(shared.replace(/\n$/u, ''), own);
   const folders = [own, common, path.join(common, 'objects'), path.join(common, 'refs')].map(entry);
   if (!folders.every((stat) => stat?.isDirectory()) || entry(path.join(common, 'reftable'))) return null;
+  for (const name of ['objects', 'refs']) accessSync(path.join(common, name), constants.X_OK);
   seen.push(shared, ...folders.map(placeOf));
-  for (const file of [...configs, path.join(common, 'config'), path.join(own, 'config.worktree')]) {
-    const text = textOf(file);
-    if (text !== ABSENT && UNPLAIN.test(text)) return null;
-    seen.push(text);
-  }
-  // Each folder's HEAD makes it a repository to git; then what cuts or grafts history, and where else objects come from.
-  seen.push(textOf(path.join(own, 'HEAD')), textOf(path.join(common, 'HEAD')));
-  for (const file of ['shallow', 'info/grafts', 'objects/info/alternates']) seen.push(textOf(path.join(common, file)));
+  // The user's own config files are often links to a folder of settings.
+  const settings = [...configs.map((file) => text(file, { follow: true })), text(path.join(common, 'config')), text(path.join(own, 'config.worktree'))];
+  if (settings.some((each) => each !== ABSENT && UNPLAIN.test(each))) return null;
+  const head = text(path.join(own, 'HEAD'));
+  if (head === ABSENT || !HEAD_TEXT.test(head)) return null;
+  seen.push(...settings, head);
+  // What cuts or grafts history, and where else objects come from.
+  for (const file of ['shallow', 'info/grafts', 'objects/info/alternates']) seen.push(text(path.join(common, file)));
   if (question.remotes && ['remotes', 'branches'].some((name) => entry(path.join(common, name)) && readdirSync(path.join(common, name)).length)) return null;
-  if (question.path) seen.push(entry(path.resolve(question.path.startsWith('./') ? cwd : top, question.path)) !== null);
-  if (question.index) seen.push(textOf(path.join(own, 'index')));
+  if (question.index) seen.push(text(path.join(own, 'index')));
   let absent = false;
   for (const ref of question.refs) {
-    const found = follow(ref, own, common, seen);
+    const found = follow(ref, (name) => path.join(name === 'HEAD' ? own : common, name), text, seen);
     if (found === null) return null;
     absent = !found;
   }
-  return { seen, absent };
+  return { seen, marks, absent };
 }
 
-// Adds to `seen` the files the ref `ref` is read from, through each ref it points at. True when it ends at a commit, false
-// when the last one is nowhere, and null when it goes on too long or leaves the names this module reads.
-function follow(ref, own, common, seen) {
-  const packed = textOf(path.join(common, 'packed-refs'));
+// Adds to `seen` the files the ref `ref` is read from, through each ref it points at; `at(name)` is where a ref's own file
+// is, and `text` reads one. True when it ends at a commit id, false when the ref itself is nowhere, and null, for git to
+// answer, on anything else: a ref that points at none, a name git would find in another place, or a text that is no ref.
+function follow(ref, at, text, seen) {
+  const packed = text(at('packed-refs'));
   seen.push(packed);
+  const isPacked = (line) => packed !== ABSENT && packed.includes(line);
   let name = ref;
   for (let depth = 0; depth < 5; depth += 1) {
-    const text = textOf(path.join(name === 'HEAD' ? own : common, name));
-    seen.push(name, text);
-    if (text === ABSENT) {
+    const own = text(at(name));
+    seen.push(name, own);
+    if (own === ABSENT) {
+      if (isPacked(` ${name}\n`)) return true;
+      if (depth > 0) return null;
       // Git then tries the name below refs/, refs/tags/, refs/heads/, and refs/remotes/ too.
-      const others = ['', 'tags/', 'heads/', 'remotes/'].flatMap((folder) => [name, `${name}/HEAD`].map((each) => textOf(path.join(common, 'refs', folder + each))));
+      const others = ['', 'tags/', 'heads/', 'remotes/'].flatMap((folder) => [name, `${name}/HEAD`].map((each) => text(at(`refs/${folder}${each}`))));
       seen.push(...others);
-      return others.some((each) => each !== ABSENT) || (packed !== ABSENT && (packed.includes(` ${name}\n`) || packed.includes(`/${name}\n`)));
+      return others.some((each) => each !== ABSENT) || isPacked(`/${name}\n`) || isPacked(`/${name}/HEAD\n`) ? null : false;
     }
-    const next = /^ref:\s*(\S+)\s*$/u.exec(text)?.[1];
-    if (!next) return true;
-    if (!IS_REF.test(next) || next.includes('..')) return null;
+    if (LOOSE_ID.test(own)) return true;
+    const next = /^ref:[ \t\n\r]*([^ \t\n\r]+)[ \t\n\r]*$/u.exec(own)?.[1];
+    if (!next || !IS_REF.test(next) || next.includes('..')) return null;
     name = next;
   }
   return null;
 }
+const LOOSE_ID = new RegExp(`^${SHA}[ \\t\\n\\r]*$`, 'u');
 
 const same = (a, b) => a.length === b.length && a.every((each, i) => each === b[i]);
 
 // The longest answer kept.
 const LONGEST = 1024 * 1024;
 const kept = new Map();
-// Questions asked once with a system config git alone can place, by key: its place is asked for at the second ask.
+// Questions asked with a system config git alone can place, by key, and how many times one came back: its place is asked for
+// at the third, since a hook that repeats two questions and ends, as the one before a file write, would only pay for it.
+const WORTH_LOOKING = 3;
 const askedOnce = new Set();
+let repeats = 0;
 const systemFiles = new Map();
 
 // Forgets every answer, as a new process starts. For a test that counts the git calls one process makes.
 export function forgetGitAnswers() {
   for (const each of [kept, askedOnce, systemFiles, texts]) each.clear();
   size = 0;
+  repeats = 0;
 }
 
 // The system's config files under `env` for the question `key`, or null while git runs for it: git alone can say where it
-// keeps them, which costs a call, so `systemConfig()` is asked only once a question comes back, and once for each PATH.
+// keeps them, which costs a call, so `systemConfig()` is asked only once WORTH_LOOKING asks came back, and once for each PATH.
 function systemConfigs(env, key, systemConfig) {
   if (/^(?:1|true|yes|on)$/iu.test(env.GIT_CONFIG_NOSYSTEM ?? '')) return [];
   if (!systemFiles.has(env.PATH)) {
-    if (!askedOnce.has(key)) {
+    if (askedOnce.has(key)) repeats += 1;
+    else {
       askedOnce.add(key);
       size += key.length;
-      return null;
     }
+    if (repeats < WORTH_LOOKING) return null;
     systemFiles.set(env.PATH, systemConfig());
   }
   return systemFiles.get(env.PATH);
@@ -280,10 +299,10 @@ function orNull(act) {
 }
 
 // Whether `result` is an answer the evidence proves, not a failure that may pass.
-function isAnswer({ status, stderr }, { none, path: named }, { absent, outside }) {
+function isAnswer({ status, stderr }, { none }, { absent, outside }) {
   if (status === 0) return true;
   if (status === 1) return none === true || (none === 'absent' && absent === true);
-  return status === 128 && (outside ? /^fatal: not a git repository/u.test(stderr) : named !== undefined && NO_PATH.test(stderr));
+  return status === 128 && outside === true && /^fatal: not a git repository/u.test(stderr);
 }
 
 // `ask()`'s result, which runs `git <args>` in `cwd` under `env`, or a kept one that is still true. `form` names the options
@@ -298,10 +317,11 @@ export function keptAnswer(call, ask, systemConfig) {
   if (known && same(known.seen, before.seen)) return { ...known.result };
   const result = ask();
   if (result.error || !isAnswer(result, at.question, before) || typeof result.stdout !== 'string' || result.stdout.length > LONGEST) return result;
-  // Kept only when nothing moved while git ran, so the answer and the texts beside it are of one moment.
+  // Kept only when no file was written while git ran, not even with the same text again, so the answer and the texts beside
+  // it are of one moment.
   const after = orNull(at.read);
-  if (!after || !same(before.seen, after.seen)) return result;
-  size += at.key.length + result.stdout.length;
+  if (!after || !same(before.seen, after.seen) || !same(before.marks, after.marks)) return result;
+  size += EACH_KEPT + at.key.length + result.stdout.length;
   kept.set(at.key, { seen: before.seen, result: { ...result } });
   return result;
 }

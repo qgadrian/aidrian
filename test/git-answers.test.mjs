@@ -4,12 +4,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { parseOnce } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
 import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 
@@ -135,8 +135,9 @@ test('after every kind of change, each kept answer is what git says now, and a q
       const now = shown(real(args, cwd, env));
       assert.deepEqual(answer, now, `${name}: git ${args.join(' ')} in ${path.basename(cwd)}`);
     }
-    // `git remote get-url` of a remote that is not there exits 2, which is no kept answer.
-    const starts = { 'nothing yet': ['remote get-url origin'], 'a remote head': [] }[name];
+    // Git exits 2 for a remote that is not there and 128 for a path a commit lacks, and neither is a kept answer.
+    const missing = `show ${first}:missing.txt`;
+    const starts = { 'nothing yet': ['remote get-url origin', missing, 'show HEAD:b.txt'], 'a remote head': [missing] }[name];
     if (starts) assert.deepEqual(questions(first).filter((args) => ask(args, dir, { env }).ran).map((args) => args.join(' ')), starts, `${name}: only these start git again`);
   }
 });
@@ -219,6 +220,15 @@ test('a repository that changes while git answers keeps no answer', POSIX, (t) =
   assert.equal(during.stdout, 'For a moment\n');
   run([['config', 'user.name', 'Before']]);
   assert.equal(ask(args, dir, { env }).answer.stdout, 'Before\n', 'the files are again as they were before that answer');
+  forgetGitAnswers();
+  const swapped = keptAnswer({ args, cwd: dir, env, form: 'utf8' }, () => {
+    run([['config', 'user.name', 'For a moment']]);
+    const { answer } = ask(args, dir, { env, form: null });
+    run([['config', 'user.name', 'Before']]);
+    return answer;
+  }, () => []);
+  assert.equal(swapped.stdout, 'For a moment\n');
+  assert.equal(ask(args, dir, { env }).answer.stdout, 'Before\n', 'nor is one kept when the same text is back before git is done');
 });
 
 test('the system`s config is looked for only when a question comes back, and a change in it ends the answer', POSIX, (t) => {
@@ -228,13 +238,14 @@ test('the system`s config is looked for only when a question comes back, and a c
   const system = () => (looked += 1, [file]);
   const args = ['config', '--get', 'remote.origin.url'];
   assert.deepEqual([ask(args, dir, { env, system }).ran, looked], [true, 0], 'one question costs no second git call');
+  for (const time of ['once', 'twice']) assert.deepEqual([ask(args, dir, { env, system }).ran, looked], [true, 0], `nor does one that comes back ${time}`);
   assert.deepEqual([ask(args, dir, { env, system }).ran, looked], [true, 1]);
   assert.deepEqual([ask(args, dir, { env, system }).ran, looked], [false, 1]);
   writeFileSync(file, '[core]\n\tpager = cat\n');
   assert.equal(ask(args, dir, { env, system }).ran, true);
   assert.equal(ask(args, dir, { env, system: () => assert.fail('its place is known') }).ran, false);
   forgetGitAnswers();
-  for (let i = 0; i < 3; i += 1) assert.equal(ask(args, dir, { env, system: () => null }).ran, true, 'a git that cannot name it');
+  for (let i = 0; i < 5; i += 1) assert.equal(ask(args, dir, { env, system: () => null }).ran, true, 'a git that cannot name it');
 });
 
 test('runGit keeps answers, and a test`s own spawn sees every call', POSIX, (t) => {
@@ -251,19 +262,116 @@ test('runGit keeps answers, and a test`s own spawn sees every call', POSIX, (t) 
   assert.equal(faked.stdout, 'faked');
 });
 
-test('a config file parsed alone is parsed again once its text changes', POSIX, (t) => {
+test('a config text is parsed once, by git reading that very text', POSIX, (t) => {
   const { base } = folder(t);
-  const file = path.join(base, 'config');
-  writeFileSync(file, '[a]\n\tb = 1\n');
   let ran = 0;
-  const parse = () => parseOnce(file, process.env.PATH, () => {
+  const parse = (text) => parseOnce(text, process.env.PATH, (input) => {
     ran += 1;
     // process-proof: git's own parser decides what a config text means
-    return real(['config', '--file', file, '--list'], base);
+    return spawnSync('git', ['config', '--file', '-', '--list'], { cwd: base, input, encoding: 'utf8' });
   });
-  assert.deepEqual([parse().stdout, parse().stdout, ran], ['a.b=1\n', 'a.b=1\n', 1]);
-  writeFileSync(file, '[core]\n\tsshCommand = x\n');
-  assert.deepEqual([parse().stdout, ran], ['core.sshcommand=x\n', 2]);
-  writeFileSync(file, '[broken\n');
-  assert.deepEqual([parse().status !== 0, parse().status !== 0, ran], [true, true, 4], 'a failed parse is never kept');
+  assert.deepEqual([parse('[a]\n\tb = 1\n').stdout, parse('[a]\n\tb = 1\n').stdout, ran], ['a.b=1\n', 'a.b=1\n', 1]);
+  assert.deepEqual([parse('[core]\n\tsshCommand = x\n').stdout, ran], ['core.sshcommand=x\n', 2]);
+  assert.deepEqual([parse('[broken\n').status !== 0, parse('[broken\n').status !== 0, ran], [true, true, 4], 'a failed parse is never kept');
+});
+
+// Layouts git reads in a way of its own: each `make`, then `asks` in `at`, then `change`, after which git's answer
+// differs; `after` makes the folder removable again.
+const LAYOUTS = {
+  'a folder git passes over for the repository around it': ({ dir, meta }) => ({
+    make: () => ['objects', 'refs'].forEach((name) => mkdirSync(path.join(dir, 'sub/.git', name), { recursive: true })),
+    at: path.join(dir, 'sub'), asks: ['symbolic-ref', '--quiet', 'HEAD'], change: () => writeFileSync(meta('HEAD'), 'ref: refs/heads/feat\n'),
+  }),
+  'a folder with a HEAD git does not know': ({ dir, run }) => ({
+    make: () => run([['init', '-q', path.join(dir, 'sub')], () => writeFileSync(path.join(dir, 'sub/.git/HEAD'), 'nothing git knows\n')]),
+    at: path.join(dir, 'sub'), asks: ['rev-parse', '--verify', '--quiet', 'refs/heads/main^{commit}'], change: () => run([['commit', '-q', '--allow-empty', '-m', 'two']]),
+  }),
+  'a repository git could never enter': ({ dir, run }) => ({
+    make: () => (run([['init', '-q', path.join(dir, 'sub')]]), chmodSync(path.join(dir, 'sub/.git/refs'), 0)),
+    at: path.join(dir, 'sub'), asks: ['config', 'user.name'], change: () => run([['config', 'user.name', 'Outer']]),
+    after: () => chmodSync(path.join(dir, 'sub/.git/refs'), 0o755), root: false,
+  }),
+  'a repository git can no longer enter': ({ dir, run }) => ({
+    make: () => run([['init', '-q', '-b', 'inner', path.join(dir, 'sub')]]),
+    at: path.join(dir, 'sub'), asks: ['rev-parse', '--show-toplevel'], change: () => chmodSync(path.join(dir, 'sub/.git/refs'), 0),
+    after: () => chmodSync(path.join(dir, 'sub/.git/refs'), 0o755), root: false,
+  }),
+  'a commit whose tree comes later': ({ dir, meta, run }) => {
+    const tree = run([['rev-parse', 'HEAD^{tree}']]);
+    const [file, away] = [meta(`objects/${tree.slice(0, 2)}/${tree.slice(2)}`), path.join(dir, '..', 'tree')];
+    return { make: () => renameSync(file, away), at: dir, asks: ['show', `${run([['rev-parse', 'HEAD']])}:./a.txt`], change: () => renameSync(away, file) };
+  },
+  'a tag with the branch`s own name': ({ dir, run }) => ({
+    make: () => run([['tag', 'main']]), at: dir, asks: ['symbolic-ref', '--quiet', '--short', 'HEAD'], change: () => run([['tag', '-d', 'main']]),
+  }),
+  'a HEAD that is a link': ({ dir, meta, run }) => {
+    const link = (branch) => (rmSync(meta('HEAD')), symlinkSync(`refs/heads/${branch}`, meta('HEAD')));
+    return { make: () => (run([['branch', 'other']]), link('other')), at: dir, asks: ['symbolic-ref', '--quiet', 'HEAD'], change: () => link('main') };
+  },
+  'a git folder named through a link': ({ base, dir, meta }) => {
+    const [store, decoy] = [path.join(base, 'real/store'), path.join(base, 'decoy')];
+    return {
+      make: () => {
+        ['real/deep', 'decoy'].forEach((name) => mkdirSync(path.join(base, name), { recursive: true }));
+        cpSync(meta(''), path.join(decoy, 'store'), { recursive: true });
+        renameSync(meta(''), store);
+        symlinkSync(path.join(base, 'real/deep'), path.join(decoy, 'link'));
+        writeFileSync(path.join(dir, '.git'), `gitdir: ${decoy}/link/../store\n`);
+      },
+      at: dir, asks: ['symbolic-ref', '--quiet', 'HEAD'], change: () => writeFileSync(path.join(store, 'HEAD'), 'ref: refs/heads/feat\n'),
+    };
+  },
+  'a tag git falls back to for an unborn branch': ({ dir, meta, run }) => {
+    const first = run([['rev-parse', 'HEAD']]);
+    return {
+      make: () => writeFileSync(meta('HEAD'), 'ref: refs/heads/unborn\n'), at: dir, asks: ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
+      change: () => (mkdirSync(meta('refs/tags'), { recursive: true }), writeFileSync(meta('refs/tags/HEAD'), `${first}\n`)),
+    };
+  },
+  'a tag git falls back to for a missing branch': ({ dir, run }) => ({
+    make: () => run([['update-ref', 'refs/tags/refs/heads/zz', 'HEAD']]), at: dir, asks: ['rev-parse', '--verify', '--quiet', 'refs/heads/zz^{commit}'],
+    change: () => run([['commit', '-q', '--allow-empty', '-m', 'two'], ['update-ref', 'refs/tags/refs/heads/zz', 'HEAD']]),
+  }),
+  'a tag for a missing branch that points at another': ({ dir, run }) => ({
+    make: () => run([['symbolic-ref', 'refs/tags/refs/heads/zz', 'refs/heads/main']]), at: dir, asks: ['rev-parse', '--verify', '--quiet', 'refs/heads/zz^{commit}'],
+    change: () => run([['commit', '-q', '--allow-empty', '-m', 'two']]),
+  }),
+};
+
+test('in a layout git reads in a way of its own, no answer outlives a change', POSIX, async (t) => {
+  for (const [name, layout] of Object.entries(LAYOUTS)) {
+    await t.test(name, (t) => {
+      const made = folder(t, INIT);
+      made.run([() => made.write('a.txt', 'a\n'), ['add', '.'], ['commit', '-q', '-m', 'one']]);
+      const { make, at, asks, change, after, root = true } = layout({ ...made, meta: (file) => path.join(made.dir, '.git', file) });
+      if (!root && process.getuid() === 0) return t.skip('root enters every folder');
+      make();
+      const before = ask(asks, at, { env: made.env }).answer;
+      ask(asks, at, { env: made.env });
+      change();
+      const now = ask(asks, at, { env: made.env }).answer;
+      // process-proof: git itself says what the changed layout means
+      const fresh = shown(real(asks, at, made.env));
+      after?.();
+      assert.deepEqual(now, fresh);
+      assert.notDeepEqual(now, before, 'the change is one git sees');
+    });
+  }
+});
+
+test('a file that never ends, or is too large, in the git folder makes git answer, and holds nothing up', POSIX, (t) => {
+  const { dir, env } = folder(t, INIT);
+  const file = path.join(dir, '.git/config.worktree');
+  // process-proof: node has no call that makes a named pipe
+  assert.equal(spawnSync('mkfifo', [file]).status, 0);
+  const module = new URL('../plugins/aidrian/lib/git.mjs', import.meta.url).href;
+  const code = `const { runGit } = await import(${JSON.stringify(module)}); for (let i = 0; i < 3; i += 1) process.stdout.write(runGit(['rev-parse', '--show-toplevel'], ${JSON.stringify(dir)}).stdout);`;
+  // process-proof: a read that waits would hold this process for good, so another one with a limit makes it
+  const done = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([done.signal, done.stdout], [null, `${dir}\n`.repeat(3)]);
+  rmSync(file);
+  writeFileSync(file, '');
+  truncateSync(file, 5 * 1024 * 1024);
+  assert.throws(() => readRegular(file), /usual size/u);
+  assert.deepEqual([1, 2].map(() => ask(['rev-parse', '--show-toplevel'], dir, { env }).ran), [true, true]);
 });

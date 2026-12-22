@@ -31,7 +31,7 @@
 // under the same checks (confinedRun).
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 // A path inside an attempt's folder: the state folder, the run, the issue, the attempt, and the part after it.
@@ -416,26 +416,43 @@ function placeholderHeld(file, text) {
   }
 }
 
-// git's parse of each config text already read, by the PATH git came from and the text: a file named to `git config
-// --file` brings in no other, so the same text always parses the same. Past MOST_PARSED all are dropped.
+// The largest file readRegular reads: past it, the caller asks git.
+const MOST_READ = 4 * 1024 * 1024;
+
+// The regular file `file`, read whole and at once: { text, mark }, its bytes as latin1 text, and a mark that differs for
+// any write or swap, even one that puts the same text back. Null when it is not there. Everything else throws, so no read
+// waits: a pipe or a device, a file over MOST_READ, one it may not read, and, unless `follow`, a symbolic link.
+export function readRegular(file, { follow = false } = {}) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (follow ? 0 : (constants.O_NOFOLLOW ?? 0)));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.size > MOST_READ) throw new Error(`${file} is no regular file of a usual size`);
+    const buffer = Buffer.alloc(Number(stat.size) + 1);
+    const length = readSync(fd, buffer, 0, buffer.length, 0);
+    if (length !== Number(stat.size)) throw new Error(`${file} changed while it was read`);
+    return { text: buffer.toString('latin1', 0, length), mark: `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// git's parse of each config text already read, by the PATH git came from and the text: past MOST_PARSED all are dropped.
 const parsed = new Map();
 const MOST_PARSED = 200;
 
-// `parse()`'s result for the config file `file`, or the one the same text gave before. Kept only when git exited 0 and the
-// file held the same text before and after.
-export function parseOnce(file, from, parse) {
-  const text = () => {
-    try {
-      return readFileSync(file, 'latin1');
-    } catch {
-      return null;
-    }
-  };
-  const before = text();
-  const key = `${from}\0${before}`;
-  if (before !== null && parsed.has(key)) return parsed.get(key);
-  const result = parse();
-  if (before === null || result.error || result.status !== 0 || text() !== before) return result;
+// `parse(text)`'s result for the config text `text`, or the one the same text gave before. The caller hands git the text
+// itself, so what is kept under it is what git read. Kept only when git exited 0.
+export function parseOnce(text, from, parse) {
+  const key = `${from}\0${text}`;
+  if (parsed.has(key)) return parsed.get(key);
+  const result = parse(Buffer.from(text, 'latin1'));
+  if (result.error || result.status !== 0) return result;
   if (parsed.size >= MOST_PARSED) parsed.clear();
   parsed.set(key, result);
   return result;
@@ -443,7 +460,7 @@ export function parseOnce(file, from, parse) {
 
 // Why a call in the folder `cwd` may not run because the attempt clone it lies in sets, in its own git config, a key
 // that makes git run a program (PROGRAM_KEYS), or null. The config is the file in the attempt's git folder, beside the
-// clone, read with `git config --file` and no other git call; a config that cannot be read refuses.
+// clone, read once and parsed by `git config --file -`, with no other git call; a config that cannot be read refuses.
 export function cloneConfigProblem(cwd) {
   if (typeof cwd !== 'string' || cwd === '') return null;
   const at = attemptOf(cwd);
@@ -456,8 +473,15 @@ export function cloneConfigProblem(cwd) {
   } catch (error) {
     return error.code === 'ENOENT' ? null : `the attempt clone's git config, ${file}, cannot be read`;
   }
-  const parse = () => spawnSync('git', ['config', '--file', file, '--list', '-z'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
-  const read = parseOnce(file, process.env.PATH, parse);
+  let config;
+  try {
+    config = readRegular(file);
+  } catch {
+    return `the attempt clone's git config, ${file}, cannot be read`;
+  }
+  if (!config) return null;
+  const parse = (input) => spawnSync('git', ['config', '--file', '-', '--list', '-z'], { input, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  const read = parseOnce(config.text, process.env.PATH, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {
     const at2 = pair.indexOf('\n');

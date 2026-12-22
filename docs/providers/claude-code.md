@@ -220,8 +220,13 @@ and `BASH_MAX_TIMEOUT_MS=900000` in the settings:
   Of 2,385 local shell outputs, 1,990 end in an exit code and 359 in `[killed]`, 17 hold `[killed]` with more text after
   it, and 19 hold no end line, those of running commands among them. The host's code also writes
   `[exited with code unknown]`. No other file holds the exit code, and the subagent had no tool that reads a task.
-- **Which session.** `aidrian wait` reads the folder of `CLAUDE_CODE_SESSION_ID` alone, which a subagent's shell inherits
+- **Which session.** `aidrian wait` reads the folder of `CLAUDE_CODE_SESSION_ID`, which a subagent's shell inherits
   from the session that started it. A background agent's entry there is a link to its transcript, which is never read.
+- **A resumed session.** Seen live on 2.1.355: after a resume, the host writes each task's output under a folder named by a
+  new id, while `CLAUDE_CODE_SESSION_ID` and the transcript keep the old one. The result it records for the call holds
+  `backgroundTaskId` and `backgroundOutputPath`, in the transcript of the session or of the subagent that made the call. So
+  a task the session's own folder lacks is read at that path, when it is a plain file at
+  `<project>/<session>/tasks/<id>.output` in the same temp folder. No folder of another session is searched.
 - **A report after the wake.** A background subagent handed its report back while its shell ran. The shell's end notice
   woke it, exit code included, and its second report was refused ("one report per result"): its dispatcher learned only
   that one was refused. So the [background check](../hooks.md#background-check) relaxes nothing for a shell.

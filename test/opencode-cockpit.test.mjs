@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
-import { localTarget, readSnapshot } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -65,17 +65,97 @@ test('failure first in compact view; details preserve ledger order, closed chang
   assert.ok(details.includes('#5 merged · org/repo'));
 });
 
-test('a failed refresh mutes retained results until recovery in both views', () => {
+function mountedSnapshot(t) {
+  const view = {};
+  const start = snapshotRefresh((data, notice) => Object.assign(view, { data, notice }), (_, signal) => {
+    view.pending = { ...Promise.withResolvers(), signal };
+    return view.pending.promise;
+  });
+  let stop;
+  view.dispose = () => stop?.();
+  t.after(view.dispose);
+  view.refresh = (id = session, directory = process.cwd(), settings = {}) => {
+    stop?.();
+    stop = start(localTarget(binary, directory, id), { seconds: 60, ...settings });
+    return view.pending;
+  };
+  return view;
+}
+
+test('scheduled refresh retains stale rows, recovers and stops polling on disposal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedSnapshot(t);
+  const first = { summary: [], details: [] };
+  view.refresh().resolve(first);
+  await Promise.resolve();
+  t.mock.timers.tick(60000);
+  view.pending.reject(new Error('offline'));
+  await Promise.resolve();
+  assert.equal(view.data, first);
+  assert.equal(view.notice, 'Snapshot stale');
+
+  t.mock.timers.tick(60000);
+  const recovery = view.pending;
+  const latest = { summary: rows({ tickets: [{ key: '#12' }] }), details: [] };
+  recovery.resolve(latest);
+  await Promise.resolve();
+  assert.equal(view.data, latest);
+  assert.equal(view.notice, '');
+
+  view.dispose();
+  assert.ok(recovery.signal.aborted);
+  t.mock.timers.tick(60000);
+  assert.equal(view.pending, recovery, 'no new read after disposal');
+});
+
+test('a failed manual refresh mutes retained results until recovery in both views', async t => {
   const snapshot = { prs: [{ number: 7, title: 'Example', repo: 'org/repo', state: 'open',
     checks: { passed: 1, failed: 0, pending: 0, skipped: 0 } }] };
   const data = { summary: rows(snapshot), details: rows(snapshot, true) };
   for (const detail of [false, true]) {
-    const fresh = snapshotLines(data, detail, false);
+    const view = mountedSnapshot(t);
+    const lines = () => snapshotLines(view.data, detail, Boolean(view.notice));
+    view.refresh().resolve(data);
+    await Promise.resolve();
+    const fresh = lines();
     assert.equal(fresh[0][1].tone, 'success');
-    const retained = snapshotLines(data, detail, true);
+    const manual = view.refresh();
+    assert.equal(view.notice, 'Loading…');
+    assert.deepEqual(plain(lines()), plain(fresh));
+    manual.reject(new Error('offline'));
+    await Promise.resolve();
+    assert.equal(view.notice, 'Snapshot stale');
+    const retained = lines();
     assert.deepEqual(plain(retained), plain(fresh));
     assert.ok(retained.flat().every(part => part.tone === 'muted' && !part.bold));
-    assert.equal(snapshotLines(data, detail, false)[0][1].tone, 'success');
+    view.refresh().resolve({ ...data });
+    await Promise.resolve();
+    assert.equal(view.notice, '');
+    assert.equal(lines()[0][1].tone, 'success');
+  }
+});
+
+test('switches discard rows and cancel reads; re-entry starts without cached results', async t => {
+  for (const args of [['ses_Other'], [session, `${process.cwd()}/.`], [session, '/elsewhere'],
+    [session, undefined, { prs: false }], [session, undefined, { ticketPrefixes: 'OPS' }]]) {
+    const view = mountedSnapshot(t);
+    const data = { summary: [], details: [] };
+    view.refresh().resolve(data);
+    await Promise.resolve();
+    const late = view.refresh();
+    assert.equal(view.data, data);
+    view.refresh(...args);
+    assert.ok(late.signal.aborted);
+    assert.equal(view.data, undefined);
+    if (args[1] === '/elsewhere') assert.equal(view.notice, 'Local snapshot unavailable');
+    const back = view.refresh();
+    late.resolve(data);
+    await Promise.resolve();
+    assert.equal(view.notice, 'Loading…');
+    assert.equal(view.data, undefined);
+    back.reject(new Error('offline'));
+    await Promise.resolve();
+    assert.equal(view.notice, 'Snapshot unavailable');
   }
 });
 

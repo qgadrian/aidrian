@@ -4,6 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
+import { usage } from './profile-outcomes.mjs';
 
 export const usageThresholds = [40, 60, 85];
 
@@ -12,37 +13,57 @@ export function codexEnabled(options) {
 }
 
 export function sessionUsage(sessions, id, options, family) {
+  if (options.enabled === false) return [];
   const root = sessions.root(id);
   const ids = family ? new Set([root, ...sessions.family(root)]) : new Set([id]);
   const totals = new Map();
   for (const sessionID of ids) {
     const messages = sessions.message.list(sessionID);
     const boundary = sessions.get(sessionID)?.revert?.messageID;
-    for (const row of providerUsage(messages, options, boundary)) {
-      const current = totals.get(row.id);
-      if (!current) totals.set(row.id, row);
-      else {
-        current.tokens += row.tokens;
-        current.cost += row.cost;
-      }
-    }
+    accumulate(totals, messages, boundary);
   }
-  return [...totals.values()];
+  return providerRows(totals, options);
 }
 
 export function providerUsage(messages, options, boundary) {
-  const usage = new Map();
+  if (options.enabled === false) return [];
+  const totals = new Map();
+  accumulate(totals, messages, boundary);
+  return providerRows(totals, options);
+}
+
+function accumulate(totals, messages, boundary) {
   const end = boundary ? messages.findIndex(m => m.id === boundary) : messages.length;
   for (let i = 0; i < end; i++) {
-    const { type, model, tokens, cost } = messages[i];
+    const { type, model } = messages[i];
     if (type !== 'assistant' || !model?.providerID) continue;
-    const count = tokens ? tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write : 0;
-    if (!count && !(cost > 0)) continue;
+    const { tokens, cost } = usage(messages[i]);
     const id = model.providerID;
-    const row = usage.get(id) ?? { id, tokens: 0, cost: 0 };
-    row.tokens += count;
-    if (cost > 0) row.cost += cost;
-    usage.set(id, row);
+    const row = totals.get(id) ?? { id };
+    add(row, 'tokens', tokens, Number.isSafeInteger);
+    // OpenCode also reports zero when the model has no price.
+    add(row, 'cost', cost || null, Number.isFinite);
+    totals.set(id, row);
+  }
+}
+
+function add(row, key, value, valid) {
+  if (value === null) {
+    row[`${key}Partial`] = true;
+    return;
+  }
+  // Undefined means no sample yet; null means the sum overflowed.
+  if (row[key] === null) return;
+  const sum = (row[key] ?? 0) + value;
+  row[key] = valid(sum) ? sum : null;
+}
+
+function providerRows(totals, options) {
+  for (const row of totals.values()) {
+    for (const key of ['tokens', 'cost']) {
+      row[key] ??= null;
+      if (row[key] === null) delete row[`${key}Partial`];
+    }
   }
   const always = options.alwaysShowProviders;
   const pins = new Set(Array.isArray(always) ? always : []);
@@ -53,15 +74,19 @@ export function providerUsage(messages, options, boundary) {
     if (options.goLimits !== false) pins.add('opencode-go');
   }
   for (const id of pins) {
-    if (typeof id === 'string' && id && !usage.has(id)) usage.set(id, { id, tokens: 0, cost: 0 });
+    if (typeof id === 'string' && id && !totals.has(id)) totals.set(id, { id });
   }
-  return [...usage.values()];
+  return [...totals.values()];
 }
 
 export function usageLabel(row, showNoSessionUsage = true) {
-  if (!row.tokens && !row.cost) return showNoSessionUsage ? 'No session usage' : '';
-  const cost = row.cost > 0 ? ` · $${row.cost.toFixed(4)}` : '';
-  return `${row.tokens.toLocaleString('en')} tokens${cost}`;
+  if (row.discovered || row.tokens === undefined) return showNoSessionUsage ? 'No session usage' : '';
+  let tokens = row.tokens === null ? 'Tokens unavailable' : `${row.tokens.toLocaleString('en')} tokens`;
+  let cost = 'cost unavailable';
+  if (row.cost > 0) cost = row.cost < 0.00005 ? '<$0.0001' : `$${row.cost.toFixed(4)}`;
+  if (row.tokensPartial) tokens += ' (partial)';
+  if (row.costPartial) cost += ' (partial)';
+  return `${tokens} · ${cost}`;
 }
 
 export function windowLabel(kind) {
@@ -155,6 +180,7 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 }
 
 export async function subscriptions(options, go, signal, ids) {
+  if (options.enabled === false) return [];
   const jobs = [];
   if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
     const binary = options.codexBinary ?? await findCodex();

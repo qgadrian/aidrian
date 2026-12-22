@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { configure, preferences, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { configure, preferences, resolveProviderOptions, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
 
@@ -120,13 +120,39 @@ test('family totals count each session once and respect child reverts', () => {
     message: { list: () => [message, { ...message, id: 'stop' }] },
   };
   assert.equal(sessionUsage(sessions, 'child', {}, false)[0].cost, 1);
-  assert.deepEqual(sessionUsage(sessions, 'child', {}, true), [{ id: 'deepseek', cost: 3, tokens: 0 }]);
+  assert.deepEqual(sessionUsage(sessions, 'child', {}, true), [{ id: 'deepseek', cost: 3, tokens: null }]);
 });
 
 test('OpenCode default readback matches an omitted variant', () => {
   const ref = { providerID: 'local', id: 'probe' };
   assert.equal(nativeName(ref), nativeName({ ...ref, variant: 'default' }));
   assert.notEqual(nativeName(ref), nativeName({ ...ref, variant: 'low' }));
+});
+
+test('saved provider visibility overrides CLI defaults for totals, pins and limit reads', async () => {
+  const reply = { type: 'assistant', model: { providerID: 'example' }, cost: 1 };
+  const sessions = { root: () => 'root', get: () => ({}), message: { list: () => [reply] } };
+  const resolve = providers => {
+    const cli = { providerUsage: { enabled: !providers, alwaysShowProviders: ['pinned'] } };
+    return resolveProviderOptions(cli, preferences(cli, { providers }).providers, null);
+  };
+  const enabled = resolve(true);
+  assert.deepEqual(sessionUsage(sessions, 'root', enabled, false), [
+    { id: 'example', tokens: null, cost: 1 }, { id: 'pinned' },
+  ]);
+  let requests = 0;
+  const go = async () => { requests++; };
+  const { signal } = new AbortController();
+  await subscriptions(enabled, go, signal, []);
+  assert.equal(requests, 1);
+  const disabled = resolve(false);
+  assert.deepEqual(sessionUsage(null, 'root', disabled, false), []);
+  assert.deepEqual(providerUsage([reply], disabled), []);
+  assert.deepEqual(await subscriptions(disabled, go, signal, []), []);
+  assert.equal(requests, 1);
+  // No provider lookup, even for previously active Codex and Claude sources.
+  const ids = { includes: () => assert.fail('unexpected source lookup') };
+  assert.deepEqual(await subscriptions({ ...disabled, codexLimits: true, shareLimits: true }, go, signal, ids), []);
 });
 
 test('Go limits load before any usage and can be turned off', async () => {

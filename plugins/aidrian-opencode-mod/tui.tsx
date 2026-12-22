@@ -7,7 +7,7 @@ import { localTarget, readSnapshot } from "./snapshot.mjs"
 import { profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
-import { settings } from "./settings.mjs"
+import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
 const panelName = "aidrian.cockpit"
@@ -19,15 +19,13 @@ export default Plugin.define({
     const menu = settings(context)
     const manual = context.options.manualHandoff ? [manualHandoff(context)] : []
     const prefs = createMemo(menu.current)
+    const providersEnabled = createMemo(() => prefs().providers)
     const [visible, setVisible] = createSignal(true)
     const [revision, refresh] = createSignal(0)
     const [account, updateAccount] = context.storage.store("account-limits", { initial: { codex: null as boolean | null } })
     const [now, setNow] = createSignal(Date.now())
     const clock = setInterval(() => setNow(Date.now()), 5000)
-    const providerOptions = () => ({
-      ...context.options.providerUsage,
-      codexLimits: account.codex ?? context.options.providerUsage?.codexLimits,
-    })
+    const providerOptions = () => resolveProviderOptions(context.options, providersEnabled(), account.codex)
     function accent(value: RGBA) {
       // Bright feedback colours can disappear against a light sidebar.
       if (context.themeMode !== "light") return value
@@ -282,7 +280,7 @@ export default Plugin.define({
             <Cockpit id={props.sessionID} />
             <Show when={context.options.contextMeter !== true}><CacheClock id={props.sessionID} /></Show>
           </Show>
-          <Show when={visible() && prefs().providers}>
+          <Show when={visible() && providersEnabled()}>
             <Subscriptions id={props.sessionID} />
           </Show>
         </>

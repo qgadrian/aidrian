@@ -104,6 +104,9 @@ test('a path the transcript names is read only in the host`s temp folder, at a t
   symlinkSync(good, linked);
   const found = (row) => (transcript(base, [row]), findTask({ id: 'btask', env }));
   assert.equal(found(started('btask', good)), good);
+  // The host may name the temp folder through a link above it, as /tmp is on macOS.
+  symlinkSync(base, path.join(base, 'alias'));
+  assert.equal(found(started('btask', good.replace(base, path.join(base, 'alias')))), good, 'a link above the temp folder');
   for (const file of [outside, deep, shallow, linked, path.join(root, '-work-app', OTHER, 'tasks/bother.output'), `${root}/-work-app/../-work-app/${OTHER}/tasks/btask.output`, 7]) assert.equal(found(started('btask', file)), null, String(file));
   assert.equal(found(started('btask', good, { sessionId: OTHER })), null, 'a row of another session');
   assert.equal(found(started('btask', good, { type: 'assistant' })), null, 'a row that is no result');

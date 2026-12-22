@@ -93,9 +93,14 @@ export function findTask({ id, env = process.env, uid = processUid() }) {
     if (found.length) return found.length === 1 ? found[0] : null;
     const recorded = recordedOutput(id, session, env);
     if (recorded === null) return null;
-    const [project, holder, ...rest] = path.relative(temp, recorded).split(path.sep);
-    const expected = path.join(temp, project, holder ?? '', 'tasks', `${id}.output`);
-    return project !== '..' && SESSION.test(holder ?? '') && rest.length === 2 && recorded === expected && plainFile(recorded) ? recorded : null;
+    const holder = path.dirname(path.dirname(recorded));
+    const project = path.dirname(holder);
+    const place = [path.basename(project), path.basename(holder), 'tasks', `${id}.output`];
+    // The host may name its temp folder through a link, as tempFolder allows; nothing under it may be one.
+    const root = path.dirname(project);
+    if (!SESSION.test(place[1]) || recorded !== path.join(root, ...place) || realpathSync(root) !== temp) return null;
+    const file = path.join(temp, ...place);
+    return plainFile(file) ? file : null;
   } catch {
     return null;
   }

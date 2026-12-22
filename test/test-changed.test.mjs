@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -90,10 +90,12 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   write('lib/served.mjs', '');
   write('test/helper.mjs', "import '../lib/served.mjs';\n");
   write('test/served.test.mjs', "import './helper.mjs';\n");
+  write('shared/linked.mjs', "import '../test/helper.mjs';\n");
+  symlinkSync('../shared/linked.mjs', path.join(dir, 'test/linked.test.mjs'));
   // process-proof: the helper and its test must be old, so only the search finds them.
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'served']]) git(...args);
   write('lib/served.mjs', 'export {};\n');
-  assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/served.test.mjs\n');
+  assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
   write('--test-only.test.mjs', '');
   const dashed = await changed();
   assert.deepEqual([dashed.status, dashed.stdout], [2, '']);

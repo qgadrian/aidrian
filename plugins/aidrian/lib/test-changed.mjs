@@ -15,7 +15,7 @@
 // `app/[org]/page.test.ts` runs its tests.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -105,6 +105,8 @@ export function patternsOf(file) {
   });
 }
 
+const isLink = (file) => lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
@@ -128,14 +130,16 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   const beside = nodeOnly ? [] : all.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
   const inFolder = (file) => TEST_FILE.test(file) && !nested(file);
   // The files of the test folders that name one of `files`. One fixed-string search finds the ones that hold a needle, which
-  // git does in a fraction of a pattern's time; then only those are read for the needle as a name.
+  // git does in a fraction of a pattern's time; then only those are read for the needle as a name, and the symbolic links,
+  // which git does not search.
+  const links = all.filter((file) => inFolder(file) && isLink(path.join(root, file)));
   const naming = (files) => {
     if (!files.length) return [];
     const needles = [...new Set(files.flatMap(needlesOf))].flatMap((needle) => ['-e', needle]);
     const held = git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles, '--'], root, WHOLE);
     if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
     const names = new RegExp([...new Set(files.flatMap(patternsOf))].join('|'), 'u');
-    return (listed(held) ?? []).filter((file) => inFolder(file) && isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
+    return [...new Set([...(listed(held) ?? []), ...links])].filter((file) => inFolder(file) && isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
   };
   const found = naming(searched);
   const named = found.filter(isTest);

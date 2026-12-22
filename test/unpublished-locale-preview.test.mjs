@@ -23,12 +23,12 @@ const initial = Object.fromEntries(paths.map(path => {
   return [path, { mode: 0o644, text }];
 }));
 
-function input() {
+function input(shopKey = ['new']) {
   const location = { directory: '/synthetic' };
   const root = { id: 'ses_root', projectID: 'preview', location };
   const child = { ...root, id: 'ses_child', parentID: root.id, agent: 'translator' };
   function answer(id, phase, locales, created) {
-    const entries = scope.namespaces.map(namespace => ({ namespace, key: ['new'],
+    const entries = scope.namespaces.map(namespace => ({ namespace, key: namespace === 'shop' ? shopKey : ['new'],
       values: Object.fromEntries(locales.map(locale => [locale, `${namespace}-${locale}`])) }));
     const text = json({ request: 'trial', phase, entries });
     return { id, sessionID: child.id, type: 'assistant', agent: child.agent, finish: 'stop',
@@ -67,6 +67,11 @@ test('only two ordered, completed answers at the pinned addresses can yield sour
     await assert.rejects(preparePreview(json(data)));
   }
 });
+
+function stringKeys(tree, prefix) {
+  if (typeof tree === 'string') return [prefix];
+  return Object.entries(tree).flatMap(([key, value]) => stringKeys(value, `${prefix}.${key}`));
+}
 
 function fixture(t, { interruptSource = false } = {}) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'locale-preview-')));
@@ -127,7 +132,7 @@ function fixture(t, { interruptSource = false } = {}) {
   function regenerate() {
     const keys = scope.namespaces.flatMap(ns => {
       const source = JSON.parse(readFileSync(file(`locales/en/${ns}.json`), 'utf8'));
-      return Object.keys(source).map(key => `${ns}.${key}`);
+      return stringKeys(source, ns);
     }).sort();
     writeFileSync(file(scope.generated), `export type Key = ${keys.map(key => json(key)).join(' | ')};\n`);
   }
@@ -223,7 +228,7 @@ test('moving HEAD alone invalidates the pinned checkout', t => {
 
 test('fixture alone writes 2 then 24 additions and simulates generation and typecheck', async t => {
   const { file, snapshot, git, write } = fixture(t);
-  const data = input();
+  const data = input(['cart', 'item', 'title']);
   data.baseline = snapshot();
   const start = () => preparePreview(json(data));
   const source = await start();
@@ -247,9 +252,12 @@ test('fixture alone writes 2 then 24 additions and simulates generation and type
   const { files: translated, continuation: generation } = write(targetsStep);
   for (const path of paths.slice(0, -1)) {
     const [, locale, name] = path.split('/');
-    assert.equal(translated[path].text, encode({ ...JSON.parse(initial[path].text), new: `${name.split('.')[0]}-${locale}` }));
+    const addition = name === 'shop.json' ? { cart: { item: { title: `shop-${locale}` } } } : { new: `news-${locale}` };
+    assert.equal(translated[path].text, encode({ ...JSON.parse(initial[path].text), ...addition }));
   }
   const { files: generated, continuation: typecheck } = write(generation);
+  assert.equal(generated[scope.generated].text,
+    'export type Key = "news.new" | "news.old" | "shop.cart.item.title" | "shop.old";\n');
   utimesSync(file(scope.generated), 1, 1);
   const { files: regenerated, continuation: result } = write(typecheck);
   assert.notEqual(lstatSync(file(scope.generated)).mtimeMs, 1000);
@@ -259,7 +267,7 @@ test('fixture alone writes 2 then 24 additions and simulates generation and type
   assert.equal(result.published, false);
   const { digest, ...body } = result;
   assert.equal(digest, createHash('sha256').update(json(body)).digest('hex'));
-  assert.deepEqual(result.source.keys, [['news', 'new'], ['shop', 'new']]);
+  assert.deepEqual(result.source.keys, [['news', 'new'], ['shop', 'cart', 'item', 'title']]);
   assert.deepEqual(result.provenance.messages, data.messages);
   assert.deepEqual(result.manifests, { baseline: initial, frozen, translated, generated });
   assert.ok(result.outstanding.includes('independent reviews'));

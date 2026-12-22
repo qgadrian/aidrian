@@ -961,14 +961,17 @@ test('the pull request body rule refuses a pass the session record does not supp
 
   // Reword the commit, keeping its tree, until its abbreviated id is all digits, as one in about 27 is. The ids are
   // computed here and git writes only the one found, so the file starts the same number of processes every run.
+  // process-proof: only git gives the commit's own tree, parent and author lines, which its id is made of.
   const [head] = git('cat-file', 'commit', 'HEAD').split('\n\n');
   const reworded = Array.from({ length: 2000 }, (_, tries) => `${head}\n\nfix again ${tries}\n`)
     .find((text) => /^[0-9]{7}/u.test(createHash('sha1').update(`commit ${Buffer.byteLength(text)}\0${text}`).digest('hex')));
   assert.ok(reworded, 'no commit id of only digits');
   const object = path.join(ROOT, 'reworded-commit');
   writeFileSync(object, reworded);
+  // process-proof: the rule asks git to read the id a line names, so git must hold that commit.
   const first = git('hash-object', '-t', 'commit', '-w', object);
   assert.match(first, /^[0-9]{7}/u);
+  // process-proof: the branch must point at the reworded commit, which the next commit builds on.
   git('reset', '-q', '--soft', first);
   writeFileSync(path.join(dir, 'later.txt'), 'l\n');
   git('add', 'later.txt');

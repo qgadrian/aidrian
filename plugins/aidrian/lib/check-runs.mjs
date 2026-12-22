@@ -71,11 +71,16 @@ export function mayRunTests(command, cwd = null) {
   }
 }
 
-// The folders of the line's commands that may be a test run, each as walkCommands gives it. A `gh` call, which a line
-// often holds beside a move into another checkout, is taken for none, though a project may name any program its suite.
-// So another project's suite run through a `gh` extension is not filed there.
+// gh's own commands, none a test runner. One missing here only costs the look for its project.
+const GH_COMMANDS = new Set(['agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'co', 'codespace', 'completion', 'config', 'copilot',
+  'discussion', 'event', 'extension', 'gist', 'gpg-key', 'help', 'image', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release', 'repo',
+  'ruleset', 'run', 'search', 'secret', 'skill', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
+
+// The folders of the line's commands that may be a test run, each as walkCommands gives it. One of gh's own commands, which
+// a line often holds beside a move into another checkout, is none; a gh extension may be a project's suite.
 export const testFolders = (command, cwd) => walkCommands(command, cwd)
-  .filter(({ invocation }) => mayBeTestRun(invocation) && invocation.program !== 'gh').map((entry) => entry.folder);
+  .filter(({ invocation }) => mayBeTestRun(invocation) && !ghOwn(invocation)).map((entry) => entry.folder);
+const ghOwn = ({ program, args }) => program === 'gh' && (!args[0] || args[0].text.startsWith('-') || GH_COMMANDS.has(args[0].text));
 
 // Whether one `invocation` of a line could run tests (mayRunTests).
 function mayBeTestRun(invocation) {

@@ -13,7 +13,7 @@ import test, { after } from 'node:test';
 
 import {
   appendCheckRuns, checkRows, claimFacts, claimProblem, commandKey, fileTail, isFullSuite, mayRunTests, outputText, passClaims, readCheckRuns, runCounts, runStatus, testRuns, unsupportedClaims,
-  workingTree,
+  workingTree, testFolders,
 } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
@@ -808,6 +808,12 @@ test('a run in another project\'s checkout backs that project\'s pull request bo
   // process-proof: the rule reads HEAD's tree from git, so only a second commit makes the recorded run another tree's.
   git('commit', '-qam', 'second');
   assert.match(prBody(post, { cwd: other, env: ENV, input: { session_id: 'foreign-codex' }, listOpenPrs: () => [] }) ?? '', /^Blocked/u);
+});
+
+test('of the gh calls on a line, only an extension may be a test run', () => {
+  const at = (command) => testFolders(command, '/work');
+  assert.deepEqual(at('cd /other && gh pr view 3 && gh -R a/b issue list && gh'), []);
+  assert.deepEqual(at('cd /other && gh smoke --all'), ['/other']);
 });
 
 test('a run in another worktree of the session\'s own repository is filed once', async () => {

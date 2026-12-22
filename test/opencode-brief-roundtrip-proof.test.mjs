@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { arm, openStore, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { installedRoots, installedSkill, nextCall, prepareReader, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
+import { installedRoots, installedSkill, nextCall, prepareReader, resumeCall, syntheticBrief, verifyRead } from '../scripts/opencode-brief-roundtrip-proof.mjs';
 
 test('installation discovery treats brackets in the temporary home literally', t => {
   const dir = mkdtempSync(join(tmpdir(), 'handoff-'));
@@ -28,12 +28,30 @@ test('all handoff sessions must load the requested skill from one installation',
   assert.throws(() => installedSkill([root], root, 'session-handoff', reply));
 });
 
-const brief = syntheticBrief('synthetic-marker');
+const head = 'a'.repeat(40);
+const brief = syntheticBrief('synthetic-marker', head);
 const sha = createHash('sha256').update(brief).digest('hex');
 const copy = `/state/continued-${sha}.md`;
 const prompt = `Run session-continue --checked ${sha}`;
 const instructions = `Review locally\naidrian handoff verify '${copy}' ${sha}\nReview first\n${prompt}\n`;
 const verified = `verified: ${copy} follows:\n${brief}`;
+
+test('only exact verified bytes and a matching checkout unlock the named read-only step', () => {
+  const fixture = { writer: 'ses_writer', copy, brief, cwd: '/private/project' };
+  const replies = ['skill', `ses_reader\n${verified}`];
+  const checkout = `${fixture.cwd}\nroundtrip\n${head}`;
+  assert.equal(resumeCall(['skill', 'ses_reader\nchanged since the gate kept it'], fixture), null);
+  assert.throws(() => resumeCall(['skill', `${replies[1]}changed`], fixture));
+  assert.match(resumeCall(replies, fixture)[1].command, /show-toplevel.*branch --show-current.*rev-parse HEAD/u);
+  for (const wrong of [checkout.replace('project', 'other'), checkout.replace('roundtrip', 'unrelated'), checkout + '0']) {
+    assert.throws(() => resumeCall([...replies, wrong], fixture));
+  }
+  for (const task of ['roundtrip', 'unrelated']) {
+    const body = brief.replace('Inspect roundtrip.txt', `Inspect ${task}.txt`);
+    const call = resumeCall(['skill', replies[1].replace(brief, body), checkout], { ...fixture, brief: body });
+    assert.deepEqual(call, ['shell', { command: `git show HEAD:${task}.txt` }]);
+  }
+});
 
 function disposableStore(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'handoff-')));
@@ -53,7 +71,7 @@ test('only explicit preparation and local verification yield the fixed reader pr
   const result = prepareReader((...args) => {
     calls.push(args);
     return Buffer.from(calls.length === 1 ? instructions : verified);
-  }, '/state', 'synthetic-marker', disposableStore(t));
+  }, '/state', 'synthetic-marker', disposableStore(t), head);
   assert.deepEqual(calls, [['prepare', '/state/handoffs/2026-12-19-roundtrip.md'], ['verify', copy, sha]]);
   assert.deepEqual(result, { copy, digest: sha, prompt });
 });
@@ -90,7 +108,7 @@ test('private output, redirected instructions or nonexact verified bytes stop th
     [instructions.replace(copy, '/other'), verified], [instructions + 'launch\n', verified],
     [instructions, verified.replace(copy, '/other')], [instructions, verified.trimEnd()], [instructions, verified + 'extra']]) {
     const handoff = action => Buffer.from(action === 'prepare' ? prepare : verify);
-    assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store));
+    assert.throws(() => prepareReader(handoff, '/state', 'synthetic-marker', store, head));
   }
 });
 

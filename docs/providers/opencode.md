@@ -400,6 +400,14 @@ loads the handoff commands' modules on first use. Restart the terminal after edi
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 
+On macOS with Python 3.11 or later and OpenCode 2.6.6, run
+`node --import ./scripts/test-state.mjs scripts/opencode-coordinator-start-proof.mjs` from the harness checkout.
+For Build and Plan separately, a standalone terminal in a disposable home opens **Aidrian: Settings → Start orchestrator session**.
+Escape leaves only the original root. Confirmation opens a different `aidrian-coordinator` root
+with the selected loopback model. The probe navigates back and checks both session IDs,
+the original stored agent and model, and both empty histories. It expects no model request
+through shutdown. This checks stored selections, not the rendered picker or a populated history.
+
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.
 It shows first and latest context tokens, calls, compactions, and the approximate cost ratio

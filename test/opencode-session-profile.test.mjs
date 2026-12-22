@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -9,8 +9,26 @@ import { applyToSession, openRoot, sameChoices } from '../plugins/aidrian-openco
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, profileVersion } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { projectId } from '../plugins/aidrian/lib/project.mjs';
 
-const directory = process.cwd();
+// The serial picker cases share a default project. settings captures cwd and its real
+// project helper inherits the terminal environment, including for the identity read.
+const original = { cwd: process.cwd(), env: process.env };
+const home = mkdtempSync(join(realpathSync(tmpdir()), 'session-profile-'));
+const directory = join(home, 'project');
+after(() => {
+  process.env = original.env;
+  process.chdir(original.cwd);
+  rmSync(home, { recursive: true, force: true });
+});
+before(() => {
+  mkdirSync(join(directory, '.aidrian'), { recursive: true });
+  writeFileSync(join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  process.env = { PATH: original.env.PATH, HOME: home, TMPDIR: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: home };
+  process.chdir(directory);
+  assert.equal(process.cwd(), directory);
+});
+
 const worker = 'aidrian-harness-mechanic';
 const astra = { providerID: 'openai', id: 'gpt-6.3-astra', variants: ['low', 'medium', 'high'].map(id => ({ id })) };
 const plan = {
@@ -135,9 +153,12 @@ function menu(state, saved, keys, candidates, agents = [], version = profileVers
     storage: { store: () => [saved, async fn => fn(saved)] },
   });
   state.context.data.location = { model: { sync: async () => {}, list: () => [astra] } };
-  state.context.client.rpc = () => ({ inspect: async () => ({
-    directory, profileVersion: version, adaptiveModels: true, candidates, nativeRoles: nativeRoles(agents, readCatalog()), roles: [{ id: coordinator }, { id: worker }],
-  }) });
+  state.context.client.rpc = () => ({ inspect: async (_, { location }) => {
+    assert.equal(location.directory, directory);
+    return {
+      directory, profileVersion: version, adaptiveModels: true, candidates, nativeRoles: nativeRoles(agents, readCatalog()), roles: [{ id: coordinator }, { id: worker }],
+    };
+  } });
   state.context.ui.dialog.select = async value => { menus.push(value); return keys.shift(); };
   state.context.ui.dialog.prompt = async () => keys.shift();
   return { menus, run: () => settings(state.context).commands[0].run() };
@@ -284,6 +305,18 @@ test('only selected native definitions get fixed direct calls in the confirmed d
   assert.equal(await call({ agent: role.id, sessionID: 'resume' }), undefined);
 });
 
+test('a conflicting terminal pin stops the picker before consent or a session write', async () => {
+  const state = fixture();
+  const pin = { providerID: 'other', id: astra.id, variant: 'low' };
+  const saved = { projects: { [directory]: { [worker]: pin } }, cockpit: {} };
+  const before = structuredClone(saved);
+  await menu(state, saved, ['profiles', 'openai', 'session']).run();
+  assert.match(state.alerts[0].message, /aidrian-harness-mechanic: other is outside profile openai/u);
+  assert.deepEqual(state.confirms, []);
+  assert.deepEqual(state.calls, []);
+  assert.deepEqual(saved, before);
+});
+
 test('the picker applies a profile to the open session and leaves the defaults alone', async () => {
   const state = fixture();
   const saved = { projects: {}, cockpit: {}, personal: 'openai-low' };
@@ -292,6 +325,7 @@ test('the picker applies a profile to the open session and leaves the defaults a
   assert.deepEqual(state.alerts, []);
   assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
   assert.equal(state.stored.metadata.coordinatorProfile, 'openai');
+  assert.deepEqual(state.stored.metadata.aidrianModels[worker], plan.metadata.aidrianModels[worker]);
   assert.match(state.confirms.at(-1).message, /^Product quorum incomplete.*aidrian-code-reviewer.*aidrian-architect/u);
   assert.match(state.confirms.at(-1).message, /Only listed specialists/u);
   assert.doesNotMatch(state.confirms.at(-1).message, /not listed use/u);
@@ -300,12 +334,14 @@ test('the picker applies a profile to the open session and leaves the defaults a
 
 test('new session warns before consent and leaves a limited setup intact', async () => {
   const state = fixture();
+  const saved = { projects: {}, cockpit: {} };
   state.context.ui.dialog.confirm = async value => state.confirms.push(value) === 1;
-  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'once'], ['aidrian-architect', 'aidrian-code-reviewer']).run();
+  await menu(state, saved, ['profiles', 'openai', 'once'], ['aidrian-architect', 'aidrian-code-reviewer']).run();
   assert.deepEqual(state.alerts, []);
   assert.match(state.confirms[1].message, /^Product quorum incomplete.*aidrian-product-manager/u);
   assert.match(state.confirms[1].message, /openai\/gpt-6\.3-astra#high: aidrian-architect, aidrian-code-reviewer/u);
   assert.deepEqual(state.calls, []);
+  assert.deepEqual(saved, { projects: {}, cockpit: {} });
 });
 
 test('a limited coordinator can use a later packaged reviewer only while it matches the frozen confirmation', async () => {
@@ -360,13 +396,20 @@ test('a limited coordinator can use a later packaged reviewer only while it matc
   assert.equal(await dispatch(), undefined);
 });
 
-test('local inspection distinguishes missing packaged roles from a project witness in both profiles', async t => {
-  const cwd = mkdtempSync(join(tmpdir(), 'product-roles-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const inspect = ids => JSON.parse(execFileSync(process.execPath, [
-    join(directory, 'plugins/aidrian-opencode-mod/project.mjs'), JSON.stringify(ids.map(id => ({ id }))),
-  ], { cwd }));
-  const defaults = inspect([]).missingProductRoles;
+test('local inspection distinguishes missing packaged roles from a project witness in both profiles', async () => {
+  // nearestFolder walks before Git bounds the search. Even a failed Git read must stop at this fixture.
+  const parent = mkdtempSync(join(home, 'product-roles-'));
+  mkdirSync(join(parent, '.aidrian'));
+  writeFileSync(join(parent, '.aidrian/config.json'), JSON.stringify({ version: 1, quorum: { product: { witness: { agent: 'ancestor-witness' } } } }));
+  const cwd = realpathSync(mkdtempSync(join(parent, 'child-')));
+  // process-proof: the child checkout must exclude the ancestor project before it has settings of its own.
+  execFileSync('git', ['init', '-q'], { cwd });
+  const script = join(import.meta.dirname, '../plugins/aidrian-opencode-mod/project.mjs');
+  // process-proof: the real helper must resolve default, packaged and custom witnesses from this separate cwd.
+  const inspect = ids => JSON.parse(execFileSync(process.execPath, [script, JSON.stringify(ids.map(id => ({ id })))], { cwd }));
+  const { identity, missingProductRoles: defaults, projectProductRoles } = inspect([]);
+  assert.equal(identity, cwd);
+  assert.deepEqual(projectProductRoles, []);
   assert.ok(defaults.includes('aidrian-ux-researcher'));
   assert.deepEqual(inspect(defaults).missingProductRoles, []);
   mkdirSync(join(cwd, '.aidrian'));
@@ -419,6 +462,8 @@ test('saving a profile asks where to use it, and Not now only keeps it', async (
     assert.equal(menus.at(-1).title, 'Saved trial. Use it now?');
     assert.ok(saved.profiles.trial);
     assert.equal(state.stored.metadata?.coordinatorProfile, scope === 'session' ? 'trial' : undefined);
-    assert.deepEqual(Object.values(saved.selections ?? {}), scope === 'project' ? ['trial'] : []);
+    // process-proof: the saved default must use this fixture's repository identity, not a path or a checkout key.
+    const expected = scope === 'project' ? { [projectId({ root: directory })]: 'trial' } : {};
+    assert.deepEqual(saved.selections ?? {}, expected);
   }
 });

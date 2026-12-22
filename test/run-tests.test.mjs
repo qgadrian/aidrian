@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { isFullSuite, testRuns } from '../plugins/aidrian/lib/check-runs.mjs';
+import { isFullSuite, runCounts, runStatus, testRuns } from '../plugins/aidrian/lib/check-runs.mjs';
 import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -180,7 +180,10 @@ test('only local runs with parallelism above three and no explicit concurrency d
     [4, undefined, ['--test-concurrency'], false],
   ]) {
     const ciStatement = ci === undefined ? 'delete process.env.CI' : `process.env.CI = ${JSON.stringify(ci)}`;
-    const expectedFlags = capped ? ['--test-concurrency=2'] : [];
+    // The reporter the summary reads, then the runner's default; neither when the run names its own.
+    const reporters = args.some((arg) => arg.startsWith('--test-reporter')) ? []
+      : [`--test-reporter=${pathToFileURL(path.join(ROOT, 'scripts/run-failures.mjs')).href}`, '--test-reporter-destination=<file>', '--test-reporter=<default>', '--test-reporter-destination=stdout'];
+    const expectedFlags = [...reporters, ...(capped ? ['--test-concurrency=2'] : [])];
     const preload = `
       import childProcess from 'node:child_process';
       import { EventEmitter } from 'node:events';
@@ -198,16 +201,32 @@ test('only local runs with parallelism above three and no explicit concurrency d
     `;
     const run = runTests(where, args, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
     assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout), ['--test', '--import', setup, ...expectedFlags, ...args],
+    const argv = JSON.parse(run.stdout).map((arg) => (reporters.length ? arg.replace(/^--test-reporter=(?:spec|tap)$/u, '--test-reporter=<default>') : arg)
+      .replace(/^(--test-reporter-destination=).*failures\.jsonl$/u, '$1<file>'));
+    assert.deepEqual(argv, ['--test', '--import', setup, ...expectedFlags, ...args],
       `parallelism=${parallelism} CI=${ci} ${args.join(' ')}`);
   }
 });
 
 test('the run exits with the runner`s status, and 1 when a signal ended the runner', (t) => {
   const where = folder(t);
-  assert.equal(runTests(where, ['fails.test.mjs']).status, 1);
+  const failed = runTests(where, ['fails.test.mjs', 'quiet.test.mjs']);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /a failure/u, 'the runner`s own output still tells the failure in full');
+  assert.equal(failed.stderr.split('\nRun summary:\n')[1], [
+    'fails.test.mjs: 1 failure at fails.test.mjs:2: Error',
+    "    test('fails', () => { throw new Error('a failure'); });",
+    'Result: exit 1, the test runner failed',
+    '',
+  ].join('\n'), 'the last lines name the file, its first failure, and the exit status');
+  // process-proof: only node's own option reader shows that a run with its own reporter still starts and keeps its status.
+  const chosen = runTests(where, ['--test_reporter=dot', 'fails.test.mjs']);
+  assert.equal(chosen.status, 1, chosen.stderr);
+  assert.match(chosen.stdout, /^X/u, 'the dot reporter shows the one test ran and failed');
+  assert.equal(chosen.stderr.split('\nRun summary:\n')[1], "No failing test file is named here: read the test runner's own output.\nResult: exit 1, the test runner failed\n");
   const killed = runTests(where, ['kills.test.mjs']);
   assert.equal(killed.status, 1, killed.stderr);
+  assert.match(killed.stderr, /\nNo failing test file is named here: read the test runner's own output\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
   assert.deepEqual(readdirSync(where.temp), []);
 });
 
@@ -261,12 +280,31 @@ test('a file one child process over its budget fails the run, naming the file, i
   assert.match(run.stderr, /^trio\.test\.mjs started 3 child processes \(1 git, 2 other\), over its budget of 2 in test\/child-process-budget\.json\.$/mu);
   assert.doesNotMatch(run.stderr, /quiet\.test\.mjs started/u);
   for (const line of WAYS_OUT) assert.match(run.stderr, line);
+  // What `tail` keeps, on its own, still says the run failed, and so do the counts a reader sums: 2 passes and 1 failure.
+  assert.equal(run.stderr.split('\nRun summary:\n')[1], [
+    'trio.test.mjs started 3 child processes (1 git, 2 other), over its budget of 2 in test/child-process-budget.json.',
+    'ℹ fail 1',
+    'Result: exit 1, the tests passed and the child-process budget check failed',
+    '',
+  ].join('\n'));
+  assert.equal(runStatus(runCounts(run.stdout + run.stderr), false), 'failed');
+});
+
+test('the run ends only once stderr took the summary, however late a pipe takes it', (t) => {
+  const where = folder(t);
+  const slow = path.join(where.dir, 'slow-stderr.mjs');
+  writeFileSync(slow, 'const write = process.stderr.write.bind(process.stderr);\nprocess.stderr.write = (text, done) => { setTimeout(() => write(text, done), 100); return false; };\n');
+  // process-proof: only the ended process shows what its own exit cut off its stderr.
+  const run = runTests(where, ['fails.test.mjs'], ['--import', slow]);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /\nResult: exit 1, the test runner failed\n$/u);
 });
 
 test('a file at its budget passes', (t) => {
   const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
+  assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);
 });
 
 test('a file with no entry is held to the default', (t) => {

@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'nod
 import path from 'node:path';
 import { attended, offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
+import { cliVersion } from './opencode-proof-version.mjs';
 
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -53,15 +54,11 @@ export function verifyReference(result, source) {
     source.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`));
 }
 
-function prepare({ dir, file, run }, override) {
+function prepare({ dir, file }, override) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
   const config = JSON.parse(read(file('opencode.json')));
   writeFileSync(file('opencode.json'), JSON.stringify({ ...config, plugins: [copy] }));
-  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  const version = run(binary, '--version').trim();
-  assert.match(version, /^opencode v2\.\d+\.\d+$/u);
-  console.log(version);
   const entries = catalog(copy);
   const knowledge = entries.find(entry => entry.id === 'knowledge');
   assert.ok(knowledge.base && knowledge.content.includes(reference));
@@ -92,8 +89,42 @@ function prepare({ dir, file, run }, override) {
   };
 }
 
-if (process.argv[1] === import.meta.filename) {
+// The skill runner's run() echoes stderr even on success. Keep its sandbox and fixture
+// environment, but capture both streams for this check without changing other proofs.
+const policy = `(version 1)(allow default)(deny network-outbound)(allow network-outbound
+  (remote tcp "localhost:*") (remote unix-socket))`;
+const capture = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+const findBinary = () => execFileSync('/usr/bin/which', ['opencode'], capture).trim();
+
+function catalogVersion({ dir, env }, locate, execute) {
+  try {
+    const args = ['-p', policy, locate(), '--version'];
+    const line = execute('/usr/bin/sandbox-exec', args, { ...capture, cwd: dir, env });
+    return cliVersion(line.replace(/\r?\n$/u, ''));
+  } catch {
+    throw new Error('OpenCode catalog version check failed.');
+  }
+}
+
+export async function runCatalog(runProof = runSkillProof, locate = findBinary, execute = execFileSync) {
+  let version;
   for (const override of [false, true]) {
-    await runSkillProof(context => prepare(context, override), { separateCheckout: true });
+    await runProof(context => {
+      const observed = catalogVersion(context, locate, execute);
+      if (override) assert.ok(observed === version, 'OpenCode release changed between catalog checks');
+      else version = observed;
+      return prepare(context, override);
+    }, { separateCheckout: true });
+  }
+  return version;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  try {
+    const version = await runCatalog();
+    console.log(`OpenCode ${version}: installed and project override catalogs verified.`);
+  } catch {
+    console.error('OpenCode installed catalog proof failed.');
+    process.exitCode = 1;
   }
 }

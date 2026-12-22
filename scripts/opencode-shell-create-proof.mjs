@@ -1,5 +1,6 @@
 // Opt-in macOS probe. The model and private API both use loopback.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -16,13 +17,13 @@ const commands = ['printf ok > allowed', 'printf ok > refused'];
 const names = ['cold-refused', 'independent-allowed', 'independent-refused'];
 const independent = names.map(name => `printf ok > ${name}`);
 const refused = [commands[1], independent[0], independent[2]];
-const ready = ['2.6.4', true];
 const creation = command => ['create.before', ['command', 'cwd', 'env', 'shell', 'timeout'],
   command, true, 'string', 'number', false, refused.includes(command)];
 
 export function verifyShell({ startup, warm, statuses, markers }) {
   // The shell hook is installed before setup logs readiness. Either event can arrive first.
-  assert.deepEqual(startup.filter(row => row[0] !== 'create.before'), [ready]);
+  const ready = startup.filter(row => row[0] !== 'create.before');
+  assert.deepEqual(ready, [[proofVersion(ready[0]?.[0]), true]]);
   const blocked = statuses[0] === 500;
   assert.deepEqual(startup.filter(row => row[0] === 'create.before'), blocked ? [creation(independent[0])] : []);
   assert.deepEqual(warm, independent.slice(1).map(creation));
@@ -138,6 +139,8 @@ async function run() {
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'opencode', 'run', '--standalone',
       '-m', 'localprobe/probe', 'Run shell proof'], { cwd: dir, env, timeout: 45000 });
     assert.ok(refusalSeen, 'Expected shell refusal in tool result');
+    const version = proofVersion(events()[0]?.[0]);
+    const ready = [version, true];
     const normal = [ready, ...commands.flatMap(command => [['shell', command], creation(command)])];
     assert.deepEqual(events(), normal);
     const password = randomBytes(32).toString('hex');
@@ -192,7 +195,7 @@ async function run() {
     assert.equal(existsSync(file('refused')), false);
     const markers = names.map(name => existsSync(file(name)) ? readFileSync(file(name), 'utf8') : null);
     const outcome = verifyShell({ startup, warm: rows.slice(boundary), statuses, markers });
-    console.log(`OpenCode 2.6.4: cold API shell ${outcome}. Normal and warm API refusals blocked both markers.`);
+    console.log(`OpenCode ${version}: cold API shell ${outcome}. Normal and warm API refusals blocked both markers.`);
   } finally {
     server.close();
     server.closeAllConnections();

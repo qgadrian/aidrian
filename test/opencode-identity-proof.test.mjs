@@ -4,7 +4,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { verifyIdentity } from '../scripts/opencode-identity-proof.mjs';
-import { proofVersion } from '../scripts/opencode-proof-version.mjs';
+import { cliVersion, proofVersion } from '../scripts/opencode-proof-version.mjs';
+
+test('CLI evidence requires one complete OpenCode release line', () => {
+  assert.equal(cliVersion('opencode v2.12.34'), '2.12.34');
+  for (const line of [undefined, '2.1.0', 'opencode v3.0.0', 'opencode v2.1.0\nopencode v2.1.1', 'opencode v2.1.0+build']) {
+    assert.throws(() => cliVersion(line), assert.AssertionError);
+  }
+});
 
 const root = 'ses_root';
 const child = 'ses_child';
@@ -25,7 +32,8 @@ test('identity preserves one exact supported host version throughout the run', (
   const rows = events.map(row => ({ ...row, version: '2.6.6' }));
   assert.deepEqual(verifyIdentity(rows, root, child).map(row => row.version), rows.map(row => row.version));
   assert.throws(() => verifyIdentity([events[0], ...rows.slice(1)], root, child));
-  for (const version of ['2.6.5', '2.6.6-beta', '2.6.4\n', undefined, ['2.6.6']]) {
+  for (const version of ['2.0.0', '2.6.5', '2.123.456']) assert.equal(proofVersion(version), version);
+  for (const version of ['1.9.9', '3.0.0', '2.01.0', '2.0.00', '2.0', 'v2.0.0', '2.6.6-beta', '2.6.4\n', undefined, ['2.6.6']]) {
     assert.throws(() => proofVersion(version), assert.AssertionError);
   }
 });

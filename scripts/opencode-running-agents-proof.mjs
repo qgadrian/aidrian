@@ -1,5 +1,6 @@
 // Opt-in macOS trial. Only the PTY reader can acknowledge the rendered row.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +19,8 @@ export const terminal = driver(String.raw`[
 
 async function probe(ctx, dir) {
   const location = ctx.location ?? ctx.data.location.default();
-  if (ctx.app.version !== '2.6.6' || location.directory !== dir) throw Error();
+  proofVersion(ctx.app.version);
+  if (location.directory !== dir) throw Error();
   const root = await ctx.client.session.create({ location, title: 'CockpitTrial' });
   if (root.parentID != null || root.location.directory !== dir) throw Error();
   const sessionID = root.id;
@@ -40,7 +42,7 @@ async function probe(ctx, dir) {
     if (!existsSync('release')) {
       if (sessions.root(child) !== sessionID || sessions.status(child) !== 'running' ||
           sessions.get(child)?.title !== 'Run WORKER' || !selected()) throw Error();
-      writeFileSync('release', sessionID);
+      writeFileSync('release', JSON.stringify({ sessionID, version: ctx.app.version }));
     } else if (existsSync('finished') && sessions.status(child) === 'idle' &&
         sessions.status(sessionID) === 'idle' && selected()) {
       ctx.ui.toast.show({ message: 'CockpitIdle', variant: 'success' });
@@ -91,6 +93,8 @@ async function trial(dir) {
     ] }));
     writeFileSync(join(plugin, 'tui.ts'), `
       import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+      import assert from 'node:assert/strict';
+      ${proofVersion.toString()}
       ${probe.toString()}
       export default { id: 'terminal-agents', setup(ctx) {
         setTimeout(() => probe(ctx, ${JSON.stringify(dir)}).catch(() => {}), 1000);
@@ -101,8 +105,9 @@ async function trial(dir) {
         writeFileSync(join(dir, 'finished'), '');
     }));
     await runTerminal(dir, terminal);
-    verify(events, readFileSync(join(dir, 'release'), 'utf8'), child);
-    console.log('OpenCode 2.6.6: Running agents · 1, ◐ Run WORKER, child and root idle.');
+    const { sessionID, version } = JSON.parse(readFileSync(join(dir, 'release'), 'utf8'));
+    verify(events, sessionID, child);
+    console.log(`OpenCode ${version}: Running agents · 1, ◐ Run WORKER, child and root idle.`);
   } finally {
     abort.abort();
     server.close();

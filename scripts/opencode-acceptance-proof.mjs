@@ -2,6 +2,7 @@
 import './test-state.mjs';
 import { recorder } from './opencode-gh-recorder.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -244,7 +245,7 @@ function fixture(dir, port, scenario) {
   writeFileSync(file('opencode.json'), JSON.stringify({ provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
     options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy' }, models: { probe: { name: 'probe', tool_call: true } } } } }));
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const turn = async (...prompt) => (await promisify(execFile)('/usr/bin/sandbox-exec',
     [...args, binary, 'run', '--standalone', '-m', 'localprobe/probe', ...prompt], options)).stdout;
   return { turn, ...prepare({ dir, file, run }, scenario) };

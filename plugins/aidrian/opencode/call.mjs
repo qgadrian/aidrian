@@ -114,28 +114,18 @@ export function folderOf(workdir, dir, home) {
 async function sessionOf(runner, get, sessionID, blocking = false) {
   const own = await readOf(get, sessionID);
   const links = [];
-  const descendants = new Set();
-  function link(child, parent) {
-    use(runner, child, parent);
-    descendants.add(child);
-    const previous = runner.folders.get(child);
-    if (previous) for (const descendant of previous.children ?? [null]) descendants.add(descendant);
-    runner.folders.delete(child);
-  }
   let id = sessionID;
   let last = own;
   while (last !== null && last.parent !== null) {
     links.push([id, last.parent]);
     // Deletion can overtake the parent read. Protect the known ancestry now,
     // including descendants of a previously unreadable middle session.
-    link(id, last.parent);
+    observeLink(runner, id, last.parent, blocking);
     id = last.parent;
-    remember(runner, linkedRoot(runner, id), null, blocking ? [null] : [...descendants]);
-    if (runner.roots.size > ROOTS_MAX) runner.roots.delete(runner.roots.keys().next().value);
     last = links.length < PARENT_STEPS ? await readOf(get, id) : null;
   }
   // Concurrent walks may have evicted links while this walk was waiting.
-  for (const [child, parent] of links) link(child, parent);
+  for (const [child, parent] of links) use(runner, child, parent);
   const finished = last !== null && !runner.roots.has(id);
   const root = finished ? id : linkedRoot(runner, sessionID);
   for (const oldest of runner.roots.keys()) {
@@ -145,11 +135,23 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
   const dir = own?.dir ?? null;
   // A child deletion does not prove that a guarded tool has settled. Use the same
   // uncertain-descendants marker as overflow, including on a provisional root.
-  if (blocking && (links.length || root !== sessionID)) descendants.add(null);
-  remember(runner, root, finished ? last.dir : null, [...descendants]);
+  const guardedChild = blocking && (links.length || root !== sessionID);
+  remember(runner, root, finished ? last.dir : null, guardedChild ? [null] : []);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir,
     dispatcher: links.length ? own?.role : undefined, parent: own?.parent, created: own?.created, rootCreated: last.created };
+}
+
+// Transfer live descendants once. Replaying a snapshot after a read would restore
+// a leaf deleted during that read. Only uncertainty survives every leaf deletion.
+function observeLink(runner, child, parent, blocking) {
+  use(runner, child, parent);
+  const previous = runner.folders.get(child);
+  runner.folders.delete(child);
+  const uncertain = blocking || previous?.children === null;
+  const descendants = uncertain ? [null] : [child, ...(previous?.children ?? [])];
+  remember(runner, linkedRoot(runner, parent), null, descendants);
+  if (runner.roots.size > ROOTS_MAX) runner.roots.delete(runner.roots.keys().next().value);
 }
 
 // What one read gave of the session `id`, { parent, dir }, `parent` null when it names none or itself, or null when the

@@ -3418,10 +3418,7 @@ test('saturating the cache with protected roots disables eager cleanup even afte
   assert.deepEqual(ends(calls), []);
 });
 
-test('root deletion preserves protection while a known child awaits its parent read', { timeout: 10_000 }, async () => {
-  const { context, calls, fire, stream } = await endBridge('end-pending-parent', { sessions: ROOT_AND_CHILD });
-  await fire(shellEvent({ sessionID: 'ses_end' }));
-  writeEndFiles('ses_end');
+async function whileParentPending({ context, fire }, check) {
   context.session.list = async () => ({ data: [], cursor: {} });
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -3436,15 +3433,44 @@ test('root deletion preserves protection while a known child awaits its parent r
   const child = fire(shellEvent({ sessionID: 'ses_kid' }));
   await started.promise;
   try {
-    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
-    assert.equal(ends(calls).length, 0);
-    assert.deepEqual(present('ses_end'), [true, true, true]);
+    await check();
   } finally {
     release.resolve();
     await child;
   }
+}
+
+test('root deletion preserves protection while a known child awaits its parent read', { timeout: 10_000 }, async () => {
+  const bridge = await endBridge('end-pending-parent', { sessions: ROOT_AND_CHILD });
+  const { calls, fire, stream } = bridge;
+  await fire(shellEvent({ sessionID: 'ses_end' }));
+  writeEndFiles('ses_end');
+  await whileParentPending(bridge, async () => {
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.equal(ends(calls).length, 0);
+    assert.deepEqual(present('ses_end'), [true, true, true]);
+  });
   assert.equal(sent(calls.at(-1)).agent_id, 'ses_kid');
 });
+
+for (const guarded of [false, true]) {
+  test(`leaf deletion during middle resolution ${guarded ? 'retains guarded uncertainty' : 'allows cleanup'}`, { timeout: 10_000 }, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_kid: new Error('unavailable'),
+      ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };
+    const bridge = await endBridge(`end-pending-leaf-${guarded}`, { sessions, guarded });
+    const { context, calls, fire, stream } = bridge;
+    await fire(shellEvent({ sessionID: 'ses_end' }));
+    const leaf = shellEvent({ sessionID: 'ses_leaf' });
+    if (guarded) await context.hooks['execute.before'](leaf);
+    else await fire(leaf);
+    sessions.ses_kid = ROOT_AND_CHILD.ses_kid;
+    writeEndFiles('ses_end');
+    await whileParentPending(bridge, () => stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_leaf' } }]));
+    await stream.send(['ses_kid', 'ses_end'].map((sessionID) => ({ type: 'session.deleted', data: { sessionID } })));
+    assert.equal(ends(calls).length, guarded ? 0 : 1);
+    assert.deepEqual(present('ses_end'), [guarded, guarded, guarded]);
+  });
+}
 
 test('a descendant observed during the child query prevents cleanup, including through a grandchild', async () => {
   const sessions = { ...ROOT_AND_CHILD, ses_leaf: { parentID: 'ses_kid', location: { directory: CHILD_DIR } } };

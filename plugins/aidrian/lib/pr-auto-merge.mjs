@@ -849,7 +849,7 @@ function* checksProblems({ github: policy, state }, working, where) {
 // forge can close one whose base branch is deleted, or the read that would tell failed. It never moves such a pull
 // request to another base, since it may be someone else's work. `view` is the forge's answer for the pull request. A
 // fork's branch is not asked about: gh never deletes one.
-function keepBranchWhy(forge, pr, { headRefName: branch, isCrossRepository: fork }) {
+export function keepBranchWhy(forge, pr, { headRefName: branch, isCrossRepository: fork }) {
   if (fork === true) return null;
   let onto;
   try {

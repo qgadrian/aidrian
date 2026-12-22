@@ -8,9 +8,10 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { closingProblems, headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
@@ -250,7 +251,7 @@ function runCommand(t, r, argv, status, ghOptions = {}) {
 const OPEN = { state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false };
 const MERGE_7 = `gh pr merge 7 --repo github.com/acme/notes --squash --match-head-commit ${HEAD} --delete-branch`;
 
-test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, names the merge command, and never reads as done (#620, #622)', (t) => {
+test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, names the merge command, and never reads as done (#620, #622)', (t) => withGitFacts(() => {
   const r = repo(t);
   r.record((state) => finished(state));
   const plain = runCommand(t, r, ['7'], OPEN);
@@ -277,53 +278,41 @@ test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, nam
   assert.match(unsetDeleting.out[0], new RegExp(`then runs \`gh pr merge 7 --repo github\\.com/acme/notes --match-head-commit ${HEAD} --delete-branch\` with its flag$`, 'u'), 'no strategy set: the branch flag the team asks for stays');
   assert.doesNotMatch(keep.out[0], /[<>|]/u, 'nothing a shell reads as a redirect or a pipe');
   assert.equal(json(runCommand(t, r, ['7', '--json'], OPEN, { files: unset })).command, null, 'no strategy set: no command to run as it is');
-});
+}));
 
-test('a head branch that an open pull request is based on is kept: no command deletes it, and the verdict says why', (t) => {
+test('a head branch that an open pull request is based on is kept: no command deletes it, and the verdict says why', (t) => withGitFacts(() => {
   const r = repo(t);
   r.record((state) => finished(state));
   const kept = 'open pull request #8 is based on it, and deleting the base branch can close it';
-  const off = run(t, r, ['7', '--json'], { onto: [8] });
-  assert.deepEqual([off.code, json(off).deleteBranch, json(off).keepBranch], [0, false, kept], 'the merge stays allowed');
   assert.match(run(t, r, ['7'], { onto: [8] }).out[0], /: squash, keep the branch \(open pull request #8 is based on it, and deleting the base branch can close it\), keep the worktree$/u);
   const command = runCommand(t, r, ['7', '--json'], OPEN, { onto: [8] });
-  assert.equal(json(command).command, MERGE_7.replace(' --delete-branch', ''));
-  const plain = runCommand(t, r, ['7'], OPEN, { onto: [8] }).out[0];
-  assert.doesNotMatch(plain, /--delete-branch/u);
-  assert.ok(plain.endsWith(`. Keep the branch: ${kept}`), plain);
+  const given = json(command);
+  assert.deepEqual([command.code, given.effective, given.deleteBranch, given.keepBranch], [4, true, false, kept], 'the merge stays allowed');
+  assert.equal(given.command, MERGE_7.replace(' --delete-branch', ''));
   const noStrategy = runCommand(t, r, ['7'], OPEN, { onto: [8], files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, strategy: null }) } }).out[0];
   assert.doesNotMatch(noStrategy, /--delete-branch/u);
-  assert.equal(json(run(t, r, ['7', '--json'], { onto: [8, 9, 10, 11] })).keepBranch, 'open pull requests #8, #9, #10 and 1 more are based on it, and deleting the base branch can close them');
-  assert.equal(json(run(t, r, ['7', '--json'])).keepBranch, undefined, 'none based on it: no key');
-});
-
-test('a read of what is based on the head branch that fails keeps the branch, and never the merge; a fork\'s branch is not asked about', (t) => {
-  const r = repo(t);
-  r.record((state) => finished(state));
+  assert.ok(noStrategy.endsWith(`. Keep the branch: ${kept}`), noStrategy);
   const fails = () => {
     throw Object.assign(new Error('Command failed'), { stderr: 'gh: Server Error (HTTP 502)\n' });
   };
-  for (const [ghOptions, why] of [
-    [{ onto: fails }, /could not be read \(gh: Server Error \(HTTP 502\)\)$/u],
-    [{ onto: () => null }, /could not be read \(gh returned no list\)$/u],
-    [{ view: { headRefName: undefined } }, /could not be read \(gh returned no head branch\)$/u],
-  ]) {
-    const result = run(t, r, ['7', '--json'], ghOptions);
-    assert.deepEqual([result.code, json(result).deleteBranch], [0, false]);
-    assert.match(json(result).keepBranch, why);
-  }
-  const fork = run(t, r, ['7', '--json'], { view: { isCrossRepository: true, headRefName: 'main' }, onto: [8] });
-  assert.deepEqual([json(fork).deleteBranch, json(fork).keepBranch, fork.calls.some(([name]) => name === 'changesOnto')], [true, undefined, false]);
-});
-
-test('the Human\'s own merge reads why to keep the branch too: the gate off, or a team that keeps branches', (t) => {
-  const r = repo(t, { local: 'off' });
-  r.record((state) => finished(state));
-  const off = run(t, r, ['7', '--json'], { onto: [8] });
-  assert.deepEqual([off.code, json(off).reason, json(off).deleteBranch], [1, 'local', false]);
-  assert.match(json(off).keepBranch, /#8 is based on it/u);
+  const unread = run(t, r, ['7', '--json'], { onto: fails });
+  assert.deepEqual([unread.code, json(unread).deleteBranch], [0, false], 'a read that fails keeps the branch, and never the merge');
+  assert.equal(json(unread).keepBranch, 'whether an open pull request is based on it could not be read (gh: Server Error (HTTP 502))');
+  // The Human's own merge reads the answer too, when the gate is off or the team keeps branches.
+  const off = run(t, r, ['7', '--json'], { onto: [8], view: { reviewDecision: 'CHANGES_REQUESTED' } });
+  assert.deepEqual([off.code, json(off).reason, json(off).deleteBranch, json(off).keepBranch], [1, 'review', false, kept]);
   const keeps = run(t, r, ['7', '--json'], { onto: [8], files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, deleteBranch: false }) } });
-  assert.match(json(keeps).keepBranch, /#8 is based on it/u, 'a --delete-branch the Human typed is answered too');
+  assert.equal(json(keeps).keepBranch, kept, 'a --delete-branch the Human typed is answered too');
+}));
+
+test('keepBranchWhy names what is based on the head branch, or the read that failed, and asks nothing about a fork\'s branch', () => {
+  const why = (onto, view = {}) => keepBranchWhy(fakeForge({ onto }).forge, { repo: 'acme/notes', host: 'github.com' }, { headRefName: 'feat/x', isCrossRepository: false, ...view });
+  assert.match(why(() => null), /could not be read \(gh returned no list\)$/u);
+  assert.match(why([], { headRefName: undefined }), /could not be read \(gh returned no head branch\)$/u);
+  assert.equal(why([]), null);
+  assert.equal(why([8, 9]), 'open pull requests #8, #9 are based on it, and deleting the base branch can close them');
+  assert.equal(why([8, 9, 10, 11]), 'open pull requests #8, #9, #10 and 1 more are based on it, and deleting the base branch can close them');
+  assert.equal(why(() => assert.fail('asked about a fork'), { isCrossRepository: true }), null);
 });
 
 test('aidrian pr auto-merge exits 0 only when GitHub merged the pull request, queued it, or holds an auto-merge request for it, and says which', (t) => {

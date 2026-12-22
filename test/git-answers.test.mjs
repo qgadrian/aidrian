@@ -352,18 +352,21 @@ test('a git that never names the system`s config holds back no other call', POSI
   assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
 });
 
-test('the lookup of the system`s config takes no longer than the call it is for', POSIX, (t) => {
+test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {
   const { base, dir } = folder(t, INIT);
   const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
-  // Before its six seconds are over, it ends only by a signal it cannot catch.
-  env.PATH = gitNoting(base, 'case "$*" in *" var "*) trap "" TERM; sleep 6 ;; esac\nexec "$REAL" "$@"');
-  const began = performance.now();
-  // process-proof: only a real git that does not end shows how long the lookup may hold its call up
-  const answers = Array.from({ length: 4 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env, timeout: 500, killSignal: 'SIGKILL' }).stdout);
-  assert.deepEqual(answers, Array(4).fill(`${dir}\n`));
-  assert.ok(performance.now() - began < 1900, 'under the two seconds a lookup of its own may take');
-  assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
+  env.PATH = gitNoting(base, 'exec "$REAL" "$@"');
+  const asked = (options) => {
+    // process-proof: the log of a real git says whether the lookup ran before the call it is for
+    for (let i = 0; i < 6; i += 1) assert.equal(runGit(['rev-parse', '--show-toplevel'], dir, { env, ...options }).stdout, `${dir}\n`);
+    return / var GIT_CONFIG_SYSTEM/u.test(readFileSync(path.join(base, 'log'), 'utf8'));
+  };
+  assert.equal(asked({ timeout: 1000, killSignal: 'SIGKILL' }), false, 'as a hook reads with little time left');
+  assert.equal(asked({ timeout: 1999 }), false);
+  assert.equal(asked({ killSignal: 'SIGKILL' }), false);
+  assert.equal(asked({ timeout: 2000 }), true, 'a call with the time the lookup may take');
 });
+
 
 test('a call that asks for bytes gets bytes, whatever was kept', POSIX, (t) => {
   const { dir } = folder(t, INIT);
@@ -384,7 +387,7 @@ for (const [what, lookup] of [
     const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
     env.PATH = gitNoting(base, `case "$*" in *" var "*) ${lookup} ;; esac\nexec "$REAL" "$@"`);
     // process-proof: only counting the starts of a real git shows that every question still reaches it
-    const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env, timeout: 1000 }).stdout);
+    const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
     assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
     assert.equal(readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 6);
   });

@@ -93,6 +93,12 @@ At the start of every session and subagent, the hook prints:
 - in the main session only, on every host, a reminder to check the original assignment before the final reply.
   A standalone report ends the task. After progress or a child report, continue independent authorized work
   in the same turn without replaying completed actions. Respect pauses, cancellations, blockers and approvals.
+  For an explicitly authorized exchange between independent sessions, give the return session ID, a unique
+  request ID, blocker and evidence needed. Delivery leaves the request pending. On resolution or definitive
+  block the recipient replies once to the authorized original session with the request ID, blocker, outcome
+  and evidence. No acknowledgment follows. The owner matches sender, request ID and blocker
+  to a pending request, ignores stale or duplicate replies and checks the current assignment, approval, available
+  roles, latest state and ownership once before resuming unfinished authorized work under supervision.
   The reminder grants no permission and starts no turn;
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;

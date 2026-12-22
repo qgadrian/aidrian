@@ -1,13 +1,21 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { localTarget, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { atLaunchDirectory, localTarget, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 
 const target = (directory, workspaceID) => localTarget(process.execPath, directory, 'ses_Test', workspaceID);
+
+test('provider limits and snapshots require an accessible local launch directory', t => {
+  const here = process.cwd();
+  assert.equal(atLaunchDirectory(here), true);
+  assert.equal(atLaunchDirectory(here, 'wrk_other'), false);
+  assert.equal(atLaunchDirectory(undefined), false);
+  t.mock.method(process, 'cwd', () => { throw new Error('removed'); });
+  assert.equal(atLaunchDirectory(here), false);
+});
 
 test('polling drops cached rows before another read when cwd disappears', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -30,10 +38,10 @@ test('only the launched checkout or subdirectory qualifies, even with linked wor
     process.chdir(cwd);
     rmSync(base, { recursive: true, force: true });
   });
-  const git = (...args) => execFileSync('git', args, { cwd: base });
-  git('init', '-q');
-  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'initial', '--allow-empty');
-  git('worktree', 'add', '-q', '--detach', 'linked');
+  const metadata = join(base, '.git', 'worktrees', 'linked');
+  mkdirSync(metadata, { recursive: true });
+  mkdirSync(join(base, 'linked'));
+  writeFileSync(join(base, 'linked', '.git'), `gitdir: ${metadata}\n`);
   mkdirSync(join(base, 'sub'));
   for (const folder of ['sub', 'linked']) {
     process.chdir(join(base, folder));

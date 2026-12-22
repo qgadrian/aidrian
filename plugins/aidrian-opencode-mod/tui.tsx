@@ -3,7 +3,7 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
-import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
+import { atLaunchDirectory, localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -118,14 +118,22 @@ export default Plugin.define({
         const options = providerOptions()
         setGroups([])
         setLoaded(false)
-        if (location?.directory !== process.cwd()) return
+        if (!location) return
         const controller = new AbortController()
         let timer: ReturnType<typeof setTimeout>
+        function current() {
+          if (controller.signal.aborted) return false
+          if (atLaunchDirectory(location?.directory, location?.workspaceID)) return true
+          setGroups([])
+          setLoaded(false)
+          return false
+        }
         async function refreshLimits() {
+          if (!current()) return
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
           const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
           const next = await subscriptions(options, go, signal, ids)
-          if (controller.signal.aborted) return
+          if (!current()) return
           setGroups(next)
           setLoaded(true)
           timer = setTimeout(refreshLimits, 120000)

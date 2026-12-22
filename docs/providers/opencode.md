@@ -830,6 +830,7 @@ Partial and stale results are marked. Remove the entry to uninstall.
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
 cannot distinguish a remote directory without a workspace ID from a local one with the same path.
 The snapshot requires a root session without a workspace ID in the terminal launch directory.
+Provider limit reads apply the same check to the displayed session.
 Launch from the desired checkout or subdirectory. Losing that directory clears the rows and stops polling.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against

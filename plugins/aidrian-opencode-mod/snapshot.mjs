@@ -52,12 +52,13 @@ export function snapshotRefresh(publish, read = readSnapshot) {
   };
 }
 
-function atLaunchDirectory(directory) {
+export function atLaunchDirectory(directory, workspaceID) {
+  if (workspaceID !== undefined || typeof directory !== 'string') return false;
   try {
     if (!isAbsolute(directory) || resolve(directory) !== process.cwd()) return false;
     // A cached cwd can name a replacement checkout after the original was removed.
-    const cwd = statSync('.');
-    const named = statSync(directory);
+    const cwd = statSync('.', { bigint: true });
+    const named = statSync(directory, { bigint: true });
     return cwd.dev === named.dev && cwd.ino === named.ino;
   } catch {
     return false;
@@ -66,7 +67,7 @@ function atLaunchDirectory(directory) {
 
 export function localTarget(binary, directory, session, workspaceID) {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return;
-  if (workspaceID !== undefined || !/^ses_[a-zA-Z0-9]+$/u.test(session) || !atLaunchDirectory(directory)) return;
+  if (!/^ses_[a-zA-Z0-9]+$/u.test(session) || !atLaunchDirectory(directory, workspaceID)) return;
   return { binary, directory, session };
 }
 

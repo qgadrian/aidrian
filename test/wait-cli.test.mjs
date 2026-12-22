@@ -86,6 +86,8 @@ test('a task of a resumed session is found where the session`s own transcript sa
   transcript(base, []);
   transcript(base, [started('bresumed', file, { isSidechain: true })], 'a1');
   assert.equal(findTask({ id: 'bresumed', env }), file);
+  symlinkSync(path.join(base, 'config'), path.join(base, 'config-alias'));
+  assert.equal(findTask({ id: 'bresumed', env: { ...env, CLAUDE_CONFIG_DIR: path.join(base, 'config-alias') } }), file, 'a config folder that is a link');
   // The session's own folder comes first.
   const own = put('bresumed', 'own\n');
   assert.equal(findTask({ id: 'bresumed', env }), own);

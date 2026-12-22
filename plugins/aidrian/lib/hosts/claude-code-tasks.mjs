@@ -48,8 +48,9 @@ function transcripts(main) {
   } catch {
     // A session with no subagent has no such folder.
   }
-  const written = (file) => lstatSync(file).mtimeMs;
-  return [main, ...names.map((name) => path.join(folder, name)).filter(plainFile).sort((a, b) => written(b) - written(a))];
+  // The config folder may be reached through a link, as transcriptFile allows; a transcript itself may not be one.
+  const own = names.map((name) => ({ file: path.join(folder, name), stat: lstatSync(path.join(folder, name), { throwIfNoEntry: false }) }));
+  return [main, ...own.filter(({ stat }) => stat?.isFile()).sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).map(({ file }) => file)];
 }
 
 // Where the host says it writes the output of the background shell `id`, in the result it recorded for the call that

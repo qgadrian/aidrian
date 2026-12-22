@@ -64,7 +64,10 @@ function status(argv, project, { forge = forgeFor(project.root), held = () => ho
   if (inputs.signoffs.problem) return unverified('unreadable sign-off store');
   // The store is keyed by owner/name and number, not host. Never count an unbound or foreign approval,
   // or turn uncertainty about a required flow into a request for a new sign-off.
-  const entries = inputs.signoffs.flows;
+  // Strict store validation accepts either hex case. Only approvals of this commit can be ambiguous.
+  const entries = Object.fromEntries(Object.entries(inputs.signoffs.flows)
+    .filter(([, entry]) => entry.head.toLowerCase() === head)
+    .map(([id, entry]) => [id, { ...entry, head }]));
   const flows = Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.host === pr.host));
   const missing = signoffVerdict({ ...inputs, signoffs: { flows } });
   if (missing?.unsigned.some((id) => Object.hasOwn(entries, id) && !Object.hasOwn(flows, id))) {

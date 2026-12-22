@@ -62,11 +62,21 @@ test('signoff-status reads the store on a manual host and with both switches off
 
 test('signoff-status never counts legacy or other-host approvals for identical owner, number and SHA', (t) => {
   const r = repo(t);
-  r.record(forged(['payments']));
   const { forge } = cliForge(r.text);
   const entry = { repo: identity.repo, pr: 7, head: HEAD, flow: 'payments', by: 'reviewer' };
+  r.record(forged(['payments', 'shipping']));
+  recordHumanSignoff({ ...entry, head: OLD });
+  recordHumanSignoff({ ...entry, head: OLD, flow: 'shipping', host: 'other.example' });
+  assert.deepEqual(check(r, forge, 1), { ...pending, unsigned: ['payments', 'shipping'] },
+    'neither a legacy nor a foreign approval on an older head makes the current request ambiguous');
+  r.record(forged(['payments']));
   recordHumanSignoff(entry);
   check(r, forge, 3);
+  const file = signoffFile(identity.repo, 7);
+  const legacy = JSON.parse(readFileSync(file, 'utf8'));
+  legacy.flows.payments.head = HEAD.toUpperCase();
+  writeFileSync(file, JSON.stringify(legacy));
+  assert.match(check(r, forge, 3).why, /unknown or different forge host/u);
   recordHumanSignoff({ ...entry, host: 'github.com' });
   assert.deepEqual(check(r, forge, 0), clear);
   r.git('remote', 'set-url', 'origin', 'git@other.example:acme/notes.git');

@@ -2035,9 +2035,10 @@ including both paths of a rename. Only the Human's sign-off store supplies appro
 For each new flow approval, the store keeps the forge host when the same forge read supplies the signed
 head and a pull request URL matching the repository and number. If the review trail lacks the policy in an
 alternate config folder, that URL still binds the host but only flows the review named can be signed off.
-No host is inferred from a remote or added
-to old entries. A required approval without that host or from another host gives `unverified`, not `clear`
-or a request to sign again. This additional check applies only to `signoff-status`, not the merge gate.
+No host is inferred from a remote or added to old entries. For a required flow, an approval on the requested
+commit (regardless of hex case) without a host or from another host gives `unverified`. A valid approval on a
+different commit leaves the flow `pending`, regardless of host. Malformed evidence remains `unverified`.
+This additional check applies only to `signoff-status`, not the merge gate.
 
 | Exit | JSON `signoffs` | Meaning |
 | --- | --- | --- |

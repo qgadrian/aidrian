@@ -900,7 +900,11 @@ compaction, both before resume and at child idle. It remained available in the u
 the original marker through parent compaction. The bridge parses the original prompt
 at launch, keeping only marker paths and session details in memory for up to 256 launches.
 It checks child and root creation times and folders, role and immediate parent at idle.
-A resume cannot replace the original markers. Missed launches, restart and eviction can leave
+A resume cannot replace the original markers. When markers change, let prior work settle,
+reconcile completed actions and outstanding obligations, then launch a fresh child with the new markers.
+Resume the same child only with unchanged markers when the handback omits needed history.
+
+Missed launches, restart and eviction can leave
 no markers to check. `node scripts/opencode-launch-proof.mjs --bridge` verified one correction
 per turn for the original missing file across compaction, despite a different marker on resume.
 `node scripts/opencode-marker-proof.mjs` verified one correction for a

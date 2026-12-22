@@ -22,6 +22,18 @@ test('dropping an approach reconciles only authorized drafts and resumes the ass
   assert.match(section, /Keep unmet acceptance criteria open.*Resume remaining authorized work in the same turn/);
 });
 
+test('replacement briefs reconcile prior work before transferring handoff ownership', () => {
+  const path = '../plugins/aidrian/skills/orchestration/references/briefs.md';
+  const briefs = readFileSync(new URL(path, import.meta.url), 'utf8');
+  const section = title => briefs.split(`## ${title}\n`)[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  const correction = section('Retracting or replacing a brief');
+  assert.match(correction, /Reconcile prior actions.*verified state.*retired.*outstanding, with their owners/);
+  assert.match(correction, /Leave missing evidence unresolved.*never repeat a correction already made/);
+  const resume = section('Resume or fresh dispatch');
+  assert.match(resume, /binds handoff markers at launch.*changed markers, wait for prior work to settle.*fresh child/);
+  assert.match(resume, /With unchanged markers, resume the same child only when the work needs history/);
+});
+
 test('separate answers require handbacks without delaying urgent corrections', () => {
   const path = '../plugins/aidrian/skills/orchestration/references/briefs.md';
   const section = readFileSync(new URL(path, import.meta.url), 'utf8')

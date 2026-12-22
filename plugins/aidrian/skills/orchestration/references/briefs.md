@@ -47,7 +47,10 @@ A running agent may act on a brief before a retraction reaches it.
    When its work became obsolete while it waits on something, stop it: a message can wait until its turn ends.
 2. Read what it changed in its worktree: `git -C <worktree> status --porcelain`, `git -C <worktree> log --oneline <base>..HEAD`,
    and `git ls-remote --heads origin <branch>` for a push.
-3. Brief the correction from that state, naming each change to undo or keep.
+3. Reconcile prior actions against the original brief, the handback and the verified state. Record in the
+   replacement brief or handoff which obligations are retired and which remain outstanding, with their owners.
+   Leave missing evidence unresolved. Verify before retrying; never repeat a correction already made.
+4. Brief one owner on the remaining correction, naming each change to undo or keep.
 
 Never send a retraction and go on as if it landed.
 
@@ -70,7 +73,10 @@ A message to an agent that handed back resumes it with its whole history. Once i
 cache has expired: the resume writes that whole context to the cache again, often 200K tokens, and every later request
 carries it, about 3 times what a fresh agent's requests carry. So for new work, such as a follow-up, a fix round, or
 another review, dispatch a fresh agent of the same type, with its previous report and the new request as its brief.
-Resume it only when the work needs history that report leaves out. On Claude Code a hook refuses such a resume once,
+If the host binds handoff markers at launch, a resume cannot change them. For changed markers, wait for
+prior work to settle, reconcile it as above, then dispatch a fresh child with the new markers.
+With unchanged markers, resume the same child only when the work needs history that report leaves out.
+On Claude Code a hook refuses such a resume once,
 with the numbers; the same message sent again within 10 minutes goes through.
 
 For separate answers, wait for each handback before the next resume. For independent tasks, separate agents

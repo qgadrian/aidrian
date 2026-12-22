@@ -105,6 +105,19 @@ the reviewer saw only the declared skill, while the editor with `Skill` saw both
 The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
 attended session for approval; the export does not grant automatic access.
 
+### Convention scout on a fixed snapshot
+
+Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.6.6 and a private
+temporary directory. The disposable standalone project dispatches `convention-scout`
+with an inline diff. The child loads a synthetic `knowledge` skill and reads two
+read-only files. A third file and another skill must be refused. Only `read` and
+`skill` appear: a `grep` pattern grant cannot confine the search directory.
+
+The loopback model checks the two returned texts for a precedent, a counterexample
+and an absent alternative. Results cover only those literal forms in the supplied
+snapshot. The proof registers nothing outside the fixture and assumes no inherited
+project rules. Keep existing denials when selecting approved inputs.
+
 ### Managed global setup
 
 **Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`

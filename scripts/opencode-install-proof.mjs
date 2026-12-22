@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
 import { listeningURL } from './opencode-shell-create-proof.mjs';
+import { stopHost } from './opencode-inflight-proof.mjs';
 import { reminder } from './opencode-prompt-proof.mjs';
 import { idleSample, model, verifyHost, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
@@ -470,36 +471,89 @@ export function verifyRevision(dir, paths, trace, results, pinnedRoot) {
     new ProbeFailure('session start bytes at launch differ from Git'));
 }
 
-async function revisions({ cwd, env, opencode, local, tag, check }) {
+function revisionTrial({ cwd, env, opencode, local, tag, check }) {
   const git = (...args) => execFileSync(sandbox, ['-p', policy, 'git', ...args],
     { cwd: path.join(env.HOME, 'source'), env, timeout: 15000 });
   git('tag', 'v1.0.0');
   writeFileSync(path.join(env.HOME, 'revisions'), '');
   env.OPENCODE_SERVER_PASSWORD = crypto.randomUUID();
-  const host = spawn(sandbox, ['-p', local, opencode, 'serve', '--hostname', '127.0.0.1', '--port', '0'],
-    { cwd, env, timeout: 90000, stdio: ['ignore', 'pipe', 'ignore'] });
-  const closed = once(host, 'close');
-  try {
-    const url = await listeningURL(host.stdout);
-    host.stdout.resume();
-    const cli = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, ...args, '--server', url],
-      { cwd, env, timeout: 30000 });
-    const session = () => cli('run', '-m', 'localprobe/probe', 'Run the probe');
-    await session();
-    const first = check();
-    const hook = 'plugins/aidrian/scripts/hook-session-start.mjs';
-    appendFileSync(path.join(env.HOME, 'source', hook), '\n// Second revision\n');
-    git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qam', 'second');
-    await cli('plugin', 'check');
-    await cli('plugin', 'update');
-    await session();
+  const hook = 'plugins/aidrian/scripts/hook-session-start.mjs';
+  return {
+    tag, check,
+    start: signal => spawn(sandbox, ['-p', local, opencode, 'serve', '--hostname', '127.0.0.1', '--port', '0'],
+      { cwd, env, signal, stdio: ['ignore', 'pipe', 'ignore'] }),
+    cli: (url, ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, ...args, '--server', url],
+      { cwd, env, timeout: 30000 }),
+    change() {
+      appendFileSync(path.join(env.HOME, 'source', hook), '\n// Second revision\n');
+      git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qam', 'second');
+    },
     // Restore only the comparison bytes, never the branch or OpenCode's cache.
-    if (tag) git('restore', '--source=v1.0.0', hook);
-    check(tag ? first : undefined);
-    console.log(tag ? 'Tag kept the original hook and executable.' : 'Branch loaded the changed hook and matching executable.');
+    restore: () => git('restore', '--source=v1.0.0', hook),
+  };
+}
+
+async function revisions(host, { tag, check, cli, change, restore }) {
+  if (!host.stdout) {
+    // A failed spawn can return without pipes and report its error on the next tick.
+    await new Promise(resolve => process.nextTick(resolve));
+    throw new ProbeFailure('Private server failed');
+  }
+  const url = await listeningURL(host.stdout);
+  host.stdout.resume();
+  const session = () => cli(url, 'run', '-m', 'localprobe/probe', 'Run the probe');
+  await session();
+  const first = check();
+  change();
+  await cli(url, 'plugin', 'check');
+  await cli(url, 'plugin', 'update');
+  await session();
+  if (tag) restore();
+  check(tag ? first : undefined);
+}
+
+export async function withInstallCleanup(server, removeHome, prepare) {
+  let canRemoveHome = true;
+  try {
+    const trial = await prepare();
+    if (!trial) return;
+    const limit = new AbortController();
+    const host = trial.start(limit.signal);
+    canRemoveHome = false;
+    // An error is not a close. Keep observing both through startup, the clients and shutdown.
+    let serverError = false;
+    const onError = () => { serverError = true; };
+    const { promise: closed, resolve } = Promise.withResolvers();
+    const onClose = () => { canRemoveHome = true; resolve(); };
+    host.on('error', onError).once('close', onClose);
+    // Unlike spawn's timeout, this deadline can be disarmed before bounded shutdown takes over.
+    const timer = setTimeout(() => {
+      if (!canRemoveHome && host.exitCode === null && host.signalCode === null) limit.abort();
+    }, 90000);
+    let failure;
+    try {
+      await revisions(host, trial);
+    } catch (error) {
+      failure = error instanceof ProbeFailure ? error : new ProbeFailure('Revision operation failed');
+    } finally {
+      clearTimeout(timer);
+    }
+    try {
+      if (!canRemoveHome) await stopHost(host, undefined, closed);
+    } catch {
+      canRemoveHome = false;
+      throw new ProbeFailure('Private server close unconfirmed; private home retained');
+    } finally {
+      host.off('error', onError).off('close', onClose);
+    }
+    if (serverError) throw new ProbeFailure('Private server failed');
+    if (failure) throw failure;
+    const message = trial.tag ? 'Tag kept the original hook and executable.' : 'Branch loaded the changed hook and matching executable.';
+    console.log(message);
   } finally {
-    host.kill();
-    await closed;
+    server.close();
+    server.closeAllConnections();
+    if (canRemoveHome) removeHome();
   }
 }
 
@@ -568,7 +622,7 @@ async function run(candidate, mode, revision) {
       stream(res, { role: 'assistant', content: 'done' });
     }
   });
-  try {
+  return withInstallCleanup(server, () => rmSync(dir, { recursive: true, force: true }), async () => {
     const cwd = file('project');
     mkdirSync(cwd);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
@@ -605,7 +659,7 @@ async function run(candidate, mode, revision) {
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
     if (revision) {
-      return await revisions({ cwd, env, opencode, local, tag: revision === 'tag', check(pinned) {
+      return revisionTrial({ cwd, env, opencode, local, tag: revision === 'tag', check(pinned) {
         if (failure) throw failure;
         const root = installed();
         verifyDelivery(root, results ?? []);
@@ -683,11 +737,7 @@ async function run(candidate, mode, revision) {
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');
-  } finally {
-    server.close();
-    server.closeAllConnections();
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -65,8 +65,10 @@ and absence of fixed models. For each role, the native rules for `*`, `edit`, `s
 `subagent` had to match the fixture's wildcard allow followed by the packaged denials in order.
 Extra scoped rules fail this comparison even on unrestricted roles. Other actions are ignored.
 This checks configuration; the separate execution proof exercises six representative roles.
-The primary's first subagent tool
-listed each role and its description exactly once, without the separate coordinator alias.
+The observed `subagent` tool listed each role and its description exactly once, without the
+separate coordinator alias. The probe checks the offer, not whether it came on the first
+primary request. It cannot independently distinguish a title request, a first primary
+request with no tools and a retry.
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.
 
@@ -230,6 +232,16 @@ Discovery does not mean permission to load. On OpenCode 2.6.6,
 the reviewer saw only the declared skill, while the editor with `Skill` saw both fixtures.
 The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
 attended session for approval; the export does not grant automatic access.
+
+The probe accepts stable OpenCode 2.x releases. The [CI registration check](../contributing.md#build-and-check)
+has a separate pinned baseline. Each run of the probe must offer the editor both skills
+and `skill`, `edit`, `write`, `read`, `shell`, `question`, `glob`, `grep` and
+`opencode_worktree_remove`, but no delegation.
+The reviewer must see only `knowledge` and the tools `glob`, `grep`, `read` and `skill`.
+The unattended load must fail with `permission.rejected` and `non-interactive run cannot ask`
+without returning the skill body.
+Removal [shares the `edit` permission](#limits). The probe checks the offer only:
+it neither authorizes nor requests removal.
 
 ### Convention scout on a fixed snapshot
 
@@ -847,6 +859,8 @@ including compaction summaries (169 tokens in the loopback trial below). It coun
 on its own and never adds descendants, even when spending includes subagents. Unlike the Context gauge,
 the total does not depend on loaded replies. Zero displays as zero. Forks, active reverts, missing or
 invalid counters and totals outside the safe integer range hide the line.
+The Context section appears for a session total alone, even zero. A measured reply or positive
+spend can also show the section without a session total.
 
 OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
 rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. If the
@@ -881,10 +895,17 @@ Omit `alwaysShowProviders` for session providers only, or set it to `true` to pi
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
-default in either direction for totals, pins and all limit reads. Changing unrelated cockpit
-settings does not restart limit reads. **Refresh cockpit** requests fresh limits.
-Go checks for available limits even before the
-first model reply; Codex and Claude need a used or pinned provider.
+default in either direction for totals, pins and all limit reads. Go checks for available limits
+even before the first model reply; Codex and Claude need a used or pinned provider.
+
+Each mounted sidebar reads limits only when the selected session's directory matches the launch
+directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the
+location, ordered provider list or limit settings. Unrelated settings leave pending reads, results
+and the next poll alone. Leaving the launch directory or closing the section stops polling.
+The refresh ends when all sources respond or after 15 seconds, whichever comes first.
+The sidebar shows only readings received in time and clears old readings even if none arrived.
+The next poll starts two minutes later. Late or superseded readings cannot update the sidebar
+or start sharing Codex results. A cache write already submitted can finish without delaying the refresh.
 
 Subscription meters are independent of the Context meter:
 
@@ -947,6 +968,11 @@ Each server and its explicit `--server` clients share a fresh `OPENCODE_SERVER_P
 [OpenCode 2.6.6's CLI configuration](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/env.ts#L7-L13)
 accepts that legacy name for both roles when `OPENCODE_PASSWORD` is absent.
 Neither case contacts a public repository or the shared service.
+
+For both refs the probe gives the private server three seconds to exit after `SIGTERM`
+and, if still running, three more after `SIGKILL`. It waits at most three additional seconds
+for the pipes to close. Without confirmed closure the probe fails and keeps the private
+temporary home. The loopback model and its connections close even on failure.
 
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.
 - A tag entry, such as `#vX.Y.Z`, or a full commit stays where it is. To move it, change the tag in the entry.
@@ -1306,8 +1332,9 @@ reconcile completed actions and outstanding obligations, then launch a fresh chi
 Resume the same child only with unchanged markers when the handback omits needed history.
 
 Missed launches, restart and eviction can leave
-no markers to check. `node scripts/opencode-launch-proof.mjs --bridge` verified one correction
-per turn for the original missing file across compaction, despite a different marker on resume.
+no markers to check. In `node scripts/opencode-launch-proof.mjs --bridge`, Stop recorded one
+send-back per turn across compaction. The last user message on each correction request named
+the original missing file, despite a different marker on resume.
 `node scripts/opencode-marker-proof.mjs` verified one correction for a
 missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
@@ -1320,9 +1347,10 @@ socket can close between intent and the SDK call. The public session interrupt m
 the verified child, emit its interruption event and deliver a cancelled result to the parent.
 Silence or a timeout is inconclusive. The proof checks completed parent compaction at resume,
 a new user turn on the same child and one correction per turn naming only the original marker,
-despite a changed brief. The child must replay the earlier correction in place between the first
-draft and the new brief. Two corrections after the second draft fail even if the total count is
-right. Only the fresh corrected reply may reach the parent as completed.
+despite a changed brief. The child's history must retain the earlier correction before the new
+brief. Moving both corrections after the second draft fails even if the total count is right.
+This checks correction order, not whether each correction immediately follows the actual draft
+the provider sent. Only the fresh corrected reply may reach the parent as completed.
 The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
 neither when to retire the original assignment nor how to give a fresh assignment its own marker.
 
@@ -1353,9 +1381,11 @@ is inconclusive, not evidence of rejection or queuing.
 `node scripts/opencode-launch-proof.mjs --fresh` tests a new assignment, not a resume.
 After the first child completes in chat, the fixture places a late `done` file at the old path.
 The scripted parent explicitly retires that assignment. After parent compaction, the same role
-launches under a different child ID with a new marker. Each child gets one correction for its
-own marker and delivers one exact chat result. Neither delivers a file: the old file does not
-satisfy the new request. The script chooses retirement; this does not test model judgment.
+launches under a different child ID with a new marker. For each child, the probe saw one correction
+naming that child's marker and one exact chat result at the parent. Like `--bridge`, it counts
+only the last user message in each primary request. That can hide bundled corrections or duplicate
+deliveries, so it cannot establish exact counts. Neither child delivers a file: the old file
+does not satisfy the new request. The script chooses retirement; this does not test model judgment.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
@@ -2965,8 +2995,10 @@ The probe does not follow skill instructions or test model selection.
   On 2.6.6 and 2.6.7 `node scripts/opencode-jsonc-visibility-proof.mjs` checked project `opencode.jsonc` over
   global JSON and Markdown without registration or reload. For both sources, changing only the description
   preserved subagent mode and instructions. Disabled roles appeared in neither the prompt-time
-  `ctx.agent.list` result nor the first primary subagent catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)
-  remained in the list with `hidden: true` but not in the catalog. Visibility alone grants no permission.
+  `ctx.agent.list` result nor the observed `subagent` catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)
+  remained in the list with `hidden: true` but not in the catalog. Like the opt-in probe, this checks
+  the offer without independently establishing whether it came on the first primary request.
+  Visibility alone grants no permission.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.

@@ -27,6 +27,38 @@ test('a server ignoring termination gets a bounded forced shutdown', async (t) =
   assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
 });
 
+test('an exit between shutdown deadlines prevents escalation, even before the exit event', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const status of [{ exitCode: 0 }, { signalCode: 'SIGTERM' }]) {
+    const signals = [];
+    const host = Object.assign(new EventEmitter(), {
+      exitCode: null, signalCode: null, kill: signal => Boolean(signals.push(signal)),
+    });
+    const done = stopHost(host, 100);
+    t.mock.timers.tick(100);
+    Object.assign(host, status);
+    await done;
+    await stopHost(host);
+    t.mock.timers.tick(10000);
+    assert.deepEqual(signals, ['SIGTERM']);
+    assert.equal(host.listenerCount('exit'), 0);
+  }
+});
+
+test('a failed signal releases only the available pipes and never exposes the error', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const fail of [() => false, () => { throw new Error('private command output'); }]) {
+    const actions = [];
+    const host = Object.assign(new EventEmitter(), {
+      exitCode: null, signalCode: null, kill(signal) { actions.push(signal); return fail(); },
+      unref: () => actions.push('unref'), stdin: null, stderr: null, stdout: { destroy: () => actions.push('stdout') },
+    });
+    await assert.rejects(stopHost(host), { message: 'Private server shutdown failed' });
+    assert.deepEqual(actions, ['SIGTERM', 'unref', 'stdout']);
+    assert.equal(host.listenerCount('exit'), 0);
+  }
+});
+
 test('both shutdown deadlines expiring releases the child and all three pipes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const actions = [];

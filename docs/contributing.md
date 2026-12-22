@@ -26,6 +26,11 @@ A record is kept 30 days, the time GitHub allows a rerun in, so a partial rerun 
 the jobs that passed earlier left. `test/ci-workflow.test.mjs` holds the list the check looks for to the jobs' matrices,
 and each record's retention to those 30 days.
 
+Before recording success, `Tests (Node 24, 1/2)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
+checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
+CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
+as a pass when no test matches, so the pass count alone cannot prove registration.
+
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
 
@@ -173,9 +178,10 @@ machine whose name does not resolve each clone, checkout, or commit waits about 
   A longer skill moves detail into `references/` files that `SKILL.md` names, with when to read each,
   and a skill with several modes keeps each mode in `modes/<mode>.md`, read once the mode is selected.
 
-When `claude` and `codex` are on your PATH, `test/hosts.test.mjs` also checks the real hosts. Neither check runs a model.
+Locally, `test/hosts.test.mjs` checks the real hosts available on PATH unless `AIDRIAN_SKIP_HOSTS=1`. No model runs.
 
 - Claude Code validates the plugin and loads every agent, skill, and hook event.
+- OpenCode 2 or later loads the package in an isolated home with `--standalone` and registers the bridge hooks.
 - Codex installs every skill, lists manual-only skills in the explicit catalog, and shows implicit skills and agents in the project prompt.
 
 ## Model prices

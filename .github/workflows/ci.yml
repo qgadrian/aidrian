@@ -52,6 +52,23 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: npm test -- --test-shard="$SHARD/2"
 
+      - name: Require real OpenCode package registration
+        shell: bash
+        env:
+          NODE: ${{ matrix.node }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [[ "$NODE:$SHARD" != 24:1 ]]; then exit 0; fi
+          bin=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$bin/host.tar.gz" https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64-baseline.tar.gz
+          echo "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e  $bin/host.tar.gz" | sha256sum --check
+          tar -xzf "$bin/host.tar.gz" -C "$bin"
+          test -x "$bin/opencode"
+          # Node can count the file as a pass when no test matches. SKIP and TODO append a directive.
+          name="OpenCode loads the plugin folder as a package from its config, and the bridge's setup runs"
+          PATH="$bin:$PATH" node --test --test-reporter=tap --test-name-pattern="^$name$" test/hosts.test.mjs | tee "$bin/results.tap"
+          grep -Ex "ok [0-9]+ - $name" "$bin/results.tap"
+
       - name: Write the record that this shard passed
         run: echo passed > "$RUNNER_TEMP/passed"
 

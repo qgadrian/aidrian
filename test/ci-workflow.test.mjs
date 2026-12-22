@@ -137,6 +137,56 @@ test('the test shards are 1..N, and N is the total in the job name and in --test
   assert.match(runs[0].run, new RegExp(`^npm test -- --test-shard="\\$SHARD/${total}"$`, 'u'));
 });
 
+test('one shard verifies OpenCode before extraction and requires a real pass, not a skip', async (t) => {
+  const { jobs } = await ciWorkflow();
+  const { steps, strategy: { matrix } } = jobs.test;
+  const [step] = steps.filter((each) => each.run?.includes('opencode-linux'));
+  assert.equal(step.shell, 'bash');
+  assert.deepEqual(step.env, { NODE: '${{ matrix.node }}', SHARD: '${{ matrix.shard }}' });
+  assert.match(step.run, /https:\/\/github\.com\/anomalyco\/opencode\/releases\/download\/v2\.6\.6\/opencode-linux-x64-baseline\.tar\.gz/u);
+  assert.match(step.run, /66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e/u);
+  const dir = mkdtempSync(path.join(tmpdir(), 'host-step-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const name = "OpenCode loads the plugin folder as a package from its config, and the bridge's setup runs";
+  mkdirSync(path.join(dir, 'test'));
+  writeFileSync(path.join(dir, 'test/hosts.test.mjs'), `
+    import test from 'node:test';
+    const mode = process.env.MODE;
+    test(mode === 'missing' ? 'unrelated' : ${JSON.stringify(name)}, {
+      skip: mode === 'skip', todo: mode === 'todo',
+    }, () => {
+      if (mode === 'fail') throw Error('registration failed');
+      if (mode === 'late') process.exitCode = 1;
+    });
+  `);
+  const stubs = `
+    curl() { echo download; }
+    sha256sum() { cat >/dev/null; echo verify; return "$INVALID"; }
+    tar() { echo extract; ln -s /bin/sh "$bin/opencode"; }
+  `;
+  const run = (NODE, SHARD, overrides = {}) => spawnSync('bash', ['-eo', 'pipefail', '-c', stubs + step.run], {
+    cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, NODE, SHARD, INVALID: 0, ...overrides },
+  });
+  const selected = [];
+  for (const node of matrix.node) for (const shard of matrix.shard) {
+    const result = run(node, shard);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    if (!result.stdout) continue;
+    selected.push([node, shard]);
+    assert.ok(result.stdout.startsWith('download\nverify\nextract\nTAP version 13\n'));
+    assert.ok(result.stdout.includes(`ok 1 - ${name}\n`));
+  }
+  assert.deepEqual(selected, [[24, 1]]);
+  const invalid = run(24, 1, { INVALID: 1 });
+  assert.notEqual(invalid.status, 0);
+  assert.equal(invalid.stdout, 'download\nverify\n');
+  for (const MODE of ['missing', 'skip', 'todo', 'fail', 'late']) {
+    const result = run(24, 1, { MODE });
+    assert.notEqual(result.status, 0, `${MODE}: ${result.stdout}`);
+    if (MODE === 'late') assert.ok(result.stdout.includes(`ok 1 - ${name}\n`), 'tee cannot hide a later failure');
+  }
+});
+
 test('ci.yml pins every action by its commit, keeps no credentials, and puts no expression in a run: body', async () => {
   const { jobs } = await ciWorkflow();
   for (const [id, job] of Object.entries(jobs)) {

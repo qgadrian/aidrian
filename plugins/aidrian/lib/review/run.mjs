@@ -404,6 +404,10 @@ function finish(s, status, extra, flows = extra.flows) {
   }
   // Every result on a head whose review a fallback replaced says so.
   if (fallbacks.length) result.quota_fallback = fallbacks.map((stop) => ({ stage: stop.stage, replaces: stop.reviewer, choice: stop.choice, signed_off_by: stop.signoff?.by ?? null, note: quota.describe(stop) }));
+  // The bot's answer the loop settled though its card still records an earlier finding (pr-await-review.mjs
+  // latestBotSignal): the loop and merge trust differ on it, so every result that counts it says so.
+  const settled = passes.map(resultFor).find((each) => each?.bot?.settled_finding === true);
+  if (settled) result.human_merge = `the review bot's status card of ${settled.head.slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: nothing is left to fix, but a merge no Human asks for refuses this card, so the Human merges`;
   // Slice results of packings this head no longer makes count for nothing again: they leave the record. A pass of
   // this plan always stays.
   prunePasses(state, plan.slices, new Set(plan.stages.flatMap((stage) => stage.passes.map((pass) => pass.id))));

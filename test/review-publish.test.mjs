@@ -249,6 +249,18 @@ test('the posted copy keeps each accepted_by the step sets, the table\'s among t
   assert.deepEqual(copy.passes['engine:codex-local'].list.map((each) => [each.accepted_by, each.likelihood ?? null, each.affects ?? null, each.cost ?? null]), [['table', 'contrived', 'users', 'bounded'], ['late-round', null, null, null]]);
 });
 
+test('the posted record keeps what the review bot`s answer left, on a private and a public repository, so another machine names the Human merge too', () => {
+  const head = 'a'.repeat(40);
+  for (const bot of [{ kind: 'comment', review_id: null, settled_finding: true }, { kind: 'comment', review_id: null, holds_finding: true, threads_open: true }]) {
+    for (const visibility of ['PRIVATE', 'PUBLIC']) {
+      const planNote = { head, passes: { 'engine:pr-bot': { stage: 'remote', reviewer: 'pr-bot', security: false } }, pairs: [] };
+      const state = { ...emptyState(7, 'o/r'), planNote, passes: { 'engine:pr-bot': { head, reviewer: 'pr-bot', findings: 0, open: 0, bot } } };
+      const { copy, withheld } = postedCopy(state, { reading: { visibility, inside: true }, checker: { allows: () => true, failed: false }, names: [] });
+      assert.deepEqual([copy.passes['engine:pr-bot'].bot, withheld], [bot, 0], visibility);
+    }
+  }
+});
+
 test('a line break inside one element starts no body line with a slash command', () => {
   const head = 'a'.repeat(40);
   const state = { ...emptyState(7, 'o/r'), revision: 3, passes: { 'agent:x\n/approve': { head, reviewer: 'x', findings: 0, open: 0 } } };

@@ -51,7 +51,7 @@ import { forgeFor } from './forges/index.mjs';
 import { runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { repoFlag } from './remotes.mjs';
-import { cardState, isReviewSummaryCard, REVIEW_SUMMARY_CARD_MARKER } from './review/bot-card.mjs';
+import { cardState, isReviewSummaryCard, recordsEarlierOnly, REVIEW_SUMMARY_CARD_MARKER, sameBot } from './review/bot-card.mjs';
 import { holdToBase } from './review/in-force.mjs';
 import { RECEIPT_MARKER, REQUEST_COMMENT, REQUEST_INSTRUCTIONS, REQUEST_TEXT } from './review/request-text.mjs';
 
@@ -158,11 +158,33 @@ const cardRunning = (issueComments, reviewer, commit, since) => {
   return named || (Boolean(since) && ms(card.updated_at ?? card.created_at) >= ms(since));
 };
 
-// Whether a card's code review still holds a finding of the bot's own at its commit: either flag not false. The two
-// flags are the bot's ledger of its findings that still stand there (equal on every card seen), and only a later run of
-// the bot clears them, once the finding is fixed. A clean receipt speaks of that run's new findings alone, so beside such
-// a card it is no pass; merge trust reads the same flags (review/merge-trust.mjs botProblem).
+// Whether a card's code review still holds a finding of the bot's own: either flag not false. A clean receipt speaks of
+// that run's new findings alone, so beside such a card it is no pass by itself. Merge trust stops here
+// (review/merge-trust.mjs botProblem); the review loop also settles a card that only records an earlier finding, once
+// every thread of the bot's is resolved (latestBotSignal).
 const holdsFinding = (review) => review.has_any_findings !== false || review.has_unresolved_findings !== false;
+
+// The top-level inline comments of one review, as the bot history counts them (review/extension.mjs botRounds): a reply
+// is no finding.
+const inlineOf = (reviewComments, review) => reviewComments.filter((c) => c.pull_request_review_id === review.id && !c.in_reply_to_id);
+
+// Whether every review thread the reviewer opened is resolved, by `threads()`, the forge's findingThreads of the whole
+// pull request. A read that fails, a list without the thread of one of the reviewer's own comments, and an open thread
+// whose opener is unknown all answer no.
+const threadsResolved = (threads, reviewComments, reviewer) => {
+  let list = null;
+  try {
+    list = threads?.();
+  } catch {}
+  if (!Array.isArray(list)) return false;
+  const roots = new Set(list.map((thread) => thread?.comments?.[0]?.id));
+  const whole = reviewComments.every((c) => c.in_reply_to_id || !sameBot(c.user?.login, reviewer) || roots.has(c.id));
+  const byAnother = (thread) => {
+    const opener = thread?.comments?.[0]?.user?.login;
+    return typeof opener === 'string' && !sameBot(opener, reviewer);
+  };
+  return whole && list.every((thread) => thread?.resolved === true || byAnother(thread));
+};
 
 // Process exit code for a terminal status.
 export const exitCodeFor = (status) => {
@@ -291,7 +313,8 @@ export const reviewedCommit = (body) => (typeof body === 'string' ? body.match(R
 // alone may belong to an earlier head's review whose receipt came before the trigger, or whose receipt this read
 // missed. The usage-limit notice is classified `quota_exhausted` here and the status card dropped, so no caller can
 // mistake either for feedback; a card whose run failed is dropped with it. The failure notice is no signal at all.
-export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], reviewer, since }) => {
+// `threads` reads the pull request's review threads, and runs only when they decide the answer.
+export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], reviewer, since, threads = null }) => {
   const after = (iso) => Number.isFinite(ms(iso)) && (!since || ms(iso) >= ms(since));
   const review = reviews
     .filter((r) => r.user?.login === reviewer && after(r.submitted_at))
@@ -314,25 +337,31 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   ].filter(Boolean).sort((a, b) => ms(b.at) - ms(a.at))[0] ?? null;
   if (!newest) return null;
   if (newest.kind === 'review') {
-    // Top-level inline comments only, as the bot history counts them (review/extension.mjs botRounds): a reply is no finding.
-    const lineComments = reviewComments.filter((c) => c.pull_request_review_id === review.id && !c.in_reply_to_id).length;
+    const lineComments = inlineOf(reviewComments, review).length;
     return { kind: 'review', at: review.submitted_at, review_id: review.id, commit_id: review.commit_id, state: review.state, line_comments: lineComments };
   }
   const kind = isQuotaNotice(comment.body) ? 'quota_exhausted' : 'comment';
   const commit = reviewedCommit(comment.body);
   // `clean`: the status card that vouches for the comment's commit says its review completed with both flags false, or,
   // with no such card, the comment is the clean receipt. `holds_finding`: that card still holds a finding of the bot's
-  // own, so a receipt beside it is open review work (the bot's earlier threads still stand), never a pass.
+  // own, so a receipt beside it is open review work (the bot's earlier threads still stand).
+  // `settled_finding`, with `clean`: the card only records an earlier finding, the comment is the clean receipt, the bot
+  // left no inline comment on that commit, and every thread of its is resolved, so nothing is left to fix. Merge trust
+  // still refuses the card. `threads_open`, with `holds_finding`: the threads alone keep it from that.
   // `card_pending`: a clean receipt with no vouching card while the card still runs a review is not yet an answer, so
   // the wait goes on (`answers`) until the card completes or the wait times out.
   const card = kind === 'comment' ? vouchingReview(issueComments, reviewer, commit, comment, since) : null;
-  const holds = card !== null && holdsFinding(card);
+  const commented = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && inlineOf(reviewComments, r).length > 0);
+  const answered = card !== null && recordsEarlierOnly(card) && isCleanReceipt(comment.body) && !commented(card.commit_sha);
+  const settled = answered && threadsResolved(threads, reviewComments, reviewer);
+  const holds = card !== null && holdsFinding(card) && !settled;
   const receipt = kind === 'comment' && card === null && isCleanReceipt(comment.body);
   const pending = receipt && cardRunning(issueComments, reviewer, commit, since);
   const clean = kind === 'comment' && !holds && !pending && (card !== null || receipt);
   return {
     kind, at: comment.created_at, review_id: null, commit_id: card?.commit_sha ?? commit, state: null, line_comments: 0, comment_id: comment.id ?? null,
-    ...(clean ? { clean: true } : {}), ...(holds ? { holds_finding: true } : {}), ...(pending ? { card_pending: true } : {}),
+    ...(clean ? { clean: true } : {}), ...(settled ? { settled_finding: true } : {}),
+    ...(holds ? { holds_finding: true } : {}), ...(answered && !settled ? { threads_open: true } : {}), ...(pending ? { card_pending: true } : {}),
   };
 };
 
@@ -460,7 +489,7 @@ export const awaitReview = async (opts, { forge = awaitForge(), git = localGit()
   const evaluate = () => {
     head = s.pr.head?.sha ?? null;
     if (lagging()) return null;
-    signal = latestBotSignal({ ...s, reviewer: opts.reviewer, since });
+    signal = latestBotSignal({ ...s, reviewer: opts.reviewer, since, threads: () => forge.findingThreads(repo, n) });
     stale = isStale(signal, head, s.headCommittedAt, sinceHead);
     const ack = acknowledgement({ reactions: s.reactions, issueComments: s.issueComments, reviewer: opts.reviewer, since });
     // 👀 on a trigger for this head: the bot is mid-review, and a second request only costs another run.

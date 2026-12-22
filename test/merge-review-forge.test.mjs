@@ -208,11 +208,15 @@ test('the bot`s verdict needs the whole review list: a cut one refuses even besi
 test('a card of the head that still holds a finding of the bot`s own is refused by name, beside a clean receipt; one with both flags false passes', () => {
   const reviewer = `${BOT}[bot]`;
   const passes = (over) => botProblem(trailOf('{}', over), HEAD, reviewer);
-  const held = /its status card of that commit says its review finished with a finding of its own still unresolved there: a later review by the bot clears that once the finding is fixed; a receipt or a resolved thread does not$/u;
+  const held = /its status card of that commit says its review finished with a finding of its own still unresolved there: fix it, and the bot reviews the new head; a receipt does not pass it$/u;
+  // The card of a pull request whose findings were all answered can keep this one flag on every later head.
+  const earlier = /its status card of that commit says nothing is unresolved there but still records an earlier finding of its own, which a later review may never clear: the Human merges$/u;
   // The pull request this was learned on: the bot's card on the head kept its earlier finding, and the bot then posted a
   // clean receipt of the head, which speaks only of that run's new findings.
   assert.match(passes({ comments: [card(HEAD, { any: true, unresolved: true }), receipt()] }) ?? '', held, 'the card holds a finding beside a receipt of the head');
-  assert.match(passes({ comments: [card(HEAD, { any: true, unresolved: false })] }) ?? '', held, 'one flag not false is enough');
+  assert.match(passes({ comments: [card(HEAD, { any: true, unresolved: false })] }) ?? '', earlier, 'has_any_findings alone still refuses, and names the Human merge');
+  assert.match(passes({ comments: [card(HEAD, { any: true, unresolved: false }), receipt()] }) ?? '', earlier, 'beside the clean receipt that settles the review loop');
+  assert.match(passes({ comments: [card(HEAD, { any: true, unresolved: null })] }) ?? '', held, 'a flag that is not exactly false reads as unresolved');
   assert.match(passes({ comments: [card(HEAD, { any: false, unresolved: true })] }) ?? '', held);
   // The bot's own whole card of the head with both flags false passes, whatever it said of an older commit.
   assert.equal(passes({ comments: [card(HEAD), receipt()], reviews: [{ login: BOT, bot: true, state: 'COMMENTED', commit: OLD, at: 'x' }] }), null, 'a review with findings of an older commit');

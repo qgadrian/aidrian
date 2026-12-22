@@ -93,6 +93,8 @@ export PATH="${aidrian_dir}bin:$PATH"
   and the session-length reminder read Claude Code transcripts only and stay quiet.
 - The adapter lists no [model prices](../dispatch-log.md#model-prices): no Codex transcript is read, so no cost is estimated.
   OpenAI's price page is `https://developers.openai.com/api/docs/pricing`; rows come with a transcript reader.
+- Not checked: a review step from a Codex session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host.
 - The subagent-stop and session-end inputs are not verified.
   Those hooks run, write nothing they cannot read, and never send a Codex agent back.
 - No [handoff continuation](../handoff.md#continue) route runs here: the adapter lists none, so every

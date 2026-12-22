@@ -136,7 +136,8 @@ export async function runStages(s) {
   // The bot's answer for this head, recorded as its pass's result. A 👍, or the clean comment it answers a draft with
   // (pr-await-review.mjs latestBotSignal `clean`), leaves nothing open; any other answer holds at least one finding.
   // `holds_finding`: a receipt beside the bot's status card that still holds one of its findings at this head, kept on
-  // the record so `fix_required` says the open work is the bot's earlier threads, not this answer.
+  // the record so `fix_required` says the open work is the bot's earlier threads, not this answer. `threads_open` and
+  // `settled_finding` stay on it too: the first is read again below, the second is what the step reports (run.mjs finish).
   const recordBot = (pass, bot) => {
     // An approving review with no inline comment is clean too, as the bot history reads it (extension.mjs botRounds).
     const approves = bot.signal?.kind === 'review' && bot.signal.state === 'APPROVED' && !(bot.signal.line_comments >= 1);
@@ -145,10 +146,19 @@ export async function runStages(s) {
     const holds = !clean && bot.signal?.holds_finding === true;
     // With no inline comment to count, the one open finding is a floor: the answer may hold more (extension.mjs signals).
     const floor = !clean && !(bot.signal?.line_comments >= 1);
-    const signal = { kind: bot.signal?.kind ?? null, review_id: bot.signal?.review_id ?? null, ...(holds ? { holds_finding: true } : {}) };
+    const settled = clean && bot.signal?.settled_finding === true;
+    const threadsOpen = holds && bot.signal?.threads_open === true;
+    const signal = { kind: bot.signal?.kind ?? null, review_id: bot.signal?.review_id ?? null, ...(holds ? { holds_finding: true } : {}), ...(threadsOpen ? { threads_open: true } : {}), ...(settled ? { settled_finding: true } : {}) };
     state.passes[pass.id] = { head, reviewer: pass.reviewer, findings: open, open, ...(floor ? { floor: true } : {}), bot: signal, at: new Date().toISOString() };
     recorded = true;
+    reread.delete(pass.id);
   };
+  // The bot's answers on this head that only its open threads hold: no push is needed to resolve a thread, so the step
+  // reads each again, with no new request, and the result on record stands until it has.
+  const reread = new Set(passes.filter((pass) => {
+    const result = resultFor(pass);
+    return result?.head === head && result.bot?.threads_open === true;
+  }).map((pass) => pass.id));
   // A request a wait posted, from either call, is on record for the head it asked about (`requested_head`), never
   // the last head the wait saw: the pull request may have moved past either since. Returns whether it asked about
   // this step's head.
@@ -183,7 +193,7 @@ export async function runStages(s) {
   // In the last round the final stage runs first and is judged last, once the earlier stages' verdicts are in.
   const order = lastRound && plan.stages.length > 1 && finalStage ? [{ stage: finalStage, runOnly: true }, ...plan.stages.map((stage) => ({ stage }))] : plan.stages.map((stage) => ({ stage }));
   for (const { stage, runOnly } of order) {
-    const unfinished = stage.passes.filter((pass) => !resultFor(pass));
+    const unfinished = stage.passes.filter((pass) => !resultFor(pass) || reread.has(pass.id));
     // A pass runs once the passes it comes after have results: the cross-cutting pass waits for every slice.
     const pending = unfinished.filter((pass) => (pass.after ?? []).every((id) => resultFor(stage.passes.find((each) => each.id === id) ?? { id })));
     if (unfinished.length && !pending.length) return finish('incomplete', { reason: `${unfinished.map((pass) => pass.id).join(', ')} wait for passes that cannot finish`, retry_recommended: false });
@@ -261,7 +271,7 @@ export async function runStages(s) {
         // raises the cap the request records. A head already asked about is only waited for, never asked about again.
         const waiting = plan.stages.slice(0, plan.stages.indexOf(stage)).flatMap((each) => each.passes).filter((pass) => !resultFor(pass));
         if (waiting.length) return finish('incomplete', { reason: `the review bot waits for ${waiting.map((pass) => pass.id).join(', ')}`, retry_recommended: true });
-        const bot = await botWait({ request: !sameCommit(state.botRequest?.head, head) });
+        const bot = await botWait({ request: !reread.has(remote.id) && !sameCommit(state.botRequest?.head, head) });
         noteRequest(bot);
         if (bot.status === 'head_moved') {
           undoRound();
@@ -302,7 +312,7 @@ export async function runStages(s) {
       // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.
       return (lastRound ? capReached : (extra) => finish('fix_required', extra))({
         stage: stage.name,
-        open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
+        open: open.map(([pass, result]) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head, open: result.open, findings: result.list ?? null, ...(result.floor === true ? { floor: true } : {}), ...(result.bot?.holds_finding ? { holds_finding: true } : {}), ...(result.bot?.threads_open ? { threads_open: true } : {}), ...(result.dropped?.length ? { dropped: result.dropped } : {}) })),
         // One entry per mistake when slices and the cross pass report the same one.
         ...(stage.passes.some((pass) => pass.role) ? { findings_merged: dedupe(open.map(([pass, result]) => [pass.id, result.list ?? []])) } : {}),
         flows: unsigned.map(([flow, status]) => flowEntry(s, flow, status)),

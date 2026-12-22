@@ -78,8 +78,11 @@ crosses them.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
   A bot entry with `holds_finding`: the bot's status card of the head still holds a finding of its own. Read the bot's
-  current answer and its existing threads, resolved and outdated ones too, fix what still stands, and push. Resolving a
-  thread clears nothing; the bot's review of the next head does, once the finding is fixed.
+  current answer and its existing threads, resolved and outdated ones too, fix what still stands, and push.
+  With `threads_open` too, the card has nothing unresolved, and the bot's threads alone hold the head: one is not
+  resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
+  resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
+  whose finding still stands.
 - `flows[]`: flows not signed off: `violated` invariants are findings to fix; `unverified` need a verdict with evidence.
   A `disputed` invariant has a `violated` verdict and another reviewer's `holds` or `not_affected` with evidence.
   When the fix is wrong, settle it through the entry's `settle` route below, else ask the Human which side is right,
@@ -135,6 +138,9 @@ the change does not touch. A push that touches only comments, docs, or tests kee
 still re-review it, in delta context; a quiet push changes only the round count. `residuals` on any result lists the
 findings the step accepted, late-round low ones and those the disposition table accepted on the reviewer's own axes,
 which go into the body's Accepted residuals.
+`human_merge` on any result: the bot's card still records an earlier finding although nothing is left to fix. Put that
+line in the report. A merge with no Human present is refused, so leave the merge to the Human, and never push or ask
+the bot again to clear the card.
 
 ## `timed_out`
 

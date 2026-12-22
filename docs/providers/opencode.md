@@ -147,9 +147,6 @@ in the open session, in one new session, or as the project or personal
 default for new orchestrator sessions. The terminal stores
 these choices privately. Project selections take precedence across worktrees sharing
 an Aidrian project ID. Existing terminal agent exceptions remain directory-specific.
-Saving or clearing a project default requires the same verified project throughout.
-If the terminal or selected session leaves the launch directory, return there and
-reopen Model profiles. The home screen needs no open session.
 When starting a session or explicitly applying a named profile, each role takes both model
 and effort from the profile, including its fallback, ahead of team and personal project settings.
 Explicit terminal choices for individual roles still win within the profile's providers.
@@ -189,6 +186,9 @@ Cancel discards the draft. Saving alone does not select a new profile. Editing a
 one affects future launches. Renaming updates project and personal selections.
 If a profile changes, disappears or gets renamed during preview, reopen the picker
 and review the assignments again before setting a default.
+Saving or clearing a project default requires the same verified project throughout.
+If the terminal or selected session leaves the launch directory, return there and
+reopen Model profiles. The home screen needs no open session.
 Deleting a profile clears a matching personal default and switches matching project
 selections to native inheritance. Existing sessions keep their original assignments.
 

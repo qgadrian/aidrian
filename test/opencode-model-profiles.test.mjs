@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -83,15 +84,29 @@ test('project can select inheritance and clear preferences offline', async t => 
   ]);
 });
 
-test('project defaults require the original directory through the storage mutation', async () => {
+test('project defaults require the original directory and identity through the storage mutation', async t => {
+  const cwd = process.cwd();
+  const fixture = mkdtempSync(join(tmpdir(), 'profile-identity-'));
+  t.after(() => { process.chdir(cwd); rmSync(fixture, { recursive: true, force: true }); });
+  process.chdir(fixture);
   const directory = process.cwd();
+  execFileSync('git', ['init', '-q']);
+  mkdirSync('.aidrian');
+  writeFileSync('.aidrian/config.json', '{"version":1}');
   const project = findProject(directory);
-  const id = project ? projectId(project) : directory;
+  const origin = name => execFileSync('git', ['config', '--local', 'remote.origin.url', `https://example.org/team/${name}.git`]);
+  origin('second');
+  const other = projectId(project);
+  origin('first');
+  const id = projectId(project);
+  assert.notEqual(id, other);
+  const before = { [id]: 'openai', [other]: 'openai-low' };
   for (const action of ['project', 'clear-project']) {
-    for (const change of ['terminal', 'session', 'storage', 'unknown', 'none']) {
-      const state = { projects: {}, selections: { [id]: 'openai' } };
+    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'none']) {
+      origin('first');
+      const state = { projects: {}, selections: { ...before } };
       const location = { directory: change === 'unknown' ? '/' : directory };
-      const session = { id: 'ses_test', location: { directory } };
+      let session = { id: 'ses_test', location: { directory } };
       const keys = action === 'project' ? ['profiles', 'inherit', 'project'] : ['profiles', 'clear-project'];
       const alerts = [];
       const menu = settings({
@@ -104,7 +119,7 @@ test('project defaults require the original directory through the storage mutati
           location: { model: { sync() {}, list: () => [] } } },
         client: { rpc: () => ({ inspect: () => ({ directory, roles }) }) },
         ui: {
-          router: { current: () => ({ type: 'session', sessionID: session.id }) },
+          router: { current: () => ({ type: 'session', sessionID: 'ses_test' }) },
           model: { current: () => undefined },
           dialog: {
             confirm: () => true, alert: ({ message }) => alerts.push(message),
@@ -113,6 +128,9 @@ test('project defaults require the original directory through the storage mutati
               if (key !== 'profiles' && change === 'unknown') location.directory = directory;
               if (!keys.length && change === 'terminal') location.directory = '/';
               if (!keys.length && change === 'session') session.location.directory = '/';
+              if (!keys.length && change === 'missing') session = undefined;
+              if (!keys.length && change === 'mismatch') session.id = 'ses_other';
+              if (!keys.length && change === 'identity') origin('second');
               return key;
             },
           },
@@ -120,8 +138,10 @@ test('project defaults require the original directory through the storage mutati
       });
       await menu.commands[0].run();
       assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
-      const expected = action === 'project' ? { [id]: 'inherit' } : {};
-      assert.deepEqual(state.selections, change === 'none' ? expected : { [id]: 'openai' });
+      assert.deepEqual(keys, [], `${action}: ${change}: ${alerts.join()}`);
+      if (change === 'identity') assert.equal(projectId(project), other);
+      const expected = action === 'project' ? { ...before, [id]: 'inherit' } : { [other]: before[other] };
+      assert.deepEqual(state.selections, change === 'none' ? expected : before);
     }
   }
 });

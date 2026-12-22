@@ -32,9 +32,9 @@ const git = (cwd, ...args) => {
 
 // A project on `branch` whose `upstream` remote names acme/notes on github.com (origin stays unset unless `remotes`
 // names it, so the merged-heads read starts no forge call), with its own state root, a fake gh that logs each call,
-// answers a list of merged pull requests with none, and anything else with what `answer` last set, and a fake git before
-// the real one that logs each call's argv, folder, and environment, which is the minimal one `env` gives the command.
-function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme/notes.git' }, failRemotes = false, failList = false } = {}) {
+// answers a list of merged pull requests with none, and anything else with what `answer` last set. Only tests that
+// inspect git calls or inject failures wrap the real git, recording each call before it runs or fails.
+function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme/notes.git' }, recordGit = false, failRemotes = false, failList = false } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-snapshot-links-')));
   const dir = path.join(base, 'project');
   mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
@@ -53,12 +53,14 @@ function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme
   const record = (log) => `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), env: process.env, input }) + '\\n');\n`;
   writeFileSync(path.join(bin, 'gh'), `#!${process.execPath}\nconst fs = require('node:fs');\nconst input = process.argv.includes('--input') ? fs.readFileSync(0, 'utf8') : null;\n${record(ghLog)}` +
     `const { text } = process.argv.includes('list') ? { text: '[]' } : JSON.parse(fs.readFileSync(${JSON.stringify(answerFile)}, 'utf8'));\nprocess.stdout.write(text);\n`);
-  const fail = (failRemotes ? `if (process.argv.includes('--get-regexp')) { process.exitCode = 128; return; }\n` : '')
-    + (failList ? `if (process.argv.includes('--porcelain')) { process.exitCode = 128; return; }\n` : '');
-  writeFileSync(path.join(bin, 'git'), `#!${process.execPath}\nconst input = null;\n${record(gitLog)}(() => {\n${fail}` +
-    `const r = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, process.argv.slice(2), { stdio: 'inherit' });\nprocess.exitCode = r.status ?? 1;\n})();\n`);
   chmodSync(path.join(bin, 'gh'), 0o755);
-  chmodSync(path.join(bin, 'git'), 0o755);
+  if (recordGit || failRemotes || failList) {
+    const fail = (failRemotes ? `if (process.argv.includes('--get-regexp')) { process.exitCode = 128; return; }\n` : '')
+      + (failList ? `if (process.argv.includes('--porcelain')) { process.exitCode = 128; return; }\n` : '');
+    writeFileSync(path.join(bin, 'git'), `#!${process.execPath}\nconst input = null;\n${record(gitLog)}(() => {\n${fail}` +
+      `const r = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, process.argv.slice(2), { stdio: 'inherit' });\nprocess.exitCode = r.status ?? 1;\n})();\n`);
+    chmodSync(path.join(bin, 'git'), 0o755);
+  }
   const answer = (value) => writeFileSync(answerFile, JSON.stringify({ text: JSON.stringify(value) }));
   answer({ data: {} });
   // The command, and the doubles that log their environment, see only what the snapshot needs, never the runner's
@@ -82,7 +84,11 @@ function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme
   const ghCalls = () => lines(ghLog);
   // Each git call's own arguments: the plugin runs every one with the hardened settings first (lib/git.mjs GATE_CONFIG).
   const plain = (args) => (GATE_CONFIG.every((each, i) => args[i] === each) ? args.slice(GATE_CONFIG.length) : args);
-  const gitCalls = () => lines(gitLog).map((call) => ({ ...call, args: plain(call.args) }));
+  const gitCalls = () => {
+    const calls = lines(gitLog);
+    assert.ok(calls.length > 0, 'expected recorded git calls');
+    return calls.map((call) => ({ ...call, args: plain(call.args) }));
+  };
   const variables = () => ghCalls().filter((call) => call.input).map((call) => JSON.parse(call.input).variables);
   return { base, dir, state, env, run, answer, ledger, hop, folder, projectState, store, ghCalls, gitCalls, variables };
 }
@@ -156,10 +162,12 @@ test('25 own refs leave the parent`s file unread; 20 own and 10 of the parent se
 
 test('a parent`s pushed row on gitlab.com, in a project whose remote names it, counts and shows unsupported and inherited', { skip: !POSIX }, () => {
   const env = setup({ remotes: { upstream: 'https://gitlab.com/acme/notes.git' } });
+  assert.equal(existsSync(path.join(env.base, 'bin', 'git')), false);
   env.ledger(ID, []);
   env.ledger(PARENT, [row({ kind: 'pushed', host: 'gitlab.com', branch: 'feat/x' }, 1)]);
   env.hop(ID, PARENT);
   const json = env.run(['--session', ID]);
+  assert.equal(existsSync(path.join(env.base, 'git.log')), false);
   assert.deepEqual(json.prs.map(({ host, unsupported, inherited }) => [host, unsupported, inherited]), [['gitlab.com', true, true]]);
   assert.deepEqual(env.ghCalls(), []);
 });
@@ -171,6 +179,7 @@ test('remotes that git cannot read hand nothing down, and fail no section', { sk
   env.hop(ID, PARENT);
   env.answer(answerFor([1]));
   const json = env.run(['--session', ID]);
+  assert.ok(env.gitCalls().some(({ args }) => args.includes('--get-regexp')));
   assert.deepEqual(sentNumbers(env.variables()[0]), [1]);
   assert.deepEqual([json.prs.map(({ number }) => number), json.tickets, json.errors], [[1], [], []]);
 });
@@ -207,7 +216,7 @@ test('the tickets come from the current branch, then the session`s pushed rows, 
 });
 
 test('an own key and a parent`s key both show, the own first; the tickets read origin from the remotes` one config read', { skip: !POSIX }, () => {
-  const env = setup({ remotes: ORIGIN });
+  const env = setup({ remotes: ORIGIN, recordGit: true });
   env.ledger(ID, [row({ kind: 'pushed', branch: 'fix/42-own' }, 1), row({ kind: 'touched', branch: 'fix/43-own', path: 'other/repo' }, 3)]);
   env.ledger(PARENT, [row({ kind: 'pushed', branch: 'fix/5-parent' }, 2)]);
   env.hop(ID, PARENT);
@@ -240,7 +249,7 @@ test('a fetch mirror rewriting origin keeps a pushed row`s #7 and a same-reposit
 });
 
 test('no row value reaches a process`s argv, environment, or folder; the forge gets the selected refs on stdin, as GraphQL variables', { skip: !POSIX }, () => {
-  const env = setup();
+  const env = setup({ recordGit: true });
   const madeUp = path.join(env.base, 'made', 'up');
   const branch = 'fix/7--upload-pack=evil';
   env.ledger(ID, [row({ kind: 'pushed', branch, cwd: madeUp }, 1)]);
@@ -262,7 +271,7 @@ test('no row value reaches a process`s argv, environment, or folder; the forge g
   assert.deepEqual(own.filter(({ args }) => args.includes('--get-regexp')).map(({ args }) => args), [['config', '--get-regexp', '^(remote\\..*\\.(url|pushurl)|branch\\..*\\.merge)$']], 'the remotes, once, with constant arguments');
   assert.ok(own.some(({ args }) => args.join(' ') === 'symbolic-ref --quiet --short HEAD'));
   assert.ok(own.some(({ args }) => args[0] === 'config' && args[1] === '--get-regexp'));
-  const alone = setup();
+  const alone = setup({ recordGit: true });
   alone.ledger(ID, [row({ number: 1 }, 1)]);
   alone.answer(answerFor([1]));
   alone.run(['--session', ID]);
@@ -325,7 +334,7 @@ const linkRow = (fields, minute = 0) => ({ at: new Date(Date.UTC(2026, 10, 18, 8
 const links = (env, id, rows) => writeFileSync(path.join(env.folder(id), 'links.jsonl'), rows.map((each) => `${JSON.stringify(each)}\n`).join(''), { mode: 0o600 });
 
 test('links shows the session`s worktree as git lists it, own, then the parent`s inherited; the list is read once', { skip: !POSIX }, () => {
-  const env = setup();
+  const env = setup({ recordGit: true });
   const listed = withWorktree(env, 'feat/own');
   links(env, ID, [linkRow({ branch: 'feat/own', cwd: listed }, 1)]);
   const lists = (args) => {
@@ -365,11 +374,12 @@ test('links is null with links in errors when the session`s links cannot be read
   const failing = setup({ failList: true });
   links(failing, ID, [linkRow({}, 1)]);
   const json = failing.run(['--session', ID]);
+  assert.ok(failing.gitCalls().some(({ args }) => args.includes('--porcelain')));
   assert.deepEqual([json.links, json.errors.includes('links')], [null, true]);
 });
 
 test('a links row names no process folder or argument, and a cwd that is a named pipe or an unreadable folder changes nothing', { skip: !POSIX }, () => {
-  const env = setup();
+  const env = setup({ recordGit: true });
   const pipe = path.join(env.base, 'pipe');
   spawnSync('mkfifo', [pipe]);
   const locked = path.join(env.base, 'locked');
@@ -411,7 +421,7 @@ test('the git and gh doubles never see the runner`s own variables, such as a for
     if (saved === undefined) delete process.env.GH_TOKEN;
     else process.env.GH_TOKEN = saved;
   });
-  const env = setup();
+  const env = setup({ recordGit: true });
   env.ledger(ID, [row({ number: 1 }, 1)]);
   env.answer(answerFor([1]));
   env.run(['--session', ID]);

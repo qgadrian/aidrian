@@ -66,6 +66,50 @@ test('a task that ends during the wait returns at once, with its exit code and t
   assert.equal(time.waited(), 4, 'no second longer than the task took');
 });
 
+// The transcript the host keeps of SESSION under `base`, with a row for each of `rows`, and `agent`'s with its own.
+function transcript(base, rows, agent) {
+  const folder = path.join(base, 'config/projects/-work-app', ...(agent ? [SESSION, 'subagents'] : []));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, agent ? `agent-${agent}.jsonl` : `${SESSION}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+}
+const started = (id, file, more = {}) => ({ type: 'user', sessionId: SESSION, toolUseResult: { stdout: '', backgroundTaskId: id, backgroundOutputPath: file }, ...more });
+
+test('a task of a resumed session is found where the session`s own transcript says the host writes it', async (t) => {
+  const { base, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const file = put('bresumed', 'late\n\n[exited with code 4]\n', OTHER);
+  assert.equal((await wait(['bresumed'], { env })).status, 2, 'no transcript names it, so it may be another session`s');
+  transcript(base, [started('bresumed', file)]);
+  assert.deepEqual((await wait(['bresumed'], { env })).out.slice(0, 2), ['ended bresumed', 'exit code: 4']);
+  assert.equal(findTask({ id: 'bother', env }), null, 'another task beside it, which this transcript does not name');
+  // A subagent's own transcript names what it started.
+  transcript(base, []);
+  transcript(base, [started('bresumed', file, { isSidechain: true })], 'a1');
+  assert.equal(findTask({ id: 'bresumed', env }), file);
+  // The session's own folder comes first.
+  const own = put('bresumed', 'own\n');
+  assert.equal(findTask({ id: 'bresumed', env }), own);
+});
+
+test('a path the transcript names is read only in the host`s temp folder, at a task`s own place, through no link', (t) => {
+  const { base, root, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const good = put('btask', 'x\n', OTHER);
+  const outside = path.join(base, 'elsewhere/-work-app', OTHER, 'tasks/btask.output');
+  const deep = path.join(root, '-work-app', OTHER, 'more/tasks/btask.output');
+  const shallow = path.join(root, OTHER, 'tasks/btask.output');
+  const linked = path.join(root, '-linked', OTHER, 'tasks/btask.output');
+  for (const file of [outside, deep, shallow, linked]) mkdirSync(path.dirname(file), { recursive: true });
+  for (const file of [outside, deep, shallow]) writeFileSync(file, 'x\n');
+  symlinkSync(good, linked);
+  const found = (row) => (transcript(base, [row]), findTask({ id: 'btask', env }));
+  assert.equal(found(started('btask', good)), good);
+  for (const file of [outside, deep, shallow, linked, path.join(root, '-work-app', OTHER, 'tasks/bother.output'), `${root}/-work-app/../-work-app/${OTHER}/tasks/btask.output`, 7]) assert.equal(found(started('btask', file)), null, String(file));
+  assert.equal(found(started('btask', good, { sessionId: OTHER })), null, 'a row of another session');
+  assert.equal(found(started('btask', good, { type: 'assistant' })), null, 'a row that is no result');
+  assert.equal(found({ type: 'user', sessionId: SESSION, toolUseResult: { stdout: JSON.stringify(started('btask', good)) } }), null, 'words a command printed');
+});
+
 test('a task still running at the cap exits 3 there, and --max-wait lowers the cap', async (t) => {
   const { env, put } = hostTemp(t);
   put('brun', 'line 1\n');

@@ -71,9 +71,10 @@ export function mayRunTests(command, cwd = null) {
   }
 }
 
-// gh's own commands, none a test runner. One missing here only costs the look for its project.
+// gh's own commands, none a test runner. One missing here only costs the look for its project, as
+// `extension` is, whose `exec` runs an extension.
 const GH_COMMANDS = new Set(['agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'co', 'codespace', 'completion', 'config', 'copilot',
-  'discussion', 'event', 'extension', 'gist', 'gpg-key', 'help', 'image', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release', 'repo',
+  'discussion', 'event', 'gist', 'gpg-key', 'help', 'image', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release', 'repo',
   'ruleset', 'run', 'search', 'secret', 'skill', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
 
 // The folders of the line's commands that may be a test run, each as walkCommands gives it. One of gh's own commands, which

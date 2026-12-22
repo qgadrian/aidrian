@@ -815,6 +815,7 @@ test('of the gh calls on a line, only an extension may be a test run', () => {
   const at = (command) => testFolders(command, '/work');
   assert.deepEqual(at('cd /other && gh pr view 3 && gh -R a/b issue list && gh'), []);
   assert.deepEqual(at('cd /other && gh smoke --all'), ['/other']);
+  assert.deepEqual(at('cd /other && gh extension exec smoke'), ['/other']);
 });
 
 test('a run in another worktree of the session\'s own repository is filed once', async () => {

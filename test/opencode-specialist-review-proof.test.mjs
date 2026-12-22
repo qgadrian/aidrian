@@ -1,7 +1,30 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completion, route } from '../scripts/opencode-specialist-review-proof.mjs';
+import { completion, review, reviewer, route } from '../scripts/opencode-specialist-review-proof.mjs';
+
+const catalog = (...names) => [{ function: { name: 'subagent',
+  description: names.map(name => `- ${name}: Review with architect`).join('\n') } }];
+
+test('project architect takes precedence regardless of order; descriptions and partial names do not qualify', () => {
+  for (const names of [['architect', 'aidrian-architect'], ['aidrian-architect', 'architect']]) {
+    assert.equal(reviewer(catalog(...names), 'architect'), 'architect');
+  }
+  assert.equal(reviewer(catalog('aidrian-architect'), 'architect'), 'aidrian-architect');
+  assert.equal(reviewer(catalog('architect-helper', 'other-architect'), 'architect'), undefined);
+});
+
+test('an absent specialist ends the turn after loading the skill, listing available owners without dispatch', () => {
+  const request = 'specialist-review fixture-auditor --base main';
+  const probe = review({ mode: 'missing', request, saved: {}, skill: 'review body' });
+  const messages = [{ role: 'user', content: request }];
+  const tools = catalog('aidrian-architect', 'fixture-auditor-helper');
+  assert.deepEqual(probe.next({ messages, tools }), ['skill', { id: 'specialist-review' }]);
+  messages.push({ role: 'tool', content: 'review body' });
+  assert.equal(probe.next({ messages, tools }),
+    'Blocked: fixture-auditor unavailable. Available: aidrian-architect, fixture-auditor-helper');
+  assert.throws(() => probe.next({ messages, tools: catalog('aidrian-architect', 'fixture-auditor') }));
+});
 
 const saved = { agent_id: 'ses_ABC', agent: 'architect', branch: 'fixture', head_sha: 'first', base_sha: 'base' };
 

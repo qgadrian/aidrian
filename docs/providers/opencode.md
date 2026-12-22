@@ -2493,6 +2493,11 @@ The probe does not follow skill instructions or test model selection.
   The scripted parent ignores an unverified saved id, dispatches a new reviewer and resumes that child
   after a commit changes the branch head. `--stop` forgets the entry without terminating the child.
   Reuse requires matching dispatch history in the same parent session.
+  With both architects available, the script selects the project's `architect`, reads the installed
+  scope, lens and rendering references, and checks that the project child receives its own instructions.
+  Its unanswered question reaches the parent as `needs_input`. A request for an absent specialist
+  lists available agents without dispatch or a state change. Routing, the question and the refusal
+  are scripted; this checks OpenCode transport and discovery, not model judgment or a human answer.
 - `node scripts/opencode-acceptance-proof.mjs` exercises `issue-verify-ac --against worktree --writeback never`
   with an exported explorer and a simulated tracker. The scripted parent and child check uncommitted
   evidence. A separate scripted approval produced one simulated checkbox edit after a fresh read.

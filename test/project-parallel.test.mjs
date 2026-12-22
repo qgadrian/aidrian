@@ -18,7 +18,7 @@ import { readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mj
 import { stopLine as claudeStopLine } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { stopLine as codexStopLine } from '../plugins/aidrian/lib/hosts/codex-exec.mjs';
 import { LINGER_GRACE, notStopped } from '../plugins/aidrian/lib/project-linger.mjs';
-import { appendToRun } from '../plugins/aidrian/lib/project-run.mjs';
+import { appendToRun, summaryText } from '../plugins/aidrian/lib/project-run.mjs';
 import { check as processKill } from '../plugins/aidrian/lib/rules/process-kill.mjs';
 import { markDriver } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { PROJECT_PARALLEL } from '../plugins/aidrian/lib/project-run-gate.mjs';
@@ -432,11 +432,11 @@ test('recordsStart matches the started row\'s session id, as well as its run, is
 });
 
 // Hands the run on from `session` with a brief of its own bytes: `aidrian project handoff`, then the background route.
-function handOff(fx, session, name, extra = '') {
+function handOff(fx, session, name, text = DRIVER_BRIEF) {
   const brief = path.join(fx.state, 'handoffs', `2026-11-19-${name}.md`);
   mkdirSync(path.dirname(brief), { recursive: true });
   const chain = readFrom(fx.store, session)?.chain ?? 0;
-  writeFileSync(brief, DRIVER_BRIEF.replace('Chain: 0', `Chain: ${chain}`).replace('- Finish the run.', `- Finish the run.${extra}`));
+  writeFileSync(brief, text.replace('Chain: 0', `Chain: ${chain}`));
   assert.equal(checkBrief(brief, undefined, chain, { store: fx.store }).exitCode, 0);
   assert.equal(fx.cmd(['handoff', 'launch', brief], { session }).exitCode, 0);
   return continueBrief(brief, { chainOf, cwd: fx.dir, env: fx.as(session), home: fx.home, wait: () => {}, run: fx.claude.run });
@@ -445,20 +445,28 @@ function handOff(fx, session, name, extra = '') {
 test('a successor takes custody once and keeps the running issue when the next handoff reaches maxChain', (t) => {
   const fx = runFixture(t, parallel(1, { config: { session: { handoff: { continue: 'background', maxChain: 1 } } } }));
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
-  assert.equal(handOff(fx, DRIVER, 'project-launch').out[0], 'continue: background');
+  const brief = DRIVER_BRIEF.replace('## Still running\nNone.',
+    `## Done\n- Initialized project run launch.\n\n## Still running\n- ENG-1 attempt 1, session ${STARTED[0].session}.`);
+  const counts = () => summaryText('launch', fx.run()).split('\n').find((line) => line.startsWith('- Issues:'));
+  const before = counts();
+  assert.match(before, /^- Issues: 4, 1 running,/u);
+  assert.equal(handOff(fx, DRIVER, 'project-launch', brief).out[0], 'continue: background');
   const { session } = STARTED[1];
   const wait = ['wait', 'launch', '--max-wait', '0'];
   const transfers = () => fx.rows().filter((row) => row.event === 'driver').map((row) => [row.from, row.session]);
   for (let n = 0; n < 2; n += 1) {
     assert.deepEqual(fx.cmd(wait, { session }).out, ['running ENG-1']);
     assert.deepEqual(transfers(), [[DRIVER, session]]);
+    assert.equal(counts(), before);
   }
   const refused = fx.cmd(wait);
   assert.equal(refused.exitCode, 1);
   assert.match(refused.err[0], /not the driver/u);
-  const floor = readFrom(fx.store, session);
-  assert.deepEqual([floor.parent, floor.chain, floor.done, floor.stalls], [DRIVER, 1, 0, 0]);
-  const limited = handOff(fx, session, 'project-launch-again');
+  const { parent, chain, tree, done, stalls } = readFrom(fx.store, session);
+  assert.deepEqual({ parent, chain, tree, done, stalls }, {
+    parent: DRIVER, chain: 1, tree: fx.git('rev-parse', 'HEAD^{tree}').trim(), done: 1, stalls: 0,
+  });
+  const limited = handOff(fx, session, 'project-launch-again', brief);
   assert.equal(limited.out[0], 'continue: none');
   assert.match(limited.out[1], /Chain 1.*session\.handoff\.maxChain.*allows 1 /u);
   assert.deepEqual(transfers(), [[DRIVER, session]]);
@@ -486,7 +494,7 @@ test('only the current driver of a live run passes its issues\' starts: after it
   const passes = (session) => drivenRunStart(session, issueStart, { env: fx.env, home: fx.home });
 
   // A second handoff, of other bytes, is held by the one start record: its continuation runs.
-  const second = handOff(fx, DRIVER, 'project-launch-again', '\n- Again.');
+  const second = handOff(fx, DRIVER, 'project-launch-again', DRIVER_BRIEF.replace('- Finish the run.', '- Finish the run.\n- Again.'));
   assert.equal(second.out[0], 'continue: none', second.out.join('\n'));
   // The old driver's start of the issue next lists is held too: exit 1, no session, no forge read of the head.
   assert.equal(fx.cmd(['next', 'launch']).out[0], 'next ENG-4 fix/eng-4-typo');

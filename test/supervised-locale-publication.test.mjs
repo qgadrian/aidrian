@@ -97,6 +97,18 @@ test('only the reviewed locale commit reaches the attended branch through normal
   // process-proof: no failed attempt may advance the receiving branch.
   assert.equal(git('--git-dir', remote, 'rev-parse', branch), remoteHead);
   unlinkSync(veto);
+  const rewrite = join(cwd, '.git/hooks/commit-msg');
+  writeFileSync(rewrite, '#!/bin/sh\necho replacement > "$1"\n', { mode: 0o755 });
+  // process-proof: reproduce a hook rewriting the message without changing the approved tree.
+  git('commit', '--amend', '-qm', approval.message);
+  // process-proof: verify the rewritten commit itself is refused before transport.
+  const rewritten = git('rev-parse', 'HEAD');
+  const before = inspections().length;
+  assert.throws(() => pushReviewed({ ...ready, commit: rewritten }), /commit message changed/);
+  assert.equal(inspections().length, before);
+  unlinkSync(rewrite);
+  // process-proof: restore the original reviewed commit in the disposable checkout.
+  git('reset', '--soft', ready.commit);
   // process-proof: an annotated tag would hitch a ride with followTags enabled.
   git('tag', '-am', 'private', 'private');
   // process-proof: reproduce implicit tag publication from user defaults.

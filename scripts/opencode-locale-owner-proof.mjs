@@ -1,10 +1,8 @@
 // Opt-in macOS trial: a disposable standalone host and a synthetic loopback provider.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { readProposal } from './supervised-locales/opencode.mjs';
+import { readProposal, readStandalone } from './supervised-locales/opencode.mjs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
 import { reply, runBrief } from './opencode-brief-compaction-proof.mjs';
 import { stream } from './opencode-proof.mjs';
 
@@ -62,19 +60,9 @@ function provider(request, outputs) {
 }
 
 function snapshot(directory, events, children) {
-  const file = name => join(directory, name);
-  const env = { PATH: '/usr/bin:/bin', HOME: directory, TMPDIR: directory, SHELL: '/bin/sh',
-    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
-    XDG_STATE_HOME: file('state'), XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config') };
-  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
   const responses = new Map();
   function read(path) {
-    const args = ['-p', policy, binary, 'api', '--standalone', 'get', path];
-    const text = execFileSync('/usr/bin/sandbox-exec', args, {
-      cwd: directory, env, timeout: 10000, stdio: 'pipe', maxBuffer: 256 * 1024,
-    });
-    responses.set(path, JSON.parse(text));
+    responses.set(path, readStandalone(path, directory));
   }
   const sessions = events.filter(e => e.parent);
   const parent = sessions[0].parent;

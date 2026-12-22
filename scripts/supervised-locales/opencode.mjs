@@ -1,10 +1,16 @@
-import { execFile } from 'node:child_process';
-import { isAbsolute } from 'node:path';
-import { promisify } from 'node:util';
+import { execFileSync } from 'node:child_process';
+import { isAbsolute, join } from 'node:path';
 
-async function get(path, directory) {
-  const { stdout } = await promisify(execFile)('opencode', ['api', 'get', path], {
-    cwd: directory, timeout: 5000, maxBuffer: 256 * 1024,
+export function readStandalone(path, directory) {
+  const file = name => join(directory, name);
+  const env = { PATH: '/usr/bin:/bin', HOME: directory, TMPDIR: directory, SHELL: '/bin/sh',
+    OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+    XDG_STATE_HOME: file('state'), XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config') };
+  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+  const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
+  const args = ['-p', policy, binary, 'api', '--standalone', 'get', path];
+  const stdout = execFileSync('/usr/bin/sandbox-exec', args, {
+    cwd: directory, env, timeout: 10000, stdio: 'pipe', maxBuffer: 256 * 1024,
   });
   return JSON.parse(stdout);
 }
@@ -43,7 +49,7 @@ function decode(message, messageID, owner, request) {
 }
 
 // The operator pins the translator, root and child. Never discover them from the answer.
-export async function readProposal(spec, messageID, transport = get) {
+export async function readProposal(spec, messageID, transport = readStandalone) {
   try {
     const { owner, session, parent, directory, request } = spec;
     requireValid([session, parent].every(id => typeof id === 'string' && /^ses_[a-zA-Z0-9]+$/u.test(id)) &&

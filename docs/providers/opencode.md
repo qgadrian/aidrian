@@ -42,7 +42,9 @@ Trust the checkout, installed dependencies, Git configuration, hooks, toolchain 
 before starting. Use a new private directory (mode 0700) outside the checkout for each request.
 Create `assignment.json` there with these fields:
 
-- `directory` (absolute launch location), `parent` (root session ID), `session` (direct child ID),
+- `directory` (trusted disposable macOS standalone launch directory, also used as HOME and TMPDIR,
+  with XDG state, data, cache and config under `state`, `data`, `cache` and `config` respectively),
+  `parent` (root session ID), `session` (direct child ID),
   `owner` (exact translator ID) and `request` (fresh unique string agreed with the child).
 - `cwd` (absolute real worktree root), `branch` (short name), `base` (full HEAD), `remote` (absolute
   real path to a disposable local bare Git repository) and `message` (reviewed commit message with trailers).
@@ -64,7 +66,7 @@ Only the first two actions take a message ID. Inspect the proposal before confir
    Compare `baseline-audit.json` and `final-audit.json` in the private directory. Review translations,
    ICU placeholders, product decisions and the full diff independently.
 3. `commit` and then `push`: each requires separate confirmation of its displayed digest.
-   Normal hooks run. The remote branch must remain under exclusive control throughout publication.
+   Normal hooks run. A rewritten commit message stops publication. The remote branch must remain under exclusive control throughout publication.
 4. `status` reads progress. A repeated action stops. An interrupted mutation leaves an intent record:
    reconcile HEAD, index, worktree, remote and hooks manually before starting a fresh reviewed request.
    Never delete receipts to retry. Return verified publication evidence to the originating session once.
@@ -72,7 +74,8 @@ Only the first two actions take a message ID. Inspect the proposal before confir
 On macOS with OpenCode 2.6.6, run
 `AIDRIAN_LOCALE_TRIAL=1 nice -n 19 node --test test/supervised-locale-integration.test.mjs`.
 The scripted provider returns both proposals through the same child. The proof captures exact message
-IDs from step events and reads the standalone API records. It rejects the scout as a substitute.
+IDs from step events and uses the operator's `opencode api --standalone get` reader under macOS
+`sandbox-exec`. Shared service sessions are unsupported. It rejects the scout as a substitute.
 Without the flag, the test supplies those proposals directly.
 The integration test uses synthetic checks, 26 locale files, one declaration and a local bare remote.
 It verifies the workflow functions. It does not certify real project scripts, interactive approval,

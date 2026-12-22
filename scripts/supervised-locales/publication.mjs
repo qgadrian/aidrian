@@ -89,6 +89,8 @@ export function reviewTree(input) {
 function verifyCommit(run, input, commit) {
   inspect(run, input, oid(commit), null);
   requireMatch(run('show', '-s', '--format=%T %P', commit) === `${oid(input.tree)} ${input.base}`, 'wrong tree or parent');
+  const raw = run('cat-file', 'commit', commit);
+  requireMatch(raw.slice(raw.indexOf('\n\n') + 2) === input.message.replace(/\n$/, ''), 'commit message changed');
   const changed = run('diff-tree', '--no-commit-id', '-r', '-z', '--name-only', input.base, commit).split('\0');
   requireMatch(changed.length === input.paths.length + 1 && input.paths.every(path => changed.includes(path)), 'wrong committed paths');
 }

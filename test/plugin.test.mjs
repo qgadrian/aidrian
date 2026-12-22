@@ -506,8 +506,8 @@ test('pr-merge-when-green pins each merge to the judged head, in order, and clea
   const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <url>'].map((part) => merge.indexOf(part));
   assert.ok(order.every((at) => at !== -1) && order[0] < order[1] && order[1] < order[2], `step 2 order: ${order}`);
   assert.match(merge.replace(/\s+/g, ' '), /when `isDraft` is true \(no `gh pr ready` here\)/u, 'a draft at the merge always stops');
-  assert.match(merge.replace(/\s+/g, ' '), /Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's; a `deleteBranch` that differs only because `keepBranch` came or went is no change\./u, 'a merge choice changed during the wait stops the run, but for a branch another pull request needs or needed');
-  assert.match(merge.replace(/\s+/g, ' '), /1\. Unattended, or when the run deletes the branch: run step 0's `aidrian pr auto-merge` again\. A `keepBranch` from any run of it keeps the branch\./u, 'the Human\'s run that deletes the branch reads it again right before the merge');
+  assert.match(merge.replace(/\s+/g, ' '), /Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's, but for a `deleteBranch` that `keepBranch` changed\./u, 'a merge choice changed during the wait stops the run, but for a branch another pull request needs or needed');
+  assert.match(merge.replace(/\s+/g, ' '), /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\. Any run's `keepBranch` keeps the branch\./u, 'the Human\'s run that deletes the branch reads it again right before the merge');
   assert.match(readFileSync(path.join(dir, 'references/strategy.md'), 'utf8').replace(/\s+/g, ' '), /Then merge without `--delete-branch`, whatever the team or the Human chose/u, '`keepBranch` wins over every choice');
   assert.match(merge, /`baseRefName` is not step 0's/u, 'every run compares the base');
   const preflight = section('## 0. Preflight', '## 1. Wait');

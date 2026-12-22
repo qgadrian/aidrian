@@ -65,15 +65,23 @@ const NEVER_TESTS = new Set([
 // of only NEVER_TESTS programs, `aidrian` commands other than `test changed`, and nothing.
 export function mayRunTests(command, cwd = null) {
   try {
-    return walkCommands(command, cwd).some(({ invocation }) => {
-      if (invocation.dynamic) return false;
-      const own = aidrianArgs(invocation);
-      if (own) return own[0]?.text === 'test';
-      return typeof invocation.program === 'string' && invocation.program !== '' && !NEVER_TESTS.has(invocation.program);
-    });
+    return walkCommands(command, cwd).some(({ invocation }) => mayBeTestRun(invocation));
   } catch {
     return false;
   }
+}
+
+// The folders of the line's commands that may be a test run, each as walkCommands gives it. A `gh` call, which a line
+// often holds beside a move into another checkout, is taken for none, though a project may name any program its suite.
+export const testFolders = (command, cwd) => walkCommands(command, cwd)
+  .filter(({ invocation }) => mayBeTestRun(invocation) && invocation.program !== 'gh').map((entry) => entry.folder);
+
+// Whether one `invocation` of a line could run tests (mayRunTests).
+function mayBeTestRun(invocation) {
+  if (invocation.dynamic) return false;
+  const own = aidrianArgs(invocation);
+  if (own) return own[0]?.text === 'test';
+  return typeof invocation.program === 'string' && invocation.program !== '' && !NEVER_TESTS.has(invocation.program);
 }
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

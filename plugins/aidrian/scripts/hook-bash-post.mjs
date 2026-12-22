@@ -76,7 +76,7 @@ if (isMain(import.meta.url)) await runHook(handle);
 async function recordCheckRuns(input, command) {
   const run = detectHost({ input }).shellRun?.(input.tool_response);
   if (!run?.finished) return;
-  const [{ checkRows, appendCheckRuns, testRuns, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
+  const [{ checkRows, appendCheckRuns, testFolders, testRuns, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
     import('../lib/check-runs.mjs'),
     import('../lib/project.mjs'),
     import('../lib/config.mjs'),
@@ -100,8 +100,10 @@ async function recordCheckRuns(input, command) {
   const home = findProject(input.cwd);
   const homeState = home ? stateDir(home) : null;
   // A session opened in one project runs tests in another's worktree, and one whose starting folder another session
-  // removed gets the home folder as its cwd from the host: both after a `cd` into a worktree, or with `env -C`.
-  const folders = walkCommands(command, input.cwd).map((entry) => entry.folder)
+  // removed gets the home folder as its cwd from the host: both after a `cd` into a worktree, or with `env -C`. Finding
+  // a project may ask git, and this runs before the ledger's row, so with a home only the folders a test may have run in
+  // are looked at.
+  const folders = (home ? testFolders(command, input.cwd) : walkCommands(command, input.cwd).map((entry) => entry.folder))
     .filter((folder) => typeof folder === 'string' && path.isAbsolute(folder) && folder !== input.cwd);
   const projects = new Map();
   for (const folder of new Set(folders)) {

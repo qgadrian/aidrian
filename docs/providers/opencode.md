@@ -256,6 +256,9 @@ Cancel discards the draft. Saving alone does not select a new profile. Editing a
 one affects future launches. Renaming updates project and personal selections.
 If a profile changes, disappears or gets renamed during preview, reopen the picker
 and review the assignments again before setting a default.
+Saving or clearing a project default requires the same verified project throughout.
+If the terminal or selected session leaves the launch directory, return there and
+reopen Model profiles. The home screen needs no open session.
 Deleting a profile clears a matching personal default and switches matching project
 selections to native inheritance. Existing sessions keep their original assignments.
 

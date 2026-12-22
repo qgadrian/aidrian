@@ -1,9 +1,11 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { findProject, projectId } from '../plugins/aidrian/lib/project.mjs';
 import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { assignmentOptions, settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -62,7 +64,7 @@ test('project can select inheritance and clear preferences offline', async t => 
         roles: [{ id: coordinator }, { id: worker }],
       }) };
     } },
-    ui: { model: { current: () => undefined }, dialog: {
+    ui: { router: { current: () => ({ type: 'home' }) }, model: { current: () => undefined }, dialog: {
       select: ({ title }) => { titles.push(title); return keys.shift(); },
       confirm: () => true, alert: ({ message }) => assert.fail(message),
     } },
@@ -80,6 +82,84 @@ test('project can select inheritance and clear preferences offline', async t => 
     'Model profiles · Default: Native inheritance',
     'Model profiles · Default: openai',
   ]);
+});
+
+test('project defaults require the original directory and identity through the storage mutation', async t => {
+  const cwd = process.cwd();
+  const fixture = mkdtempSync(join(tmpdir(), 'profile-identity-'));
+  t.after(() => { process.chdir(cwd); rmSync(fixture, { recursive: true, force: true }); });
+  process.chdir(fixture);
+  const directory = process.cwd();
+  execFileSync('git', ['init', '-q']);
+  mkdirSync('.aidrian');
+  writeFileSync('.aidrian/config.json', '{"version":1}');
+  const project = findProject(directory);
+  const origin = name => execFileSync('git', ['config', '--local', 'remote.origin.url', `https://example.org/team/${name}.git`]);
+  origin('second');
+  const other = projectId(project);
+  origin('first');
+  const id = projectId(project);
+  assert.notEqual(id, other);
+  const before = { [id]: 'openai', [other]: 'openai-low' };
+  for (const action of ['project', 'clear-project']) {
+    for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'storage identity', 'deadline', 'none']) {
+      origin('first');
+      const state = { projects: {}, selections: { ...before } };
+      const location = { directory: change === 'unknown' ? '/' : directory };
+      let session = { id: 'ses_test', location: { directory } };
+      const keys = action === 'project' ? ['profiles', 'inherit', 'project'] : ['profiles', 'clear-project'];
+      const alerts = [];
+      let ticks = 0;
+      let continued = false;
+      const menu = settings({
+        location,
+        storage: { store: () => [state, fn => {
+          if (change === 'storage') location.directory = '/';
+          if (change === 'storage identity') origin('second');
+          if (change !== 'deadline') return fn(state);
+          // Start at zero, allow the first Git read, expire before the next.
+          const clock = t.mock.method(performance, 'now', () => ticks++ * 250);
+          try {
+            fn(state);
+            continued = true;
+          } finally {
+            clock.mock.restore();
+          }
+        }] },
+        data: { session: { get: () => session, root: id => id },
+          location: { model: { sync() {}, list: () => [] } } },
+        client: { rpc: () => ({ inspect: () => ({ directory, roles }) }) },
+        ui: {
+          router: { current: () => ({ type: 'session', sessionID: 'ses_test' }) },
+          model: { current: () => undefined },
+          dialog: {
+            confirm: () => true, alert: ({ message }) => alerts.push(message),
+            select() {
+              const key = keys.shift();
+              if (key !== 'profiles' && change === 'unknown') location.directory = directory;
+              if (!keys.length && change === 'terminal') location.directory = '/';
+              if (!keys.length && change === 'session') session.location.directory = '/';
+              if (!keys.length && change === 'missing') session = undefined;
+              if (!keys.length && change === 'mismatch') session.id = 'ses_other';
+              if (!keys.length && change === 'identity') origin('second');
+              return key;
+            },
+          },
+        },
+      });
+      await menu.commands[0].run();
+      assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
+      assert.deepEqual(keys, [], `${action}: ${change}: ${alerts.join()}`);
+      if (change === 'deadline') {
+        assert.match(alerts[0], /Cannot verify the original project\. Reopen Model profiles\./);
+        assert.equal(ticks, 3, 'Git reads share one deadline and stop at expiry');
+        assert.equal(continued, false);
+      }
+      if (change.endsWith('identity')) assert.equal(projectId(project), other);
+      const expected = action === 'project' ? { ...before, [id]: 'inherit' } : { [other]: before[other] };
+      assert.deepEqual(state.selections, change === 'none' ? expected : before);
+    }
+  }
 });
 
 test('invalid saved profile data leaves native dispatch intact', async () => {

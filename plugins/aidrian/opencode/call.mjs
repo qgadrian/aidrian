@@ -261,7 +261,11 @@ export async function endCall(runner, sessionID) {
 // of it, or of its own child, stays a subagent's under its root.
 export function forgetSession(runner, sessionID) {
   runner.folders.delete(sessionID);
-  for (const record of runner.folders.values()) record.children?.delete(sessionID);
+  for (const [root, record] of runner.folders) {
+    record.children?.delete(sessionID);
+    // A pending read has no folder yet. Only live descendants or uncertainty need a slot.
+    if (record.pending && record.children?.size === 0) runner.folders.delete(root);
+  }
 }
 
 // Who a hook that is not a tool hook (start, stop, compaction, prompt) runs for, and in which folder, for the session

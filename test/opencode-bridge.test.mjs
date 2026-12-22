@@ -3442,6 +3442,25 @@ for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], 
   });
 }
 
+for (const protectedRoots of [false, true]) {
+  const capacity = protectedRoots ? '256 protected roots' : '256 childless roots';
+  test(`deleting the only child before a failed parent read preserves cleanup at ${capacity}`, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_end: new Error('unavailable') };
+    const bridge = await endBridge(`end-empty-pending-${protectedRoots}`, { sessions });
+    const { fire, stream, calls } = bridge;
+    for (let n = 0; n < 256; n++) {
+      sessions[`ses_child${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID: `ses_root${n}` };
+      await fire(shellEvent({ sessionID: protectedRoots ? `ses_child${n}` : `ses_root${n}` }));
+    }
+    await whileParentPending(bridge, () => stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_kid' } }]));
+    if (protectedRoots) await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_child0' } }]);
+    writeEndFiles('ses_root0');
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root0']);
+    assert.deepEqual(present('ses_root0'), [false, false, false]);
+  });
+}
+
 test('an unreadable parent takes a retained slot only after its read fails', async () => {
   const sessions = { ...ROOT_AND_CHILD, ses_end: new Error('unavailable') };
   const { calls, fire, stream } = await endBridge('end-unreadable-capacity', { sessions });

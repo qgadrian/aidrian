@@ -3405,6 +3405,43 @@ test('resolving a missing middle session retains descendant overflow after the m
   assert.deepEqual(ends(calls), []);
 });
 
+for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], [256, true]]) {
+  const capacity = protectedRoots ? `${count} protected roots` : `${count} childless roots`;
+  test(`a grandchild resolving to a cached root shares the folder limit at ${capacity}`, async () => {
+    const sessions = { ...ROOT_AND_CHILD, ses_leaf: { ...ROOT_AND_CHILD.ses_kid, parentID: 'ses_kid' } };
+    const { calls, fire, stream } = await endBridge(`end-grandchild-${count}-${protectedRoots}`, { sessions });
+    for (let n = 0; n < count; n++) {
+      const parentID = n === count - 1 ? 'ses_end' : `ses_root${n}`;
+      sessions[parentID] = ROOT_AND_CHILD.ses_end;
+      sessions[`ses_child${n}`] = { ...ROOT_AND_CHILD.ses_kid, parentID };
+      await fire(shellEvent({ sessionID: protectedRoots ? `ses_child${n}` : parentID }));
+    }
+    await fire(shellEvent({ sessionID: 'ses_leaf' }));
+    assert.equal(sent(calls.at(-1)).session_id, 'ses_end');
+    writeEndFiles('ses_end');
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_end' } }]);
+    assert.deepEqual(ends(calls), []);
+    assert.deepEqual(present('ses_end'), [true, true, true]);
+    // Rediscovery cannot reverse the sweep fallback after protected saturation.
+    if (protectedRoots) {
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_child0' } }]);
+      await fire(shellEvent({ sessionID: 'ses_root0' }));
+    }
+    writeEndFiles('ses_root0');
+    await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    if (count === 256) {
+      assert.deepEqual(ends(calls), []);
+      assert.deepEqual(present('ses_root0'), [true, true, true]);
+      if (protectedRoots) return;
+      // Only the oldest empty record was evicted. Rediscovery permits cleanup.
+      await fire(shellEvent({ sessionID: 'ses_root0' }));
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
+    }
+    assert.equal(ends(calls).length, 1);
+    assert.deepEqual(present('ses_root0'), [false, false, false]);
+  });
+}
+
 test('saturating the cache with protected roots disables eager cleanup even after rediscovery', async () => {
   const sessions = { ...ROOT_AND_CHILD };
   const { calls, fire, stream } = await endBridge('end-saturated', { sessions });

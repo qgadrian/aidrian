@@ -1225,9 +1225,15 @@ before reading that parent. Tests verify that deleting a leaf during the read an
 session permits root cleanup, unless a guarded tool left the root's state uncertain.
 If the parent link falls out of the cache during the read, restoring it also transfers any new
 guarded uncertainty recorded against the middle session. A child not yet
-seen by the bridge and absent from the host's list can still escape detection. At the 256-root
-limit it evicts a root with no pending descendants. If all records have pending or uncertain descendants,
-this bridge instance leaves further cleanup to the sweep.
+seen by the bridge and absent from the host's list can still escape detection.
+
+The 256 folder records include provisional parents. A grandchild can need a slot for its middle
+session before the bridge learns that the middle session belongs to an already cached root.
+At capacity this evicts the oldest record with no pending descendants, even for an unrelated root.
+That root needs rediscovery before deletion for immediate cleanup. If every record has pending or
+uncertain descendants, the bridge clears the folder history and leaves all further cleanup to the
+sweep for the rest of this setup. Neither resolving the middle session nor rediscovering a root
+reverses that fallback.
 A root deleted while one remains, or whose set exceeded 256, keeps its records for the sweep. A child reaching
 a blocking tool route also leaves its root's records for the sweep, even if the child is deleted first.
 Deletion alone cannot confirm that the tool settled. This trades immediate cleanup for retention until the

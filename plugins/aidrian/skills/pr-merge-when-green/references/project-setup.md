@@ -55,7 +55,7 @@ so its review runs from its own checkout first. No policy file and no judge's ve
 plugin's own repository neither does its release script or release workflow (docs/review.md, A merge from another project).
 
 The team's `strategy` (null: step 0's order), `deleteBranch`, and `deleteWorktree` come from the default branch.
-`deleteBranch` reads false while `keepBranch` says why the branch must stay.
 They decide an unattended run, and fill the choices the Human leaves out of a run the Human starts.
+`deleteBranch` reads false while `keepBranch` says why the branch must stay.
 `aidrian check` warns when the machine opts in and the team does not allow it.
 Never change either setting during a merge run.

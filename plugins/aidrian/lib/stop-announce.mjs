@@ -6,6 +6,7 @@
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 
 import { ENDED_STATUSES } from './dispatch-rows.mjs';
+import { fencedLines } from './markdown-sections.mjs';
 import { lastReply } from './names.mjs';
 
 // The standard name of the tool that asks the Human a question, which the reason names as each host's model calls it.
@@ -21,9 +22,15 @@ export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at
 // A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
 
-// A quote or fence can span paragraphs. Ignore only clear inline code and apostrophes inside words.
+// A quote or fence can span paragraphs. Check the actor's line before dropping completed fenced output.
 function directPromise(prefix) {
-  const prose = prefix.replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, ' ').replace(/(?<=\p{L})['’](?=\p{L})/gu, '');
+  const fenced = fencedLines(prefix);
+  if (fenced.at(-1)) return false;
+  const prose = prefix.split(/\r?\n/u).filter((_, i) => !fenced[i]).join('\n')
+    .replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, ' ')
+    .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
+    .replace(/"[^"]*"|“[^“”]*”|(?<!\p{L})'[^']*'|‘[^‘’]*’/gu, ' ')
+    .replace(/(?<=s)['’](?=\s)/giu, '');
   return !/[\p{Quotation_Mark}`>]|~{3}/u.test(prose);
 }
 

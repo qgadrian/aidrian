@@ -521,7 +521,8 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
 Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
-`false` to hide the section and stop requests. Go checks for available limits even before the
+`false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
+default in either direction for totals, pins and all limit reads. Go checks for available limits even before the
 first model reply; Codex and Claude need a used or pinned provider.
 
 Subscription meters are independent of the Context meter:

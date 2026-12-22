@@ -8,6 +8,7 @@ import { profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { settings } from "./settings.mjs"
+import { resolveProviderOptions } from "./subscriptions.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
 const panelName = "aidrian.cockpit"
@@ -24,10 +25,7 @@ export default Plugin.define({
     const [account, updateAccount] = context.storage.store("account-limits", { initial: { codex: null as boolean | null } })
     const [now, setNow] = createSignal(Date.now())
     const clock = setInterval(() => setNow(Date.now()), 5000)
-    const providerOptions = () => ({
-      ...context.options.providerUsage,
-      codexLimits: account.codex ?? context.options.providerUsage?.codexLimits,
-    })
+    const providerOptions = () => resolveProviderOptions(context.options, prefs(), account.codex)
     function accent(value: RGBA) {
       // Bright feedback colours can disappear against a light sidebar.
       if (context.themeMode !== "light") return value

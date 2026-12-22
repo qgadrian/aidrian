@@ -8,6 +8,11 @@ import { usage } from './profile-outcomes.mjs';
 
 export const usageThresholds = [40, 60, 85];
 
+export function resolveProviderOptions(options, prefs, codex) {
+  const usage = options.providerUsage;
+  return { ...usage, enabled: prefs.providers, codexLimits: codex ?? usage?.codexLimits };
+}
+
 export function codexEnabled(options) {
   return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
 }
@@ -180,6 +185,7 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 }
 
 export async function subscriptions(options, go, signal, ids) {
+  if (options.enabled === false) return [];
   const jobs = [];
   if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
     const binary = options.codexBinary ?? await findCodex();

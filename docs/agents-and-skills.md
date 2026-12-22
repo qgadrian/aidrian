@@ -61,7 +61,7 @@ That agent returns once the remote has its commit, and the session that sent it 
 
 | Review and quality | What it does |
 | --- | --- |
-| `code-reviewer` | Reviews code for bugs, trust boundaries, and test gaps. Read-only. |
+| `code-reviewer` | Reviews code for bugs, trust boundaries, code nothing calls, and missing or misleading tests. Read-only. |
 | `critic` | Finds missing cases, unstated assumptions, docs drift, and simpler alternatives. Read-only. |
 | `security-engineer` | Reviews trust-boundary work, with a fix for each finding. Read-only. |
 | `helper-scout` | Finds existing helpers a change could reuse. Read-only. |
@@ -106,7 +106,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | Planning | What it does |
 | --- | --- |
 | `planning-agent` | Writes or revises a local plan file. |
-| `plan-review` | Critiques a local plan. An unmatched explicit issue key or URL stops the review. Without an explicit issue or path, lookup can fall back to the branch, then the newest incomplete plan. The Human approves each change. A gate stops re-running once it adds only minor findings, which go to the code review. |
+| `plan-review` | Critiques a local plan. An unmatched explicit issue key or URL stops the review. Without an explicit issue or path, lookup can fall back to the branch, then the newest incomplete plan. The Human approves each change. A gate stops re-running once it adds only minor findings, which go to the code review. A required check with no way to run it blocks the plan, and a fixture, helper, or tool nothing calls, or that the project already has, is overbuild. |
 | `issue-plan` | Creates or revises an issue plan. Only the Human starts it. If unavailable, `plan-review` points to a session where `issue-plan` is available rather than substituting the local planner. |
 | `initiative-agent` | Breaks a broad goal into a project of ordered tracker issues. |
 | `agent-issue-writer` | Drafts or creates tracker issues for agents. |

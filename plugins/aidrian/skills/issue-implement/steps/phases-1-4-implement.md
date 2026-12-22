@@ -110,5 +110,9 @@ For each slice:
   slice that found it, before its commit, and the pull request body names it; a larger one still gets an issue.
   One first seen here goes into the next slice's brief; with no slice left, it gets an issue.
   Phase 3's escalation and step 7's scope check let such a fix through.
+- **Support work.** Before the first dispatch of a fixture, test helper, or tool the reviewed plan does not hold, and again before a second
+  slice or fix pass on it, answer two questions with evidence: does the project already have one, and which slice cannot finish without it?
+  Already there: use it. No slice needs it: drop it. Otherwise it is a plan change: `plan-review` runs on it before the dispatch.
+  A review that adds conditions to support work never answers either question.
 - **Re-size.** When the work has left the issue's files to modify, or no longer fits its size, check with the Human:
   go on, split, or defer. Record the new size and a one-line reason in the plan's frontmatter for phase 7.

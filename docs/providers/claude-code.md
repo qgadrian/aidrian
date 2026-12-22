@@ -176,6 +176,7 @@ and a session that keeps no transcripts has every stop checked. The stop hook th
 test runs of the whole session, so the delivery check once sent such stops back and filed each as the main agent's
 lesson. In one month's logs none of them stopped a second time, so the send-back changed nothing. There the session's
 agent matched 2,819 of 2,824 such stops, and differed for 23,539 of 23,777 dispatched agents.
+Accepted residual: a dispatched agent of the session's own type whose two files are both lost reads as the host's own.
 Not seen live: another side agent, such as the recap after the user was away.
 
 ## Quorum participation

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { rows } from './rows.mjs';
@@ -22,14 +23,22 @@ export function snapshotRefresh(publish, read = readSnapshot) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer;
+    function current() {
+      if (signal.aborted) return false;
+      if (atLaunchDirectory(target.directory)) return true;
+      data = undefined;
+      publish(undefined, 'Local snapshot unavailable');
+      return false;
+    }
     async function update() {
+      if (!current()) return;
       try {
         const value = await read(target, signal, ticketPrefixes, config);
-        if (signal.aborted) return;
+        if (!current()) return;
         data = value;
         publish(data, '');
       } catch {
-        if (signal.aborted) return;
+        if (!current()) return;
         publish(data, data ? 'Snapshot stale' : 'Snapshot unavailable');
       }
       timer = setTimeout(update, config.seconds * 1000);
@@ -43,9 +52,21 @@ export function snapshotRefresh(publish, read = readSnapshot) {
   };
 }
 
-export function localTarget(binary, directory, session) {
+function atLaunchDirectory(directory) {
+  try {
+    if (!isAbsolute(directory) || resolve(directory) !== process.cwd()) return false;
+    // A cached cwd can name a replacement checkout after the original was removed.
+    const cwd = statSync('.');
+    const named = statSync(directory);
+    return cwd.dev === named.dev && cwd.ino === named.ino;
+  } catch {
+    return false;
+  }
+}
+
+export function localTarget(binary, directory, session, workspaceID) {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return;
-  if (!directory || resolve(directory) !== process.cwd() || !/^ses_[a-zA-Z0-9]+$/u.test(session)) return;
+  if (workspaceID !== undefined || !/^ses_[a-zA-Z0-9]+$/u.test(session) || !atLaunchDirectory(directory)) return;
   return { binary, directory, session };
 }
 

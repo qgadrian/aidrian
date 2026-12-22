@@ -828,8 +828,9 @@ settings clears them, as does losing local access. A mounted view refreshes ever
 Partial and stale results are marked. Remove the entry to uninstall.
 
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
-cannot distinguish a remote directory from a local one with the same path. It skips the snapshot when the
-root session directory differs from the terminal launch directory. Launch from the desired checkout.
+cannot distinguish a remote directory without a workspace ID from a local one with the same path.
+The snapshot requires a root session without a workspace ID in the terminal launch directory.
+Launch from the desired checkout or subdirectory. Losing that directory clears the rows and stops polling.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the cockpit rendered

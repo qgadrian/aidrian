@@ -182,7 +182,7 @@ test('only local runs with parallelism above three and no explicit concurrency d
     const ciStatement = ci === undefined ? 'delete process.env.CI' : `process.env.CI = ${JSON.stringify(ci)}`;
     // The reporter the summary reads, then the runner's own, whose output stays on stdout.
     const own = args.some((arg) => arg.startsWith('--test-reporter=')) ? [] : ['--test-reporter=<default>'];
-    const reporters = [`--test-reporter=${pathToFileURL(path.join(ROOT, 'scripts/test-failures.mjs')).href}`, '--test-reporter-destination=<file>', ...own, '--test-reporter-destination=stdout'];
+    const reporters = [`--test-reporter=${pathToFileURL(path.join(ROOT, 'scripts/run-failures.mjs')).href}`, '--test-reporter-destination=<file>', ...own, '--test-reporter-destination=stdout'];
     const expectedFlags = [...reporters, ...(capped ? ['--test-concurrency=2'] : [])];
     const preload = `
       import childProcess from 'node:child_process';

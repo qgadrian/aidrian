@@ -19,7 +19,7 @@
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
 //
 // Summary: the last lines on stderr name each failing file's first failure, what the budget check found, and the exit
-// status (test-failures.mjs), so a run read through `tail` keeps why it failed.
+// status (run-failures.mjs), so a run read through `tail` keeps why it failed.
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,7 +27,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { formatSummary, reporterArgs } from './test-failures.mjs';
+import { formatSummary, reporterArgs } from './run-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;

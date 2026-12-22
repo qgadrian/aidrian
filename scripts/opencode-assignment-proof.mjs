@@ -72,10 +72,12 @@ function receiptInHistory(messages, expected, first) {
     assert.ok(count === 1 && !receipt, 'Multiple child receipts');
     const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
     assert.deepEqual(match?.slice(1), expected, 'Unexpected child receipt');
-    if (checkpoint === message) {
-      const before = match.index + match[0].length <= content.indexOf('<conversation-checkpoint>');
-      const after = match.index > content.indexOf('</conversation-checkpoint>');
-      assert.ok(before || after, 'Second receipt must be outside the checkpoint');
+    const start = content.indexOf('<conversation-checkpoint>');
+    if (start !== -1) {
+      const end = content.lastIndexOf('</conversation-checkpoint>');
+      const before = match.index + match[0].length <= start;
+      const after = end > start && match.index > end;
+      assert.ok(before || after, 'Child receipt must be outside the checkpoint');
     }
     receipt = message;
   }

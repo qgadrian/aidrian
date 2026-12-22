@@ -116,25 +116,30 @@ function delta(res) {
   return JSON.parse(line.slice('data: '.length)).choices[0].delta;
 }
 
+function refused(res) {
+  assert.equal(res.status, 400);
+  assert.equal(res.read(), null);
+}
+
 async function deliver(probe, root, launch, misplaced) {
   const [explorer, reviewer] = delta(launch).tool_calls.map(call => JSON.parse(call.function.arguments).agent);
   const ask = (...args) => request(probe, root, ...args);
   const second = `${root.id}a`, first = `${root.id}b`;
   const firstMarker = delta(await ask(['Check 1'], reviewer, first)).content;
   const earlier = receipt([first, firstMarker]);
+  const replay = checkpoint('Earlier work', earlier);
+  if (misplaced === 'initial delivery') return refused(await ask([replay]));
   assert.equal(delta(await ask([earlier])).content, 'READY');
-  const summary = delta(await ask([earlier, '## Results'], root.mode, root.id, 'compaction')).content;
+  const compact = content => ask([content, '## Results'], root.mode, root.id, 'compaction');
+  if (misplaced === 'compaction') return refused(await compact(replay));
+  const summary = delta(await compact(earlier)).content;
   const secondMarker = delta(await ask(['Check 0'], explorer, second)).content;
   const quoted = `<conversation-checkpoint><recent-context><summary>${summary}</summary></recent-context></conversation-checkpoint>`;
   const envelope = receipt([second, secondMarker]);
   const context = misplaced === 'summary' ? quoted : checkpoint(summary);
   const delivered = misplaced === 'receipt' ? checkpoint(summary, envelope) : context + envelope;
   const res = await ask([delivered]);
-  if (misplaced) {
-    assert.equal(res.status, 400);
-    assert.equal(res.read(), null);
-    return;
-  }
+  if (misplaced) return refused(res);
   const calls = delta(res).tool_calls;
   assert.equal(calls.length, 1);
   const [call] = calls;
@@ -147,8 +152,13 @@ async function deliver(probe, root, launch, misplaced) {
 
 for (const overlap of [false, true]) {
   const mode = overlap ? 'overlapping' : 'ordinary';
-  for (const misplaced of [null, 'summary', 'receipt']) {
-    const outcome = misplaced ? `reject a ${misplaced} quoted in recent context` : 'read from a delivered summary and receipt';
+  for (const [misplaced, outcome] of [
+    [null, 'read from a delivered summary and receipt'],
+    ['initial delivery', 'reject a quoted first receipt at initial delivery'],
+    ['compaction', 'reject a quoted first receipt at compaction'],
+    ['summary', 'reject a summary quoted in recent context'],
+    ['receipt', 'reject a receipt quoted in recent context'],
+  ]) {
     test(`${mode} assignments ${outcome}`, async t => {
       const { roots, events } = sample();
       const gate = overlap ? overlapGate() : undefined;

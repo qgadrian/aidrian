@@ -1,6 +1,6 @@
 // Opt-in macOS Git install proof. No plugin test seams or external network.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import { once } from 'node:events';
@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { listeningURL } from './opencode-shell-create-proof.mjs';
 import { reminder } from './opencode-prompt-proof.mjs';
 import { idleSample, model, verifyHost, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
@@ -21,7 +22,9 @@ import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 const policy = '(version 1)(allow default)(deny network-outbound)';
 const sandbox = '/usr/bin/sandbox-exec';
-export const command = 'set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/node_modules/aidrian/bin; ' +
+export const command = 'if test -f "$HOME/revisions"; then set -- "${PATH%%:*}"; ' +
+  'else set -- "$XDG_CACHE_HOME"/opencode/npm/git-source-*/*/node_modules/aidrian/bin; fi; ' +
+  'printf %s "$(command -v aidrian)" > "$HOME/resolved" && ' +
   'test "$#" = 1 && test "${PATH%%:*}" = "$1" && test "$(command -v aidrian)" = "$1/aidrian" && ' +
   'route=$(aidrian handoff route --route clear) && test "$route" = "route: none\n' +
   'fallback: the clear route does not run on this host (OpenCode); a person resumes the brief" && printf installed-probe-ok';
@@ -63,7 +66,8 @@ const hooks = ['hook-session-start.mjs', 'hook-bash-post.mjs', stopGuard.script]
 // Only these locally constructed messages may reach stderr. Assertion diffs can contain private paths or tool output.
 class ProbeFailure extends Error {}
 
-export function verifyInstall(dir, paths, trace, results) {
+export function verifyInstall(dir, paths, trace, results, pinnedRoot) {
+  if (pinnedRoot) assert.equal(path.dirname(path.dirname(paths[0])), pinnedRoot, new ProbeFailure('tag install moved'));
   assert.deepEqual(results, ['installed-probe-ok'], new ProbeFailure('unexpected shell result'));
   for (const script of hooks) {
     if (trace.some(row => row.step === 'run' && row.script === script && row.status !== 0)) {
@@ -71,7 +75,7 @@ export function verifyInstall(dir, paths, trace, results) {
     }
   }
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 5], ...hooks.map(script => ['run', script, 0]),
+    ...pinnedRoot ? [] : [['setup', undefined, 5]], ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
@@ -444,7 +448,50 @@ export function handoffReminder(messages) {
   return parts.some(part => part.type === 'text' && typeof part.text === 'string' && part.text.includes(expectedReminder));
 }
 
-async function run(candidate, mode) {
+export function verifyRevision(dir, paths, trace, results, pinnedRoot) {
+  const root = path.dirname(path.dirname(paths[0]));
+  const executable = path.join(root, 'bin/aidrian');
+  assert.equal(readFileSync(path.join(dir, 'resolved'), 'utf8'), executable, new ProbeFailure('shell and hooks disagree'));
+  assert.equal(realpathSync(executable), executable, new ProbeFailure('linked executable'));
+  assert.ok(readFileSync(executable).equals(readFileSync(path.join(dir, 'source/plugins/aidrian/bin/aidrian'))),
+    new ProbeFailure('unexpected executable bytes'));
+  verifyInstall(dir, paths, trace, results, pinnedRoot);
+}
+
+async function revisions({ cwd, env, opencode, local, tag, check }) {
+  const git = (...args) => execFileSync(sandbox, ['-p', policy, 'git', ...args],
+    { cwd: path.join(env.HOME, 'source'), env, timeout: 15000 });
+  git('tag', 'v1.0.0');
+  writeFileSync(path.join(env.HOME, 'revisions'), '');
+  env.OPENCODE_SERVER_PASSWORD = crypto.randomUUID();
+  const host = spawn(sandbox, ['-p', local, opencode, 'serve', '--hostname', '127.0.0.1', '--port', '0'],
+    { cwd, env, timeout: 90000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const closed = once(host, 'close');
+  try {
+    const url = await listeningURL(host.stdout);
+    host.stdout.resume();
+    const cli = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, ...args, '--server', url],
+      { cwd, env, timeout: 30000 });
+    const session = () => cli('run', '-m', 'localprobe/probe', 'Run the probe');
+    await session();
+    const first = check();
+    const hook = 'plugins/aidrian/scripts/hook-session-start.mjs';
+    appendFileSync(path.join(env.HOME, 'source', hook), '\n// Second revision\n');
+    git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qam', 'second');
+    await cli('plugin', 'check');
+    await cli('plugin', 'update');
+    await session();
+    // Restore only the comparison bytes, never the branch or OpenCode's cache.
+    if (tag) git('restore', '--source=v1.0.0', hook);
+    check(tag ? first : undefined);
+    console.log(tag ? 'Tag kept the original hook and executable.' : 'Branch loaded the changed hook and matching executable.');
+  } finally {
+    host.kill();
+    await closed;
+  }
+}
+
+async function run(candidate, mode, revision) {
   const prompt = candidate === '--prompt';
   const summary = candidate === '--summary';
   const reset = candidate === '--handoff-reset';
@@ -517,7 +564,8 @@ async function run(candidate, mode) {
       XDG_DATA_HOME: file('data'), XDG_CACHE_HOME: file('cache'), XDG_CONFIG_HOME: file('config'),
       AIDRIAN_OPENCODE_TRACE: file('trace'),
       OPENCODE_DISABLE_MODELS_FETCH: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DISABLE_DEFAULT_PLUGINS: '1' };
-    const spec = snapshot(file('source'), env);
+    const branch = snapshot(file('source'), env);
+    const spec = revision === 'tag' ? branch.replace('#main::', '#v1.0.0::') : branch;
     if (prompt || handoff || reset || mode) {
       const config = file('project/.aidrian/config.json');
       const settings = prompt ? { names: { human: 'ProbeHuman', ai: 'ProbeAssistant' } }
@@ -544,6 +592,19 @@ async function run(candidate, mode) {
         baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
+    if (revision) {
+      return await revisions({ cwd, env, opencode, local, tag: revision === 'tag', check(pinned) {
+        if (failure) throw failure;
+        const root = installed();
+        verifyDelivery(root, results ?? []);
+        verifyRevision(dir, lines('paths'), lines('trace'), results.slice(4), pinned);
+        assert.equal(readFileSync(file('before'), 'utf8'), 'present', new ProbeFailure('missing PATH'));
+        assert.equal(readFileSync(file('verdict'), 'utf8'), 'verified\n', new ProbeFailure('unexpected shell payload'));
+        results = undefined;
+        for (const name of ['before', 'paths', 'trace', 'verdict', 'resolved']) writeFileSync(file(name), '');
+        return root;
+      } });
+    }
     const turn = (text = 'Run the probe', ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
       '-m', 'localprobe/probe', text], { cwd, env, timeout: 45000 });
     if (prompt) {
@@ -617,11 +678,12 @@ async function run(candidate, mode) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const candidate = process.argv[2];
-  if (process.argv.length > 3 || ![undefined, '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--handoff-reset', '--handoff-modes', '--summary', '--prompt'].includes(candidate)) {
-    throw new Error('Expected only optional --blocking-candidate, --stop-candidate, --handoff-candidate, --handoff-reset, --handoff-modes, --summary or --prompt');
+  if (process.argv.length > 3 || ![undefined, '--revisions', '--blocking-candidate', '--stop-candidate', '--handoff-candidate', '--handoff-reset', '--handoff-modes', '--summary', '--prompt'].includes(candidate)) {
+    throw new Error('Expected only optional --revisions, --blocking-candidate, --stop-candidate, --handoff-candidate, --handoff-reset, --handoff-modes, --summary or --prompt');
   }
   const modes = candidate === '--handoff-modes' ? ['auto', 'ask', 'off'] : [undefined];
-  for (const mode of modes) await run(candidate, mode).catch(error => {
+  const cases = candidate === '--revisions' ? ['tag', 'branch'].map(ref => [undefined, undefined, ref]) : modes.map(mode => [candidate, mode]);
+  for (const args of cases) await run(...args).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
     console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4 or 2.6.6.`);
     process.exitCode = 1;

@@ -567,6 +567,15 @@ Populated change lists have fixture coverage.
 
 ## Update
 
+On macOS, `node scripts/opencode-install-proof.mjs --revisions` uses the
+[Git install probe](#verify-the-installed-scripts) with a separate private loopback server for each ref.
+On OpenCode 2.6.6, each server loaded commit one before the probe changed the session start hook
+in a second local commit on `main`. After `plugin check` and `plugin update` against that same server,
+a new session on `#v1.0.0` ran the original hook from the same directory. The `#main` session ran the
+changed bytes. The probe checks the actual start, shell post and Stop scripts and their exit statuses,
+and matches `command -v aidrian` to the executable in their package, not the update command's message.
+Neither case contacts a public repository or the shared service.
+
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.
 - A tag entry, such as `#vX.Y.Z`, or a full commit stays where it is. To move it, change the tag in the entry.
 - A `#main` entry runs ahead of releases: a pull request lands on main before the release commit that names its

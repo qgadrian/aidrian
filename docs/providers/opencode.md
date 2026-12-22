@@ -6,6 +6,36 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+## Check readiness before dispatch
+
+From a built harness checkout with the local OpenCode V2 service running:
+
+```sh
+node scripts/opencode-readiness.mjs /absolute/project --agent aidrian-explorer --agent translator --skill aidrian:knowledge
+```
+
+Repeat either flag for the exact IDs needed. A packaged skill such as `aidrian:knowledge` maps to
+its OpenCode ID `knowledge`. Add `--session ses_ID` for a specific root in that same directory.
+The script reads only selected inventory types and the optional root through `opencode api`.
+It prints JSON, not prompts, paths, permission rules, model choices or service errors.
+It never installs roles, grants permissions, changes a session or calls a specialist.
+
+`packaged` means the definition passed catalog inspection; `native` means a project specialist
+passed profile inspection. For `missing`, check the exact ID and installation in that directory.
+For `conflict` or `ineligible`, compare the active definition, mode, visibility and permissions.
+A `visible` skill is listed, not necessarily permitted. `unknown` is not absence: check the service,
+directory and root ID and rerun. An empty inventory gets one retry.
+
+Build and native inheritance make no named-profile claim. For a named coordinator, `confirmed`
+means a local replay selected a model for a fresh direct call assuming orchestration is enabled.
+The check cannot verify that the running service registered the hook or will dispatch the role.
+For `outside profile`, preview and reapply the profile while idle, explicitly selecting native roles.
+Unverified choices remain `unknown`. A read-only OpenCode 2.6.6 trial from a different worktree
+used `x-opencode-directory` to select the launch root. Both `agent.list` and `skill.list` returned
+that `location.directory` and a `data` array. `session.get` returned the Build root under `data`.
+The check identified a packaged role, a visible skill and Build without dispatch. Named profile
+cases use fixture responses.
+
 ## Optional agent definitions
 
 From a checkout, print the native JSON for selected agents:

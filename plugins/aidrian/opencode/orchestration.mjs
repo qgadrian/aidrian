@@ -329,6 +329,8 @@ async function checkResume(context, catalog, session, { sessionID, input }) {
   if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
 }
 
+export class OutsideProfile extends Error {}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event, catalog) {
   if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
@@ -373,7 +375,7 @@ export async function applyChoices(context, event, catalog) {
         model = await laterModel(context, catalog, input.agent, future[input.agent]);
       }
     }
-    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the matching role, then preview and reapply while idle. Select unchanged project roles explicitly or use native inheritance.`);
+    if (!model) throw new OutsideProfile(`Specialist outside the confirmed profile: missing role ${input.agent}. Enable the matching role, then preview and reapply while idle. Select unchanged project roles explicitly or use native inheritance.`);
     if (input.model !== undefined && input.model !== model) {
       if (specialist(input.agent) && Object.hasOwn(aidrianModels, input.agent) && permittedModels(session.metadata, input.agent).includes(input.model)) return;
       throw new Error('Model differs from the confirmed profile.');

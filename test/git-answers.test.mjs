@@ -352,6 +352,16 @@ test('a git that never names the system`s config holds back no other call', POSI
   assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
 });
 
+test('a git that names no full path for the system`s config has no answer kept', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  env.PATH = gitNoting(base, 'case "$*" in *" var "*) echo etc/gitconfig; exit 0 ;; esac\nexec "$REAL" "$@"');
+  // process-proof: only counting the starts of a real git shows that every question still reaches it
+  const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
+  assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
+  assert.equal(readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 6);
+});
+
 test('a config text too large to keep is parsed each time, and the kept ones stay within one limit', () => {
   let ran = 0;
   const parse = (text) => parseOnce(text, 'limit', () => (ran += 1, { status: 0, stdout: text }));

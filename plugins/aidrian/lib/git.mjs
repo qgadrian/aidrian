@@ -112,8 +112,9 @@ const nodeSpawn = spawnSync;
 // The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
 // so that this extra call, when it is stopped, holds back no other one (startGit).
 function systemConfig(env) {
-  const { status, stdout } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: GIT_TIMEOUT_MS }, env);
-  return status === 0 ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : null;
+  const { status, stdout, error } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: GIT_TIMEOUT_MS }, env);
+  const files = status === 0 && !error ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : [];
+  return files.length > 0 ? files : null;
 }
 
 // runGit's spawn, with no refusal and no kept answer.

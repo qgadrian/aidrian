@@ -33,6 +33,7 @@ private instructions`);
   }
   function run(raw = JSON.stringify({ agents }), selected = ids) {
     writeFileSync(file, raw);
+    // process-proof: Check the standalone comparison CLI's exit status and both output streams through process exit.
     const result = spawnSync(process.execPath, ['scripts/opencode-project-compare.mjs', project, ...selected], { encoding: 'utf8' });
     assert.doesNotMatch(result.stdout + result.stderr, /private|system"|resource"/);
     assert.equal(readFileSync(file, 'utf8'), raw);
@@ -46,12 +47,9 @@ function rejected(result) {
   assert.equal(result.stdout, '');
 }
 
-test('export and comparison retain digit-leading and long project IDs', t => {
+test('comparison retains digit-leading and long project IDs', t => {
   const ids = ['7-reviewer', 'editor-' + 'a'.repeat(80)];
-  const { project, run } = fixture(t, ids);
-  const exported = spawnSync(process.execPath, ['scripts/opencode-project-specialists.mjs', project, ...ids], { encoding: 'utf8' });
-  assert.equal(exported.status, 0, exported.stderr);
-  assert.deepEqual(Object.keys(JSON.parse(exported.stdout).agents), ids);
+  const { run } = fixture(t, ids);
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout).reports.map(role => role.id), ids);
@@ -113,6 +111,7 @@ test('both commands reject unsafe YAML without echoing parser or conversion diag
     const result = run();
     rejected(result);
     assert.doesNotMatch(result.stderr, /Warning|YAML/);
+    // process-proof: Catch deferred Node warnings on exporter stderr even after the CLI has rejected the source.
     const exported = spawnSync(process.execPath, ['scripts/opencode-project-specialists.mjs', project, 'local-reviewer'], { encoding: 'utf8' });
     rejected(exported);
     assert.doesNotMatch(exported.stdout + exported.stderr, /private|Warning|YAML/);

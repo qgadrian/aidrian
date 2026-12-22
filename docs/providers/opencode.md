@@ -1944,8 +1944,8 @@ named below, not independent model decisions, real tracker updates or publicatio
 by permission action. Both [file edits](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool/plugin/edit.ts#L290-L297)
 and [worktree removal](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool/plugin/opencode.ts#L217-L245)
 use `edit`, so a rule naming `opencode_worktree_remove` cannot independently exclude removal.
-The [editor trial](https://github.com/qgadrian/aidrian/pull/1094#issuecomment-7936608265) saw the tool offered
-but never requested removal. An offered tool is not an approval. At call time, OpenCode matches the action
+In the editor trial, OpenCode offered the tool, but the editor never requested removal.
+An offered tool is not an approval. At call time, OpenCode matches the action
 and resource: the file for an edit, the resolved worktree directory for removal. A blanket `edit` grant
 can allow both. Avoid blanket approvals. Before approving once, check the exact operation and target path.
 

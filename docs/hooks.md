@@ -1836,7 +1836,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   sibling worktree in it; a glob is judged from its folder as written. A removal, move, or glob that reaches the `.git` of a standalone repository nested in a place, which
   no git listing names, without naming `.git` itself, such as `rm -rf vendor`, is not refused; `~/.gitconfig`, the `git` folder of `$XDG_CONFIG_HOME`
   and of `~/.config`, and the global and system git config files git itself names (`git var GIT_CONFIG_GLOBAL` and
-  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass);
+  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass).
+  A successful lookup stands even when it names no file. Only when `git var` lacks that lookup (exit 129 with empty
+  stdout and no process error or timeout) does the guard use the absolute path set in the corresponding environment
+  variable. `GIT_CONFIG_NOSYSTEM` disables this fallback for the system file unless unset, empty, `0`, `false`, `no`
+  or `off` (case-insensitive). The guard also refuses
   the shell startup files in the home folder and in `ZDOTDIR`; the user's macOS launch agents, `~/Library/LaunchAgents`;
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a

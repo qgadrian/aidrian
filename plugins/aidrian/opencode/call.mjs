@@ -114,22 +114,28 @@ export function folderOf(workdir, dir, home) {
 async function sessionOf(runner, get, sessionID, blocking = false) {
   const own = await readOf(get, sessionID);
   const links = [];
+  const descendants = new Set();
+  function link(child, parent) {
+    use(runner, child, parent);
+    descendants.add(child);
+    const previous = runner.folders.get(child);
+    if (previous) for (const descendant of previous.children ?? [null]) descendants.add(descendant);
+    runner.folders.delete(child);
+  }
   let id = sessionID;
   let last = own;
   while (last !== null && last.parent !== null) {
     links.push([id, last.parent]);
+    // Deletion can overtake the parent read. Protect the known ancestry now,
+    // including descendants of a previously unreadable middle session.
+    link(id, last.parent);
     id = last.parent;
+    remember(runner, linkedRoot(runner, id), null, blocking ? [null] : [...descendants]);
+    if (runner.roots.size > ROOTS_MAX) runner.roots.delete(runner.roots.keys().next().value);
     last = links.length < PARENT_STEPS ? await readOf(get, id) : null;
   }
-  const descendants = [];
-  for (const [child, parent] of links) {
-    use(runner, child, parent);
-    // A previous walk may have stopped at this child before its parent was readable.
-    descendants.push(child);
-    const previous = runner.folders.get(child);
-    if (previous) descendants.push(...(previous.children ?? [null]));
-    runner.folders.delete(child);
-  }
+  // Concurrent walks may have evicted links while this walk was waiting.
+  for (const [child, parent] of links) link(child, parent);
   const finished = last !== null && !runner.roots.has(id);
   const root = finished ? id : linkedRoot(runner, sessionID);
   for (const oldest of runner.roots.keys()) {
@@ -139,8 +145,8 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
   const dir = own?.dir ?? null;
   // A child deletion does not prove that a guarded tool has settled. Use the same
   // uncertain-descendants marker as overflow, including on a provisional root.
-  if (blocking && (links.length || root !== sessionID)) descendants.push(null);
-  remember(runner, root, finished ? last.dir : null, descendants);
+  if (blocking && (links.length || root !== sessionID)) descendants.add(null);
+  remember(runner, root, finished ? last.dir : null, [...descendants]);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
   return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir,
     dispatcher: links.length ? own?.role : undefined, parent: own?.parent, created: own?.created, rootCreated: last.created };

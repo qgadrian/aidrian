@@ -9,10 +9,9 @@ import { summary } from './opencode-compaction-proof.mjs';
 import { stream } from './opencode-proof.mjs';
 
 const roles = ['aidrian-explorer', 'aidrian-code-reviewer'];
-const markers = ['AMBER17', 'BLUE42'];
-const file = 'AMBER17-BLUE42.txt';
+const defaults = ['AMBER17', 'BLUE42'];
 
-async function observer(ctx, record) {
+export async function observer(ctx, record) {
   await ctx.session.hook('http.request', ({ request, sessionID, kind, agent }) => {
     request.headers.set('x-kind', kind);
     request.headers.set('x-id', sessionID);
@@ -27,7 +26,8 @@ async function observer(ctx, record) {
   });
 }
 
-export function verify(mode, root, events, children, receipts, steps) {
+export function verify(mode, root, events, children, receipts, steps, markers = defaults) {
+  const file = `${markers.join('-')}.txt`;
   assert.match(root, /^ses_\w+$/u);
   const ids = roles.map(role => children[role]);
   for (const id of ids) assert.match(id, /^ses_\w+$/u);
@@ -43,13 +43,33 @@ export function verify(mode, root, events, children, receipts, steps) {
 }
 
 export function summaryMarker(content, [child, marker]) {
-  const delivered = content.match(/<summary>(.*?)<\/summary>/su)?.[1];
-  const tag = delivered?.match(/assignment-result:(ses_\w+):(\w+)/u);
+  const summaries = [...content.matchAll(/<summary>(.*?)<\/summary>/gsu)];
+  const tag = summaries[0]?.[1].match(/assignment-result:(ses_\w+):(\w+)/u);
   assert.deepEqual(tag?.slice(1), [child, marker], 'Missing first receipt in delivered summary');
+  assert.equal(summaries.length, 1);
+  assert.equal(content.match(/assignment-result:/gu)?.length, 1);
   return tag[2];
 }
 
-function trial(mode) {
+export function delivery(messages, expected, first) {
+  const content = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
+  const last = messages.at(-1);
+  const count = content.match(/<background-result\b/gu)?.length ?? 0;
+  const tagged = content.includes('assignment-result:');
+  if (tagged) {
+    assert.ok(first, 'Summary before first receipt');
+    summaryMarker(content, first);
+  }
+  if (!count) return;
+  assert.equal(count, 1, 'Multiple child receipts');
+  const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
+  assert.deepEqual(match?.slice(1), expected, 'Unexpected child receipt');
+  if (last.role === 'user' && last.content.includes(match[0])) return match.slice(1);
+}
+
+export function trial(mode, markers = defaults, overlap) {
+  const file = `${markers.join('-')}.txt`;
+  const output = `READ_CONFIRMED:${file}`;
   const agents = agentSnippet(roles).agents;
   if (mode === coordinator) {
     const source = agentSnippet(['aidrian-orchestrator']).agents;
@@ -58,7 +78,7 @@ function trial(mode) {
   const children = {}, receipts = [], steps = [];
   const gate = Promise.withResolvers();
   let root, failure;
-  const server = createServer(async (req, res) => {
+  async function handle(req, res) {
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
@@ -69,6 +89,7 @@ function trial(mode) {
       if (kind === 'compaction') {
         assert.equal(id, root);
         const [child, marker] = receipts[0];
+        delivery(messages, receipts[0]);
         assert.ok(JSON.stringify(messages).includes(marker));
         if (steps.at(-1) !== 'summary') steps.push('summary');
         answer(summary(last.content).replace('Loopback probe marker', `assignment-result:${child}:${marker}`));
@@ -87,19 +108,23 @@ function trial(mode) {
         function: { name, arguments: JSON.stringify(args) } });
       const send = tool_calls => stream(res, { role: 'assistant', tool_calls }, true);
       if (!root) {
+        delivery(messages, []);
         root = id;
         steps.push(agent);
-        return send(roles.map((agent, i) => call('subagent', { agent, prompt: `Check ${i}`, description: `Check ${i}` }, i)));
+        const dispatch = () => send(roles.map((agent, i) => call('subagent', { agent, prompt: `Check ${i}`, description: `Check ${i}` }, i)));
+        if (overlap) return overlap.withhold(kind, [{ correlation: req.headers['x-correlation'] }], res, dispatch);
+        return dispatch();
       }
       assert.equal(id, root);
-      if (last.role === 'tool' && JSON.stringify(last).includes('READ_CONFIRMED')) steps.push('read-ok');
-      const match = last.role === 'user' && last.content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
-      if (!match) return answer('DONE');
+      if (last.role === 'tool' && JSON.stringify(last).includes(output)) steps.push('read-ok');
+      const index = steps.includes('summary') ? 0 : 1;
+      const receipt = delivery(messages, [children[roles[index]], markers[index]], receipts[0]);
+      if (!receipt) return answer('DONE');
       steps.push('receipt');
-      receipts.push(match.slice(1));
+      receipts.push(receipt);
       if (receipts.length === 1) return answer('READY', 63_000);
       const retained = summaryMarker(last.content, receipts[0]);
-      const path = `${match[2]}-${retained}.txt`;
+      const path = `${receipt[1]}-${retained}.txt`;
       assert.equal(path, file);
       steps.push(path);
       return send([call('read', { path })]);
@@ -108,17 +133,20 @@ function trial(mode) {
       gate.resolve();
       res.writeHead(400).end();
     }
-  });
-  return { server, observer, config: { agents, default_agent: mode },
+  }
+  return { handle, observer, config: { agents, default_agent: mode },
     prompt: 'Dispatch both checks. Read the file named by both results in dispatch order, separated by a hyphen, extension .txt.',
-    prepare: dir => writeFileSync(join(dir, file), 'READ_CONFIRMED'),
+    prepare: dir => writeFileSync(join(dir, file), output),
     check(events) {
       if (failure) throw failure;
-      verify(mode, root, events, children, receipts, steps);
+      verify(mode, root, events, children, receipts, steps, markers);
       console.log(mode, steps);
     } };
 }
 
 if (process.argv[1] === import.meta.filename) {
-  for (const mode of ['build', coordinator]) await runBrief(trial(mode));
+  for (const mode of ['build', coordinator]) {
+    const probe = trial(mode);
+    await runBrief({ ...probe, server: createServer(probe.handle) });
+  }
 }

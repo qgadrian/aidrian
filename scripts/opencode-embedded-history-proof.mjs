@@ -132,13 +132,13 @@ async function checkNetwork(server, sandbox) {
   }
 }
 
-export async function runEmbedded(prepare, { primaryTokens } = {}) {
+export async function runEmbedded(prepare, { primaryTokens, provider = model } = {}) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-embedded-'));
   const requests = [];
   let withhold;
-  const server = model(requests, { cached: true, primaryTokens, withhold: (...args) => withhold?.(...args) });
+  const server = provider(requests, { cached: true, primaryTokens, withhold: (...args) => withhold?.(...args) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -151,9 +151,10 @@ export async function runEmbedded(prepare, { primaryTokens } = {}) {
     const baseURL = `http://127.0.0.1:${server.address().port}/v1`;
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({
       permissions: trial.permissions,
+      agents: trial.agents,
       model: 'localprobe/probe', small_model: 'localprobe/probe', provider: { localprobe: {
         npm: '@ai-sdk/openai-compatible', options: { baseURL, apiKey: 'dummy' },
-        models: { probe: { name: 'probe', tool_call: true } },
+        models: { probe: { name: 'probe', tool_call: true, limit: trial.limit } },
       } },
     }));
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir,

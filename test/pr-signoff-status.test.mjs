@@ -81,9 +81,9 @@ test('signoff-status provenance comes only from the forge URL for the signed pul
   r.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   t.mock.method(console, 'log', () => {});
   const { config } = loadConfig(r.project);
-  const sign = async (over, last = false) => {
+  const sign = async (over, last = false, flows = ['payments']) => {
     r.record((state) => {
-      state.signoffable = { head: r.commit, flows: ['payments'] };
+      state.signoffable = { head: r.commit, flows };
       state.outcome = { status: 'human_required', head: r.commit, at: 'x' };
     });
     const trail = trailOf(r.text, { head: r.commit, ...over });
@@ -94,6 +94,12 @@ test('signoff-status provenance comes only from the forge URL for the signed pul
   };
   assert.equal(await sign({}), 'github.com');
   assert.equal(await sign({ head: OLD }), undefined);
+  const alternate = { name: 'main', pointer: JSON.stringify({ dir: 'alternate' }), config: null };
+  const branches = { default: alternate, base: alternate };
+  assert.equal(await sign({ branches }), 'github.com', 'an alternate policy folder does not hide the matching forge URL');
+  assert.equal(await sign({ branches, head: OLD }), undefined, 'a stale trail still binds no host');
+  await assert.rejects(sign({ branches, files: [{ path: 'src/pay/charge.js', changeType: 'MODIFIED' }] }, false, []),
+    /flow payments takes no Human sign-off/u, 'the URL alone cannot make a flow eligible');
   assert.equal(await sign({ url: 'https://github.com/acme/other/pull/7' }), undefined);
   assert.equal(await sign({ url: 'https://github.com/acme/notes/pull/8' }, true), undefined);
   assert.equal(await sign({}, true), 'github.com');

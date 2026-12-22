@@ -361,23 +361,22 @@ export function lastSignoff(state, { pr, repo, head }) {
 }
 
 // The flows a merge no Human asks for needs the Human's sign-off of on `head` of `repo`#`pr`, by what the forge alone
-// gives (review/merge-trust.mjs flowsFloor), and the URL from that same head. On a failed or stale read, only a
-// flow the last review named can be signed off, without binding a host.
+// gives (review/merge-trust.mjs flowsFloor), and the URL from that same head. An incomplete policy adds no
+// eligible flows but does not invalidate the URL. A missing or stale trail gives neither.
 async function forgeFloor(project, { pr, repo, head, forge }) {
   // Loaded here: pr-auto-merge.mjs imports this file.
   const { trailPaths, trailPolicies } = await import('./pr-auto-merge.mjs');
   const { flowsFloor } = await import('./review/merge-trust.mjs');
+  const result = { floor: [] };
   try {
     const prefix = knownPrefix(project.root) ?? '';
     const trail = forge.reviewTrail(repo, pr, { paths: trailPaths(prefix) });
-    if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return {};
+    if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return result;
+    result.storeUrl = trail.url;
     const policies = trailPolicies(trail, { repo, base: trail.base ?? null }, prefix);
-    if (!policies) return {};
-    const floor = [...flowsFloor({ files: trail.files ?? [], complete: trail.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles }).flows];
-    return { floor, storeUrl: trail.url };
-  } catch {
-    return {};
-  }
+    if (policies) result.floor = [...flowsFloor({ files: trail.files ?? [], complete: trail.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles }).flows];
+  } catch {}
+  return result;
 }
 
 // `aidrian pr signoff <PR> --flow <id> --head <sha>`: the Human's sign-off of a critical flow on one head. It is an audit

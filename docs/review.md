@@ -2033,7 +2033,9 @@ The command checks the checkout's origin and any session hold, not cross-project
 review record's flows for that head with those required by the changed files under both branch policies,
 including both paths of a rename. Only the Human's sign-off store supplies approvals.
 For each new flow approval, the store keeps the forge host when the same forge read supplies the signed
-head and a pull request URL matching the repository and number. No host is inferred from a remote or added
+head and a pull request URL matching the repository and number. If the review trail lacks the policy in an
+alternate config folder, that URL still binds the host but only flows the review named can be signed off.
+No host is inferred from a remote or added
 to old entries. A required approval without that host or from another host gives `unverified`, not `clear`
 or a request to sign again. This additional check applies only to `signoff-status`, not the merge gate.
 

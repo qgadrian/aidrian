@@ -7,14 +7,44 @@ import { join } from 'node:path';
 import { probe, verify, verifyCatalog } from '../scripts/opencode-agent-opt-in-proof.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
+function nativeCatalog() {
+  return Object.entries(readCatalog()).map(([id, fields]) => ({
+    id, ...fields, permissions: [{ action: '*', resource: '*', effect: 'allow' }, ...fields.permissions],
+  }));
+}
+
+test('unrestricted roles reject additional denials, including wildcard and scoped rules', () => {
+  const agents = nativeCatalog();
+  const role = agents.find(a => a.permissions.length === 1);
+  for (const action of ['edit', 'shell', 'subagent', '*']) {
+    for (const resource of ['*', 'private/*']) {
+      role.permissions.push({ action, resource, effect: 'deny' });
+      assert.throws(() => verifyCatalog(agents), assert.AssertionError, `${action}: ${resource}`);
+      role.permissions.pop();
+    }
+  }
+});
+
+test('the baseline must precede packaged restrictions, with no scoped exceptions', () => {
+  const agents = nativeCatalog();
+  const role = agents.find(a => a.permissions.length > 1);
+  const baseline = role.permissions.shift();
+  assert.throws(() => verifyCatalog(agents), assert.AssertionError);
+  role.permissions.push(baseline);
+  assert.throws(() => verifyCatalog(agents), assert.AssertionError);
+  role.permissions.unshift(role.permissions.pop());
+  role.permissions.push({ ...role.permissions[1], resource: 'private/*', effect: 'allow' });
+  assert.throws(() => verifyCatalog(agents), assert.AssertionError);
+});
+
 test('native catalog keeps every role and its restrictions despite unrelated host defaults', () => {
-  const agents = Object.entries(readCatalog()).map(([id, fields]) => ({ id, ...fields }));
-  const role = agents.find(a => a.permissions.length);
+  const agents = nativeCatalog();
+  const role = agents.find(a => a.permissions.length > 1);
   role.permissions.push({ action: 'browser', resource: '*', effect: 'deny' });
   verifyCatalog(agents);
   assert.throws(() => verifyCatalog(agents.map(a => ({ ...a, model: 'localprobe/fixed' }))), assert.AssertionError);
   assert.throws(() => verifyCatalog(agents.slice(1)), assert.AssertionError);
-  role.permissions.push({ ...role.permissions[0], effect: 'allow' });
+  role.permissions.push({ ...role.permissions[1], effect: 'allow' });
   assert.throws(() => verifyCatalog(agents), assert.AssertionError);
 });
 
@@ -33,7 +63,7 @@ test('managed setup installs exactly the packaged Markdown roles without JSON fa
 
 test('only the first primary offer counts and each effective role must appear exactly once', () => {
   const [events, [controls]] = fixture();
-  const catalog = Object.entries(readCatalog()).map(([id, fields]) => ({ id, ...fields }));
+  const catalog = nativeCatalog();
   events[0].catalog = catalog;
   const lines = catalog.map(a => `- ${a.id}: ${a.description}`);
   function check(first) {

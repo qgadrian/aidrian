@@ -88,14 +88,15 @@ function specialist({ directory, files }, id) {
   const warnings = Object.keys(meta).filter(key => !known.includes(key)).map(key => `ignored: ${key}`);
   const mapped = declaredSkills(skills, id, warnings);
   const permissions = restrictions(meta, warnings, mapped);
-  let system = body;
+  const instructions = ['Report unavailable skills and unsupported checks as unresolved.'];
   if (skills.length) {
     warnings.push('no skill preload');
-    system = `Source skills (not preloaded): ${skills.join(', ')}.\n\n${body}`;
     if (mapped.size && permissions.some(rule => rule.action === 'skill')) {
-      system = `Load these skills by ID before starting: ${[...mapped].join(', ')}. Report unavailable skills and unsupported checks as unresolved.\n${system}`;
+      instructions.push(`Load these skills by ID before starting: ${[...mapped].join(', ')}.`);
     }
+    instructions.push(`Source skills (not preloaded): ${skills.join(', ')}.`);
   }
+  const system = `${instructions.join('\n')}\n\n${body}`;
   if (warnings.length) console.error(`${id}: ${warnings.join('; ')}`);
   return { ...openCodeFields({ file, meta: { description } }, { permissions }), system };
 }

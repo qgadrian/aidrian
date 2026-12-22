@@ -103,6 +103,22 @@ test('scoped exclusions fail without a snippet', t => {
   assert.match(result.stderr, /scoped/);
 });
 
+test('every prompt requires reporting unresolved work independently of skill loading', t => {
+  for (const [skills, fields, load] of [
+    ['', 'tools: Read', false],
+    ['sample:guide', 'tools: Read', false],
+    ['aidrian:knowledge', 'disallowedTools: Skill', false],
+    ['aidrian:knowledge', 'tools: Read', true],
+  ]) {
+    const result = setup(t, fields, skills).run('local');
+    assert.equal(result.status, 0, result.stderr);
+    const { system } = JSON.parse(result.stdout).agents.local;
+    assert.match(system, /Report unavailable skills and unsupported checks as unresolved\./);
+    assert.equal(system.includes('Load these skills by ID'), load);
+    assert.ok(system.endsWith('\n\nKeep this.\n---\nAnd this.'));
+  }
+});
+
 test('reviewer asks only for exact declared skills, not shell, delegation or editing', t => {
   const result = setup(t, 'tools: [Read, Bash, Agent, LSP]\ndisallowedTools: [Edit, Write]',
     'aidrian:knowledge, knowledge, local-guide, sample:guide, aidrian:unknown').run('local');

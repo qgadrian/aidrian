@@ -56,8 +56,8 @@ is not sandboxed. No live dispatch is part of this check.
 Declared `skills` get exact `ask` rules unless `Skill` is already available generally or
 explicitly excluded. Plain IDs keep their names. Only skills in the plugin's OpenCode catalog
 lose the `aidrian:` prefix (`aidrian:knowledge` becomes `knowledge`). Check the installed
-skill behind each ID before use. Other namespaces and unsupported tools stay unresolved;
-do not count dependent checks as passed. No skill is installed or preloaded.
+skill behind each ID before use. Every exported prompt requires reporting unavailable skills
+and unsupported checks as unresolved, even when no skill can load. No skill is installed or preloaded.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:

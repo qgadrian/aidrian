@@ -924,6 +924,28 @@ test('paired product: two isolated interviews, moderated relay and one owner rul
   ]) assert.match(product, rule);
 });
 
+test('paired product: both witnesses answer one shared list of questions in order', () => {
+  const product = skillTexts()['modes/product.md'];
+  assert.match(product, /Omit paragraphs starting `Paired only:` on ordinary runs/u);
+  for (const [heading, rules] of [
+    ['Prepare', [
+      /When open.*one shared list of 1 to 3 concrete, role-neutral questions/u,
+      /both personas can answer independently/u,
+      /No role labels, separate lists or questions addressed to just one persona/u,
+    ]],
+    ['Interview', [
+      /Copy every question verbatim in the original order/u,
+      /one nonblank answer per question/u,
+      /state what is unknown instead of skipping the question/u,
+    ]],
+  ]) {
+    const brief = product.split(`\n## ${heading}\n\n\`\`\`text\n`)[1].split('\n```')[0];
+    const paired = brief.split('\n\n').find((paragraph) => paragraph.startsWith('Paired only:'));
+    assert.ok(paired, `${heading} needs a paired-only paragraph in the participant brief`);
+    for (const rule of rules) assert.match(paired.replace(/\s+/gu, ' '), rule, heading);
+  }
+});
+
 test('product owner and report connect observed design feedback to the draft without implying agreement', () => {
   const product = skillTexts()['modes/product.md'];
   for (const heading of ['Report', 'Ruling']) {

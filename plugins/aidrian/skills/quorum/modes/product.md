@@ -259,6 +259,10 @@ First: is this decision open? Answer open: false when the written rules settle i
 A premise the question states may be wrong: test it against the trace.
 When open, write at most 3 questions for the end user about what they do, need, and fear today, in their words.
 Describe a concrete situation and ask what they would do and fear in it: a persona holds no past events to recall. Propose no solution, and name no product rule.
+
+Paired only: When open, write one shared list of 1 to 3 concrete, role-neutral questions that both personas can answer independently.
+No role labels, separate lists or questions addressed to just one persona.
+
 Cite with `doc`, `adr`, `code`, or `absence`: no question file exists yet.
 When open, also name in "count" the cheapest read-only count of the product's real data that shows how often this happens, to whom, and for how long,
 and the result that would make a costly option not worth building; or null, with "why_no_count", when no number could change the pick.
@@ -273,6 +277,10 @@ Change no file.
 Role: <persona id>, as its doc describes. Persona doc: <path>. Load no other knowledge.
 A product owner asks: <each question>.
 Answer each as this person. Say when the doc does not tell you, and never guess a fact about real users.
+
+Paired only: Copy every question verbatim in the original order and give one nonblank answer per question.
+If the persona doc is silent, state what is unknown instead of skipping the question.
+
 Return one JSON object, in the handoff's artifacts: {"answers": [{"question", "answer"}]}. Change no file.
 ```
 

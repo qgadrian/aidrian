@@ -2179,6 +2179,15 @@ the affected row, not its priced siblings. This does not change costs reported d
 
 A successful idle means the turn ended, not that the original assignment is complete.
 The [root startup reminder](../hooks.md#start-lines) is guidance, not a Stop check.
+With session guards off, coordinators can follow the same rule in the
+[orchestration briefs](../../plugins/aidrian/skills/orchestration/references/briefs.md#independent-sessions).
+Only an explicitly authorized exchange between independent sessions uses this route. Include the
+original session ID, a fresh request ID even for a recurring blocker, the blocker and evidence needed.
+Ask for one reply with that request ID, blocker, outcome and evidence on resolution or definitive block.
+Delivery alone leaves work pending. The owner matches sender, request ID and blocker to a pending request,
+ignores stale or duplicate replies and checks current scope, approvals,
+roles, ownership and live work before continuing under supervision. No acknowledgment, automatic idle
+prompt, extra permission or change to child dispatch follows.
 
 Work only in an attended task worktree. Never merge from OpenCode. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results

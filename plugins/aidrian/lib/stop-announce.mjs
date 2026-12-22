@@ -28,9 +28,9 @@ function directPromise(prefix) {
   if (fenced.at(-1)) return false;
   const prose = prefix.split(/\r?\n/u).filter((_, i) => !fenced[i]).join('\n')
     .replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, ' ')
-    .replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
-    .replace(/"[^"]*"|“[^“”]*”|(?<!\p{L})'[^']*'|‘[^‘’]*’/gu, ' ')
-    .replace(/(?<=s)['’](?=\s)/giu, '');
+    // Remove apostrophes before pairing quotes so a plural possessive cannot close a quoted plan.
+    .replace(/(?<=\p{L})['’](?=\p{L})|(?<=s)['’](?=\s)/giu, '')
+    .replace(/"[^"]*"|“[^“”]*”|(?<!\p{L})'[^']*'|‘[^‘’]*’/gu, ' ');
   return !/[\p{Quotation_Mark}`>]|~{3}/u.test(prose);
 }
 

@@ -145,6 +145,14 @@ function setup(t, config = {}) {
 
 const QUIET = { status: 0, stderr: '' };
 
+test('a possessive inside a cancelled plan leaves its promise quoted', () => {
+  const examples = [
+    'The cancelled plan said ‘The reviewers’ notes arrived. I will continue testing.’',
+    "The cancelled plan said 'The reviewers' notes arrived. I will continue testing.'",
+  ];
+  assert.deepEqual(examples.filter(message => fires(message)), []);
+});
+
 test('only explicit commitments to continue verification announce work', () => {
   const promises = ['HAL9K will continue verification.', 'I’ll continue testing.',
     'We will continue reviewing.', 'I will continue verifying the results.',

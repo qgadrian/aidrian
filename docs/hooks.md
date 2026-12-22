@@ -2512,7 +2512,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
   These forms must start a sentence with “I”, “we” or the configured AI name, optionally with Markdown emphasis.
   The check looks back across paragraphs to skip promises inside quotes or fenced examples. Completed fenced
   output, paired straight or curly quotes, single-backtick spans on one line and ordinary apostrophes in
-  contractions or possessives can precede a promise. Unmatched quotes, stray backticks, `>` or three
+  contractions or possessives can precede a promise. A single quote after `s` before whitespace counts
+  as a possessive, even inside a quoted plan. Unmatched quotes, stray backticks, `>` or three
   consecutive tildes in the remaining text suppress the reminder for these forms.
   Neither “Tomorrow, we'll continue testing” nor “Verification continues” counts;
 - "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.

@@ -1,3 +1,6 @@
+// These loads can preserve a review already in progress, never start one.
+export const reviewPreflight = name => name === 'knowledge' || name === 'pr-product-feedback';
+
 // Only the direct CLI result is evidence. Never forward a brief, a command,
 // repository text or a reviewer name to the model through the Stop hook.
 export function reviewEvidence(command, output) {
@@ -11,7 +14,9 @@ export function reviewEvidence(command, output) {
   }
   if (result?.status !== 'dispatch' && result?.status !== 'running') return null;
   const { status: kind, pr, repo, head, dispatch, stage, done, total } = result;
-  if (!Number.isSafeInteger(pr) || pr < 1 || command !== `aidrian pr review ${pr}` ||
+  if (!Number.isSafeInteger(pr) || pr < 1) return null;
+  const plain = `aidrian pr review ${pr}`;
+  if ((command !== plain && command !== `${plain} --with-bot`) ||
       typeof repo !== 'string' || !repo.trim() || typeof head !== 'string' || !/^[a-f0-9]{40}$/u.test(head)) return null;
   if (kind === 'running') {
     // Project plans may name their own stages. Only the public batch result

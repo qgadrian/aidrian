@@ -2617,7 +2617,11 @@ It runs after the announce check and before the merge hand-back check.
 
 An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
 the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
-last tool was a successful `aidrian pr review N`. For `dispatch`, every requested
+last tool was a successful `aidrian pr review N` or `aidrian pr review N --with-bot`.
+On Claude Code, a direct typed invocation also counts when the matching skill body follows
+and any explicit pull request number agrees with the result. Successful `knowledge` and
+`pr-product-feedback` preflight loads preserve an existing loop on either host. They cannot
+start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
 pass must match the result's repository, pull request and commit. For `running`, the result must
 name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
 and progress counts does not qualify. A later tool, new prompt, compaction,

@@ -16,7 +16,7 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { reviewEvidence } from '../lib/review-dispatch.mjs';
+import { reviewEvidence, reviewPreflight } from '../lib/review-dispatch.mjs';
 
 // How many sessions the root walk reads at most, how many parent links, the last used, and root folders the bridge keeps,
 // and how long all the session reads of one call may take together: past that the call is sent with what was read.
@@ -358,7 +358,11 @@ export function reviewDispatch(messages) {
     if (calls.length !== 1) return null;
     const part = calls[0];
     if (part.state?.status !== 'completed') return null;
-    if (part.name === 'skill') return part.state.input?.id === 'pr-review-loop' ? { evidence, turn } : null;
+    if (part.name === 'skill') {
+      const id = part.state.input?.id;
+      if (reviewPreflight(id)) continue;
+      return id === 'pr-review-loop' ? { evidence, turn } : null;
+    }
     if (part.name !== 'shell' && part.name !== 'read') return null;
   }
   return null;

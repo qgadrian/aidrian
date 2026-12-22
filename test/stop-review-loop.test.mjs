@@ -64,6 +64,60 @@ test('only complete and unmixed review steps leave evidence', () => {
   assert.equal(parse({}, 'aidrian pr review 41'), null);
 });
 
+const reviewIdentity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+const reviewBody = name => ({ ...human(`Base directory for this skill: /p/skills/${name}\n\nInstructions`), isMeta: true });
+const typedReview = (args = '#42') => human(`<command-message>aidrian:pr-review-loop</command-message>\n<command-name>/aidrian:pr-review-loop</command-name>\n<command-args>${args}</command-args>`);
+const load = name => [...skillRun(name, `aidrian:${name}`), reviewBody(name)];
+for (const status of ['dispatch', 'running']) {
+  const fields = status === 'dispatch' ? { dispatch: [{ ...reviewIdentity, agent: 'critic', pass: 'local' }] }
+    : { stage: 'local', done: 1, total: 3 };
+  const output = JSON.stringify({ ...reviewIdentity, status, ...fields });
+  const plain = 'aidrian pr review 42';
+  const bot = `${plain} --with-bot`;
+  const step = (before, command = plain, failed = false) => {
+    const actions = turnActions(jsonl(...before, call('r', 'Bash', { command }), result('r', output, failed), DONE));
+    assert.equal(reviewLoopOwed({ stop_hook_active: true }, actions, { reviewLoop: 'auto' }), null);
+    return reviewLoopOwed({ stop_hook_active: false }, actions, { reviewLoop: 'auto' });
+  };
+  const loop = [human('review'), ...load('pr-review-loop')];
+  const body = reviewBody('pr-review-loop');
+  test(`direct typed ${status} requires the current command envelope and matching skill body`, () => {
+    assert.match(step([typedReview(), body]), /#42/);
+    assert.match(step([typedReview(''), body]), /#42/);
+    assert.match(step([typedReview('42 --await-codex'), body, ...load('knowledge'), ...load('pr-product-feedback')], bot), /#42/);
+    const text = typedReview().message.content;
+    for (const before of [[typedReview()], [human('review'), body], [typedReview('41'), body], [typedReview('42 43'), body], [typedReview(), reviewBody('knowledge')],
+      [human(`Example: ${text}`), body], [human(text.replaceAll('aidrian:', 'other:')), body],
+      [human(`${text}\n${text}`), body], [typedReview(), body, human('pause')], [typedReview(), { subtype: 'compact_boundary' }, body]]) {
+      assert.equal(step(before), null);
+    }
+    assert.equal(step([typedReview(), body], plain, true), null);
+    assert.equal(step([typedReview('41'), body, ...load('knowledge')], bot), null);
+  });
+  test(`only the documented direct bot command preserves ${status}`, () => {
+    assert.match(step(loop, bot), /#42/);
+    for (const command of [`${bot} --with-bot`, `${bot} --repo x/y`, `env ${bot}`, `${bot} && true`, `${bot} > out`, bot.replace('42', '41')]) {
+      assert.equal(reviewEvidence(command, output), null);
+    }
+  });
+  test(`successful preflight skills preserve but never start ${status}`, () => {
+    for (const name of ['knowledge', 'pr-product-feedback']) {
+      const support = load(name);
+      assert.match(step([...loop, ...support]), /#42/);
+      assert.equal(step([human('inspect'), ...support]), null);
+      assert.equal(step([...loop, support[0], result(name, 'failed', true), support[2]]), null);
+      assert.equal(step([...loop, ...support.slice(0, 2), reviewBody('pr-write')]), null);
+      assert.equal(step([...loop, ...skillRun('other', `other:${name}`), reviewBody(name)]), null);
+      assert.equal(step([...loop, ...support, ...support]), null);
+      const after = turnActions(jsonl(...loop, call('r', 'Bash', { command: plain }), result('r', output), ...support, DONE));
+      assert.equal(reviewLoopOwed({ stop_hook_active: false }, after, { reviewLoop: 'auto' }), null);
+      for (const boundary of [load('pr-write'), call('a', 'Agent', {}), human('pause'), { subtype: 'compact_boundary' }]) {
+        assert.equal(step([...loop, boundary, ...support]), null);
+      }
+    }
+  });
+}
+
 test('a split review reminder expires with the current successful step', () => {
   const loop = [human('review'), skillRun('k', 'aidrian:pr-review-loop'), call('r', 'Bash', { command: 'aidrian pr review 42' })];
   const step = JSON.stringify({ status: 'running', pr: 42, repo: 'private/repo', head: 'a'.repeat(40), stage: 'local', done: 1, total: 3 });

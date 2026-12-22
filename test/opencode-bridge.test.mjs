@@ -2506,13 +2506,37 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
   await idle([]);
   await idle([]);
   const progress = { ...identity, status: 'running', stage: 'local', done: 1, total: 2 };
-  turn[2] = shell({ content: [{ type: 'text', text: JSON.stringify(progress) }] });
+  const load = (id, status = 'completed') => {
+    const message = tool('skill', { input: { id }, status });
+    message.id = `msg_${id.replaceAll('-', '')}`;
+    message.content[0].id = `call_${id}`;
+    return message;
+  };
+  for (const value of [progress, { ...identity, status: 'dispatch', dispatch }]) {
+    const content = [{ type: 'text', text: JSON.stringify(value) }];
+    const bot = shell({ content, input: { command: 'aidrian pr review 42 --with-bot' } });
+    const expected = { evidence: { ...request, kind: value.status }, turn: user.id };
+    assert.deepEqual(reviewDispatch([user, skill, bot, done]), expected);
+    for (const name of ['knowledge', 'pr-product-feedback']) {
+      const support = load(name);
+      assert.deepEqual(reviewDispatch([user, skill, support, shell({ content }), done]), expected);
+      assert.equal(reviewDispatch([user, support, bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, load(name, 'error'), bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, support, support, bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, bot, support, done]), null);
+      for (const boundary of [tool('subagent'), tool('question'), load('pr-write'), { type: 'compaction' }, { type: 'user', id: 'msg_pause' }]) {
+        assert.equal(reviewDispatch([user, skill, boundary, support, bot, done]), null);
+      }
+    }
+  }
+  turn.splice(2, 1, load('knowledge'), load('pr-product-feedback'),
+    shell({ input: { command: 'aidrian pr review 42 --with-bot' }, content: [{ type: 'text', text: JSON.stringify(progress) }] }));
   await idle([]);
   user.id = 'msg_next';
   await idle([], { ...request, kind: 'running' });
   await idle([]);
   user.id = 'msg_exit';
-  turn[2].content[0].state.metadata = { ...metadata, exit: 2 };
+  turn.at(-2).content[0].state.metadata = { ...metadata, exit: 2 };
   await idle([]);
 });
 

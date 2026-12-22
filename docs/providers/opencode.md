@@ -2762,8 +2762,10 @@ The probe does not follow skill instructions or test model selection.
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery
   checks. The [review step reminder](../hooks.md#review-loop-check) uses the same snapshot
-  for an uninterrupted root turn with a direct skill load, a final completed review command
-  and a normal assistant stop. Only the step kind (`dispatch` or `running`), pull request number
+  for an uninterrupted root turn with a direct `pr-review-loop` load, a final successful
+  `aidrian pr review N` (optionally followed by `--with-bot`) and a normal assistant stop.
+  Successful `knowledge` and `pr-product-feedback` preflight loads preserve the loop but
+  cannot start it. Only the step kind (`dispatch` or `running`), pull request number
   and commit cross into the hook for this check.
   Draft detection and merge hand-back still require a turn transcript
   ([payload fields](#payload-fields)). Child task ownership and report-only handoff checks have

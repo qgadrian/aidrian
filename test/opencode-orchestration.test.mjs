@@ -2,6 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { install } from '../plugins/aidrian/opencode/install.mjs';
 import { assignmentOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { coordinator, applyChoices, inspectRoles, launchPlan, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 
@@ -15,6 +16,36 @@ const root = { providerID: 'a', id: 'planner', variant: 'low' };
 const engineer = { providerID: 'b', id: 'worker', variant: 'high' };
 const models = [root, engineer].map(ref => ({ ...ref, variants: [{ id: ref.variant }] }));
 const choices = { explorer: { model: 'b/worker', effort: 'high' } };
+
+// The RPC validates the object before JSON serialization can drop undefined fields.
+for (const [shape, model] of Object.entries({
+  inherited: undefined, variantless: { providerID: 'b', id: 'worker' }, high: engineer,
+})) {
+  test(`profile inspection RPC returns strict JSON for ${shape} specialists`, async () => {
+    let inspect;
+    const data = [agents[0], { ...agents[1], model },
+      { id: 'translator', mode: 'subagent', hidden: false, permissions: [], model }];
+    await install({
+      options: { orchestration: true }, location: { directory: process.cwd() },
+      tool: { hook() {} }, session: { hook() {} }, agent: { list: () => ({ data }) },
+      rpc: { register(_, methods) { inspect = methods.inspect; } },
+    });
+    const profile = await inspect();
+    assert.deepEqual(profile, JSON.parse(JSON.stringify(profile)));
+    assert.equal(profile.nativeRoles[0].id, 'translator');
+    assert.deepEqual(profile.nativeRoles[0].ref, model);
+    assert.deepEqual(profile.roles[1].ref, model);
+  });
+}
+
+test('packaged and project roles omit unset fields even with personal overrides', () => {
+  const model = { ...engineer, variant: undefined };
+  const profile = inspectRoles([agents[0], { ...agents[1], model }], catalog);
+  const resolved = projectRoles(profile.roles, {}, choices);
+  assert.deepEqual(resolved, JSON.parse(JSON.stringify(resolved)));
+  assert.deepEqual(profile, JSON.parse(JSON.stringify(profile)));
+  assert.deepEqual(resolved[1].nativeRef, { providerID: 'b', id: 'worker' });
+});
 
 test('picker and launch agree on mixed origins, terminal replacement and reset', () => {
   const native = { providerID: 'a', id: 'planner' };

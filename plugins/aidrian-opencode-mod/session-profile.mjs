@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
+import { nativeConsent, nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
 import { planTable } from './assignment-table.mjs';
 
-const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianFutureModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
+const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianFutureModels', 'aidrianNativeModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
 const sameModel = (model, ref) => Boolean(model) && nativeName(model) === nativeName(ref);
 
 export function sameChoices(metadata, plan) {
@@ -29,8 +29,30 @@ async function promptFollows(context, ref) {
   return false;
 }
 
-export function profileNotice({ missingProductRoles, projectProductRoles }, { coordinatorProfile: named, aidrianFutureModels: future }) {
+export async function selectNative(dialog, profile, metadata, directory) {
+  const roles = profile.nativeRoles;
+  if (!metadata.coordinatorProfile || !roles?.length) return true;
+  const selected = new Map();
+  for (;;) {
+    const id = await dialog.select({ title: 'Optional native specialists · this session only', options: [
+      { title: `Review assignments (${selected.size} selected)`, value: ':review' },
+      ...roles.map(role => ({ title: `${selected.has(role.id) ? '✓ ' : ''}${role.id}`, value: role.id,
+        footer: nativeName(role.ref), description: role.permissions })),
+    ] });
+    if (id === ':review') break;
+    const role = roles.find(role => role.id === id);
+    if (!role) return false;
+    if (selected.delete(id)) continue;
+    const { providerID, id: model, variant } = role.ref;
+    selected.set(id, nativeConsent(directory, role, { model: `${providerID}/${model}`, ...(variant && { effort: variant }) }));
+  }
+  if (selected.size) metadata.aidrianNativeModels = Object.fromEntries(selected);
+  return true;
+}
+
+export function profileNotice({ missingProductRoles, projectProductRoles, nativeRoles }, { coordinatorProfile: named, aidrianFutureModels: future, aidrianNativeModels: native }, fork = false) {
   const lines = [];
+  if (named && fork) lines.push('Native specialists are unavailable under named profiles on forks. Start a new orchestrator session to select them.');
   if (missingProductRoles?.length) {
     lines.push(`Product quorum incomplete. Missing roles: ${missingProductRoles.join(', ')}.`,
       'Enable matching packaged roles before product quorum.');
@@ -40,10 +62,23 @@ export function profileNotice({ missingProductRoles, projectProductRoles }, { co
   }
   if (projectProductRoles?.length) {
     lines.push(`Product quorum project roles: ${projectProductRoles.join(', ')}.`);
-    if (named) lines.push('Named profiles do not support project roles. Use native inheritance and verify availability in OpenCode.');
-    else lines.push('Availability unverified. Check these roles in OpenCode before product quorum.');
+    const missing = projectProductRoles.filter(id => !Object.hasOwn(native ?? {}, id));
+    if (!named) lines.push('Availability unverified. Check these roles in OpenCode before product quorum.');
+    else if (!fork && missing.length) lines.push(`Not authorized: ${missing.join(', ')}. Check installation and native model conflicts, then select explicitly.`);
   }
   if (lines.length) lines.push('Other work can continue.', '');
+  if (native) {
+    const groups = new Map();
+    for (const [id, choice] of Object.entries(native)) {
+      const permissions = nativeRoles.find(role => role.id === id).permissions;
+      const key = `${nativeName(reference(choice, id))} · ${permissions}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(id);
+    }
+    lines.push('Authorize native specialists for this session only (fixed model · permission rules in order, scopes omitted):');
+    for (const [key, ids] of groups) lines.push(`${ids.join(', ')}: ${key}`);
+    lines.push('');
+  }
   if (future) {
     const groups = new Map();
     for (const [id, choice] of Object.entries(future)) {
@@ -68,8 +103,9 @@ export async function applyToSession(context, plan, { id, directory, name, check
   };
   check();
   const before = await session.get({ sessionID: id });
+  if (!before.fork && !await selectNative(dialog, profile, plan.metadata, directory)) return;
   // The plan was read again after the preview, so show exactly what gets stored.
-  const message = [...profileNotice(profile, plan.metadata), planTable(plan), ''];
+  const message = [...profileNotice(profile, plan.metadata, before.fork), planTable(plan), ''];
   if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
   if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
   else message.push('Specialists not listed use the orchestrator model.');

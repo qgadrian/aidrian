@@ -8,7 +8,7 @@ import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { profileName } from './rows.mjs';
 import { planTable, previewTable } from './assignment-table.mjs';
-import { applyToSession, openRoot, profileNotice, sameChoices } from './session-profile.mjs';
+import { applyToSession, openRoot, profileNotice, sameChoices, selectNative } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -132,10 +132,19 @@ export function assignmentOptions(roles, draft, selected) {
   });
 }
 
-function active(profile, state, name = selection(state, profile.identity)) {
+function active(profile, state, models, name = selection(state, profile.identity)) {
   if (name !== 'inherit' && profile.profileVersion !== profileVersion) throw new Error('Update the Aidrian server plugin and cockpit together before using named profiles.');
   const choices = lookup(state, name);
   const selected = withProfile(profile, name, choices);
+  if (choices && profile.nativeRoles) {
+    selected.nativeRoles = withProfile({ roles: profile.nativeRoles }, name, choices).roles.filter(role => {
+      try {
+        return !role.conflict && available(role.ref, models, role.id);
+      } catch {
+        return false;
+      }
+    });
+  }
   if (!choices || !profile.candidates?.length) return selected;
   const roles = profile.candidates.map(id => ({ id }));
   return { ...selected, futureRoles: withProfile({ roles }, name, choices).roles };
@@ -143,7 +152,7 @@ function active(profile, state, name = selection(state, profile.identity)) {
 
 async function assignments(context, saved, persist, state) {
   const { profile: raw, models } = await inspect(context);
-  const profile = active(raw, state);
+  const profile = active(raw, state, models);
   const dialog = context.ui.dialog;
   let draft = { ...saved };
   while (true) {
@@ -208,14 +217,14 @@ async function start(context, state, name, adaptive) {
       throw new Error('Assignments changed. Preview the profile again.');
     }
   };
-  const profile = active(raw, state, name);
+  const profile = active(raw, state, models, name);
   const plan = launchPlan(profile, overrides, models, currentModel(context));
   if (adaptive === 'effort') plan.metadata.aidrianEfforts = adaptiveEfforts(raw, overrides, models, plan.metadata);
   if (adaptive === 'model') {
     const choices = await alternatives(context.ui.dialog, raw, overrides, profile, models, plan.metadata);
     if (!choices) return;
     const fresh = await inspect(context);
-    const current = active(fresh.profile, state, name);
+    const current = active(fresh.profile, state, fresh.models, name);
     const pins = state.projects[process.cwd()] ?? {};
     const updated = launchPlan(current, pins, fresh.models, currentModel(context));
     if (!isDeepStrictEqual(updated, plan) || fresh.profile.identity !== raw.identity) {
@@ -243,6 +252,7 @@ export async function confirmSession(context, plan, location, profile, checkPins
   const { directory } = location;
   const initial = context.location ?? context.data?.location.default();
   const source = initial?.directory === directory && process.cwd() === directory ? sourceSession(context) : undefined;
+  if (!await selectNative(context.ui.dialog, profile, plan.metadata, directory)) return;
   const adaptive = plan.metadata.aidrianEfforts;
   const authorize = adaptive || plan.metadata.modelAlternatives;
   // Authorizations spell out the exact identifiers the orchestrator may request.
@@ -379,8 +389,9 @@ export function settings(context) {
     };
     // Inherit from the session itself: the prompt can hold a model picked but never sent.
     const { model } = await context.client.session.get({ sessionID: id });
-    const plan = launchPlan(active(profile, state, name), JSON.parse(pins), models, model ?? currentModel(context));
-    return applyToSession(context, plan, { id, directory: project, name, checkPins, profile });
+    const selected = active(profile, state, models, name);
+    const plan = launchPlan(selected, JSON.parse(pins), models, model ?? currentModel(context));
+    return applyToSession(context, plan, { id, directory: project, name, checkPins, profile: selected });
   }
   async function use(name, saved, identity) {
     const { profile, models } = await inspect(context);
@@ -397,7 +408,7 @@ export function settings(context) {
     let scope = saved && await choose(`Saved ${name}. Use it now?`, option('Not now', 'later'));
     if (saved && (!scope || scope === 'later')) return;
     const id = profile.identity;
-    const preview = active(profile, state, name);
+    const preview = active(profile, state, models, name);
     const saveSelection = previewSelection(state, name, id);
     const overrides = state.projects[project] ?? {};
     const selected = currentModel(context);

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DEFINITION_CAP, PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 function setup(t, fields = '', skills = 'sample:guide') {
   const project = mkdtempSync(join(tmpdir(), 'specialists-'));
@@ -35,9 +37,24 @@ function rejected(result, reason) {
   assert.match(result.stderr, reason);
 }
 
+test('exportable project names survive native inspection without admitting packaged aliases', t => {
+  const { dir, run } = setup(t);
+  const ids = ['2nd-reader', 'reader-'.padEnd(81, 'a')];
+  for (const id of ids) {
+    writeFileSync(join(dir, `${id}.md`), `---\nname: ${id}\ndescription: Check\n---\nInstructions`);
+  }
+  const result = run(...ids);
+  assert.equal(result.status, 0, result.stderr);
+  const { agents } = JSON.parse(result.stdout);
+  const live = [...ids, 'local_role', 'architect', 'aidrian-architect', 'constructor', 'build']
+    .map(id => ({ ...(agents[id] ?? agents[ids[0]]), hidden: false, id }));
+  assert.deepEqual(nativeRoles(live, readCatalog()).map(role => role.id), [...ids, 'local_role']);
+});
+
 test('rejects invalid and reserved IDs before lookup', t => {
   const { run } = setup(t);
-  for (const id of ['local_role', 'Local', 'aidrian-local', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary']) {
+  for (const id of ['local_role', 'Local', 'aidrian-local', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
+    'main', 'aidrian', 'coordinator', 'orchestrator', 'constructor']) {
     rejected(run(id), /Invalid or reserved/);
   }
 });

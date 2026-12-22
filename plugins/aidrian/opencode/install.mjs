@@ -1,7 +1,7 @@
 // Both entries install the same hooks and skills. Only the embedded entry supplies a usage client.
 
 import { setup } from './bridge.mjs';
-import { applyChoices, inspectRoles, profileRpc, profileVersion } from './orchestration.mjs';
+import { applyChoices, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
@@ -56,7 +56,7 @@ export async function install(context, client) {
       inspect: async () => {
         const directory = context.location.directory;
         const { data } = await context.agent.list({});
-        return { directory, profileVersion, ...inspectRoles(data, catalog) };
+        return { directory, profileVersion, ...inspectRoles(data, catalog), nativeRoles: nativeRoles(data, catalog) };
       },
     });
   }

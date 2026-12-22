@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -10,19 +10,34 @@ const reply = { type: 'assistant', model, tokens: { input: 1, output: 20, reason
 test('session tokens include summary usage even without loaded replies, never descendants', () => {
   const tokens = { input: 132, output: 19, reasoning: 0, cache: { read: 18, write: 0 } };
   const child = { parentID: 'root', tokens: reply.tokens };
-  assert.equal(sessionTokenLabel({ tokens, children: [child], messages: [] }), 'Session tokens: 169');
-  assert.equal(sessionTokenLabel(child), 'Session tokens: 1K');
   const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
-  assert.equal(sessionTokenLabel({ tokens: zero }), 'Session tokens: 0');
+  for (const [session, expected] of [
+    [{ tokens, children: [child], messages: [] }, 'Session tokens: 169'],
+    [child, 'Session tokens: 1K'],
+    [{ tokens: zero }, 'Session tokens: 0'],
+  ]) {
+    const label = sessionTokenLabel(session);
+    assert.equal(label, expected);
+    assert.equal(meterVisible(contextUsage([], []), label, 0), true);
+  }
 });
 
 test('ambiguous history and incomplete or unsafe counters hide the session total', () => {
-  for (const session of [undefined, { messages: [reply] }, { ...reply, fork: {} }, { ...reply, revert: {} }]) {
-    assert.equal(sessionTokenLabel(session), undefined);
+  const invalid = [undefined, -1, 0.1, '1', Infinity, Number.MAX_SAFE_INTEGER]
+    .map(input => ({ tokens: { ...reply.tokens, input } }));
+  for (const session of [undefined, { messages: [reply] }, { ...reply, fork: {} }, { ...reply, revert: {} }, ...invalid]) {
+    const label = sessionTokenLabel(session);
+    assert.equal(label, undefined);
+    assert.equal(meterVisible(contextUsage([], []), label, 0), false);
   }
-  for (const input of [undefined, -1, 0.1, '1', Infinity, Number.MAX_SAFE_INTEGER]) {
-    assert.equal(sessionTokenLabel({ tokens: { ...reply.tokens, input } }), undefined);
-  }
+});
+
+test('context or positive spend alone shows the meter without adding session tokens', () => {
+  const label = sessionTokenLabel({ messages: [reply] });
+  assert.equal(label, undefined);
+  assert.equal(meterVisible(contextUsage([reply], [model]), label, 0), true);
+  assert.equal(meterVisible(contextUsage([], []), label, 0.01), true);
+  assert.equal(meterVisible(contextUsage([], []), label, -1), false);
 });
 
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
@@ -38,6 +53,7 @@ test('context uses the reply model, all token categories and prompt-only cache h
 test('completed compaction and unknown revert boundaries suppress obsolete usage', () => {
   const messages = [reply, { type: 'compaction', id: 'cut', status: 'completed' }];
   assert.equal(contextUsage(messages, []), undefined);
+  assert.equal(meterVisible(contextUsage(messages, []), sessionTokenLabel(reply), 0), true);
   assert.equal(contextUsage(messages, [], 'missing'), undefined);
   assert.equal(contextUsage(messages, [], 'cut').tokens, 1023);
   assert.equal(contextUsage([...messages, reply], []).tokens, 1023);

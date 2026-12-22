@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { checkoutRoots, currentRoot, gateGit, gitFolders, GIT_TIMEOUT_MS, isIgnored, isRefName, knownPrefix, mainRoot, memoGit, readOriginUrl, readPrefix, readRemoteUrls, REF_NAME_MAX_BYTES, repositoryCheckouts, resetGitStall, runGit, showPrefix, underGit, WHOLE_TREE_BUFFER, withGitFacts, withoutGitFacts } from '../plugins/aidrian/lib/git.mjs';
+import { checkoutRoots, currentRoot, gateGit, gitConfigFiles, gitFolders, GIT_TIMEOUT_MS, isIgnored, isRefName, knownPrefix, mainRoot, memoGit, readOriginUrl, readPrefix, readRemoteUrls, REF_NAME_MAX_BYTES, repositoryCheckouts, resetGitStall, runGit, showPrefix, stubGitSpawn, underGit, WHOLE_TREE_BUFFER, withGitFacts, withoutGitFacts } from '../plugins/aidrian/lib/git.mjs';
 
 // A repository with one commit, an ignored folder, and a worktree inside that folder.
 function repo(t) {
@@ -105,6 +105,46 @@ test('a git that hangs is stopped after the timeout and counts as git not answer
   const ran = spawnSync(process.execPath, [hook], { input, cwd: dir, env, encoding: 'utf8' });
   assert.deepEqual([ran.status, ran.stderr], [0, '']);
   assert.ok(Date.now() - started < GIT_TIMEOUT_MS + 1500, `${Date.now() - started} ms`);
+});
+
+test('gitConfigFiles uses explicit absolute paths only for scopes git var does not support', () => {
+  const env = { GIT_CONFIG_GLOBAL: '/explicit/user', GIT_CONFIG_SYSTEM: '/explicit/system' };
+  const both = { user: ['/explicit/user'], system: ['/explicit/system'] };
+  const neither = { user: [], system: [] };
+  const unsupported = { status: 129, stdout: '' };
+  const files = (values, user = unsupported, system = unsupported) => {
+    const answers = { GIT_CONFIG_GLOBAL: user, GIT_CONFIG_SYSTEM: system };
+    stubGitSpawn((program, args) => answers[args.at(-1)]);
+    try {
+      return gitConfigFiles({ env: values });
+    } finally {
+      stubGitSpawn();
+      resetGitStall();
+    }
+  };
+
+  assert.deepEqual(files(env), both);
+  assert.deepEqual(files({}), neither);
+  assert.deepEqual(files({ GIT_CONFIG_GLOBAL: 'user', GIT_CONFIG_SYSTEM: './system' }), neither);
+  for (const value of ['', '0', 'FaLsE', 'NO', 'off']) {
+    assert.deepEqual(files({ ...env, GIT_CONFIG_NOSYSTEM: value }), both, value);
+  }
+  for (const value of ['1', 'TrUe', 'YES', 'on']) {
+    assert.deepEqual(files({ ...env, GIT_CONFIG_NOSYSTEM: value }), { user: both.user, system: [] }, value);
+  }
+
+  const empty = { status: 0, stdout: '' };
+  assert.deepEqual(files(env, empty, empty), neither);
+  assert.deepEqual(files(env, { status: 0, stdout: '/one\nrelative\n/two\n' }), { user: ['/one', '/two'], system: both.system });
+  assert.deepEqual(files({ ...env, GIT_CONFIG_NOSYSTEM: '1' }, unsupported, { status: 0, stdout: '/other\n' }), { user: both.user, system: ['/other'] });
+  for (const failure of [
+    { status: 129, stdout: '\n' },
+    { status: 129, stdout: '/partial\n' },
+    { status: 128, stdout: '' },
+    { status: 1, stdout: '' },
+    { ...unsupported, error: new Error('spawn failed') },
+    { status: null, stdout: '', error: { code: 'ETIMEDOUT' } },
+  ]) assert.deepEqual(files(env, failure, failure), neither, failure.error?.code ?? JSON.stringify(failure));
 });
 
 test('repositoryCheckouts lists every checkout but a gone one; [] only outside a repository, else null on failure', (t) => {

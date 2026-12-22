@@ -5,8 +5,8 @@ import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { agentModel, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -76,7 +76,7 @@ export default Plugin.define({
         sessions.message.list(props.id), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       ))
       return (
-        <Show when={usage() || sessionTokens() || cost() > 0}>
+        <Show when={meterVisible(usage(), sessionTokens(), cost())}>
           <box flexDirection="column">
             <text fg={context.theme.text.base}><b>Context</b></text>
             <Show when={usage()}>{value => <>
@@ -111,30 +111,14 @@ export default Plugin.define({
       })
       const [groups, setGroups] = createSignal<Awaited<ReturnType<typeof subscriptions>>>([])
       const [loaded, setLoaded] = createSignal(false)
+      const limits = limitRefresh((next: ReturnType<typeof groups>, ready: boolean) => {
+        setGroups(next)
+        setLoaded(ready)
+      }, async (location: typeof context.location, signal: AbortSignal) =>
+        (await context.client.experimental.usage.limits({ location }, { signal })).data?.go)
+      onCleanup(limits.dispose)
       createEffect(() => {
-        revision()
-        const location = sessions.get(props.id)?.location
-        const ids = providers()
-        const options = providerOptions()
-        setGroups([])
-        setLoaded(false)
-        if (location?.directory !== process.cwd()) return
-        const controller = new AbortController()
-        let timer: ReturnType<typeof setTimeout>
-        async function refreshLimits() {
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
-          const go = async () => (await context.client.experimental.usage.limits({ location }, { signal })).data?.go
-          const next = await subscriptions(options, go, signal, ids)
-          if (controller.signal.aborted) return
-          setGroups(next)
-          setLoaded(true)
-          timer = setTimeout(refreshLimits, 120000)
-        }
-        void refreshLimits()
-        onCleanup(() => {
-          controller.abort()
-          clearTimeout(timer)
-        })
+        limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())
       })
       const visibleGroups = createMemo(() => [
         ...usage().map(row => ({ ...row, discovered: false })),

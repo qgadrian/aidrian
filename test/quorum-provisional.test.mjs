@@ -300,14 +300,11 @@ test('paired product: review later never writes provisional, even with a forged 
     assert.deepEqual([r.status, r.untouched], [1, true], r.stderr);
     assert.match(r.stderr, /persona/iu);
   }
-  const file = d.file;
-  const original = JSON.stringify(bare({ plan_hash }));
-  writeFileSync(file, original);
-  const result = await cli(['quorum', 'provisional', file, '--plan', d.question, '--marker', MARKED.provisional.marker], { cwd: d.root, asProcess: true });
-  assert.equal(result.status, 1, result.stdout);
-  assert.equal(readFileSync(file, 'utf8'), original);
   writeFileSync(d.question, PAIRED_QUESTION.replace('## Personas', '## Personas\n[]\n## Personas'));
-  assert.equal((await provisionalOn(d, bare())).status, 1);
+  // process-proof: the writer must refuse the malformed header on disk before recording a marker.
+  const malformed = await provisionalOn(d, bare());
+  assert.deepEqual([malformed.status, malformed.untouched], [1, true], malformed.stderr);
+  assert.match(malformed.stderr, /paired personas/u);
   writeFileSync(d.question, QUESTION.replace('## Context', '## Context\n## Personas\n[]'));
   assert.equal((await provisionalOn(d, bare())).status, 0);
 });
@@ -340,8 +337,18 @@ test('quorum provisional refuses an ordinary winner backed only by a current per
   const replay = await d.check(marked);
   assert.equal(replay.status, 0, replay.stderr);
   assert.match(replay.stdout, /rests only on the persona doc/u);
-  ledger.cases[0].citations.push(PASSING.adr);
   ledger.ruling.tested = tested({ A: 2, B: 1 }, ['B']);
+  for (const [adr, supports] of [[PASSING.adr, false], [{ ...PASSING.adr, quote: 'obsolete' }, true]]) {
+    ledger.cases[0].citations[1] = adr;
+    ledger.ruling.tested[1].supports = supports;
+    // process-proof: the writer must recheck the project index without the recorded marker's replay exemption.
+    const refused = await provisionalOn(d, ledger);
+    assert.deepEqual([refused.status, refused.untouched], [1, true], refused.stdout);
+    assert.match(refused.stderr, /rests only on the persona doc/u);
+    assert.equal(Object.hasOwn(refused.ledger, 'provisional'), false);
+  }
+  ledger.cases[0].citations[1] = PASSING.adr;
+  ledger.ruling.tested[1].supports = true;
   const mixed = await provisionalOn(d, ledger);
   assert.equal(mixed.status, 0, mixed.stderr);
   assert.deepEqual(mixed.ledger, { ...ledger, ...MARKED });

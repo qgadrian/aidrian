@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,11 +11,172 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
-import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset, verifyRevision,
+import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset, verifyRevision, withInstallCleanup,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const retained = 'Private server close unconfirmed; private home retained';
+
+function revisionFixture(t, tag, { signal, startup, change, noPipes } = {}) {
+  const timers = new Map();
+  t.mock.method(globalThis, 'setTimeout', (fire, ms) => { timers.set(fire, ms); return fire; });
+  t.mock.method(globalThis, 'clearTimeout', timer => timers.delete(timer));
+  const actions = [];
+  const stdout = Object.assign(new EventEmitter(), { resume() {}, destroy: () => actions.push('destroy') });
+  const host = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, stdin: null, stdout: noPipes ? null : stdout, stderr: null,
+    unref: () => actions.push('unref'),
+    kill(name) {
+      actions.push(name);
+      if (signal) return signal(host, name);
+      queueMicrotask(() => { host.signalCode = name; host.emit('exit'); host.emit('close'); });
+      return true;
+    },
+  });
+  const server = { close: () => actions.push('loopback'), closeAllConnections: () => actions.push('connections') };
+  let runtime;
+  const done = withInstallCleanup(server, () => actions.push('remove'), () => ({
+    tag,
+    start(limit) {
+      runtime = limit;
+      queueMicrotask(() => {
+        assert.ok(host.listenerCount('close') && host.listenerCount('error'));
+        assert.ok([...timers.values()].includes(90000));
+        if (startup) return startup(host);
+        stdout.emit('data', 'server listening on http://127.0.0.1:1234\n');
+      });
+      return host;
+    },
+    cli: (url, name, verb) => {
+      assert.equal(url, 'http://127.0.0.1:1234');
+      const step = name === 'plugin' ? verb : name;
+      actions.push(step);
+    },
+    check(pinned) { actions.push(pinned ?? 'verify'); return 'pinned'; },
+    change: () => { actions.push('change'); change?.(host); },
+    restore: () => actions.push('restore'),
+  }));
+  async function deadline() {
+    assert.deepEqual([...timers.values()], [3000]);
+    const [fire] = timers.keys();
+    timers.delete(fire);
+    fire();
+    await settle();
+  }
+  function finish(expected) {
+    assert.deepEqual(actions, expected);
+    assert.equal(runtime.aborted, false);
+    assert.equal(timers.size, 0);
+    assert.deepEqual(host.eventNames(), []);
+    assert.deepEqual(stdout.eventNames(), []);
+  }
+  return { host, actions, done, deadline, finish };
+}
+
+const cleanup = ['loopback', 'connections', 'remove'];
+const release = ['unref', 'destroy', 'loopback', 'connections'];
+const beforeChange = ['run', 'verify', 'change'];
+for (const tag of [true, false]) {
+  const ref = tag ? 'tag' : 'branch';
+  const afterUpdate = tag ? ['restore', 'pinned'] : ['verify'];
+  const operations = [...beforeChange, 'check', 'update', 'run', ...afterUpdate];
+
+  test(`${ref} cleans up after normal close and checks the updated session against the right revision`, async t => {
+    const fixture = revisionFixture(t, tag);
+    await fixture.done;
+    fixture.finish([...operations, 'SIGTERM', ...cleanup]);
+  });
+
+  test(`${ref} observes a startup error and early close before any client and never signals again`, async t => {
+    const fixture = revisionFixture(t, tag, { startup(host) {
+      host.emit('error', new Error('private password and path'));
+      host.stdout.emit('end');
+      host.emit('close');
+    } });
+    await assert.rejects(fixture.done, { message: 'Private server failed' });
+    fixture.finish(cleanup);
+  });
+
+  test(`${ref} observes a next-tick startup error without pipes or close and retains the private home`, async t => {
+    let observed = false;
+    const fixture = revisionFixture(t, tag, {
+      noPipes: true,
+      startup(host) {
+        process.nextTick(() => {
+          observed = host.listenerCount('error') > 0;
+          if (observed) host.emit('error', new Error('private command'));
+        });
+      },
+      signal: () => false,
+    });
+    await assert.rejects(fixture.done, { message: retained });
+    await settle();
+    assert.ok(observed, 'startup error had no listener on the next tick');
+    fixture.finish(['SIGTERM', 'unref', 'loopback', 'connections']);
+  });
+
+  test(`${ref} still shuts down after an operation fails and TERM is ignored`, async t => {
+    const fixture = revisionFixture(t, tag, {
+      change() { throw new Error('private output'); },
+      signal(host, name) {
+        if (name === 'SIGKILL') queueMicrotask(() => { host.signalCode = name; host.emit('exit'); host.emit('close'); });
+        return true;
+      },
+    });
+    const rejected = assert.rejects(fixture.done, { message: 'Revision operation failed' });
+    await settle();
+    await fixture.deadline();
+    await rejected;
+    fixture.finish([...beforeChange, 'SIGTERM', 'SIGKILL', ...cleanup]);
+  });
+
+  test(`${ref} waits for delayed pipe closure without signalling an exited child`, async t => {
+    const fixture = revisionFixture(t, tag, { signal: () => true });
+    await settle();
+    fixture.host.exitCode = 0;
+    await fixture.deadline();
+    assert.deepEqual(fixture.actions, [...operations, 'SIGTERM']);
+    fixture.host.emit('close');
+    await fixture.done;
+    fixture.finish([...operations, 'SIGTERM', ...cleanup]);
+  });
+
+  test(`${ref} retains the private home after exit without close, even on an earlier failure`, async t => {
+    const fixture = revisionFixture(t, tag, { change(host) {
+      host.exitCode = 1;
+      host.emit('exit');
+      throw new Error('/private/path: secret output');
+    } });
+    const rejected = assert.rejects(fixture.done, { message: retained });
+    await settle();
+    await fixture.deadline();
+    await rejected;
+    fixture.host.emit('close');
+    fixture.finish([...beforeChange, ...release]);
+  });
+
+  test(`${ref} retains the home and closes loopback when neither signal works`, async t => {
+    const fixture = revisionFixture(t, tag, { signal: () => true });
+    const rejected = assert.rejects(fixture.done, { message: retained });
+    await settle();
+    await fixture.deadline();
+    await fixture.deadline();
+    await rejected;
+    fixture.finish([...operations, 'SIGTERM', 'SIGKILL', ...release]);
+  });
+
+  test(`${ref} retains the private home on a failed signal`, async t => {
+    const fixture = revisionFixture(t, tag, { signal() {
+      if (tag) return false;
+      throw new Error('private password');
+    } });
+    await assert.rejects(fixture.done, { message: retained });
+    fixture.finish([...operations, 'SIGTERM', ...release]);
+  });
+}
 
 test('installed reset needs two clean corrections around a silent repeat and completed summary in one root', () => {
   const reason = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;

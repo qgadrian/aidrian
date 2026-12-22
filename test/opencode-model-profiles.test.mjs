@@ -1,10 +1,11 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { findProject, projectId } from '../plugins/aidrian/lib/project.mjs';
 import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
@@ -84,6 +85,25 @@ test('project can select inheritance and clear preferences offline', async t => 
   ]);
 });
 
+// SHORTCUT: real Git still depends on load. Count only complete reads within the check's
+// deadline as identity evidence; isolating slow machines would need a separate clock seam.
+function observeIdentity(trace, update) {
+  stubGitSpawn((program, args, options) => {
+    // process-proof: observe the storage check's own Git answers, not a later successful lookup.
+    const result = spawnSync(program, args, options);
+    const answer = result.stdout?.trim().split('\n').at(-1);
+    trace.reads.push([args.at(-1), options.cwd, result.status, result.error?.code, answer]);
+    return result;
+  });
+  const start = performance.now();
+  try {
+    return update();
+  } finally {
+    trace.elapsed = performance.now() - start;
+    stubGitSpawn();
+  }
+}
+
 test('project defaults require the original directory and identity through the storage mutation', async t => {
   const cwd = process.cwd();
   const fixture = mkdtempSync(join(tmpdir(), 'profile-identity-'));
@@ -94,16 +114,24 @@ test('project defaults require the original directory and identity through the s
   mkdirSync('.aidrian');
   writeFileSync('.aidrian/config.json', '{"version":1}');
   const project = findProject(directory);
-  const origin = name => execFileSync('git', ['config', '--local', 'remote.origin.url', `https://example.org/team/${name}.git`]);
+  const url = name => `https://example.org/team/${name}.git`;
+  // process-proof: the identity subprocess and the storage callback must see the same local Git config.
+  const origin = name => execFileSync('git', ['config', '--local', 'remote.origin.url', url(name)]);
+  // process-proof: derive the destination selection key from the second repository.
   origin('second');
   const other = projectId(project);
+  // process-proof: establish the original repository for the menu's first real identity lookup.
   origin('first');
   const id = projectId(project);
   assert.notEqual(id, other);
+  assert.match(id, /^first-/);
+  assert.match(other, /^second-/);
   const before = { [id]: 'openai', [other]: 'openai-low' };
   for (const action of ['project', 'clear-project']) {
     for (const change of ['terminal', 'session', 'missing', 'mismatch', 'storage', 'unknown', 'identity', 'storage identity', 'deadline', 'none']) {
-      origin('first');
+      const moves = change.endsWith('identity');
+      const trace = { reads: [] };
+      let profileTitle;
       const state = { projects: {}, selections: { ...before } };
       const location = { directory: change === 'unknown' ? '/' : directory };
       let session = { id: 'ses_test', location: { directory } };
@@ -115,7 +143,9 @@ test('project defaults require the original directory and identity through the s
         location,
         storage: { store: () => [state, fn => {
           if (change === 'storage') location.directory = '/';
+          // process-proof: change the queued write's repository only after storage accepts the callback.
           if (change === 'storage identity') origin('second');
+          if (moves || change === 'none') return observeIdentity(trace, () => fn(state));
           if (change !== 'deadline') return fn(state);
           // Start at zero, allow the first Git read, expire before the next.
           const clock = t.mock.method(performance, 'now', () => ticks++ * 250);
@@ -134,28 +164,49 @@ test('project defaults require the original directory and identity through the s
           model: { current: () => undefined },
           dialog: {
             confirm: () => true, alert: ({ message }) => alerts.push(message),
-            select() {
+            select({ title }) {
               const key = keys.shift();
+              if (title.startsWith('Model profiles')) profileTitle = title;
               if (key !== 'profiles' && change === 'unknown') location.directory = directory;
               if (!keys.length && change === 'terminal') location.directory = '/';
               if (!keys.length && change === 'session') session.location.directory = '/';
               if (!keys.length && change === 'missing') session = undefined;
               if (!keys.length && change === 'mismatch') session.id = 'ses_other';
+              // process-proof: switch the real origin after preview but before the default change is requested.
               if (!keys.length && change === 'identity') origin('second');
               return key;
             },
           },
         },
       });
-      await menu.commands[0].run();
+      try {
+        await menu.commands[0].run();
+        // process-proof: also confirm the changed checkout resolves to the other saved selection.
+        if (moves) assert.equal(projectId(project), other);
+      } finally {
+        // process-proof: restore only the four mutations so the next row opens the original repository.
+        if (moves) origin('first');
+      }
       assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
       assert.deepEqual(keys, [], `${action}: ${change}: ${alerts.join()}`);
+      if (change !== 'unknown') assert.match(profileTitle, /^Model profiles · Default: openai(?: ·|$)/, 'the menu read the original selection');
       if (change === 'deadline') {
         assert.match(alerts[0], /Cannot verify the original project\. Reopen Model profiles\./);
         assert.equal(ticks, 3, 'Git reads share one deadline and stop at expiry');
         assert.equal(continued, false);
       }
-      if (change.endsWith('identity')) assert.equal(projectId(project), other);
+      if (moves || change === 'none') {
+        const current = moves ? 'second' : 'first';
+        assert.deepEqual(trace.reads, [
+          ['--show-toplevel', directory, 0, undefined, directory],
+          ['remote.origin.url', directory, 0, undefined, url(current)],
+          ['--show-prefix', directory, 0, undefined, ''],
+        ], `${action}: ${change}: completed storage reads`);
+        if (moves) {
+          assert.ok(trace.elapsed < 500, 'deadline expiry cannot prove an identity mismatch');
+          assert.match(alerts[0], /^Cannot verify the original project\. Reopen Model profiles\./);
+        }
+      }
       const expected = action === 'project' ? { ...before, [id]: 'inherit' } : { [other]: before[other] };
       assert.deepEqual(state.selections, change === 'none' ? expected : before);
     }

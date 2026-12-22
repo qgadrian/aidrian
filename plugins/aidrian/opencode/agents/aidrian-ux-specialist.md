@@ -6,7 +6,7 @@ permissions: [{action: subagent, resource: "*", effect: deny}]
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Use these OpenCode agent IDs: `aidrian-architect`, `aidrian-designer`, `aidrian-frontend-developer`, `aidrian-orchestrator`, `aidrian-product-manager`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-architect`, `aidrian-designer`, `aidrian-frontend-developer`, `aidrian-orchestrator`, `aidrian-product-manager`.
 Before starting, load these skills: `knowledge`.
 
 Before you start, follow the `knowledge` skill. Your knowledge tags: `product_sensitive`, `design_bundle`, `i18n`.

@@ -6,7 +6,7 @@ permissions: [{action: subagent, resource: "*", effect: deny}]
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Use these OpenCode agent IDs: `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-explorer`, `aidrian-frontend-developer`, `aidrian-orchestrator`, `aidrian-product-manager`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-explorer`, `aidrian-frontend-developer`, `aidrian-orchestrator`, `aidrian-product-manager`.
 Before starting, load these skills: `knowledge`.
 
 You are the end-to-end test specialist. You run and triage the project's end-to-end tests with the project's own commands,

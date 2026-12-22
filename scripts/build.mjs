@@ -306,7 +306,7 @@ function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgent
     '',
     'On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.',
   ];
-  if (named.length) lines.push(`Use these OpenCode agent IDs: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}.`);
+  if (named.length) lines.push(`Keep project agent IDs unchanged. Only when the \`knowledge\` skill's agent rule selects a plugin agent, use its OpenCode ID: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}.`);
   if (meta.skills?.length) lines.push(`Before starting, load these skills: ${meta.skills.map((skill) => `\`${skill}\``).join(', ')}.`);
   return ['---', ...lines, '', text, ''].join('\n');
 }

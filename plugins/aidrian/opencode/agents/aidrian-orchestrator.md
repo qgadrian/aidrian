@@ -6,7 +6,7 @@ permissions: [{action: edit, resource: "*", effect: deny}]
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Use these OpenCode agent IDs: `aidrian-agent-issue-writer`, `aidrian-architect`, `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-designer`, `aidrian-doc-updater`, `aidrian-e2e-runner`, `aidrian-explorer`, `aidrian-frontend-developer`, `aidrian-github-archaeologist`, `aidrian-harness-librarian`, `aidrian-helper-scout`, `aidrian-initiative-agent`, `aidrian-marketing-orchestrator`, `aidrian-planning-agent`, `aidrian-product-manager`, `aidrian-security-engineer`, `aidrian-support-agent`, `aidrian-ux-specialist`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-agent-issue-writer`, `aidrian-architect`, `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-designer`, `aidrian-doc-updater`, `aidrian-e2e-runner`, `aidrian-explorer`, `aidrian-frontend-developer`, `aidrian-github-archaeologist`, `aidrian-harness-librarian`, `aidrian-helper-scout`, `aidrian-initiative-agent`, `aidrian-marketing-orchestrator`, `aidrian-planning-agent`, `aidrian-product-manager`, `aidrian-security-engineer`, `aidrian-support-agent`, `aidrian-ux-specialist`.
 Before starting, load these skills: `knowledge`.
 
 Before you start, follow the `knowledge` skill. Your knowledge tags: `orchestration`, `product_sensitive`.

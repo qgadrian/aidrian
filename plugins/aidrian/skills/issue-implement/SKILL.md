@@ -40,6 +40,9 @@ Work anchored to a plan with no issue belongs to the `plan-implement` skill, whi
 
 - **Coordination only.** Every edit, review, and test run goes to an agent, even a one-line fix.
   Pick each owner by the `knowledge` skill's agent rule.
+- **Named agents.** Check every agent named in the issue or plan, including each slice's `primary_owner`,
+  reviewers and validators, against the available project and plugin agents before dependent work starts.
+  List missing agents by name in `blockers`. Stop and ask before any substitution.
 - **One fresh agent per slice.** Never continue an earlier slice's agent to start the next slice.
   A warm agent that has seen the plan runs ahead: it implements and commits later slices and skips their reviews.
   Within one slice, its own agent may be continued for fixes and the commit.

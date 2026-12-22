@@ -145,8 +145,21 @@ Ties keep bucket order.
 It prints `path<TAB>summary`, best first, and exits 1 with `no match` when no doc scores.
 A word that starts with `-`, such as an option's name, goes after `--`: `aidrian-knowledge search -- --wrap`.
 
-Every command but `init` fails and lists the problems when an index, `config.json`, or `.aidrian.json` is broken,
-so agents never read a broken index.
+Every command but `init` fails when an index, `config.json`, or `.aidrian.json` is broken.
+Use `route` for details: `coverage` gives only a fixed error.
+
+### Compare declared reads
+
+Run `aidrian-knowledge coverage testing code_style < handoff.json` in the assigned checkout with the expected tags.
+With no tags it checks only `always` docs. Standard input must be one JSON object with a `loaded_docs` array of strings.
+Only exact paths from the first column of `route` count, including absolute paths for local sources and plugin defaults.
+Extra paths and duplicates are harmless. The command ignores other fields, including `deferred_refs`, never opens paths
+from the declaration and writes no record. Coverage does not prove that anyone read or applied a rule.
+
+- Exit 0: `{"status":"covered","missing":[]}`, including for an empty route.
+- Exit 1: `{"status":"missing","missing":["docs/knowledge/engineering/testing.md"]}`, listing omissions in route order.
+- Exit 2: `{"status":"error","reason":"invalid input or unresolved project"}` for invalid input, unknown tags
+  or a project whose route cannot be resolved.
 
 ## Checks
 

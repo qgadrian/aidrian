@@ -29,6 +29,62 @@ delivered the exported explorer instructions to the same child on both turns.
 
 ### Project specialists
 
+#### Supervised locale proposals (experimental)
+
+Use only with disposable data and a local bare remote during validation. No installation or registration
+occurs. A single translator child supplies both proposals as data. A separate operator runs the checkout
+script in an attended terminal. Keep the operator directory, credentials and checkout inaccessible to
+the child. OpenCode permissions alone do not provide that isolation. A convention scout can review an
+inline snapshot separately; it has no role in submission, approval or publication.
+
+Start with a clean, exclusive feature worktree and an existing origin branch at the same commit.
+Trust the checkout, installed dependencies, Git configuration, hooks, toolchain and operator environment
+before starting. Use a new private directory (mode 0700) outside the checkout for each request.
+Create `assignment.json` there with these fields:
+
+- `directory` (trusted disposable macOS standalone launch directory, also used as HOME and TMPDIR,
+  with XDG state, data, cache and config under `state`, `data`, `cache` and `config` respectively),
+  `parent` (root session ID), `session` (direct child ID),
+  `owner` (exact translator ID) and `request` (fresh unique string agreed with the child).
+- `cwd` (absolute real worktree root), `branch` (short name), `base` (full HEAD), `remote` (absolute
+  real path to a disposable local bare Git repository) and `message` (reviewed commit message with trailers).
+  The sole effective origin push destination must match that path. URLs, relative paths and symlink
+  aliases are refused. Before reading remote refs during `sync`, the operator script verifies the bare
+  repository root. It repeats that check for publication. Keep the receiver on local storage.
+- `source` (for example `en`), `targets` (other locale folder names), `namespaces` (JSON stems)
+  and `generated` (tracked relative declaration path). Every selected file must change.
+
+Run `node scripts/opencode-supervised-locales.mjs /absolute/run ACTION [MESSAGE_ID]` from the harness.
+Only the first two actions take a message ID. Inspect the proposal before confirming either action.
+
+1. `new-key`: the child returns one completed text reply such as
+   `{"request":"example","phase":"new-key","entries":[{"namespace":"news","key":["updates"],"values":{"en":"Updates"}}]}`.
+   The operator checks additive compatibility, runs the baseline JSON audit and freezes the source changes.
+2. `sync`: resume the same child with the source snapshot and applicable project skill decisions.
+   Use the same request and keys with `phase` set to `sync` and values for exactly the other locales.
+   The operator generates declarations, runs the JSON audit, project audit, key check, typecheck and lint.
+   Compare `baseline-audit.json` and `final-audit.json` in the private directory. Review translations,
+   ICU placeholders, product decisions and the full diff independently.
+3. `commit` and then `push`: each requires separate confirmation of its displayed digest.
+   Normal hooks run. A rewritten commit message stops publication. The remote branch must remain under exclusive control throughout publication.
+4. `status` reads progress. A repeated action stops. An interrupted mutation leaves an intent record:
+   reconcile HEAD, index, worktree, remote and hooks manually before starting a fresh reviewed request.
+   Never delete receipts to retry. Return verified publication evidence to the originating session once.
+
+On macOS with OpenCode 2.6.6, run
+`AIDRIAN_LOCALE_TRIAL=1 nice -n 19 node --test test/supervised-locale-integration.test.mjs`.
+The scripted provider returns both proposals through the same child. The proof captures exact message
+IDs from step events and uses the operator's `opencode api --standalone get` reader under macOS
+`sandbox-exec`. Shared service sessions are unsupported. It rejects the scout as a substitute.
+Without the flag, the test supplies those proposals directly.
+The integration test uses synthetic checks, 26 locale files, one declaration and a local bare remote.
+It verifies the workflow functions. It does not certify real project scripts, interactive approval,
+OS isolation or remote concurrency. Each generator or check has a five-minute deadline. Publication
+has no deadline, including Git hooks and transport. Trusted scripts and hooks can start other processes
+and affect ignored files. Keep this path out of unattended workflows.
+
+#### Export project roles
+
 From a checkout with `npm ci` complete, print selected `.claude/agents/<name>.md` files
 as a project `agents` JSON snippet. Use the original names, without a plugin prefix:
 

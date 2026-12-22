@@ -2032,6 +2032,10 @@ merge switches. It neither records approval nor authorizes a merge. It does not 
 The command checks the checkout's origin and any session hold, not cross-project delegation. It combines the
 review record's flows for that head with those required by the changed files under both branch policies,
 including both paths of a rename. Only the Human's sign-off store supplies approvals.
+For each new flow approval, the store keeps the forge host when the same forge read supplies the signed
+head and a pull request URL matching the repository and number. No host is inferred from a remote or added
+to old entries. A required approval without that host or from another host gives `unverified`, not `clear`
+or a request to sign again. This additional check applies only to `signoff-status`, not the merge gate.
 
 | Exit | JSON `signoffs` | Meaning |
 | --- | --- | --- |
@@ -2040,7 +2044,9 @@ including both paths of a rename. Only the Human's sign-off store supplies appro
 | 3 | `unverified` | `why` describes the uncertainty, such as a moved head, missing review flow list, incomplete policy or unreadable store. |
 
 If either the default or target branch treats any unsigned flow as a security decision, `signoffClass` is `security`.
-Both verified answers include `repo`, `pr`, `head` and `base`. Match all four before relying on the result.
+Both verified answers include `host`, `repo`, `pr`, `head` and `base`. The command rechecks the URL, number,
+base branch and commit, and full head before returning either answer. Match all five fields against a fresh
+forge view before recommending merge or parking a decision. Discard a stale answer, not unrelated decisions.
 Neither a missing answer nor a clean review stands in for `clear`.
 
 ### Merge trust

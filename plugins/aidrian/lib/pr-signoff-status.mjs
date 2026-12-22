@@ -6,7 +6,7 @@ import { sessionIdentity } from './hosts/index.mjs';
 import { branchPolicies, holdOf, readView, scopedReview, signoffClassOf, signoffInputs, VIEW_FIELDS, wholeFiles } from './pr-auto-merge.mjs';
 import { pinnedRepository } from './project-run.mjs';
 import { strictConfigPathIn } from './project.mjs';
-import { pullUrl } from './remotes.mjs';
+import { signoffHost } from './remotes.mjs';
 import { FLOW_ID } from './review/config.mjs';
 import { KNOWN_CHANGES, signoffVerdict } from './review/merge-trust.mjs';
 import { recordProblem } from './review/state.mjs';
@@ -33,15 +33,14 @@ function status(argv, project, { forge = forgeFor(project.root), held = () => ho
   }
   const view = forge.change(target, VIEW_FIELDS);
   const pr = readView(view);
-  const url = pullUrl(view?.url);
   const pin = pinnedRepository(project);
-  if (typeof pr === 'string' || !url || !pin || pr.number !== Number(target) || url.number !== pr.number ||
-      pr.repo !== `${url.owner}/${url.name}`.toLowerCase() || pr.repo !== `${pin.owner}/${pin.name}`.toLowerCase() ||
+  if (typeof pr === 'string' || !pin || pr.number !== Number(target) || signoffHost(view.url, pr.repo, pr.number) !== pr.host ||
+      pr.repo !== `${pin.owner}/${pin.name}`.toLowerCase() ||
       pr.host !== pin.host.toLowerCase() || heldElsewhere(held(), pr)) {
     return unverified('cannot confirm the pull request in this checkout and session');
   }
   if (pr.head !== head || !pr.baseOid) return unverified('head moved or base commit unavailable');
-  const identity = { repo: pr.repo, pr: pr.number, head, base: pr.base };
+  const identity = { host: pr.host, repo: pr.repo, pr: pr.number, head, base: pr.base };
   const prefix = knownPrefix(project.root);
   if (prefix === null) return unverified('unknown project folder');
   const policies = branchPolicies(forge, pr, prefix);
@@ -63,7 +62,19 @@ function status(argv, project, { forge = forgeFor(project.root), held = () => ho
   }
   const inputs = signoffInputs(pr, listed, policies, prefix, state, { strict: true });
   if (inputs.signoffs.problem) return unverified('unreadable sign-off store');
-  const missing = signoffVerdict(inputs);
+  // The store is keyed by owner/name and number, not host. Never count an unbound or foreign approval,
+  // or turn uncertainty about a required flow into a request for a new sign-off.
+  const entries = inputs.signoffs.flows;
+  const flows = Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.host === pr.host));
+  const missing = signoffVerdict({ ...inputs, signoffs: { flows } });
+  if (missing?.unsigned.some((id) => Object.hasOwn(entries, id) && !Object.hasOwn(flows, id))) {
+    return unverified('required sign-off belongs to an unknown or different forge host');
+  }
+  const now = forge.change(target, 'number,url,headRefOid,baseRefName,baseRefOid');
+  if (now?.url !== view.url || now.number !== pr.number || now.headRefOid !== head ||
+      now.baseRefName !== pr.base || now.baseRefOid !== pr.baseOid) {
+    return unverified('pull request changed or became unavailable during the sign-off check');
+  }
   if (!missing) return { ...identity, signoffs: 'clear' };
   const { flow, unsigned } = missing;
   const security = inputs.configs.some((policy) => signoffClassOf(policy, unsigned) === 'security');

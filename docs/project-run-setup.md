@@ -370,8 +370,10 @@ If the host requires manual merge or lacks `pr-auto-merge`, the issue session co
 review's full SHA with a fresh forge head. A manual handoff with the URL and SHA requires both an exact match
 and no outstanding blocker, decision, or required sign-off. The issue session runs
 [`aidrian pr signoff-status <n> --head <reviewed> --json`](review.md#checking-human-sign-offs)
-and requires `clear` for that repository, pull request, base and reviewed head. This read-only check works
-even when auto-merge is off. A missing sign-off parks a decision for the Human. An inconclusive check leaves
+and requires `clear` for that forge host, repository, pull request, base and reviewed head. This read-only check works
+even when auto-merge is off. Before acting on `clear` or `pending`, the session checks the pull request URL,
+number, base and full head afresh. A missing sign-off parks a decision for the Human only on a match.
+A stale or unavailable identity discards that result but keeps unrelated decisions. An inconclusive check leaves
 sign-offs unverified. Neither permits a merge recommendation, even after a clean review.
 A changed or unavailable head leaves review outstanding. The session attempts no merge. With no other blocker
 the session records `pr_open`, not a permission denial. The result file's stop text preserves the reported

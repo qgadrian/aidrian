@@ -5,6 +5,7 @@ import { forgeFor } from '../forges/index.mjs';
 import { overruleRefusal } from './approvals.mjs';
 import { isObject } from '../fs.mjs';
 import { withGitFacts, withoutGitFacts } from '../git.mjs';
+import { signoffHost } from '../remotes.mjs';
 import { holdsMerge, listOf, notedPlan, parseFindings, recordFindings } from './findings.mjs';
 import { answersFor, parseVerdicts } from './flows.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
@@ -135,7 +136,7 @@ function reopenOutcome(state) {
 // a merge asks for can be given. `select(state)` names the flow and head from the record itself, or throws, and then a
 // record that moved since is refused before the store is written (ifUnmoved). Returns the sign-off with its flow.
 // With `dryRun`, every refusal runs and nothing is written: `aidrian pr signoff --check`.
-export function recordSignoff(project, { pr, repo, storeHead = null, floor = [], by, remote = null, reading = undefined, dryRun = false, select = null, ...named }) {
+export function recordSignoff(project, { pr, repo, storeHead = null, storeUrl, floor = [], by, remote = null, reading = undefined, dryRun = false, select = null, ...named }) {
   const state = current(project, pr, repo, remote, reading);
   const { flow, head } = select?.(state) ?? named;
   const asked = state.signoffable;
@@ -152,7 +153,7 @@ export function recordSignoff(project, { pr, repo, storeHead = null, floor = [],
   if (!dryRun) {
     writeLocalState(project, state, { repo, decide: (taken, moved) => {
       if (select) ifUnmoved({ pr, repo })(taken, moved);
-      recordHumanSignoff({ repo, pr, flow, head: full, by });
+      recordHumanSignoff({ repo, pr, flow, head: full, by, host: signoffHost(storeUrl, repo, pr) });
     } });
   }
   return { flow, ...state.signoffs[flow] };

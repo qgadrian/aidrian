@@ -4,15 +4,17 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { gateVerdict } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { runSignoffStatus } from '../plugins/aidrian/lib/pr-signoff-status.mjs';
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { openProject } from '../plugins/aidrian/lib/project.mjs';
+import { runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { check as signoffRule, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
-import { CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo } from './merge-trust-fixture.mjs';
+import { CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, trailOf } from './merge-trust-fixture.mjs';
 
-const identity = { repo: 'acme/notes', pr: 7, head: HEAD, base: 'main' };
+const identity = { host: 'github.com', repo: 'acme/notes', pr: 7, head: HEAD, base: 'main' };
 const argv = ['7', '--head', HEAD, '--json'];
 const clear = { ...identity, signoffs: 'clear' };
 const pending = { ...identity, signoffs: 'pending', flow: 'payments', unsigned: ['payments'], signoffClass: 'product' };
@@ -55,6 +57,60 @@ test('signoff-status reads the store on a manual host and with both switches off
   for (const text of ['{', JSON.stringify({ ...JSON.parse(before), flows: { payments: { head: HEAD } } })]) {
     writeFileSync(file, text);
     check(r, forge, 3);
+  }
+});
+
+test('signoff-status never counts legacy or other-host approvals for identical owner, number and SHA', (t) => {
+  const r = repo(t);
+  r.record(forged(['payments']));
+  const { forge } = cliForge(r.text);
+  const entry = { repo: identity.repo, pr: 7, head: HEAD, flow: 'payments', by: 'reviewer' };
+  recordHumanSignoff(entry);
+  check(r, forge, 3);
+  recordHumanSignoff({ ...entry, host: 'github.com' });
+  assert.deepEqual(check(r, forge, 0), clear);
+  r.git('remote', 'set-url', 'origin', 'git@other.example:acme/notes.git');
+  const other = { ...forge, change: () => ({ ...forge.change(), url: 'https://other.example/acme/notes/pull/7' }) };
+  assert.match(check(r, other, 3).why, /different forge host/u);
+  recordHumanSignoff({ ...entry, host: 'other.example' });
+  assert.deepEqual(check(r, other, 0), { ...clear, host: 'other.example' });
+});
+
+test('signoff-status provenance comes only from the forge URL for the signed pull request and full head', async (t) => {
+  const r = repo(t, configOf({ review: { record: 'local', flows: { payments: PAYMENTS } } }));
+  r.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(r.project);
+  const sign = async (over, last = false) => {
+    r.record((state) => {
+      state.signoffable = { head: r.commit, flows: ['payments'] };
+      state.outcome = { status: 'human_required', head: r.commit, at: 'x' };
+    });
+    const trail = trailOf(r.text, { head: r.commit, ...over });
+    const forge = { change: () => ({ url: trail.url, headRefOid: trail.head, baseRefName: 'main' }), reviewTrail: () => trail };
+    const flags = last ? ['--last'] : ['--flow', 'payments', '--head', r.commit];
+    assert.equal(await runSignoff(['7', '--repo', identity.repo, ...flags], r.project, config, { forge, session: null }), 0);
+    return JSON.parse(readFileSync(signoffFile(identity.repo, 7), 'utf8')).flows.payments.host;
+  };
+  assert.equal(await sign({}), 'github.com');
+  assert.equal(await sign({ head: OLD }), undefined);
+  assert.equal(await sign({ url: 'https://github.com/acme/other/pull/7' }), undefined);
+  assert.equal(await sign({ url: 'https://github.com/acme/notes/pull/8' }, true), undefined);
+  assert.equal(await sign({}, true), 'github.com');
+});
+
+test('signoff-status discards pending and clear results when the final forge read moves, retargets or fails', (t) => {
+  const r = repo(t);
+  const { forge } = cliForge(r.text);
+  for (const required of [['payments'], []]) {
+    r.record(forged(required));
+    for (const change of [{ headRefOid: OLD }, { baseRefName: 'release' }, { number: 8 },
+      { url: 'https://other.example/acme/notes/pull/7' }, { baseRefOid: OLD }, null]) {
+      let reads = 0;
+      const moving = { ...forge, change: () => (++reads === 1 ? forge.change() : change && { ...forge.change(), ...change }) };
+      assert.match(check(r, moving, 3).why, /changed or became unavailable/u);
+      assert.equal(reads, 2);
+    }
   }
 });
 

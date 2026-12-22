@@ -131,15 +131,17 @@ Then:
    - Take `<reviewed>` from the final signed-off review record for this pull request: the full `head` of the
      review round (`head_sha` for a specialist manifest). Never substitute the checkout or a later forge read.
    - Verify the Human's required sign-offs with `aidrian pr signoff-status <n> --head <reviewed> --json`.
-     Require exit 0 with `signoffs: "clear"` for this `repo`, `pr`, and `base` and `head` equal to `<reviewed>`.
      This read-only check grants no merge authority. Never sign off. A clean review alone proves no sign-off.
-   - Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation. On exit 1 with
-     `signoffs: "pending"` for that same pull request, base and head, report `unsigned`; in a project run park
+   - Before acting on either clear or pending, read `gh pr view <n> --json url,number,baseRefName,headRefOid` afresh.
+     Match the reviewed pull request URL and its `host`, `repo`, number `pr`, target `base` and full `head`
+     against the status and the review, including `head` equal to `<reviewed>`. If any identity changed or is
+     unavailable, discard the status: neither recommend merge nor park a stale sign-off. Keep unrelated decisions.
+   - Require a fresh match and exit 0 with `signoffs: "clear"` before recommending manual merge.
+     Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation. Only on a fresh match
+     and exit 1 with `signoffs: "pending"`, report `unsigned`; in a project run park
      the Human's decision for the named `flow` and `signoffClass`.
      If verification is inconclusive and no other decision or blocker applies, use
      `sign-offs unverified; reviewed head <reviewed>` as `stop` on a matching head.
-   - Immediately before reporting, read `gh pr view <n> --json url,headRefOid,baseRefName` afresh.
-     A different repository, pull request or base leaves sign-offs unverified.
    - Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding,
      report the pull request URL and reviewed head for manual merge. In a project run, use
      `manual merge required; reviewed head <reviewed>` as `stop` only then.

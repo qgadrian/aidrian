@@ -99,6 +99,13 @@ export function pullUrl(text) {
   return { host: urlHost(match[1]), owner: match[2], name: match[3], number: Number(match[4]) };
 }
 
+// For sign-off provenance the forge URL must bind the exact repository and number, without a host rewrite.
+export function signoffHost(url, repo, pr) {
+  const pull = pullUrl(url);
+  if (!pull || pull.number !== pr || `${pull.owner}/${pull.name}`.toLowerCase() !== repo.toLowerCase()) return null;
+  return url.split('/')[2].toLowerCase() === pull.host ? pull.host : null;
+}
+
 // A selector's host gh may rewrite, once or twice (its URL read, then its repository's): any upper-case letter, a
 // port, or a `www.` prefix in any case. Such a spelling is refused rather than its rewrite guessed.
 const reshapedHost = (host) => /[A-Z:]/u.test(host) || /^www\./iu.test(host);

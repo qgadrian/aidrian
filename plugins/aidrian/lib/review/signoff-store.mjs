@@ -152,14 +152,14 @@ export function readStoreJson(file, kind) {
 // sign-off store, and returns the entry. Each folder is made this user's alone, and the file is written whole and
 // moved into place. Throws, writing nothing, when the store cannot be read or written: a sign-off the store does not
 // hold would count for no merge no Human asks for.
-export function recordHumanSignoff({ repo, pr, flow, head, by, env = process.env, now = Date.now() }) {
+export function recordHumanSignoff({ repo, pr, flow, head, by, host = null, env = process.env, now = Date.now() }) {
   if (typeof head !== 'string' || !FULL_SHA.test(head)) throw new Error(`the sign-off store takes a full commit SHA, not ${JSON.stringify(head)}`);
   const file = signoffFile(repo, pr, { env });
   if (!file) throw new Error(`${repo}#${pr} names no repository and pull request the sign-off store keeps`);
   makeStoreFolder(file, stateRoot(env), 'the sign-off store');
   const current = readHumanSignoffs({ repo, pr, env });
   if (current.problem) throw new Error(current.problem);
-  const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString() };
+  const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString(), ...(host ? { host } : {}) };
   writeStoreFile(file, `${JSON.stringify({ version: 1, repo: String(repo).toLowerCase(), pr, flows: { ...current.flows, [flow]: entry } }, null, 2)}\n`);
   return entry;
 }

@@ -296,12 +296,30 @@ export function settings(context) {
   const [state, update] = context.storage.store('preferences', { initial: { cockpit: {}, projects: {} } });
   const dialog = context.ui.dialog;
   const project = process.cwd();
-  async function localIdentity() {
+  function checkProject() {
     const location = context.location ?? context.data.location.default();
-    if (location.directory !== project) throw new Error('Open the project from its launch directory.');
+    const id = sourceSession(context);
+    const session = id && context.data.session?.get(id);
+    if (process.cwd() !== project || location?.directory !== project ||
+        (id !== null && (!session || session.id !== id || session.location?.directory !== project))) {
+      throw new Error('Cannot verify the open project. Reopen Model profiles from the launch directory.');
+    }
+  }
+  async function localIdentity() {
+    checkProject();
     const script = fileURLToPath(new URL('./project.mjs', import.meta.url));
     const result = await promisify(execFile)('node', [script, '--identity'], { timeout: 5000 });
+    checkProject();
     return JSON.parse(result.stdout).identity;
+  }
+  async function changeDefault(identity, mutate) {
+    if (!identity || await localIdentity() !== identity) {
+      throw new Error('Cannot verify the original project. Reopen Model profiles.');
+    }
+    return update(s => {
+      checkProject();
+      mutate(s);
+    });
   }
   async function profiles() {
     const names = ['inherit', ...Object.keys(templates), ...Object.keys(state.profiles ?? {})];
@@ -321,14 +339,13 @@ export function settings(context) {
     if (!name) return;
     if (name === 'clear-personal') return update(s => { delete s.personal; });
     if (name === 'clear-project') {
-      const id = identity ?? await localIdentity();
-      return update(s => { if (s.selections) delete s.selections[id]; });
+      return changeDefault(identity, s => { if (s.selections) delete s.selections[identity]; });
     }
-    if (name !== 'manage') return use(name);
+    if (name !== 'manage') return use(name, false, identity);
     const { models } = await inspect(context);
     const saved = await editProfiles(dialog, state, update, models, chooseModel,
       async () => (await inspect(context)).models);
-    if (saved) return use(saved, true);
+    if (saved) return use(saved, true, identity);
   }
   // Reads everything again: the preview may have stayed open while assignments changed.
   async function apply(name, id, checkProfile) {
@@ -343,7 +360,7 @@ export function settings(context) {
     const plan = launchPlan(active(profile, state, name), JSON.parse(pins), models, model ?? currentModel(context));
     return applyToSession(context, plan, { id, directory: project, name, checkPins });
   }
-  async function use(name, saved) {
+  async function use(name, saved, identity) {
     const { profile, models } = await inspect(context);
     const session = openRoot(context, project);
     const choose = (title, ...last) => dialog.select({ title, options: [
@@ -374,6 +391,10 @@ export function settings(context) {
     if (scope === 'once') return start(context, state, name);
     if (scope === 'adaptive') return start(context, state, name, 'effort');
     if (scope === 'alternatives') return start(context, state, name, 'model');
+    if (scope === 'project') {
+      if (id !== identity) throw new Error('The project changed. Reopen Model profiles.');
+      return changeDefault(identity, s => saveSelection(s, scope));
+    }
     await update(s => saveSelection(s, scope));
   }
   const cockpit = () => configure(dialog, context.options, state.cockpit, draft => update(s => { s.cockpit = draft; }));

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { findProject, projectId } from '../plugins/aidrian/lib/project.mjs';
 import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { assignmentOptions, settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -62,7 +63,7 @@ test('project can select inheritance and clear preferences offline', async t => 
         roles: [{ id: coordinator }, { id: worker }],
       }) };
     } },
-    ui: { model: { current: () => undefined }, dialog: {
+    ui: { router: { current: () => ({ type: 'home' }) }, model: { current: () => undefined }, dialog: {
       select: ({ title }) => { titles.push(title); return keys.shift(); },
       confirm: () => true, alert: ({ message }) => assert.fail(message),
     } },
@@ -80,6 +81,49 @@ test('project can select inheritance and clear preferences offline', async t => 
     'Model profiles · Default: Native inheritance',
     'Model profiles · Default: openai',
   ]);
+});
+
+test('project defaults require the original directory through the storage mutation', async () => {
+  const directory = process.cwd();
+  const project = findProject(directory);
+  const id = project ? projectId(project) : directory;
+  for (const action of ['project', 'clear-project']) {
+    for (const change of ['terminal', 'session', 'storage', 'unknown', 'none']) {
+      const state = { projects: {}, selections: { [id]: 'openai' } };
+      const location = { directory: change === 'unknown' ? '/' : directory };
+      const session = { id: 'ses_test', location: { directory } };
+      const keys = action === 'project' ? ['profiles', 'inherit', 'project'] : ['profiles', 'clear-project'];
+      const alerts = [];
+      const menu = settings({
+        location,
+        storage: { store: () => [state, fn => {
+          if (change === 'storage') location.directory = '/';
+          fn(state);
+        }] },
+        data: { session: { get: () => session, root: id => id },
+          location: { model: { sync() {}, list: () => [] } } },
+        client: { rpc: () => ({ inspect: () => ({ directory, roles }) }) },
+        ui: {
+          router: { current: () => ({ type: 'session', sessionID: session.id }) },
+          model: { current: () => undefined },
+          dialog: {
+            confirm: () => true, alert: ({ message }) => alerts.push(message),
+            select() {
+              const key = keys.shift();
+              if (key !== 'profiles' && change === 'unknown') location.directory = directory;
+              if (!keys.length && change === 'terminal') location.directory = '/';
+              if (!keys.length && change === 'session') session.location.directory = '/';
+              return key;
+            },
+          },
+        },
+      });
+      await menu.commands[0].run();
+      assert.equal(alerts.length, change === 'none' ? 0 : 1, `${action}: ${change}`);
+      const expected = action === 'project' ? { [id]: 'inherit' } : {};
+      assert.deepEqual(state.selections, change === 'none' ? expected : { [id]: 'openai' });
+    }
+  }
 });
 
 test('invalid saved profile data leaves native dispatch intact', async () => {

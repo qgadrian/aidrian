@@ -127,9 +127,18 @@ Then:
    that file's § Before `gh pr ready`.
    After `gh pr ready`, push nothing more: a later finding belongs in a new pull request.
 2. Once step 1 marked it ready in this run, keep every outstanding decision and sign-off on its own route.
-   If the host forbids merging or lacks `pr-auto-merge`, report the pull request URL and reviewed head for
-   manual merge. Run no merge, `stop-action`, or retry. Go to step 3. In a project run, when only manual merge
-   remains, record `pr_open` with the pull request number and `manual merge required` as its `stop`; omit `stopCause`.
+   If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry:
+   - Take `<reviewed>` from the final signed-off review record for this pull request: the full `head` of the
+     review round (`head_sha` for a specialist manifest). Never substitute the checkout or a later forge read.
+     Immediately before reporting, read `gh pr view <n> --json url,headRefOid` afresh.
+   - Only when both full SHAs match exactly, report the pull request URL and reviewed head for manual merge.
+     In a project run, when only manual merge remains, use `manual merge required; reviewed head <reviewed>` as `stop`.
+   - If the head moved or either SHA is unavailable, report outstanding review, never recommend merge.
+     Use `review outstanding; head moved or unavailable` as `stop`, appending `; reviewed head <reviewed>` only
+     when the signed-off SHA is known.
+   - Go to step 3. In a project run, absent an earlier blocker or decision, record `pr_open` with the pull request
+     number and that `stop`; omit `stopCause`. Keep the URL in the report alone.
+
    Otherwise run the `pr-auto-merge` skill.
    Keep the line it stops on for the report. Merge only through that step, never otherwise.
    In a session no Human attends, the merge also needs merge trust: the review bot's pass on the head, requested with

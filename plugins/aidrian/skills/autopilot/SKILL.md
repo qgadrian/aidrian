@@ -98,7 +98,7 @@ Write the brief first when checkpoints are allowed.
 Write for a reader who saw nothing of the run: plain words, no internal labels, and the Human and the AI
 by the start hook's names, never "you" or "I". In this order:
 
-1. **What shipped**: the pull request link and outcome: merged, manual merge with the reviewed head, or why not
+1. **What shipped**: pull request link and outcome: merged, manual merge with the matching reviewed head, or why not
    (the `aidrian pr auto-merge` or `pr-merge-when-green` stop line when available).
    With no pull request, what the skill taken over produced.
 2. **Checks**: verification and CI status, and the bot review state of each round:

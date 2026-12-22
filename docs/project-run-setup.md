@@ -366,9 +366,11 @@ registration is removed; and a `push` workflow filtered to branches a pull reque
 
 ### When the host blocks the merge
 
-If the host requires manual merge or lacks `pr-auto-merge`, the issue session reports the ready pull request's
-URL and reviewed head without attempting a merge. When only manual merge remains, it records `pr_open` with
-`manual merge required` as the stop, not a permission denial. The summary lists the recorded pull request as
+If the host requires manual merge or lacks `pr-auto-merge`, the issue session compares the final signed-off
+review's full SHA with a fresh forge head. Only an exact match yields a manual handoff with the URL and SHA.
+A changed or unavailable head leaves review outstanding. Neither case attempts a merge. With no other blocker
+the session records `pr_open`, not a permission denial. The result file's stop text preserves the reported
+review SHA when known, not proof of the head the driver later reads. The summary lists the recorded pull request as
 unchecked. Dependent issues wait, independent work continues, and a later run's `init` checks for the merge.
 
 On Claude Code in `auto` permission mode, the host blocks "Merging a pull request no human has approved" by default

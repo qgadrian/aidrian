@@ -304,12 +304,37 @@ test('ready for manual merge goes straight to reporting, not merge recovery or a
   const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot');
   const read = (file) => readFileSync(path.join(skill, file), 'utf8').replace(/\s+/gu, ' ');
   const ready = read('references/phases.md').match(/2\. Once step 1 marked it ready.*?(?=3\. Write the last checkpoint)/u)?.[0];
-  assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, report the pull request URL and reviewed head/u);
-  assert.match(ready, /Run no merge, `stop-action`, or retry\. Go to step 3/u);
-  assert.match(ready, /when only manual merge remains, record `pr_open` .* as its `stop`; omit `stopCause`\. Otherwise run the `pr-auto-merge` skill/u);
+  assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry/u);
+  assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*`gh pr view <n> --json url,headRefOid` afresh/u);
+  assert.match(ready, /Only when both full SHAs match exactly, report the pull request URL and reviewed head for manual merge/u);
+  assert.match(ready, /If the head moved or either SHA is unavailable, report outstanding review, never recommend merge/u);
+  assert.match(ready, /Go to step 3\. .*record `pr_open` .*that `stop`; omit `stopCause`.* Otherwise run the `pr-auto-merge` skill/u);
   assert.doesNotMatch(ready, /this run, run the `pr-auto-merge`|host_denied_merge/u);
   assert.match(read('references/entry-task.md'), /Neither manual merge nor an actual host permission denial runs `stop-action`/u);
-  assert.match(read('SKILL.md'), /manual merge with the reviewed head/u);
+  assert.match(read('SKILL.md'), /manual merge with the matching reviewed head/u);
+});
+
+test('manual merge intake keeps the reported review SHA even when the forge head moved before wait', (t) => {
+  const reviewed = '0123456789abcdef0123456789abcdef01234567';
+  const phases = readFileSync(path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/references/phases.md'), 'utf8');
+  const template = 'manual merge required; reviewed head <reviewed>';
+  assert.ok(phases.includes(`\`${template}\``));
+  const stop = template.replace('<reviewed>', reviewed);
+  for (const head of [reviewed, 'c'.repeat(40)]) {
+    const fx = started(t);
+    const own = fx.forge.change;
+    fx.forge.change = (ref, ...args) => ref === '12' ? {
+      state: 'OPEN', headRefName: 'feat/eng-1-export', headRefOid: head, url: 'https://github.com/acme/widgets/pull/12', isCrossRepository: false,
+    } : own(ref, ...args);
+    fx.forge.branchHead = () => head;
+    assert.deepEqual(fx.recorded({ status: 'pr_open', pr: 12, stop }).out, ['result ENG-1 pr_open -> parked pr-open']);
+    const row = fx.rows().find((each) => each.event === 'result');
+    assert.deepEqual([row.head, row.verified, row.stopCause], [head, false, undefined]);
+    assert.deepEqual(rereadResult(fx.state, 'launch', 'ENG-1', row), { result: { status: 'pr_open', pr: 12, decisions: [], stop } });
+    const summary = summaryText('launch', fx.run());
+    assert.match(summary, /not checked:/u);
+    assert.ok(!summary.includes(reviewed));
+  }
 });
 
 test('the issue session\'s instructions name the cause for the host\'s own denial alone, and ask for no second attempt', () => {

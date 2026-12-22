@@ -14,13 +14,13 @@ const appended = rule(restricted, 'allow');
 const later = rule('later.txt');
 const override = rule(restricted);
 
-function configure(dir, write) {
+function configure(dir, write, control) {
   mkdirSync(join(dir, 'config/opencode'), { recursive: true });
   mkdirSync(join(dir, '.opencode'));
   write('config/opencode/opencode.json', { permissions: [globalRule] });
   write('.opencode/opencode.json', {
     permissions: projectRules,
-    agents: { [agent]: { description: 'Project specialist', permissions: [override] } },
+    agents: { [agent]: { description: 'Project specialist', permissions: control ? [] : [override] } },
   });
   write(allowed, 'sibling-content');
   write(restricted, 'restricted-content');
@@ -54,7 +54,7 @@ function configure(dir, write) {
   `);
 }
 
-export function verify(events, results) {
+export function verify(events, results, control) {
   assert.deepEqual(events.map(e => e.stage), ['before', 'later', 'read', 'read']);
   const [before, second, ...reads] = events;
   const markers = [appended, later, globalRule, ...projectRules, override];
@@ -74,17 +74,33 @@ export function verify(events, results) {
     error: { type: 'permission.rejected', message: 'Permission denied: read' }, content: [],
   });
   for (const result of results) assert.doesNotMatch(result, /restricted-content/u);
+
+  // Compare every rule, including host defaults and any intervening wildcards.
+  const expected = reads.map(row => {
+    const index = row.permissions.findIndex(r => r.action === override.action &&
+      r.resource === override.resource && r.effect === override.effect);
+    return { ...row, permissions: row.permissions.toSpliced(index, 1) };
+  });
+  assert.deepEqual(control.events, [before, second, ...expected]);
+  assert.equal(control.results.length, 2);
+  assert.match(control.results[0], /1: "sibling-content"/u);
+  assert.match(control.results[1], /1: "restricted-content"/u);
 }
 
-if (process.argv[1] === import.meta.filename) {
+function trial(control) {
   const results = [];
-  await run({
-    configure,
+  return run({
+    configure: (dir, write) => configure(dir, write, control),
     calls: child => child ? [allowed, restricted].map(path => ['read', { path }]) : [['subagent', { ...dispatch, agent }]],
     observe({ messages }, { child, index }) {
       if (child && index) results.push(messages.findLast(m => m.role === 'tool').content);
     },
-    verify: (_, events) => verify(events, results),
+    verify: (_, events) => ({ events, results }),
   });
-  console.log('OpenCode 2.6.6: verified permission order, project override, sibling read and restricted denial.');
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const { events, results } = await trial(false);
+  verify(events, results, await trial(true));
+  console.log('OpenCode 2.6.6: verified permission order, sibling read, project denial and positive control.');
 }

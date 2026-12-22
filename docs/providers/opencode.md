@@ -2631,7 +2631,9 @@ one consistent host version throughout each run.
   append. At child read time `ctx.agent.list` showed both appends, then global rules, project rules
   and the same-ID project agent's rules, in that order. The project description won. Its exact
   `restricted.txt` deny overrode the transform's allow: the child read `sibling.txt` but received
-  `Permission denied: read` for `restricted.txt`. This checks project-relative filenames, not glob
+  `Permission denied: read` for `restricted.txt`. In a second disposable home the child read both
+  files. The proof compares the full ordered permissions on both reads: only the same-ID agent's
+  exact deny may be absent from this control. This checks project-relative filenames, not glob
   equivalence. Transform input alone cannot establish effective permissions. The opt-in proof uses
   a disposable home and loopback model; it does not change project export or install agents.
 

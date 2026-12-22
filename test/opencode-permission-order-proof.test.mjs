@@ -19,12 +19,14 @@ function fixture() {
   const results = ['1: "sibling-content"', JSON.stringify({
     error: { type: 'permission.rejected', message: 'Permission denied: read' }, content: [],
   })];
-  return { events, results };
+  const control = { events: structuredClone(events), results: [results[0], '1: "restricted-content"'] };
+  for (const row of control.events.slice(2)) row.permissions.pop();
+  return { events, results, control };
 }
 
 test('permission order requires both transforms and the same project override on both reads', () => {
-  const { events, results } = fixture();
-  verify(events, results);
+  const { events, results, control } = fixture();
+  verify(events, results, control);
   for (const change of [
     rows => rows[0].permissions.push(rows[2].permissions[3]),
     rows => rows[1].permissions.pop(),
@@ -36,14 +38,23 @@ test('permission order requires both transforms and the same project override on
   ]) {
     const copy = structuredClone(events);
     change(copy);
-    assert.throws(() => verify(copy, results), assert.AssertionError);
+    assert.throws(() => verify(copy, results, control), assert.AssertionError);
   }
 });
 
 test('missing content, an unanswered prompt or a successful restricted read cannot stand in for enforcement', () => {
-  const { events, results } = fixture();
-  assert.throws(() => verify(events, ['missing', results[1]]));
-  assert.throws(() => verify(events, [results[0], results[1].replace('Permission denied: read', 'cannot ask')]));
-  assert.throws(() => verify(events, [results[0], '1: "restricted-content"']));
-  assert.throws(() => verify(events, [results[0]]));
+  const { events, results, control } = fixture();
+  assert.throws(() => verify(events, ['missing', results[1]], control));
+  assert.throws(() => verify(events, [results[0], results[1].replace('Permission denied: read', 'cannot ask')], control));
+  assert.throws(() => verify(events, [results[0], '1: "restricted-content"'], control));
+  assert.throws(() => verify(events, [results[0]], control));
+});
+
+test('only the exact override may differ and the control must read the restricted file', () => {
+  const { events, results, control } = fixture();
+  assert.throws(() => verify(events, results, { ...control, results }), assert.AssertionError);
+  for (const row of events.slice(2)) {
+    row.permissions.splice(2, 0, { action: 'read', resource: '*', effect: 'deny' });
+  }
+  assert.throws(() => verify(events, results, control), assert.AssertionError);
 });

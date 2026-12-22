@@ -126,7 +126,11 @@ Then:
    In a project run's issue session, run no re-check: on exit 2, the draft stays, and the result and the body line are
    that file's § Before `gh pr ready`.
    After `gh pr ready`, push nothing more: a later finding belongs in a new pull request.
-2. Once step 1 marked it ready in this run, run the `pr-auto-merge` skill.
+2. Once step 1 marked it ready in this run, keep every outstanding decision and sign-off on its own route.
+   If the host forbids merging or lacks `pr-auto-merge`, report the pull request URL and reviewed head for
+   manual merge. Run no merge, `stop-action`, or retry. Go to step 3. In a project run, when only manual merge
+   remains, record `pr_open` with the pull request number and `manual merge required` as its `stop`; omit `stopCause`.
+   Otherwise run the `pr-auto-merge` skill.
    Keep the line it stops on for the report. Merge only through that step, never otherwise.
    In a session no Human attends, the merge also needs merge trust: the review bot's pass on the head, requested with
    `aidrian pr await-review <n> --request`, and the Human's sign-off of each flow that asks for one, from a session they attend.

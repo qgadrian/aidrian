@@ -103,7 +103,9 @@ attempt <n>`. No Human attends it, and the run's hooks hold it to that issue. Ev
   the Human nothing. While anything is owed, the draft stays, and the result
   is `pr_open` with the stop "product feedback is owed on #<n>, which an issue session cannot answer: the Human runs
   pr-product-feedback on it, then marks it ready", never `environment`.
-- **Merges.** Only through the `pr-auto-merge` skill, never through a tracker tool. When the merge stops, follow
+- **Merges.** Only through the `pr-auto-merge` skill, never through a tracker tool. For manual merge follow
+  `references/phases.md` § 4 step 2. Neither manual merge nor an actual host permission denial runs `stop-action`.
+  For other stops of the merge skill follow
   `references/phases.md` § When the merge stops: run `aidrian project stop-action <run> <key>`, and do what its one line
   says, never acting on the bot, the checks, or the branch by hand.
   - A `park` line that names one decision, as for the Human's sign-off or a merge the run cannot count: record `parked`

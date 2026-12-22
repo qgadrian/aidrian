@@ -85,7 +85,7 @@ Write the brief first when checkpoints are allowed.
 
 ## Hard rules
 
-1. Merge only when `aidrian pr auto-merge <n> --check` exits 0, through the `pr-auto-merge` skill that `references/phases.md` § 4 runs:
+1. Merge only when `aidrian pr auto-merge <n> --check` exits 0, through `pr-auto-merge` per `references/phases.md` § 4:
    never `gh pr merge` yourself. Any other merge needs the Human's explicit say-so.
 2. Leave the pull request a draft, unless `github.markReady` is `"auto"`, the default, or the Human asked at launch to mark it ready;
    § 4 of the phases says when.
@@ -98,8 +98,8 @@ Write the brief first when checkpoints are allowed.
 Write for a reader who saw nothing of the run: plain words, no internal labels, and the Human and the AI
 by the start hook's names, never "you" or "I". In this order:
 
-1. **What shipped**: one or two lines, the pull request link, and the merge: merged, or why not, as the line
-   `aidrian pr auto-merge` printed or the stop line of the `pr-merge-when-green` skill.
+1. **What shipped**: the pull request link and outcome: merged, manual merge with the reviewed head, or why not
+   (the `aidrian pr auto-merge` or `pr-merge-when-green` stop line when available).
    With no pull request, what the skill taken over produced.
 2. **Checks**: verification and CI status, and the bot review state of each round:
    `received`, `already_present`, `timed_out`, `blocked_quota`, `round_limit`, `extension_ask`, or `no_reviewer`.

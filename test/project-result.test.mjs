@@ -300,6 +300,18 @@ test('an environment result names its cause from the closed list, and no other s
   for (const status of ['merged', 'pr_open', 'parked', 'blocked', 'failed']) assert.deepEqual(validateResult({ ...named, status, cause: 'network' }), { result: null, problems: ['"cause" is for an environment result alone'] }, status);
 });
 
+test('ready for manual merge goes straight to reporting, not merge recovery or a host denial', () => {
+  const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot');
+  const read = (file) => readFileSync(path.join(skill, file), 'utf8').replace(/\s+/gu, ' ');
+  const ready = read('references/phases.md').match(/2\. Once step 1 marked it ready.*?(?=3\. Write the last checkpoint)/u)?.[0];
+  assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, report the pull request URL and reviewed head/u);
+  assert.match(ready, /Run no merge, `stop-action`, or retry\. Go to step 3/u);
+  assert.match(ready, /when only manual merge remains, record `pr_open` .* as its `stop`; omit `stopCause`\. Otherwise run the `pr-auto-merge` skill/u);
+  assert.doesNotMatch(ready, /this run, run the `pr-auto-merge`|host_denied_merge/u);
+  assert.match(read('references/entry-task.md'), /Neither manual merge nor an actual host permission denial runs `stop-action`/u);
+  assert.match(read('SKILL.md'), /manual merge with the reviewed head/u);
+});
+
 test('the issue session\'s instructions name the cause for the host\'s own denial alone, and ask for no second attempt', () => {
   const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/references');
   const phases = readFileSync(path.join(skill, 'phases.md'), 'utf8').replace(/\s+/gu, ' ');

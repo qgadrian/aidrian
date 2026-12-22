@@ -570,6 +570,21 @@ test('summary.md holds each issue\'s status, the parked decisions, and the skipp
   assert.deepEqual(readdirSync(runFolder(state, 'launch')).filter((name) => !/\.lock\.\d+(?:\.released)?$/u.test(name)).sort(), ['ledger.jsonl', 'snapshot.json', 'summary.md'], 'no temporary file is left');
 });
 
+test('manual merge parks the prerequisite and skips its dependents but leaves independent work runnable', (t) => {
+  const { state, input, init } = setup(t);
+  assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);
+  appendToRun(state, 'launch', () => ({ rows: [{
+    event: 'result', key: 'ENG-1', attempt: 1, status: 'pr_open', pr: 12, stop: 'manual merge required', at: new Date().toISOString(),
+  }] }));
+  recordIssue(state, 'launch', { key: 'ENG-1', state: 'parked', decision: 'pr-open' });
+  const { snapshot, states } = readRun(state, 'launch');
+  assert.deepEqual(planRun(snapshot, states).next.map(({ key }) => key), ['ENG-4']);
+  const { text } = writeSummary(state, 'launch');
+  assert.match(text, /## Skipped\n\n- ENG-2: blocked by ENG-1\n- ENG-3: blocked by ENG-1\n/u);
+  assert.match(text, /not checked:.*\n\n- ENG-1: .*\/pull\/12 /u);
+  assert.doesNotMatch(text, /Merges the host denied/u);
+});
+
 test('summary.md names a merge the host denied once, with each pull request it denied under it', (t) => {
   const { state, input, init } = setup(t);
   assert.equal(init('launch', input(SNAPSHOT)).exitCode, 0);

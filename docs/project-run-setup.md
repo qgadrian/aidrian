@@ -366,6 +366,11 @@ registration is removed; and a `push` workflow filtered to branches a pull reque
 
 ### When the host blocks the merge
 
+If the host requires manual merge or lacks `pr-auto-merge`, the issue session reports the ready pull request's
+URL and reviewed head without attempting a merge. When only manual merge remains, it records `pr_open` with
+`manual merge required` as the stop, not a permission denial. The summary lists the recorded pull request as
+unchecked. Dependent issues wait, independent work continues, and a later run's `init` checks for the merge.
+
 On Claude Code in `auto` permission mode, the host blocks "Merging a pull request no human has approved" by default
 ([permission modes](https://code.claude.com/docs/en/permission-modes)).
 No person approves a pull request of a run, so each issue may end with its pull request ready, green, and unmerged.

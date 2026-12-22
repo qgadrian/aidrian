@@ -790,6 +790,84 @@ test('release.yml keeps the token in a job that runs only scripts/version.mjs, a
   assert.match(writer.steps.at(-1).run, /^node scripts\/version\.mjs tag-check$/mu, 'tag-check runs last');
 });
 
+function assertReleaseGate(workflow, scripts) {
+  const { check, release } = workflow.jobs;
+  const { steps } = check;
+  assert.equal(steps.length, 6, 'six release check steps, with static checks and tests separate');
+  assert.deepEqual(check.permissions, { contents: 'read' });
+  assert.equal(check.if, "${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}");
+  assert.equal(check.strategy, undefined, 'one check job');
+  assert.equal(release.needs, 'check', 'writer needs check');
+  assert.equal(release.if, undefined, 'writer requires success');
+  for (const job of [check, release]) assert.equal(job['continue-on-error'], undefined, 'job failure blocks release');
+  for (const scope of [workflow, check]) {
+    assert.equal(scope.env, undefined, 'no inherited check environment');
+    assert.equal(scope.defaults?.run, undefined, 'default run shell and directory');
+  }
+  const [checkout, setup, version, install] = steps;
+  assert.equal(version.id, 'version', 'version before install');
+  for (const step of steps) {
+    assert.equal(step.if, undefined, 'step requires success');
+    assert.equal(step['continue-on-error'], undefined, 'step failure blocks release');
+    assert.equal(step.shell, undefined, 'default failure handling');
+    const env = step === version ? { LEVEL: '${{ inputs.level }}' } : undefined;
+    assert.deepEqual(step.env, env, 'only version receives LEVEL');
+  }
+  assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
+  assert.equal(checkout.with.ref, 'main');
+  assert.match(setup.uses, /^actions\/setup-node@[0-9a-f]{40}$/u);
+  assert.equal(setup.with['node-version'], 24, 'release uses Node 24');
+  assert.equal(checkout.run, undefined);
+  assert.equal(setup.run, undefined);
+  assert.deepEqual(check.outputs, { sha: '${{ steps.version.outputs.sha }}', results: '${{ steps.version.outputs.results }}' });
+  assert.deepEqual(version.run.split('\n').filter((line) => line && !line.startsWith('#')), [
+    'node scripts/version.mjs release --level "$LEVEL" > "$RUNNER_TEMP/release.out"',
+    'cat "$RUNNER_TEMP/release.out"',
+    'node scripts/version.mjs check-results "$RUNNER_TEMP/release.out"',
+    'echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"',
+    `{ echo 'results<<END_OF_RESULTS'; cat "$RUNNER_TEMP/release.out"; echo 'END_OF_RESULTS'; } >> "$GITHUB_OUTPUT"`,
+  ], 'validate release results before emitting HEAD and results');
+  assert.equal(install.run, 'npm ci --ignore-scripts');
+  const pair = steps.slice(4);
+  assert.deepEqual(pair, [
+    { name: 'Release static checks (Node 24)', run: 'npm run check:static' },
+    { name: 'Release npm test (Node 24, unsharded)', run: 'npm test' },
+  ], 'static checks then unsharded tests');
+  assert.equal(pair.map((step) => step.run).join(' && '), scripts.check, 'same commands as scripts.check');
+  assert.equal(scripts.test, 'node scripts/run-tests.mjs', 'unsharded scripts.test');
+  for (const hook of ['precheck', 'postcheck']) assert.ok(!Object.hasOwn(scripts, hook), `no ${hook}`);
+}
+
+test('release workflow separates static checks and unsharded tests', async () => {
+  const workflow = await releaseWorkflow();
+  const { scripts } = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assertReleaseGate(workflow, scripts);
+
+  function rejects(reason, mutate) {
+    const copy = structuredClone({ workflow, scripts });
+    mutate(copy.workflow.jobs.check.steps, copy.workflow.jobs, copy.scripts);
+    assert.throws(() => assertReleaseGate(copy.workflow, copy.scripts), reason);
+  }
+  rejects(/static checks then unsharded tests/u, (steps) => steps.splice(4, 2, steps[5], steps[4]));
+  rejects(/six release check steps/u, (steps) => steps.splice(4, 2, { run: 'npm run check' }));
+  rejects(/six release check steps/u, (steps) => steps.pop());
+  rejects(/six release check steps/u, (steps) => steps.push(steps[5]));
+  rejects(/version before install/u, (steps) => steps.splice(2, 2, steps[3], steps[2]));
+  rejects(/release uses Node 24/u, (steps) => { steps[1].with['node-version'] = 22; });
+  rejects(/step requires success/u, (steps) => { steps[5].if = 'always()'; });
+  rejects(/step failure blocks release/u, (steps) => { steps[4]['continue-on-error'] = true; });
+  rejects(/only version receives LEVEL/u, (steps) => { steps[5].env = { CI: 'false' }; });
+  rejects(/static checks then unsharded tests/u, (steps) => { steps[5].run = 'npm test || true'; });
+  rejects(/job failure blocks release/u, (_, { check }) => { check['continue-on-error'] = true; });
+  rejects(/writer requires success/u, (_, { release }) => { release.if = 'always()'; });
+  rejects(/writer needs check/u, (_, { release }) => { delete release.needs; });
+  rejects(/static checks then unsharded tests/u, (steps) => { steps[5].run += ' -- --test-shard=1/2'; });
+  rejects(/same commands as scripts.check/u, (_, jobs, scripts) => { scripts.check = 'npm test'; });
+  rejects(/unsharded scripts.test/u, (_, jobs, scripts) => { scripts.test += ' --test-shard=1/2'; });
+  rejects(/no precheck/u, (_, jobs, scripts) => { scripts.precheck = 'echo before'; });
+  rejects(/no postcheck/u, (_, jobs, scripts) => { scripts.postcheck = 'echo after'; });
+});
+
 // A run: body of the token job, run as GitHub runs it, with `stubs` (name -> sh script) first on PATH, in a folder that
 // is also $LOG. Returns spawnSync's result and `log`, that folder.
 function runStep(t, body, { cwd, env = {}, stubs = {} }) {

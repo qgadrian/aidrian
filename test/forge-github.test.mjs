@@ -22,7 +22,7 @@ const FACADE = [
   'id', 'cwd', 'isTrustedCommenter', 'hosts', 'changeRef', 'changesState', 'changeUrl', 'pullUrl',
   'change', 'mergedChanges', 'openChanges', 'checks', 'repo', 'repository', 'branchHead', 'hasCommit', 'contents', 'tree', 'visibility', 'viewer', 'authToken', 'tokenCanPush', 'tokenReads',
   'conversationComments', 'comment', 'issue', 'addLabels', 'postComment', 'editComment', 'deleteComment', 'reactions',
-  'pull', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
+  'pull', 'changesOnto', 'mergeStatus', 'diff', 'nodeChange', 'changeEdits', 'reviewTrail', 'reviews', 'reviewComments', 'changeEvidence', 'reviewsWithComments', 'reviewThreads',
   'postReview', 'reviewComment', 'deleteReviewComment', 'findingThreads', 'replyToReviewComment', 'resolveThread', 'unresolveThread',
   'commit', 'checkRuns', 'compare', 'compareFiles', 'compareUrl', 'deployments', 'deploymentStatuses', 'uploadImages',
   'mergeState', 'rerunFailedChecks', 'branchAllowsForce', 'updateBranch', 'changeCommits', 'changeEnds', 'workflowRun',
@@ -817,6 +817,14 @@ test('aidrian pr auto-merge`s calls: --hostname on every REST call, the contents
   const empty = recorded(() => '').forge;
   assert.deepEqual(empty.reviews('acme/notes', 7, { host: 'ghe.acme.io' }), [], 'an empty answer is no entries');
   assert.throws(() => recorded(() => 'not json').forge.viewer({ host: 'github.com' }), SyntaxError, 'an answer that is no JSON throws');
+});
+
+test('changesOnto: the numbers of the open pull requests based on a branch, in one call, its name encoded; any other answer throws', () => {
+  const { forge, args } = recorded(() => JSON.stringify([{ number: 8 }, { number: 9 }]));
+  assert.deepEqual(forge.changesOnto('acme/notes', 'feat/x&state=closed', { host: 'ghe.acme.io' }), [8, 9]);
+  assert.deepEqual(args(), [['api', '--hostname', 'ghe.acme.io', 'repos/acme/notes/pulls?state=open&base=feat%2Fx%26state%3Dclosed&per_page=100']]);
+  assert.deepEqual(recorded(() => '[]').forge.changesOnto('acme/notes', 'feat/x'), []);
+  for (const broken of ['{}', 'null', '[{}]']) assert.throws(() => recorded(() => broken).forge.changesOnto('acme/notes', 'feat/x'), /GitHub gave no list of the pull requests based on that branch/u, broken);
 });
 
 test('mergeStatus: one GraphQL call on the host, answered as merged, closed, an auto-merge request, or a merge queue entry', () => {

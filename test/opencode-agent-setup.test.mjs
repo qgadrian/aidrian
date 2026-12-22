@@ -217,6 +217,37 @@ test('publication stays on the destination filesystem and survives interrupted c
   assert.equal(run('remove'), 'preserve');
 });
 
+test('managed sync recovers interrupted writes only for eligible installed roles on apply', t => {
+  const { root, file } = fixture(t);
+  const folder = join(root, 'agents');
+  const stage = suffix => join(folder, `.agent-stage-99999999-12345678-1234-1234-1234-123456789ab${suffix}.tmp`);
+  const preserved = 'aidrian-architect';
+  const absent = 'aidrian-designer';
+  const stale = 'aidrian-coordinator';
+  setup(root, 'install', [id, preserved, absent, stale], true);
+  fs.renameSync(join(folder, `${absent}.md`), stage(1));
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [preserved]: {} } }));
+  fs.linkSync(join(folder, `${preserved}.md`), stage(2));
+  writeFileSync(stage(3), readFileSync(file, 'utf8').slice(0, -10));
+  fs.linkSync(file, stage(4));
+  fs.copyFileSync(file, stage(5));
+  fs.copyFileSync(join(folder, `${stale}.md`), stage(6));
+  const original = revision(root, stale, body => `${body}old\n`);
+  t.mock.method(process, 'kill', (pid, signal) => {
+    assert.deepEqual([pid, signal], [99999999, 0]);
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  const snapshot = () => readdirSync(folder).sort().map(name => [name, readFileSync(join(folder, name), 'utf8')]);
+  const before = snapshot();
+  const preview = setup(root, 'sync', ['--managed']);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(setup(root, 'sync', ['--managed'], true), preview);
+  for (const n of [4, 5, 6]) assert.equal(fs.existsSync(stage(n)), false);
+  assert.equal(readFileSync(join(folder, `${stale}.md`), 'utf8'), original);
+  const retained = ([name]) => name !== `${stale}.md` && !/ab[456]\.tmp$/u.test(name);
+  assert.deepEqual(snapshot().filter(retained), before.filter(retained));
+});
+
 test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {
   const { root } = fixture(t);
   const primary = 'aidrian-coordinator';

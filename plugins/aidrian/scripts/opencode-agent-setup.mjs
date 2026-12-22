@@ -197,7 +197,10 @@ export function setup(root, operation, selection, apply = false) {
   });
   if (apply) {
     const updates = plan.filter(item => item.action === operation);
-    recover(folder, managed ? updates.map(item => item.id) : ids);
+    const recoveryIds = managed
+      ? plan.filter(item => item.action === 'sync' || item.action === 'unchanged').map(item => item.id)
+      : ids;
+    recover(folder, recoveryIds);
     for (const item of updates) change(folder, item, managed);
   }
   return plan.map(({ id, action }) => ({ id, action }));

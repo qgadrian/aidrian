@@ -72,6 +72,10 @@ export function rows(snapshot, detail = false, settings = {}) {
   return result;
 }
 
+export function validProfileName(name) {
+  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
+}
+
 // The profile the root session launched with or had applied. A saved default does not reach sessions already open.
 export function profileName(sessions, id) {
   const root = id && sessions?.root(id);
@@ -79,7 +83,7 @@ export function profileName(sessions, id) {
   if (!session || session.parentID) return '(unavailable)';
   const name = session.metadata?.coordinatorProfile;
   if (name === undefined) return;
-  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name) ? name : '(unavailable)';
+  return validProfileName(name) ? name : '(unavailable)';
 }
 
 export function profileLabel(sessions, id) {

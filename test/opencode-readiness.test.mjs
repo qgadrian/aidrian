@@ -97,6 +97,9 @@ test('only a matching root can prove named choices, including the native fingerp
   assert.equal((await check({})).roles.translator, 'outside profile');
   assert.equal((await check({ agent: 'build' })).mode, 'build');
   assert.equal((await check({ metadata: {} })).mode, 'native inheritance');
+  for (const coordinatorProfile of [null, false, 0, '', 'bad name', 'a'.repeat(49)]) {
+    assert.deepEqual(await check({ metadata: { coordinatorProfile } }), { mode: 'unknown' });
+  }
   for (const changes of [{ parentID: 'other' }, { fork: {} }, { revert: {} }, { id: 'other' }, { location: { directory: '/other' } }]) {
     assert.deepEqual(await check(changes), { mode: 'unknown' });
   }

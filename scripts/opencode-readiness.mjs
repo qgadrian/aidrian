@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
+import { validProfileName } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -66,8 +67,9 @@ async function profile(root, session, directory, agents, data, catalog) {
       root.location?.directory !== directory) return unknown;
   if (root.agent === 'build') return { mode: 'build' };
   if (root.agent !== coordinator) return unknown;
-  if (!root.metadata?.coordinatorProfile) return { mode: 'native inheritance' };
-  if (typeof root.metadata.coordinatorProfile !== 'string') return unknown;
+  const name = root.metadata?.coordinatorProfile;
+  if (name === undefined) return { mode: 'native inheritance' };
+  if (!validProfileName(name)) return unknown;
 
   // Replay only the choice transform on a disposable input. Neither callback reaches the host.
   const context = { location: { directory }, session: { get: async () => root }, agent: { list: async () => ({ data }) } };

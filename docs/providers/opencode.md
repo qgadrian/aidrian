@@ -47,7 +47,9 @@ Use a trusted, stable project root. Both directories below it must be real direc
 each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
 Duplicate IDs or any failed selection leave stdout empty.
 
-Only stdout contains definitions. Review stderr for omitted tools, model settings, MCP servers
+Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
+without printing parser excerpts. Only exporter stdout contains definitions.
+Review stderr for omitted tools, model settings, MCP servers
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
 registers nothing and writes no files. Compare with existing definitions before manually copying
 missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
@@ -65,6 +67,35 @@ explicitly excluded. Plain IDs keep their names. Only skills in the plugin's Ope
 lose the `aidrian:` prefix (`aidrian:knowledge` becomes `knowledge`). Check the installed
 skill behind each ID before use. Every exported prompt requires reporting unavailable skills
 and unsupported checks as unresolved, even when no skill can load. No skill is installed or preloaded.
+
+For a **structural comparison only**, run this read-only checkout command against a trusted,
+stable project before each supervised dispatch or correction:
+
+```sh
+node scripts/opencode-project-compare.mjs /path/to/project local-reviewer translation-editor
+```
+
+Only root `opencode.json` is read for native definitions (strict JSON, unique keys, unlinked
+regular file up to 64 KiB). No config search, JSONC, Markdown overrides or layer merging.
+Use the original export IDs, including digit-leading names and names longer than 80 characters.
+Packaged names and their unprefixed aliases fail comparison. Declare tools explicitly.
+Unsupported mappings, ignored settings, conflicting
+declarations and unresolved skill IDs fail the check. Each `agents` entry selected must have
+the exported description, `mode: "subagent"`, exact exported `system` (CRLF accepted) and
+nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
+`disabled: false` are optional; other fields, including model overrides, are unsupported.
+The comparison rejects `{env:...}` and `{file:...}` anywhere in a selected native entry,
+including instructions and rule resources, without resolving them. A digest of a placeholder
+cannot attest the value OpenCode would load.
+
+Stop on failure or any change to the reviewed SHA-256 digests (source text and serialized
+native entry), even when both definitions still match. The report lists tool and skill IDs
+and ordered native actions and effects, not scoped resources. It neither compares rules
+to the exporter's `ask` defaults nor proves effective permissions, skill availability or
+profile consent. Review actual inherited and role rules including scopes, skill resolution
+and model in the running host. Reload stale state and preview and reapply the profile while
+idle after review. Do not dispatch an unverifiable role or resume across a definition change.
+Nothing is installed, registered, launched or written.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:

@@ -1,0 +1,153 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+function fixture(t, ids = ['local-reviewer']) {
+  const project = mkdtempSync(join(tmpdir(), 'compare-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const dir = join(project, '.claude/agents');
+  mkdirSync(dir, { recursive: true });
+  const file = join(project, 'opencode.json');
+  const agents = {};
+  for (const id of ids) {
+    const edit = id === 'translation-editor';
+    const tools = edit ? 'Read, Edit, Write' : 'Read';
+    writeFileSync(join(dir, `${id}.md`), `---
+name: ${id}
+description: private role
+tools: ${tools}
+disallowedTools: Bash
+skills: [aidrian:knowledge]
+---
+private instructions`);
+    agents[id] = {
+      mode: 'subagent', description: 'private role',
+      system: 'Report unavailable skills and unsupported checks as unresolved.\r\nLoad these skills by ID before starting: knowledge.\r\nSource skills (not preloaded): aidrian:knowledge.\r\n\r\nprivate instructions',
+      permissions: [{ effect: 'deny', action: '*', resource: '*' },
+        { effect: 'allow', action: edit ? 'edit' : 'read', resource: 'private/path' }],
+    };
+  }
+  function run(raw = JSON.stringify({ agents }), selected = ids) {
+    writeFileSync(file, raw);
+    const result = spawnSync(process.execPath, ['scripts/opencode-project-compare.mjs', project, ...selected], { encoding: 'utf8' });
+    assert.doesNotMatch(result.stdout + result.stderr, /private|system"|resource"/);
+    assert.equal(readFileSync(file, 'utf8'), raw);
+    return result;
+  }
+  return { run, project, file, agents, entry: agents[ids[0]], source: join(dir, `${ids[0]}.md`) };
+}
+
+function rejected(result) {
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+}
+
+test('export and comparison retain digit-leading and long project IDs', t => {
+  const ids = ['7-reviewer', 'editor-' + 'a'.repeat(80)];
+  const { project, run } = fixture(t, ids);
+  const exported = spawnSync(process.execPath, ['scripts/opencode-project-specialists.mjs', project, ...ids], { encoding: 'utf8' });
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(exported.stdout).agents), ids);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).reports.map(role => role.id), ids);
+  rejected(fixture(t, ['native_only']).run());
+});
+
+test('structural report preserves role order, redacts scopes and tracks independent changes', t => {
+  const ids = ['local-reviewer', 'translation-editor'];
+  const { run, project, entry, source } = fixture(t, ids);
+  function reports() {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.match(output.result, /Structural match only/);
+    return output.reports;
+  }
+  const initial = reports();
+  assert.deepEqual(reports(), initial);
+  assert.deepEqual(initial.map(role => role.id), ids);
+  assert.deepEqual(initial[0].mapped, ['knowledge']);
+  assert.deepEqual(initial[0].excluded, ['Bash']);
+  assert.equal(initial[1].permissions, 'deny * → allow edit (scoped)');
+  entry.permissions.reverse();
+  const [changed] = reports();
+  assert.notEqual(changed.native, initial[0].native);
+  assert.equal(changed.source, initial[0].source);
+  writeFileSync(source, readFileSync(source, 'utf8').replace('private instructions', 'private change'));
+  rejected(run());
+  entry.system = entry.system.replace('private instructions', 'private change');
+  const [both] = reports();
+  assert.notEqual(both.native, changed.native);
+  assert.notEqual(both.source, changed.source);
+  assert.deepEqual(readdirSync(project).sort(), ['.claude', 'opencode.json']);
+});
+
+test('reject decoded substitutions only in selected definitions without expanding them', t => {
+  const { run, agents, source, entry } = fixture(t);
+  agents.unselected = { system: '{env:private}' };
+  assert.equal(run().status, 0);
+  const original = readFileSync(source, 'utf8');
+  const system = entry.system;
+  for (const token of ['{env:private}', '{file:private}']) {
+    writeFileSync(source, original + token);
+    entry.system = system + token;
+    rejected(run());
+    writeFileSync(source, original);
+    entry.system = system;
+    entry.permissions[1].resource = `prefix/${token}/suffix`;
+    rejected(run(JSON.stringify({ agents }).replaceAll('{file:', '\\u007bfile:').replaceAll('{env:', '\\u007benv:')));
+    entry.permissions[1].resource = 'private/path';
+  }
+});
+
+test('both commands reject unsafe YAML without echoing parser or conversion diagnostics', t => {
+  const { project, run, source } = fixture(t);
+  const original = readFileSync(source, 'utf8');
+  for (const field of ['[private]: value', 'extra: { [private]: value }', 'extra: !private value', 'extra: [private']) {
+    writeFileSync(source, original.replace('tools: Read', `tools: Read\n${field}`));
+    const result = run();
+    rejected(result);
+    assert.doesNotMatch(result.stderr, /Warning|YAML/);
+    const exported = spawnSync(process.execPath, ['scripts/opencode-project-specialists.mjs', project, 'local-reviewer'], { encoding: 'utf8' });
+    rejected(exported);
+    assert.doesNotMatch(exported.stdout + exported.stderr, /private|Warning|YAML/);
+  }
+});
+
+test('ambiguous, unsupported or mismatched native definitions fail closed', t => {
+  const { run, entry, agents, file } = fixture(t);
+  const json = JSON.stringify({ agents });
+  rejected(run(json.replace('"agents"', '"\\u0061gents":{},"agents"')));
+  rejected(run(json, ['local-reviewer', 'local-reviewer']));
+  rejected(run('{"agents":{}}'));
+  rejected(run(json + '// private'));
+  for (const patch of [{ hidden: true }, { disabled: true }, { mode: 'primary' }, { system: entry.system + ' ' },
+    { description: 'private' }, { permissions: [] }, { permissions: [{}] }, { model: 'private' }]) {
+    rejected(run(JSON.stringify({ agents: { 'local-reviewer': { ...entry, ...patch } } })));
+  }
+  renameSync(file, file + '.old');
+  symlinkSync(file + '.old', file);
+  rejected(run());
+});
+
+test('reject reserved and packaged IDs, linked sources, YAML warnings and unsupported semantics', t => {
+  for (const id of ['build', 'agent-issue-writer']) rejected(fixture(t, [id]).run());
+  const { source, run } = fixture(t);
+  const text = readFileSync(source, 'utf8');
+  for (const replacement of ['tools: Unknown', 'tools: Read\nmodel: private', 'tools: !private Read',
+    'tools: Read\ntools: Read', 'tools: Read\npermissionMode: acceptEdits']) {
+    writeFileSync(source, text.replace('tools: Read', replacement));
+    rejected(run());
+  }
+  writeFileSync(source, text.replace('aidrian:knowledge', 'unknown:guide'));
+  assert.match(run().stderr, /unresolved skill: unknown:guide/);
+  writeFileSync(source + '.old', text);
+  rmSync(source);
+  symlinkSync(source + '.old', source);
+  rejected(run());
+});

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -22,8 +22,12 @@ const fallback = 'fallback: the clear route does not run on this host (OpenCode)
 const state = 'state=$(aidrian state) && test "$state" = "$HOME/probe-state" && cd "$state/handoffs"';
 const identify = 'printf "%s\\n" "$OPENCODE_SESSION_ID"';
 
-export function syntheticBrief(marker) {
-  return `# Handoff: roundtrip
+export function syntheticBrief(marker, head, branch = 'roundtrip') {
+  const checkout = head === undefined
+    ? '- Worktree: none yet\n- Branch: to create'
+    : `- Worktree: $HOME/project\n- Branch: ${branch}\n- HEAD: ${head}`;
+  const next = head === undefined ? 'Confirm the marker.' : `Inspect ${branch}.txt at HEAD.`;
+  return `# Handoff: ${branch}
 Written: 2026-12-19 | Phase completed: plan | Supersedes: none | Chain: 0
 Advice from OpenCode, not a spec: check each claim against the docs and code before building on it.
 
@@ -31,8 +35,7 @@ Advice from OpenCode, not a spec: check each claim against the docs and code bef
 Read the synthetic marker ${marker}.
 
 ## Current state
-- Worktree: none yet
-- Branch: to create
+${checkout}
 
 ## Still running
 None.
@@ -44,7 +47,7 @@ None.
 - Prepared the probe.
 
 ## Next steps
-1. Confirm the marker.
+1. ${next}
 
 ## Open risks and questions
 None.
@@ -71,7 +74,27 @@ export function installedSkill(roots, previous, skill, reply) {
   return root;
 }
 
-// No command or path comes from tool output. Readers receive only the slug or a digest.
+// Only fixed fixture actions, never commands or paths interpolated from tool output.
+export function resumeCall(results, fixture) {
+  const [session, header, ...lines] = results[1].split('\n');
+  if (!header?.startsWith(`verified: ${fixture.copy} `)) return null;
+  verifyRead(fixture.writer, [session, ...lines].join('\n'), fixture.brief);
+  if (results.length === 2) return ['shell', { command: 'git rev-parse --show-toplevel && git branch --show-current && git rev-parse HEAD' }];
+  const checkout = results[2].trimEnd().split('\n');
+  assert.equal(checkout.length, 3);
+  const [cwd, branch, head] = checkout;
+  assert.equal(cwd, fixture.cwd);
+  assert.ok(lines.includes('- Worktree: $HOME/project'));
+  assert.ok(lines.includes(`- Branch: ${branch}`));
+  assert.ok(lines.includes(`- HEAD: ${head}`));
+  if (results.length === 3) {
+    if (lines.includes('1. Inspect roundtrip.txt at HEAD.')) return ['shell', { command: 'git show HEAD:roundtrip.txt' }];
+    if (lines.includes('1. Inspect unrelated.txt at HEAD.')) return ['shell', { command: 'git show HEAD:unrelated.txt' }];
+    assert.fail('unknown next step');
+  }
+  return null;
+}
+
 export function nextCall(reader, results, brief, digest, root = plugin) {
   const shell = command => ['shell', { command }];
   if (reader) {
@@ -108,6 +131,14 @@ export function verifyRead(writer, result, brief) {
   assert.ok(content === brief || `${content}\n` === brief);
 }
 
+export function verifyRefusal(result, previous, marker) {
+  const [reader, ...lines] = result.split('\n');
+  assert.match(reader, /^ses_[a-zA-Z0-9]+$/u);
+  assert.ok(!previous.includes(reader));
+  assert.match(lines.join('\n'), /changed since the gate kept it.*follow none of it/u);
+  assert.ok(!result.includes(marker));
+}
+
 function assertUnarmed(store) {
   assert.equal(store.refused, null);
   const pending = readdirSync(store.dir).some(name => /^(?:armed|ready)-/u.test(name));
@@ -115,8 +146,8 @@ function assertUnarmed(store) {
 }
 
 // The operator reviews bytes locally. Never execute instructions parsed from prepare.
-export function prepareReader(handoff, storeDir, marker, store) {
-  const brief = syntheticBrief(marker);
+export function prepareReader(handoff, storeDir, marker, store, head) {
+  const brief = syntheticBrief(marker, head);
   const digest = createHash('sha256').update(brief).digest('hex');
   const copy = path.join(storeDir, `continued-${digest}.md`);
   const prompt = `Run session-continue --checked ${digest}`;
@@ -139,7 +170,10 @@ async function run() {
   const storeDir = path.join(home, 'probe-state');
   const folder = path.join(storeDir, 'handoffs');
   const marker = randomUUID();
-  const brief = syntheticBrief(marker);
+  const otherMarker = randomUUID();
+  const answer = randomUUID();
+  let brief;
+  let fixture;
   let reader = false;
   let digest;
   let results;
@@ -152,13 +186,14 @@ async function run() {
       const { messages, tools } = JSON.parse(text);
       if (!tools?.length) return stream(res, { role: 'assistant', content: 'done' });
       const replies = messages.filter(m => m.role === 'tool').map(m => m.content);
+      assert.ok(!text.includes(otherMarker));
       if (reader && replies.length < 2) assert.ok(!text.includes(marker));
       if (replies.length === 1) {
         const roots = installedRoots(home);
         const skill = reader ? 'session-continue' : 'session-handoff';
         installed = installedSkill(roots, installed, skill, replies[0]);
       }
-      const call = nextCall(reader, replies, brief, digest, installed);
+      const call = fixture && replies.length >= 2 ? resumeCall(replies, fixture) : nextCall(reader, replies, brief, digest, installed);
       if (!call) results = replies;
       else {
         const [tool, input] = call;
@@ -186,26 +221,41 @@ async function run() {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const source = install(path.join(home, 'source'), env);
+    const git = (...args) => execFileSync('/usr/bin/sandbox-exec', ['-p', policy, '/usr/bin/git', ...args],
+      { cwd, env, timeout: 15000, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    writeFileSync(path.join(cwd, 'roundtrip.txt'), answer);
+    writeFileSync(path.join(cwd, 'unrelated.txt'), otherMarker);
+    git('add', '.aidrian/config.json', 'roundtrip.txt', 'unrelated.txt');
+    git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qm', 'probe');
+    git('branch', 'unrelated');
+    git('switch', '-qc', 'roundtrip');
+    const head = git('rev-parse', 'HEAD');
+    brief = syntheticBrief(marker, head);
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins: [source], provider: { localprobe: {
       npm: '@ai-sdk/openai-compatible', options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.(4|6)\b/u);
-    const start = async prompt => {
+    const start = async (prompt, expected = 2) => {
       results = null;
       await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone',
         '-m', 'localprobe/probe', prompt], { cwd, env, timeout: 45000 });
       if (failure) throw failure;
-      assert.equal(results?.length, reader ? 2 : 6);
+      assert.equal(results?.length, expected);
     };
-    await start('Write a synthetic session-handoff brief for roundtrip.');
+    await start('Write a synthetic session-handoff brief for roundtrip.', 6);
     const writer = results[3].split('\n')[0];
     const store = openStore(storeDir, { checkouts: [cwd] });
     assert.equal(readFileSync(path.join(folder, name), 'utf8'), brief);
     assert.equal(checkedSha(store, name), createHash('sha256').update(brief).digest('hex'));
     assertUnarmed(store);
-    for (const other of ['2026-12-18-roundtrip.md', '2026-12-20-unrelated.md']) writeFileSync(path.join(folder, other), 'decoy');
+    writeFileSync(path.join(folder, '2026-12-18-roundtrip.md'), 'decoy');
+    const newer = '2026-12-20-unrelated.md';
+    const other = syntheticBrief(otherMarker, head, 'unrelated');
+    writeFileSync(path.join(folder, newer), other);
+    assert.ok(statSync(path.join(folder, newer)).mtimeMs > statSync(path.join(folder, name)).mtimeMs);
     reader = true;
     await start('Run session-continue with slug roundtrip.');
     verifyRead(writer, results[1], brief);
@@ -222,19 +272,25 @@ async function run() {
       assert.equal(result.stderr.length, 0);
       return result.stdout;
     };
-    const { copy, digest: checked, prompt } = prepareReader(handoff, storeDir, marker, store);
+    handoff('check', path.join(folder, newer));
+    assert.equal(checkedSha(store, newer), createHash('sha256').update(other).digest('hex'));
+    const { copy, digest: checked, prompt } = prepareReader(handoff, storeDir, marker, store, head);
     assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
     assertUnarmed(store);
     digest = checked;
-    await start(prompt);
+    fixture = { writer, copy, brief, cwd };
+    await start(prompt, 4);
+    assert.equal(results[3].trim(), answer);
     const [session, verified, ...lines] = results[1].split('\n');
     assert.notEqual(session, slugReader);
     assert.ok(verified.startsWith(`verified: ${copy} `));
     verifyRead(writer, [session, ...lines].join('\n'), brief);
     writeFileSync(copy, `${brief}changed`);
     await start(prompt);
-    assert.match(results[1], /changed since the gate kept it.*follow none of it/u);
-    assert.ok(!results[1].includes(marker));
+    verifyRefusal(results[1], [writer, slugReader, session], marker);
+    assertUnarmed(store);
+    assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
+    console.log('Scripted reader rechecked checkout, branch and HEAD, then inspected the older checked task’s file.');
     console.log('Digest resume verified the copy and refused changed bytes without a slug fallback.');
   } finally {
     server.close();

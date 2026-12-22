@@ -2317,9 +2317,13 @@ one consistent host version throughout each run.
   continuations across all sessions in the disposable store. It checks that the instructions omit the
   private marker and no OpenCode launch is requested on PATH. It runs the installed `aidrian handoff verify COPY SHA256` locally and
   compares every brief byte before sending only `Run session-continue --checked SHA256` to a fresh reader.
-  That reader reads the verified output. After the copy
+  Both the named brief and the newer unrelated brief pass `handoff check` on different branch names
+  with different pending file inspections. The scripted reader compares the checkout path, branch and HEAD
+  with the verified older brief, then reads its named file from HEAD using a fixed `git show` command.
+  After the copy
   changes, another session receives a refusal and no brief content, even with the original still present.
-  Each session loads its skill from the same disposable Git installation. This verifies scripted retrieval.
+  Each session loads its skill from the same disposable Git installation. This verifies scripted retrieval
+  and a read-only next step, not automatic replay or session launch by the plugin.
   It does not exercise automatic continuation
   or demonstrate that an unscripted model follows the instructions.
   Unlike the installed cockpit's local copy command, the test dialog can send a prompt.

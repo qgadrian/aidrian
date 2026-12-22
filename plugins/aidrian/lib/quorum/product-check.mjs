@@ -12,7 +12,7 @@ import { loadKnowledge } from '../knowledge.mjs';
 import { ACCESS_DOC, personaDocs, personaProblems } from '../personas.mjs';
 import { findProject, projectAt } from '../project.mjs';
 import { passing, refParts, shown } from './citations.mjs';
-import { checkDecideLedger, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
+import { checkDecideEvidence, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
 import { sameModelProblems, saysText, schemaProblems } from './ledger.mjs';
 import { MAX_PRODUCT_POSITIONS, paired, PRODUCT_CROSS_ID, PRODUCT_LEDGER_SCHEMA } from './product-schema.mjs';
 import { continueGap, rulingGap } from './route.mjs';
@@ -202,7 +202,7 @@ const MARKER_KEEPS_EXEMPTION = Object.freeze(['unconfirmed', 'confirmed']);
 export function checkProductLedger(ledger, ctx) {
   // Two buckets can list the same doc. pairProblems already rejected repeated witnesses.
   if (paired(ledger)) ledger.persona_docs = [...new Set(ledger.persona_docs)];
-  const { problems, escapes, stale: decideStale } = checkDecideLedger(decideView(ledger), ctx);
+  const { problems, escapes, stale: decideStale, caseProof } = checkDecideEvidence(decideView(ledger), ctx);
   // The Human's answer settles a product ledger, and acting on it often changes the code a case quoted. So does
   // implementing a provisional recommendation, which settles nothing and yet must not void itself, while its marker stands.
   const exempt = ledger.provisional !== undefined && MARKER_KEEPS_EXEMPTION.includes(ctx.markerStatus);
@@ -220,7 +220,7 @@ export function checkProductLedger(ledger, ctx) {
   if (ruling?.decision === 'rule' && ledger.outcome === null && !complete) problems.push('ruling: invalid: a rule has no outcome');
   if (personas.size && ruling?.decision === 'rule') {
     const won = ledger.cases.find(({ position }) => position === ruling.winner);
-    const held = passing(won?.citations ?? [], `case ${ruling.winner}`, ctx, [], []);
+    const held = caseProof.get(ruling.winner) ?? [];
     const backing = ruling.tested
       .filter((verdict) => verdict.of === ruling.winner && verdict.supports)
       .map((verdict) => won?.citations[verdict.citation])

@@ -21,6 +21,32 @@ const events = [
   row('general', 'read', leaf, { parent: child, path: 'marker.txt', content: 'after\n' }),
 ];
 
+test('packaged roles match the documented actions after a control read', () => {
+  for (const [agent, allowed] of [
+    ['aidrian-explorer', []],
+    ['aidrian-backend-developer', ['edit', 'shell', 'subagent']],
+    ['aidrian-harness-mechanic', ['edit', 'shell']],
+    ['aidrian-architect', ['shell', 'subagent']],
+    ['aidrian-code-reviewer', ['shell']],
+    ['aidrian-product-manager', ['subagent']],
+  ]) {
+    const marker = allowed.includes('edit') ? 'after\n' : 'before\n';
+    const rows = [{ ...events[0], target: agent }, { ...events[1], agent }];
+    for (const event of events.slice(2, 5)) {
+      if (allowed.includes(event.tool)) rows.push({ ...event, agent });
+    }
+    if (allowed.includes('subagent')) rows.push({ ...events[5], content: marker });
+    const turns = Array(allowed.length + 2).fill(allowed);
+    assert.deepEqual(verify(agent, turns, rows, marker).completed, allowed, agent);
+    if (agent === 'aidrian-harness-mechanic') {
+      // The same complete edit and shell trace is wrong for the architect, despite the equal action count.
+      const architect = 'aidrian-architect';
+      const wrong = rows.map(event => event.id === root ? { ...event, target: architect } : { ...event, agent: architect });
+      assert.throws(() => verify(architect, turns, wrong, marker), assert.AssertionError);
+    }
+  }
+});
+
 test('advertisement, successful execution and parentage are independent requirements', () => {
   const check = rows => verify(role, offered, rows, 'after\n');
   assert.deepEqual(check(events).completed, actions);

@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { costUsd, priceFor, promptTokens } from './model-prices.mjs';
 import { isPrompt } from './names.mjs';
+import { reviewEvidence, reviewPreflight } from './review-dispatch.mjs';
 import { readBodyCall, readPrCall } from './rules/github/pr-body.mjs';
 import { readWords, switchValue } from './rules/github/review-request.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
@@ -161,7 +162,7 @@ export function filesRead(text, keep = () => true) {
     if (!Array.isArray(content) || !keep(requestKey(entry))) continue;
     for (const block of content) {
       if (block?.type !== 'tool_use') continue;
-      if (block.name === 'Read' && typeof block.input?.file_path === 'string') read.add(block.input.file_path);
+      if (block.name === READ_TOOL && typeof block.input?.file_path === 'string') read.add(block.input.file_path);
       if (block.name === SHELL_TOOL && typeof block.input?.command === 'string') for (const file of shellReads(block.input.command)) read.add(file);
     }
   }
@@ -170,6 +171,7 @@ export function filesRead(text, keep = () => true) {
 
 // Claude Code's shell tool, whose commands the readers here walk.
 const SHELL_TOOL = 'Bash';
+const READ_TOOL = 'Read';
 
 // The programs whose operands are files they print, whole or in part.
 const FILE_READERS = new Set(['cat', 'head', 'tail', 'sed', 'awk', 'less', 'more', 'bat', 'nl']);
@@ -679,6 +681,81 @@ const HOOK_PREFIX = /^\[.*?\]: /u;
 export const sentBackLines = (text) => text.split('\n')
   .map((line) => (line.startsWith(SENT_BACK) ? line.slice(SENT_BACK.length).trimStart() : line).replace(HOOK_PREFIX, ''));
 
+// Unlike draft settlement, a typed invocation needs the entire prompt and
+// the corresponding injected body. Quoted command tags alone are not a load.
+const TYPED_LOOP = /^<command-message>aidrian:pr-review-loop<\/command-message>\s*<command-name>\/aidrian:pr-review-loop<\/command-name>(?:\s*<command-args>[^<]*<\/command-args>)?$/u;
+function typedLoop(entry, runs) {
+  if (runs.length !== 1 || runs[0].skill !== 'aidrian:pr-review-loop' || !humanPrompt(entry) ||
+      !TYPED_LOOP.test(resultText(entry.message.content).trim())) return null;
+  const args = runs[0].args.trim().split(/\s+/u).filter(Boolean);
+  const flag = args.indexOf('--await-codex');
+  if (flag !== -1) args.splice(flag, 1);
+  if (!args.length) return { pr: null };
+  const pr = prNumber(args[0]);
+  return args.length === 1 && pr ? { pr } : null;
+}
+
+const injectedSkill = entry => /^Base directory for this skill: .*\/([^/\r\n]+)(?:\r?\n|$)/u.exec(resultText(entry.message?.content))?.[1];
+
+// A loaded loop and its last completed command must belong to this prompt.
+// Drop ambiguous parallel calls, questions, delegation and compaction boundaries.
+function reviewTracker() {
+  const ids = new Set();
+  let loaded = false;
+  let target = null;
+  let body;
+  let tool;
+  let pending = null;
+  return (entry, runs) => {
+    const compact = entry.isCompactSummary || entry.subtype === 'compact_boundary';
+    if (compact || entry.isMeta) {
+      loaded = !compact && entry.type === 'user' && !!body && injectedSkill(entry) === body;
+      body = null;
+      tool = pending = null;
+      return null;
+    }
+    const typed = typedLoop(entry, runs);
+    if (typed) {
+      target = typed.pr;
+      body = LOOP_SKILL;
+      return null;
+    }
+    if (entry.message?.stop_reason === 'end_turn') {
+      loaded = false;
+      body = null;
+    }
+    const blocks = entry.message?.content;
+    if (!Array.isArray(blocks)) return pending;
+    for (const block of blocks) {
+      if (block?.type === 'tool_use') {
+        body = null;
+        pending = null;
+        const ambiguous = tool || ids.has(block.id);
+        if (ambiguous || !['Skill', SHELL_TOOL, READ_TOOL].includes(block.name)) loaded = false;
+        tool = ambiguous ? null : block;
+        ids.add(block.id);
+      }
+      if (block?.type !== 'tool_result') continue;
+      const call = tool;
+      tool = pending = null;
+      body = null;
+      if (!call?.id || call.id !== block.tool_use_id || block.is_error || entry.toolUseResult?.backgroundTaskId) {
+        loaded = false;
+      } else if (call.name === 'Skill') {
+        const name = call.input?.skill;
+        const skill = typeof name === 'string' && name.startsWith('aidrian:') && name.slice('aidrian:'.length);
+        loaded = skill === LOOP_SKILL || (loaded && reviewPreflight(skill));
+        if (skill === LOOP_SKILL) target = argsPull(call.input.args);
+        if (loaded) body = skill;
+      } else if (loaded && call.name === SHELL_TOOL && typeof call.input?.command === 'string') {
+        pending = reviewEvidence(call.input.command, resultText(block.content));
+        if (target !== null && pending?.pr !== target) pending = null;
+      }
+    }
+    return pending;
+  };
+}
+
 // What the main session did since the Human's last prompt, in transcript order: { kind: 'draft' | 'review', pr },
 // { kind: 'gate', pr, path }, { kind: 'merge', pr }, { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
 // whole transcript's with no such prompt. A `pr` of null is a pull request the transcript does not name.
@@ -706,6 +783,8 @@ export function turnActions(text) {
   const start = Math.max(entries.findLastIndex(humanPrompt), 0);
   const calls = new Map();
   const actions = [];
+  const track = reviewTracker();
+  let pending = null;
   let writing = false;
   const reviewed = [];
   const review = (pr) => {
@@ -718,6 +797,8 @@ export function turnActions(text) {
   // branch would replace it.
   const reviewedBefore = (pr) => reviewed.some((each) => each === null || pr === null || each === pr);
   for (const entry of entries.slice(start)) {
+    const runs = typedRuns(entry);
+    pending = track(entry, runs);
     if (entry.type === 'user' && entry.isMeta === true) {
       const text = resultText(entry.message?.content);
       if (text.startsWith(SENT_BACK)) actions.push({ kind: 'sent-back', text });
@@ -727,7 +808,7 @@ export function turnActions(text) {
         if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) actions.push({ kind: 'reply', text: block.text });
       }
     }
-    for (const { skill, args } of typedRuns(entry)) {
+    for (const { skill, args } of runs) {
       if (DRAFT_SKILLS.has(baseName(skill))) writing = true;
       if (baseName(skill) === LOOP_SKILL) review(argsPull(args));
     }
@@ -742,6 +823,7 @@ export function turnActions(text) {
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
     }
   }
+  if (pending && humanPrompt(entries[start])) actions.push(pending);
   return actions;
 }
 

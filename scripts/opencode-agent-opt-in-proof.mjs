@@ -108,6 +108,8 @@ export function probe(managed = false) {
     configure: (dir, write) => configure(dir, write, managed),
     calls: () => [['read', { path: 'marker.txt' }]],
     observe({ tools }, { root, index }) {
+      // SHORTCUT: the offer suffices for catalog membership. Trace request kind and order independently
+      // of tools to distinguish a title, an empty first primary request and a retry.
       const tool = tools?.find(t => t.function.name === 'subagent');
       if (root && !index && tool) {
         const lines = tool.function.description.split('\n');
@@ -188,7 +190,7 @@ function dispatchProbe(project = false, explicit = false, override = false) {
 if (process.argv[1] === import.meta.filename) {
   const version = await run(probe());
   assert.equal(await run(probe(true)), version);
-  console.log('JSON and managed Markdown exposed the full packaged catalog on the first primary request.');
+  console.log('JSON and managed Markdown exposed the full packaged catalog.');
   await run(dispatchProbe());
   if (process.argv.includes('--project')) {
     for (const args of [[true], [true, true], [true, false, true]]) await run(dispatchProbe(...args));

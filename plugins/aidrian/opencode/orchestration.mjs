@@ -308,11 +308,28 @@ async function confirmedNative(context, catalog, session, id) {
   if (!role.ref || nativeName(role.ref) === model) return model;
 }
 
+async function checkResume(context, catalog, session, { sessionID, input }) {
+  const child = await context.session.get({ sessionID: input.sessionID });
+  const id = child?.agent;
+  if (!input.sessionID || child?.id !== input.sessionID || child.parentID !== sessionID ||
+      !context.location?.directory || child.location?.directory !== context.location.directory ||
+      session.location?.directory !== context.location.directory || child.fork ||
+      !id || (input.agent !== undefined && input.agent !== id)) {
+    throw new Error('Cannot verify the original direct child for this correction.');
+  }
+  if (specialist(id) && Object.hasOwn(catalog, id)) return;
+  const model = await confirmedNative(context, catalog, session, id);
+  if (!model) throw new Error(`Cannot resume ${id}: missing or changed native profile choice.`);
+  if (input.model !== undefined && input.model !== model) throw new Error('Model differs from the confirmed profile.');
+}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
 export async function applyChoices(context, event, catalog) {
   if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
-  if (typeof input?.agent !== 'string' || !input.agent || input.sessionID !== undefined) return;
+  const resume = input?.sessionID !== undefined;
+  if (resume && !event.sessionID) return;
+  if (!resume && (typeof input?.agent !== 'string' || !input.agent)) return;
   let session;
   try {
     session = await context.session.get({ sessionID: event.sessionID });
@@ -320,12 +337,17 @@ export async function applyChoices(context, event, catalog) {
     // An unreadable event is not a denied call. A known custom target needs session authorization.
   }
   if (!session) {
+    if (resume) return;
     if (typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
       throw new Error('Cannot verify session authorization for this native specialist.');
     }
     return;
   }
   if (session.parentID || session.agent !== coordinator) return;
+  if (resume) {
+    if (session.metadata?.coordinatorProfile) await checkResume(context, catalog, session, event);
+    return;
+  }
   if (session.metadata?.coordinatorProfile) {
     const { aidrianModels, aidrianFutureModels: future } = session.metadata;
     let model;

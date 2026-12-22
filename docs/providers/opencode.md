@@ -248,10 +248,17 @@ Inspection omits the model reference for inherited roles and the variant for mod
 their default. Both can appear in the picker without an explicit effort setting.
 
 Consent lasts for this session only, never a saved default, adaptive option or future installation.
-Each fresh direct call checks the directory, original ID, fixed model and fingerprint of the entire
+Each fresh direct call and direct native correction checks the directory, original ID, fixed model and fingerprint of the entire
 live definition, including instructions, permission order and request settings. Neither prompts
 nor request headers enter the picker or profile metadata. After changes, apply the profile again
 while idle and select the role again. With **Native inheritance**, verify availability in OpenCode.
+
+On a confirmed coordinator root, a correction must resolve to the original direct child in the
+same directory, not a fork. Supply its original agent ID and session ID. The bridge checks the
+stored agent even when the call omits the agent, rejects conflicting names or native model
+choices and never rewrites a correction or starts a replacement. Packaged children keep their
+native model behavior. Consent checks the current live role, not files on disk or the child's
+history. Do not resume across a definition change, even after confirming a new profile.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.
@@ -264,8 +271,11 @@ sessions, resumes, built-ins, packaged roles or confirmed unprofiled native inhe
 `node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
 loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
 agent list, scripts consent with the production helper, and checks the dispatch hook, child
-model and same-child resume. Missing consent and a corrupted fingerprint produce no child
-request. This tests neither the interactive picker nor a live definition reload.
+model and same-child resume. Missing consent, a corrupted fingerprint and a live instruction
+reload before dispatch produce no child request. After a reload before correction, neither
+a named nor an ID-only correction reaches the child. In a separate unchanged-role probe,
+an ID-only call reached the hook but did not produce another child request on 2.6.6.
+This does not test the interactive picker.
 
 `node scripts/opencode-profile-proof.mjs` checks deferred dispatch in an isolated standalone
 session with a loopback provider. The fixture supplies scripted session metadata with the explorer

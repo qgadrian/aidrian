@@ -14,6 +14,9 @@ const scenarios = {
   default: {},
   deferred: { deferred: true },
   native: { native: true },
+  changed: { native: true, changed: true },
+  unnamed: { native: true, changed: true, unnamed: true },
+  reloaded: { native: true, changed: true, reject: true },
   stale: { native: true, reject: true },
   unselected: { native: true, reject: true },
   matching: { explicit: frozen },
@@ -39,7 +42,7 @@ function metadataFor(scenario) {
 
 // Serialized into the disposable plugin. Only the launch snapshot is supplied
 // by the fixture. The real hook reads it back through the native session API.
-async function observe(ctx, metadata, applyChoices, record, confirm) {
+async function observe(ctx, metadata, applyChoices, record, confirm, change) {
   let root;
   let rejected = false;
   // Catch even an unexpected child using the root model without the explorer prompt.
@@ -62,6 +65,7 @@ async function observe(ctx, metadata, applyChoices, record, confirm) {
       root = sessionID;
     }
     const session = await ctx.session.get({ sessionID });
+    if (change) await change(input);
     const row = { tool, agent, sessionID, storedAgent: session.agent ?? null, metadata: session.metadata, target: input.agent,
       before: input.model, resume: input.sessionID };
     try {
@@ -107,6 +111,14 @@ export function verify(name, events, requests) {
   assert.notEqual(root, child);
   const model = { providerID: 'localprobe', id: scenario.target ?? 'alternate', variant: scenario.variant ?? 'default' };
   const read = { tool: 'read', agent: target, sessionID: child, parentID: root, model };
+  if (scenario.changed) {
+    assert.match(events[2]?.rejected ?? '', /changed native profile/u);
+    const correction = { ...base, resume: child, rejected: events[2].rejected };
+    if (scenario.unnamed) delete correction.target;
+    assert.deepEqual(events, [{ ...first, after: frozen }, read, correction]);
+    assert.deepEqual(requests, Array(2).fill({ model: model.id, explorer: true }));
+    return;
+  }
   assert.deepEqual(events, [
     { ...first, after: scenario.explicit ?? frozen }, read,
     { ...base, resume: child, resumeAfter: child }, read,
@@ -137,7 +149,7 @@ function probe(name) {
       for (const file of ['marker.txt', 'second.txt']) writeFileSync(join(dir, file), 'ok');
       const source = new URL('../plugins/aidrian/opencode/orchestration.mjs', import.meta.url);
       writeFileSync(join(dir, 'server.mjs'), `
-        import { appendFileSync } from 'node:fs';
+        import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
         import { applyChoices, nativeRoles, nativeConsent } from ${JSON.stringify(source)};
         import { readCatalog } from ${JSON.stringify(new URL('./agents.mjs', source))};
         const record = row => appendFileSync(${JSON.stringify(join(dir, 'events'))}, JSON.stringify(row) + '\\n');
@@ -152,7 +164,20 @@ function probe(name) {
             if (${name === 'stale'}) choice.fingerprint = '0'.repeat(64);
             if (${name !== 'unselected'}) metadata.aidrianNativeModels = { [role.id]: choice };
           };
-          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, (context, event) => applyChoices(context, event, catalog), record, ${scenario.native ? 'confirm' : 'undefined'});
+          const change = async input => {
+            if (!input.sessionID && ${name !== 'reloaded'}) return;
+            const file = ${JSON.stringify(join(dir, 'opencode.json'))};
+            const config = JSON.parse(readFileSync(file, 'utf8'));
+            config.agents['${custom}'].system = 'Changed synthetic reader.';
+            writeFileSync(file, JSON.stringify(config));
+            for (let attempt = 0; attempt < 30; attempt++) {
+              await new Promise(resolve => setTimeout(resolve, 100));
+              const { data } = await ctx.agent.list({});
+              if (data.some(role => role.id === '${custom}' && role.system === 'Changed synthetic reader.')) return;
+            }
+            throw new Error('No live reload observed');
+          };
+          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, (context, event) => applyChoices(context, event, catalog), record, ${scenario.native ? 'confirm' : 'undefined'}, ${scenario.changed ? 'change' : 'undefined'});
         } };
       `);
     },
@@ -162,6 +187,7 @@ function probe(name) {
       if (body.model !== 'probe' || explorerPrompt) requests.push({ model: body.model, explorer: explorerPrompt });
       const call = turn(body, rootPrompt);
       if (call?.[0] === 'subagent') call[1].agent = target;
+      if (scenario.unnamed && call?.[1].sessionID) delete call[1].agent;
       if (call?.[0] === 'subagent' && !call[1].sessionID && scenario.explicit) {
         call[1].model = scenario.explicit;
       }

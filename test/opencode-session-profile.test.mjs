@@ -211,6 +211,31 @@ test('only selected native definitions get fixed direct calls in the confirmed d
     return event.input.model;
   }
   assert.equal(await call(), 'openai/gpt-6.3-astra#medium');
+  const child = { id: 'ses_child', parentID: state.stored.id, agent: role.id, location: { directory } };
+  const catalog = readCatalog();
+  async function resume(fields = {}, target = child) {
+    const input = Object.freeze({ sessionID: child.id, prompt: 'correct', ...fields });
+    const event = { agent: coordinator, tool: 'subagent', sessionID: state.stored.id, input };
+    const get = async ({ sessionID }) => {
+      if (sessionID === state.stored.id) return state.stored;
+      assert.equal(sessionID, child.id);
+      if (target === null) throw new Error('offline');
+      return target;
+    };
+    await applyChoices({ ...ctx, session: { get } }, event, catalog);
+    assert.equal(event.input, input);
+  }
+  await resume();
+  await resume({ agent: role.id, model: 'openai/gpt-6.3-astra#medium' });
+  await resume({ agent: worker }, { ...child, agent: worker });
+  await assert.rejects(resume({ model: 'other/model' }), /differs/u);
+  await assert.rejects(resume({ agent: worker }), /direct child/u);
+  await assert.rejects(resume({}, null), /offline/u);
+  await assert.rejects(resume({}, { ...child, agent: 'unused' }), /missing/u);
+  for (const change of [{ id: 'wrong' }, { parentID: 'other' }, { location: { directory: 'other' } },
+    { fork: {} }, { agent: undefined }]) {
+    await assert.rejects(resume({}, { ...child, ...change }), /direct child/u);
+  }
   const fork = fixture({ agent: coordinator, fork: { sessionID: 'ses_original' }, metadata: structuredClone(metadata) });
   const dispatch = () => applyChoices(fork.context.client, { agent: coordinator, tool: 'subagent', input: { agent: role.id } }, readCatalog());
   await assert.rejects(dispatch(), /on forks.*new orchestrator session/u);
@@ -223,8 +248,10 @@ test('only selected native definitions get fixed direct calls in the confirmed d
   await assert.rejects(call({ agent: 'unused' }), /missing role/u);
   await assert.rejects(call({ agent: role.id, model: 'openai/gpt-6.3-astra#high' }), /differs/u);
   for (data of [[], [role, role], [{ ...role, system: 'changed' }], [{ ...role, permissions: permissions.toReversed() }],
+    [{ ...role, permissions: [permissions[0], { ...permissions[1], resource: 'other' }] }],
     [{ ...role, request: {} }], [{ ...role, hidden: true }], [{ ...role, steps: 1 }]]) {
     await assert.rejects(call(), /missing role/u);
+    await assert.rejects(resume(), /changed native profile/u);
   }
   data = agents;
   state.stored.location.directory = ctx.location.directory = 'another';

@@ -158,9 +158,14 @@ finally:
         os.killpg(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    os.waitpid(pid, 0)
-    os.close(fd)
     deadline = time.monotonic() + 5
+    try:
+        while os.waitpid(pid, os.WNOHANG)[0] == 0:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("PTY leader not reaped")
+            time.sleep(0.02)
+    finally:
+        os.close(fd)
     while True:
         try:
             os.killpg(pid, 0)

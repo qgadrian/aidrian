@@ -17,7 +17,7 @@ import test from 'node:test';
 
 import { noteStarted, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { cleanText, mergeRelease, RESULT_CAP, validateResult, WAIT_MARGIN, waitRun } from '../plugins/aidrian/lib/project-run-gate.mjs';
-import { DROP_FILE, ingestDrops } from '../plugins/aidrian/lib/project-result.mjs';
+import { DROP_FILE, ingestDrops, writeDrop } from '../plugins/aidrian/lib/project-result.mjs';
 import { rereadResult } from '../plugins/aidrian/lib/project-report.mjs';
 import { stderrTail } from '../plugins/aidrian/lib/review/base-worktree.mjs';
 import { appendRowsAtOnce } from '../plugins/aidrian/lib/jsonl.mjs';
@@ -27,7 +27,7 @@ import { appendToRun, HOST_DENIED_MERGE, readRun, runFolder, summaryText } from 
 import { CAUSE_CHECKS, ENVIRONMENT_CAUSES, NO_TRUST_RECORD, recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { resultHoldReason, spentAttempts } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { decidedFixture, DRIVER, ISSUES, keptFiles, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
+import { decidedFixture, DRIVER, fakeForge, ISSUES, keptFiles, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
 
 const CHILD = STARTED[0].session;
 
@@ -162,16 +162,17 @@ test('a continuation of the issue\'s session records the result; a session of th
 
 test('merged is kept only when the forge shows the pull request merged from the issue\'s branch into the default branch, after the attempt started', (t) => {
   const ended = 'ended ENG-1 bad_result -> open';
+  const early = '2020-01-01T00:00:00Z';
   const cases = [
     [merged(), 'result ENG-1 merged -> done', null],
     [merged({ state: 'OPEN', mergedAt: null }), ended, 'the forge says pull request #12 is open'],
-    [merged({ headRefName: 'feat/other' }), ended, 'pull request #12 is not from the issue\'s branch feat/eng-1-export'],
-    [merged({ baseRefName: 'release' }), ended, 'pull request #12 merged into "release", not the default branch main'],
-    [merged({ isCrossRepository: true }), ended, 'pull request #12 is not from the issue\'s branch feat/eng-1-export'],
-    [merged({ url: 'https://github.com/evil/widgets/pull/12' }), ended, 'pull request #12 is not in github.com/acme/widgets'],
-    [merged({ mergedAt: '2020-01-01T00:00:00Z' }), ended, 'pull request #12 merged before this attempt started'],
+    [merged({ headRefName: 'feat/other' }), ended, 'pull request #12 is not from the issue\'s branch feat/eng-1-export', 1],
+    [merged({ baseRefName: 'release' }), ended, 'pull request #12 merged into "release", not the default branch main', 2],
+    [merged({ isCrossRepository: true }), ended, 'pull request #12 is not from the issue\'s branch feat/eng-1-export', 1],
+    [merged({ url: 'https://github.com/evil/widgets/pull/12' }), ended, 'pull request #12 is not in github.com/acme/widgets', 1],
+    [merged({ mergedAt: early }), ended, 'pull request #12 merged before this attempt started', 2],
   ];
-  for (const [view, line, why] of cases) {
+  for (const [view, line, why] of cases.slice(0, 2)) {
     const fx = started(t);
     fx.forge.change = (ref, fields, options) => {
       fx.forge.calls.push(['change', ref, fields, options]);
@@ -182,6 +183,33 @@ test('merged is kept only when the forge shows the pull request merged from the 
     assert.deepEqual(change[3], { repo: 'github.com/acme/widgets' }, 'the forge call names the pinned repository');
     if (why) assert.equal(fx.rows().find((row) => row.event === 'ended').why, why, JSON.stringify(view));
     else assert.equal(JSON.parse(readFileSync(path.join(runFolder(fx.state, 'launch'), 'results', 'ENG-1.json'), 'utf8')).status, 'merged');
+  }
+  // The other refusals need only the driver's drop ingestion. Date each merge against its own run, not the command loop.
+  for (const [original, line, why, prReads] of cases.slice(2)) {
+    const { state, drop } = handRun(t);
+    const view = { ...original };
+    if (view.mergedAt !== early) view.mergedAt = merged().mergedAt;
+    const forge = fakeForge(() => '{}', () => null, { 12: view });
+    const label = JSON.stringify(view);
+    assert.equal(writeDrop(drop, { run: 'launch', key: 'ENG-1', attempt: 1, status: 'merged', pr: 12 }), null, label);
+    const found = readRun(state, 'launch');
+    assert.equal(found.states.get('ENG-1').state, 'running', label);
+    const now = Date.now();
+    assert.deepEqual(ingestDrops({ state, run: 'launch', found, forge, now }), [line], label);
+
+    const expected = Array(prReads).fill(['change', '12', { repo: 'github.com/acme/widgets' }]);
+    if (prReads === 2) expected.push(['repository', 'acme/widgets', { host: 'github.com' }]);
+    assert.deepEqual(forge.calls.map((call) => [call[0], call[1], call.at(-1)]), expected, label);
+
+    const after = readRun(state, 'launch');
+    const at = new Date(now).toISOString();
+    assert.deepEqual(after.rows.slice(found.rows.length), [
+      { event: 'ended', key: 'ENG-1', attempt: 1, reason: 'bad_result', why, at },
+      { event: 'issue', key: 'ENG-1', state: 'open', at },
+    ], label);
+    assert.equal(after.states.get('ENG-1').state, 'open', label);
+    assert.equal(after.rows.some((row) => row.event === 'result'), false, label);
+    assert.equal(existsSync(path.join(runFolder(state, 'launch'), 'results', 'ENG-1.json')), false, label);
   }
   // A pr_open result whose pull request merged before the driver took it in is checked as merged is: the issue is done,
   // and the branch, which a merge may have deleted, is never read. One merged elsewhere, or before the attempt, is refused.

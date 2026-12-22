@@ -48,6 +48,7 @@ function isolatedHost(command, home, from) {
   }
   for (const dir of new Set(Object.values(env))) mkdirSync(dir, { recursive: true });
   env.PATH = from.PATH;
+  env.GIT_CONFIG_NOSYSTEM = '1';
   return env;
 }
 
@@ -236,6 +237,7 @@ test('host probes and commands see only disposable settings; OpenCode requires -
   }
   const from = {
     PATH: bin, HOME: '/stale', CODEX_HOME: '/stale', PROVIDER_SENTINEL: 'unrelated',
+    GIT_CONFIG_NOSYSTEM: '0', GIT_CONFIG_SYSTEM: '/stale', GIT_CONFIG_GLOBAL: '/stale', GIT_DIR: '/stale', GIT_WORK_TREE: '/stale',
     OPENCODE_TEST_HOME: '/stale', OPENCODE_CONFIG_DIR: '/stale', OPENCODE_CONFIG: '/stale', AIDRIAN_OPENCODE_TRACE: '/stale',
   };
   // Shell builtins only: no fallback to installed hosts, and never write an environment dump.
@@ -244,6 +246,8 @@ set -eu
 bin=\${0%/*}
 printf '%s\\000' "\${0##*/}" "$PWD" "$#" "$@" >> "$bin/called"
 test "$PATH" = "$bin"
+test "$GIT_CONFIG_NOSYSTEM" = 1
+test -z "\${GIT_CONFIG_SYSTEM+x}\${GIT_CONFIG_GLOBAL+x}\${GIT_DIR+x}\${GIT_WORK_TREE+x}"
 test -z "\${PROVIDER_SENTINEL+x}\${OPENCODE_CONFIG+x}\${AIDRIAN_SKIP_HOSTS+x}"
 for folder in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$TMPDIR"; do
   case "$folder" in "$HOME"/*) test -d "$folder";; *) exit 1;; esac
@@ -284,7 +288,8 @@ fi
   const codex = hostEnv(t, 'codex', from);
   const env = hostEnv(t, 'opencode', from);
   for (const fixture of [claude, codex, env]) {
-    const keys = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'TMPDIR'];
+    assert.equal(fixture.GIT_CONFIG_NOSYSTEM, '1');
+    const keys = ['PATH', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'TMPDIR'];
     if (fixture === codex) keys.push('CODEX_HOME');
     if (fixture === env) keys.push('OPENCODE_TEST_HOME', 'OPENCODE_CONFIG_DIR');
     assert.deepEqual(Object.keys(fixture).sort(), keys.sort());

@@ -458,12 +458,21 @@ test('a (Recommended) suffix on the decision counts, and nothing else after it d
     ['Fix now (Recommended)', true], ['fix-now (Recommended)', true], ['Fix now, in this pull request', false], ['Fix now (recommended)', false],
     ['Fix now (Recommended), in this pull request', false], ['Fix now (Recommended) (Recommended)', false], ['Fix now (Not recommended)', false],
     ['Fix now. (Recommended)', false], ['Fix now(Recommended)', false], ['(Recommended) Fix now', false], ['(Recommended)', false], ['Drop (Recommended)', false],
+    ['Fix now .', true],
   ]) {
     const g = guarded(t);
     g.answer(QUESTION, picked);
     assert.equal(g.run('aidrian pr product-feedback answer 7 PF1 fix-now --by human') === null, passes, picked);
     if (picked.startsWith('Fix now, ') || passes) assert.equal(g.run(`aidrian audits record ${REPORT} F1 fix-now --by human`) === null, passes, `through audits record: ${picked}`);
   }
+});
+
+test('a label with a long run of spaces is read in time that grows with it', (t) => {
+  const g = guarded(t);
+  g.answer(QUESTION, `Drop${' '.repeat(256_000)}x`);
+  const from = performance.now();
+  assert.notEqual(g.run(ANSWER), null);
+  assert.ok(performance.now() - from < 4000);
 });
 
 test('a title that holds quotes is matched with only those quotes changed, and no other word', (t) => {
@@ -488,6 +497,13 @@ test('a title that holds quotes is matched with only those quotes changed, and n
   assert.equal(counts(['No table', title], `"${title}"`), false, 'the other way round, the question is about the other');
   assert.equal(counts(['As PF2 says', title], '"As PF2 says"'), true, 'an id inside this item\'s own title');
   assert.equal(counts(['As PF2 says', title], '"As PF2 says"', 'PF2'), false, 'and another outside it');
+  // The pull request's number inside the title names no pull request: an answer about #8 is none about #7.
+  for (const [number, passes] of [[7, true], [8, false]]) {
+    const g = guarded(t);
+    writeFileSync(g.file, JSON.stringify({ ...g.record, items: [{ ...g.record.items[0], title: 'As in #7, no undo' }] }));
+    g.answer(`Pull request #${number}, item PF1: what of "As in #7, no undo"?`, 'Drop');
+    assert.equal(g.run(ANSWER) === null, passes, `#${number}`);
+  }
   // A long run of quotes is read once, never tried every way it could split.
   assert.equal(counts([`x${'"\''.repeat(90)}`, title], `"x${'\''.repeat(140)}!`), false);
 });

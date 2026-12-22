@@ -152,24 +152,26 @@ const askOf = (record, item) => ({ pr: record.pr, id: item.id, title: item.title
 const RECOMMENDED = ' (Recommended)';
 function picksOnly(label, decision) {
   const text = label.trim();
-  const picked = text.endsWith(RECOMMENDED) ? text.slice(0, -RECOMMENDED.length) : text.replace(/\s*[.!]$/u, '');
+  const picked = text.endsWith(RECOMMENDED) ? text.slice(0, -RECOMMENDED.length) : text.replace(/[.!]$/u, '').trimEnd();
   return [decision, decision.replace('-', ' ')].some((words) => words.toLowerCase() === picked.toLowerCase());
 }
 
 // Why `answers` hold no word of the Human on this decision, or null when they do. Names the nearest miss.
 function answerMismatch(answers, { pr, id, title, others, since }, decision) {
-  const names = new RegExp(`(?<![\\w/])#${pr}(?!\\d)`, 'u');
+  const names = new RegExp(`(?<![\\w/])#${pr}(?!\\d)`, 'gu');
   const shown = JSON.stringify(title);
   if (!answers.length) return 'the transcript holds no AskUserQuestion answer';
   const after = answers.filter((each) => typeof since === 'string' && each.at !== null && Date.parse(each.at) >= Date.parse(since));
   if (!after.length) return 'no AskUserQuestion answer came after it was recorded';
-  const onPr = after.filter((each) => names.test(each.question));
+  const onPr = after.filter((each) => each.question.search(names) !== -1);
   if (!onPr.length) return `no question answered since it was recorded names #${pr}`;
   const onTitle = onPr.map((each) => ({ ...each, own: titleSpans(each.question, title) })).filter(({ own }) => own.length);
   if (!onTitle.length) return `the questions naming #${pr} do not name ${shown} in double quotes`;
-  // An id or another item's title that stands inside this item's own title is a part of it, and names no other item.
+  // A number, an id, or another item's title that stands inside this item's own title is a part of it, and names nothing.
   const inOwn = ({ own }, [start, end]) => own.some(([from, to]) => from <= start && end <= to);
-  const onId = onTitle.filter((each) => {
+  const onOwnPr = onTitle.filter((each) => [...each.question.matchAll(names)].some((match) => !inOwn(each, [match.index, match.index + match[0].length])));
+  if (!onOwnPr.length) return `the question names #${pr} only inside the item's title`;
+  const onId = onOwnPr.filter((each) => {
     const named = [...each.question.matchAll(ITEM_IDS)].filter((match) => !inOwn(each, [match.index, match.index + match[0].length]));
     const ids = [...new Set(named.map(([word]) => word))];
     return ids.length === 1 && ids[0] === id;

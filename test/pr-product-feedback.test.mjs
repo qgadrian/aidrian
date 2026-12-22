@@ -1573,10 +1573,21 @@ test('items prints for each open item a question and labels that record on the f
         writeFileSync(transcript, `${JSON.stringify({ type: 'user', timestamp: at, toolUseResult: { answers: { [ask.question]: picked } } })}\n`);
         assert.equal(held(command), null, `${ask.question} ${picked}`);
       }
+      if (filled(command) !== command) {
+        const was = stored();
+        const unfilled = run(t, r, words(command), {}, { env: {} });
+        assert.notEqual(unfilled.code, 0, `its placeholder is no answer: ${command}`);
+        assert.deepEqual(stored(), was);
+      }
       const own = run(t, r, words(filled(command)), {}, { env: {} });
       assert.equal(own.code, 0, `${command}: ${own.err.join('\n')}`);
     }
   }
+  // An id goes into those commands as it stands, so a record with any other text there is refused.
+  const good = readFileSync(r.file, 'utf8');
+  rewrite(r, (value) => { value.items[0].id = 'PF1; echo'; });
+  assert.notEqual(run(t, r, ['items', '7', '--json']).code, 0);
+  writeFileSync(r.file, good);
   // Nothing is left to ask on an answered item, and a fix to re-check asks the Human nothing.
   assert.deepEqual(listed().map(({ state, ask }) => [state, ask]), [['answered', null], ['answered', null], ['answered', null]]);
   assert.equal(run(t, r, ['answer', '7', 'PF3', 'fix-now', '--by', 'human']).code, 0);

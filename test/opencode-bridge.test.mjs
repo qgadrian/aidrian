@@ -18,6 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
+import { excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1299,22 +1300,12 @@ test('each lib leaf the bridge may import imports node: built-ins alone', () => 
   assert.deepEqual(specifiersOf("import { x } from '../y.mjs';\nimport './side.mjs';\nawait import('z');"), ['../y.mjs', './side.mjs', 'z'], 'the scan sees each form');
 });
 
-const offeredSkills = ['knowledge', 'adr-writer', 'lesson', 'harness-health', 'session-handoff', 'session-continue',
-  'worktree-new', 'worktree-cleanup', 'challenge', 'persona-audit', 'planning-agent', 'initiative-agent', 'agent-issue-writer', 'plan-review', 'quorum',
-  'design-import', 'knowledge-update', 'specialist-review', 'issue-verify-ac', 'pr-write', 'pr-screenshot', 'pr-review-loop', 'worktree-integrate', 'pr-review', 'pr-review-fix',
-  'orchestration', 'issue-implement', 'plan-implement', 'pr-product-feedback'];
-
 test('OpenCode classifies every shipped skill exactly once', () => {
-  const excluded = [
-    ['pr-auto-merge', 'The Human merges on OpenCode.'],
-    ['persona-audit-triage', 'Recording triage decisions for audit findings is unverified.'],
-    ['skill-writer', 'Running skill evaluation cases on OpenCode is unverified.'],
-  ];
   for (const [id, reason] of excluded) assert.match(reason, /\S/u, id);
 
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
-  const classified = [...offeredSkills, ...manualSkills(), ...excluded.map(([id]) => id)];
+  const classified = [...offeredSkills, ...unavailableSkills];
   assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [29, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });

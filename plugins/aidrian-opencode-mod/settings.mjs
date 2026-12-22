@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { load } from './load.mjs';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
@@ -316,7 +317,7 @@ export function settings(context) {
     const retry = 'Cannot verify the original project. Reopen Model profiles.';
     if (!identity) throw new Error(retry);
     checkProject();
-    const { findProject, projectId } = await import('../aidrian/lib/project.mjs');
+    const { findProject, projectId } = await load('../aidrian/lib/project.mjs');
     // Storage can queue the synchronous mutation. Bound its Git reads as one check.
     return update(s => {
       checkProject();

@@ -51,9 +51,14 @@ export function summaryMarker(content, [child, marker]) {
   return tag[2];
 }
 
-export function delivery(messages, expected, first) {
+function receiptInHistory(messages, expected, first) {
+  for (const { role, content } of messages) {
+    if (role !== 'user' || typeof content !== 'string') {
+      // Native system and tool instructions quote opening tags without a session ID.
+      assert.doesNotMatch(JSON.stringify(content ?? ''), /<background-result\b[^>]*\bsessionID=|<\/background-result>/u);
+    }
+  }
   const content = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
-  const last = messages.at(-1);
   const count = content.match(/<background-result\b/gu)?.length ?? 0;
   const tagged = content.includes('assignment-result:');
   if (tagged) {
@@ -64,7 +69,18 @@ export function delivery(messages, expected, first) {
   assert.equal(count, 1, 'Multiple child receipts');
   const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
   assert.deepEqual(match?.slice(1), expected, 'Unexpected child receipt');
-  if (last.role === 'user' && last.content.includes(match[0])) return match.slice(1);
+  assert.ok(messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(match[0])));
+  return match[0];
+}
+
+export function compactionReceipt(messages, expected) {
+  assert.ok(receiptInHistory(messages, expected), 'Missing compaction receipt');
+}
+
+export function delivery(messages, expected, first) {
+  const envelope = receiptInHistory(messages, expected, first);
+  const last = messages.at(-1);
+  if (envelope && last.role === 'user' && last.content.includes(envelope)) return expected;
 }
 
 export function trial(mode, markers = defaults, overlap) {
@@ -89,8 +105,7 @@ export function trial(mode, markers = defaults, overlap) {
       if (kind === 'compaction') {
         assert.equal(id, root);
         const [child, marker] = receipts[0];
-        delivery(messages, receipts[0]);
-        assert.ok(JSON.stringify(messages).includes(marker));
+        compactionReceipt(messages, receipts[0]);
         if (steps.at(-1) !== 'summary') steps.push('summary');
         answer(summary(last.content).replace('Loopback probe marker', `assignment-result:${child}:${marker}`));
         gate.resolve();

@@ -1038,7 +1038,10 @@ compaction, both before resume and at child idle. It remained available in the u
 and `aidrian-coordinator`. Both requested explorer then code reviewer in parallel. Each parent
 received the reviewer's marker first and the explorer's after a summary request. Both result IDs
 matched the corresponding dispatch and child request. The loopback provider tagged the first
-marker with its child ID in the generated summary. On the parent request carrying the second
+marker with its child ID in the generated summary. Both assignment probes require that ID and
+marker together in a completed user-role receipt in the compaction request. They reject receipt
+envelopes in other roles' message content, but allow the opening tags without session IDs that
+OpenCode quotes in system and tool instructions. On the parent request carrying the second
 receipt, it read that tag from the delivered summary and combined both markers into a filename.
 Each root completed the authorized read with one completed compaction in context, and the provider
 received the synthetic file contents. This verifies delivery and tool execution under a scripted

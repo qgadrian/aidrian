@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -149,14 +150,14 @@ async function run(rerun) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(home, cwd, server.address().port);
-    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('opencode', ['--version'], options)).stdout.trim());
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
     if (failure) throw failure;
     const lines = name => readFileSync(path.join(home, name), 'utf8').trim().split('\n').map(JSON.parse);
     const events = lines('events');
     verifyEvidence(rerun, events, lines(`records/sessions/${events[0].parentID}/checks.jsonl`),
       lines('records/dispatch-log.jsonl'), lines('trace'), requests);
-    console.log('OpenCode 2.6.6 verified:', rerun ? 'resumed run accepted' : 'stale claim corrected once');
+    console.log(`OpenCode ${version} verified:`, rerun ? 'resumed run accepted' : 'stale claim corrected once');
   } finally {
     server.close();
     server.closeAllConnections();

@@ -1,5 +1,6 @@
 // Opt-in macOS probe. The loopback provider remembers the child ID independently of the summary.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -108,11 +109,11 @@ function provider(compact) {
       res.writeHead(400).end();
     }
   });
-  return { server, beginResume() { secondTurn = true; }, check(events) {
+  return { server, beginResume() { secondTurn = true; }, check(events, version) {
     if (failure) throw failure;
     assert.equal(summaries > 0, compact);
     verify(events, child, compact);
-    console.log(`OpenCode 2.6.6: original dispatch ${compact ? 'absent after automatic compaction' : 'retained in control'} in parent session.context before resume and at child idle.`);
+    console.log(`OpenCode ${version}: original dispatch ${compact ? 'absent after automatic compaction' : 'retained in control'} in parent session.context before resume and at child idle.`);
   } };
 }
 
@@ -140,14 +141,15 @@ export async function runBrief({ server, beginResume, check, config = {}, observ
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
     const exec = (...args) => promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, ...args],
       { cwd: dir, env, timeout: 45000 });
-    assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('--version')).stdout.trim());
     await exec('run', '--standalone', prompt);
     const events = () => readFileSync(file('events'), 'utf8').trim().split('\n').map(JSON.parse);
     if (beginResume) {
       beginResume();
       await exec('run', '--standalone', '-s', events()[0].parent, 'Resume the child');
     }
-    check(events());
+    check(events(), version);
+    return version;
   } finally {
     server.close();
     server.closeAllConnections();

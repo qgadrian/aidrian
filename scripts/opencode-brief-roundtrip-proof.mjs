@@ -1,5 +1,6 @@
 // Opt-in macOS proof. Standalone invocations share only a disposable project and home.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -237,7 +238,7 @@ async function run() {
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-    assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.(4|6)\b/u);
+    const version = cliVersion(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }).trim());
     const start = async (prompt, expected = 2) => {
       results = null;
       await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone',
@@ -259,7 +260,7 @@ async function run() {
     reader = true;
     await start('Run session-continue with slug roundtrip.');
     verifyRead(writer, results[1], brief);
-    console.log('Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.');
+    console.log(`OpenCode ${version}: Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.`);
     const slugReader = results[1].split('\n')[0];
     const cli = path.join(installed, 'lib', 'cli.mjs');
     const operator = path.join(home, 'operator');

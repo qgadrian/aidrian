@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -110,7 +111,7 @@ async function run({ guarded, clean, rerun }) {
     }
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     const exec = (...args) => promisify(execFile)(sandbox, ['-p', policy, binary, ...args], { cwd, env, timeout: 45000 });
-    assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('--version')).stdout.trim());
     const spec = install(file('source'), env);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -150,10 +151,10 @@ async function run({ guarded, clean, rerun }) {
     verifyPackageChild({ guarded, clean, rerun, checks, requests, events, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
     if (evidence) {
       const outcome = rerun ? 'resumed run accepted' : 'stale claim corrected once';
-      console.log(`OpenCode 2.6.6 Git package: ${outcome}; root Stop passed.`);
+      console.log(`OpenCode ${version} Git package: ${outcome}; root Stop passed.`);
       return;
     }
-    console.log(`OpenCode 2.6.6 Git package: ${guarded ? clean ? 'clean child accepted' : 'missing file corrected once' : 'default skipped child Stop'}; root Stop passed.`);
+    console.log(`OpenCode ${version} Git package: ${guarded ? clean ? 'clean child accepted' : 'missing file corrected once' : 'default skipped child Stop'}; root Stop passed.`);
   } finally {
     server.close();
     server.closeAllConnections();

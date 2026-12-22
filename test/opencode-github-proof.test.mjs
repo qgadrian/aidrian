@@ -34,7 +34,7 @@ test('each GitHub matcher has a distinct live pair with sanitized identifiers', 
   const check = rows => verifyGithub(trace, rows, results, received, sent[0].cwd);
   check(current);
   assert.throws(() => check(current.with(1, sent[1])));
-  assert.throws(() => check(sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '2.6.5' } }))));
+  assert.throws(() => check(sent.map(row => ({ ...row, opencode: { ...row.opencode, version: '3.0.0' } }))));
 });
 
 for (const namespace of namespaces) {

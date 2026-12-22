@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
@@ -44,18 +45,19 @@ export function probe(configured, first = false, resume = false) {
       return call;
     },
     verify(_, events) {
+      const version = proofVersion(events[0][0]);
       const root = events[0][1];
       const child = events[1][1];
       for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
       assert.notEqual(root, child);
-      const dispatch = ['2.6.6', root, 'subagent', 'build'];
-      const read = ['2.6.6', child, 'read', 'worker', null];
+      const dispatch = [version, root, 'subagent', 'build'];
+      const read = [version, child, 'read', 'worker', null];
       assert.deepEqual(events, [[...dispatch, null], read, [...dispatch, child], read]);
       const initial = configured ? 'agent' : 'parent';
       const selected = first ? 'explicit' : initial;
       const resumed = resume ? 'explicit' : selected;
       assert.deepEqual(requests, ['parent', selected, 'parent', resumed].map(id => ['probe', id]));
-      return `OpenCode 2.6.6: child ${selected}, resumed ${resumed}`;
+      return `OpenCode ${version}: child ${selected}, resumed ${resumed}`;
     },
   };
 }
@@ -64,7 +66,7 @@ if (process.argv[1] === import.meta.filename) {
   try {
     for (const args of [[false], [true], [true, true], [true, false, true]]) console.log(await run(probe(...args)));
   } catch {
-    console.error('OpenCode 2.6.6 variant proof failed.');
+    console.error('OpenCode variant proof failed.');
     process.exitCode = 1;
   }
 }

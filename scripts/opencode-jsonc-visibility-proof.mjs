@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { run } from './opencode-identity-proof.mjs';
-import { roleProofVersion } from './opencode-proof-version.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const sources = ['json', 'md'];
 
@@ -41,7 +41,7 @@ function configure(dir, write) {
 export function verify(events, offer) {
   assert.equal(events.length, 1);
   const [{ version, agents }] = events;
-  roleProofVersion(version);
+  proofVersion(version);
   const expected = sources.flatMap(source => ['control', 'hidden', 'partial'].map(kind => {
     const id = `proof-${source}-${kind}`;
     return { id, mode: 'subagent', description: kind === 'partial' ? 'Changed' : 'Original',

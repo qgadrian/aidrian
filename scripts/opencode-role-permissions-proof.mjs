@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { run } from './opencode-identity-proof.mjs';
-import { proofVersion, roleProofVersion } from './opencode-proof-version.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const roles = ['explorer', 'backend-developer', 'harness-mechanic', 'architect', 'code-reviewer', 'product-manager'];
 const actions = ['edit', 'shell', 'subagent'];
@@ -33,7 +33,7 @@ export function verify(role, offered, events, marker) {
   for (const turn of offered) assert.deepEqual(turn, expected);
   const final = expected.includes('edit') ? 'after\n' : 'before\n';
   const [root, child] = events;
-  const version = root.version === '2.6.4' ? proofVersion(root.version) : roleProofVersion(root.version);
+  const version = proofVersion(root.version);
   const ids = [root.id, child.id];
   const rows = [{ agent: 'build', tool: 'subagent', id: root.id, target: role, outputID: child.id }];
   for (const tool of ['read', ...expected]) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,13 +160,13 @@ async function run() {
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     const options = { cwd: dir, env, timeout: 45000 };
     const exec = promisify(execFile);
-    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('opencode', ['--version'], options)).stdout.trim());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
     verifyTrace(readFileSync(path.join(dir, 'events'), 'utf8').trim().split('\n').map(JSON.parse));
-    console.log('OpenCode 2.6.6: verified both shell owners at execute.after and idle, including correction and resume.');
+    console.log(`OpenCode ${version}: verified both shell owners at execute.after and idle, including correction and resume.`);
   } finally {
     server.close();
     server.closeAllConnections();

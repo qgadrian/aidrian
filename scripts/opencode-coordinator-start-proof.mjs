@@ -1,5 +1,6 @@
 // Opt-in macOS trial. Only the standalone terminal loads the cockpit and bridge.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -13,7 +14,7 @@ import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 
 const model = { providerID: 'localprobe', id: 'probe' };
 
-export function verify(agent, rows, requests) {
+export function verify(agent, { version, rows }, requests) {
   assert.ok(['build', 'plan'].includes(agent));
   assert.equal(requests, 0);
   const source = rows[0]?.route?.sessionID;
@@ -26,6 +27,7 @@ export function verify(agent, rows, requests) {
   const snapshot = (sessionID, sessions) => ({ route: { type: 'session', sessionID }, sessions });
   const unchanged = snapshot(source, [original]);
   assert.deepEqual(rows, [unchanged, unchanged, snapshot(fresh, roots), snapshot(source, roots)]);
+  return proofVersion(version);
 }
 
 // Serialized into the disposable wrapper. Only observe the cockpit's real confirmation result.
@@ -45,7 +47,8 @@ export function watchConfirmation(ctx, settled) {
 // Read stored selections, not sidebar labels.
 async function observe(ctx, agent, model, confirmations) {
   const location = ctx.location ?? ctx.data.location.default();
-  if (location.directory !== process.cwd() || ctx.app.version !== '2.6.6') throw new Error('Unexpected host');
+  proofVersion(ctx.app.version);
+  if (location.directory !== process.cwd()) throw new Error('Unexpected host');
   const { session } = ctx.client;
   const source = await session.create({ location, agent, model, title: 'SourceRoot' });
   async function until(ready) {
@@ -118,13 +121,15 @@ export function configure(dir, agent, port) {
     import { writeFileSync } from 'node:fs';
     import cockpit from ${JSON.stringify(join(plugins, 'aidrian-opencode-mod/tui.tsx'))};
     ${watchConfirmation.toString()}
+    import assert from 'node:assert/strict';
+    ${proofVersion.toString()}
     ${observe.toString()}
     export default { id: cockpit.id, setup(ctx) {
       const confirmations = [];
       const dispose = cockpit.setup(watchConfirmation(ctx, result => confirmations.push(result)));
       setTimeout(async () => {
         const rows = await observe(ctx, ${JSON.stringify(agent)}, ${JSON.stringify(model)}, confirmations);
-        writeFileSync('events', JSON.stringify(rows));
+        writeFileSync('events', JSON.stringify({ version: ctx.app.version, rows }));
         ctx.ui.toast.show({ message: 'TrialComplete' });
       }, 1000);
       return dispose;
@@ -149,8 +154,7 @@ async function trial(dir, agent) {
     server.closeAllConnections();
     await closed;
   }
-  const rows = JSON.parse(readFileSync(join(dir, 'events'), 'utf8'));
-  verify(agent, rows, requests);
+  return verify(agent, JSON.parse(readFileSync(join(dir, 'events'), 'utf8')), requests);
 }
 
 if (isProofEntry(import.meta)) {
@@ -159,8 +163,8 @@ if (isProofEntry(import.meta)) {
   checkParents(base);
   for (const agent of ['build', 'plan']) {
     try {
-      await withHome(base, dir => trial(dir, agent));
-      console.log(`${agent}: cancellation, coordinator launch and return passed; zero model requests.`);
+      const version = await withHome(base, dir => trial(dir, agent));
+      console.log(`OpenCode ${version} ${agent}: cancellation, coordinator launch and return passed; zero model requests.`);
     } catch (error) {
       const reason = error instanceof ShutdownUnconfirmed ? error.message : error.name;
       console.error(`${agent}: coordinator proof failed (${reason}).`);

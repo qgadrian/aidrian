@@ -1,6 +1,7 @@
 // Opt-in macOS transport proof using a disposable Git snapshot.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -45,7 +46,7 @@ export function verifyDraft(calls, file, result) {
 
 export function install({ dir, file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  const version = cliVersion(run(binary, '--version').trim());
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
   run('git', 'add', '-f', 'plugins/aidrian');
@@ -103,7 +104,7 @@ ${body}BODY
     leafSteps: () => observed.length,
     verify() {
       verifyDraft(read(file('calls')).trim().split('\n').map(JSON.parse), filename, observed[2].content);
-      console.log('OpenCode 2.6.6 loaded pr-write, created one simulated draft and read back its title and attributed body.');
+      console.log(`OpenCode ${version} loaded pr-write, created one simulated draft and read back its title and attributed body.`);
     },
   };
 }

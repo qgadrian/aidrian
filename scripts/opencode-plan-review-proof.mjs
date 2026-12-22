@@ -1,5 +1,6 @@
 // Opt-in macOS probe. Only the local provider decides which gates apply and supplies findings.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, realpathSync, rmSync, symlinkSync, globSync } from 'node:fs';
 import { once } from 'node:events';
@@ -52,7 +53,7 @@ export function verifyReport(stdout) {
 
 function prepare({ dir, file, run }, scenario) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const plugin = path.join(path.dirname(dir), 'plugin');
   cpSync(path.resolve(import.meta.dirname, '../plugins/aidrian'), plugin, { recursive: true });
   const config = file('opencode.json');
@@ -268,7 +269,7 @@ async function proveApproval(scenario) {
     for (const dir of ['project/.aidrian', 'bin', 'config/opencode']) mkdirSync(file(dir), { recursive: true });
     symlinkSync(process.execPath, file('bin/node'));
     const cli = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-    assert.equal(run(cli, '--version').trim(), 'opencode v2.6.6');
+    console.log(`OpenCode ${cliVersion(run(cli, '--version').trim())}`);
     run('git', 'init', '-q', '-b', 'main');
     const source = file('source');
     cpSync(path.resolve(import.meta.dirname, '../plugins/aidrian'), file('source/plugins/aidrian'), { recursive: true });

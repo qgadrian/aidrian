@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -70,7 +71,7 @@ async function run() {
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     const cli = (...args) => promisify(execFile)('opencode', args, { cwd: dir, env, timeout: 45000 });
     const version = (await cli('--version')).stdout.trim();
-    assert.match(version, /^opencode v2\.6\.(?:4|6)$/u);
+    cliVersion(version);
     await cli('run', '--standalone', '-m', 'localprobe/probe', 'Run the probe');
     const alias = existsSync(path.join(dir, composed));
     const after = readFileSync(file, 'utf8');

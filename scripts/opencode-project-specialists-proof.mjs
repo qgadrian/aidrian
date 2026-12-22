@@ -1,5 +1,6 @@
 // Opt-in: disposable standalone hosts and a loopback model. No editor tools run.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,7 +69,7 @@ for (const agent of [editor, reviewer]) {
       offered = { tools: body.tools.map(t => t.function.name), text: JSON.stringify(body) };
     },
     verify(_, [{ version, agents }], read) {
-      assert.equal(version, '2.6.6');
+      proofVersion(version);
       const expected = JSON.parse(read('.opencode/opencode.json')).agents[agent];
       const actual = agents.find(a => a.id === agent);
       assert.equal(actual.mode, 'subagent');

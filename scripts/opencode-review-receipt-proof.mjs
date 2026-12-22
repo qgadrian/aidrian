@@ -1,5 +1,6 @@
 // Opt-in macOS transport proof. The loopback provider scripts both review outcomes.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -50,7 +51,7 @@ export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
 
 function install({ dir, file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const source = path.join(path.dirname(dir), 'source');
   mkdirSync(source);
   const archive = path.join(source, 'plugin.tar');

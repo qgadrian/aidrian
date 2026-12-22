@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion, proofVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,12 +23,13 @@ export const candidate = { event: 'SubagentStop', script: childScript, fixture: 
 export const replies = { '<missing_report>': `Wrote \`${missing}\`.`, '<clean_report>': initial };
 
 // Only the first stop of each independent run is evidence. The corrected stop is never the control.
-export function sanitizedStop(enabled, calls, events, dir) {
+export function sanitizedStop(enabled, calls, events, dir, version) {
+  proofVersion(version);
   const { sessionID, parentID } = events.find(event => event.parentID);
   const [first] = calls;
   const reply = enabled ? '<missing_report>' : '<clean_report>';
   assert.match(first.evidence_turn_id, /^msg_[a-zA-Z0-9]+$/u);
-  const expected = { hook_event_name: candidate.event, opencode: { version: '2.6.6', background: [] },
+  const expected = { hook_event_name: candidate.event, opencode: { version, background: [] },
     session_id: parentID, cwd: dir, stop_hook_active: false, agent_id: sessionID, agent_type: 'general',
     evidence_turn_id: first.evidence_turn_id, last_assistant_message: replies[reply] };
   const corrected = { ...expected, stop_hook_active: true, evidence_turn_id: null, last_assistant_message: revised };
@@ -199,7 +201,7 @@ async function run(enabled, shared, bridge) {
     if (bridge) env.AIDRIAN_OPENCODE_TRACE = path.join(dir, 'trace');
     const options = { cwd: dir, env, timeout: 45000 };
     const exec = promisify(execFile);
-    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('opencode', ['--version'], options)).stdout.trim());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port, enabled, shared, bridge);
@@ -209,12 +211,12 @@ async function run(enabled, shared, bridge) {
     const events = lines('events');
     if (bridge) {
       verifyBridge(enabled, events, requests, rows, lines('trace'));
-      const pre = sanitizedStop(enabled, lines('calls'), events, dir);
+      const pre = sanitizedStop(enabled, lines('calls'), events, dir, version);
       if (process.argv.includes('--capture')) console.log(JSON.stringify(pre, null, 2));
     } else verifyIdle(enabled, events, requests, rows);
     let mode = shared ? 'shared hook and dispatch log' : 'synthetic';
     if (bridge) mode = 'bridge';
-    console.log(`OpenCode 2.6.6 (${mode}): ${enabled ? 'one child reminder and revised result' : 'clean child and initial result'} verified.`);
+    console.log(`OpenCode ${version} (${mode}): ${enabled ? 'one child reminder and revised result' : 'clean child and initial result'} verified.`);
   } finally {
     server.close();
     server.closeAllConnections();

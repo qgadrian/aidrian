@@ -46,7 +46,8 @@ test('the recorded candidate child stops replay a missing file refusal and an in
     const refusal = verdict === 'refusal';
     const corrected = { ...input, stop_hook_active: true, evidence_turn_id: null, last_assistant_message: 'CHILD_REVISED' };
     const calls = refusal ? [input, corrected] : [input];
-    assert.deepEqual(sanitizedStop(refusal, calls, events, cwd), pre);
+    assert.deepEqual(sanitizedStop(refusal, calls, events, cwd, pre.opencode.version), pre);
+    assert.throws(() => sanitizedStop(refusal, calls, events, cwd, '2.12.0'), assert.AssertionError);
     return callHook(handle, input, { cwd, env });
   };
   const denied = await replay('refusal');

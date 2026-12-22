@@ -8,6 +8,10 @@ OpenCode 1.x is not supported. The install command is also in the [README](../..
 
 ## Optional agent definitions
 
+The role proofs accept stable OpenCode 2.x releases. They report the observed version
+and require matching versions across records from the same run. The versions below
+identify completed trials. Each new run still checks the host behavior described here.
+
 From a checkout, print the native JSON for selected agents:
 
 ```sh
@@ -167,7 +171,7 @@ attended session for approval; the export does not grant automatic access.
 
 ### Convention scout on a fixed snapshot
 
-Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.6.6 and a private
+Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.x and a private
 temporary directory. The disposable standalone project dispatches `convention-scout`
 with an inline diff. The child loads a synthetic `knowledge` skill and reads two
 read-only files. A third file and another skill must be refused. Only `read` and
@@ -2858,7 +2862,7 @@ The probe does not follow skill instructions or test model selection.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
-  The probe takes the expected hook version from the tested CLI and accepts 2.6.4 and 2.6.6.
+  The probe takes the expected hook version from the tested OpenCode 2.x CLI.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

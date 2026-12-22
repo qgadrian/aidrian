@@ -144,7 +144,7 @@ function probe([folder]) {
     },
     verify(data) {
       verifyCorrelation({ folder, root, ids, corrections, deliveries, ...data });
-      console.log('OpenCode 2.6.6: overlapping amber and blue resumes; blue delivered first, both original markers verified.');
+      console.log(`OpenCode ${data.version}: overlapping amber and blue resumes; blue delivered first, both original markers verified.`);
     },
   };
 }

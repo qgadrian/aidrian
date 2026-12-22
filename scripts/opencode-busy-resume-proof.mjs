@@ -112,7 +112,7 @@ function probe([folder]) {
     },
     verify(data) {
       verifyBusy({ root, child, folder, events, tools, history, ...data });
-      console.log('OpenCode 2.6.6: second resume acknowledged while held; final parent history shows initial and second answers only.');
+      console.log(`OpenCode ${data.version}: second resume acknowledged while held; final parent history shows initial and second answers only.`);
     },
   };
 }

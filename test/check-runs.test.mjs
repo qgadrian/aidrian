@@ -6,6 +6,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -958,12 +959,17 @@ test('the pull request body rule refuses a pass the session record does not supp
   git('commit', '-q', '-m', 'fix again');
   assert.equal(judge([claim], [{ ...run, ...ran }]), null, 'the tracked files\' tree matches the commit');
 
-  // Reword the commit, keeping its tree, until its abbreviated id is all digits, as one in about 27 is.
-  for (let tries = 0; !/^[0-9]{7}/u.test(git('rev-parse', 'HEAD')); tries += 1) {
-    assert.ok(tries < 2000, 'no commit id of only digits');
-    git('commit', '-q', '--amend', '-m', `fix again ${tries}`);
-  }
-  const first = git('rev-parse', 'HEAD');
+  // Reword the commit, keeping its tree, until its abbreviated id is all digits, as one in about 27 is. The ids are
+  // computed here and git writes only the one found, so the file starts the same number of processes every run.
+  const [head] = git('cat-file', 'commit', 'HEAD').split('\n\n');
+  const reworded = Array.from({ length: 2000 }, (_, tries) => `${head}\n\nfix again ${tries}\n`)
+    .find((text) => /^[0-9]{7}/u.test(createHash('sha1').update(`commit ${Buffer.byteLength(text)}\0${text}`).digest('hex')));
+  assert.ok(reworded, 'no commit id of only digits');
+  const object = path.join(ROOT, 'reworded-commit');
+  writeFileSync(object, reworded);
+  const first = git('hash-object', '-t', 'commit', '-w', object);
+  assert.match(first, /^[0-9]{7}/u);
+  git('reset', '-q', '--soft', first);
   writeFileSync(path.join(dir, 'later.txt'), 'l\n');
   git('add', 'later.txt');
   git('commit', '-q', '-m', 'later');

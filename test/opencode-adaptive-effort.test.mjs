@@ -41,7 +41,7 @@ test('only unpinned roles on a compatible bridge can vary advertised effort', ()
   assert.equal(metadata.aidrianModels['aidrian-designer'].effort, 'low');
   assert.equal(metadata.aidrianModels['aidrian-engineer'].effort, 'low');
   assert.deepEqual(metadata.aidrianEfforts, { [worker]: ['low', 'high'] });
-  assert.equal(profileVersion, 1);
+  assert.equal(profileVersion, 2);
   assert.throws(() => adaptiveEfforts({ roles, profileVersion }, overrides, models, metadata), /Update/);
   assert.throws(() => adaptiveEfforts(raw, overrides, [], metadata), /No unpinned/);
   assert.equal(fixed().metadata.aidrianEfforts, undefined);

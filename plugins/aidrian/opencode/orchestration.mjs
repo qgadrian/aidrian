@@ -5,7 +5,8 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-export const profileVersion = 1;
+// Both ends must understand how to replace consent for specialists installed later.
+export const profileVersion = 2;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -62,7 +63,10 @@ export function inspectRoles(agents, catalog) {
     const ref = agent.model;
     roles.push({ id: agent.id, source: ref ? 'native' : 'inherit', ...(ref && { ref }) });
   }
-  return { roles, conflicts, adaptiveEffort: true, adaptiveModels: true };
+  // Hidden and conflicting definitions are present, never candidates for later installation.
+  const present = new Set(agents.map(agent => agent.id));
+  const candidates = Object.keys(catalog).filter(id => specialist(id) && !present.has(id));
+  return { roles, conflicts, candidates, adaptiveEffort: true, adaptiveModels: true };
 }
 
 // A native model without a variant requests its own default. It must not
@@ -117,16 +121,30 @@ export function launchPlan(profile, overrides, models, selected) {
     return available(ref, models, role.id);
   };
   const model = resolve(primary, selected);
-  const aidrianModels = {};
-  for (const role of children) {
-    if (!overrides[role.id] && !role.ref && !role.effort) continue;
+  const choiceFor = role => {
     const ref = resolve(role, model);
     const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);
-    aidrianModels[role.id] = choice;
+    return choice;
+  };
+  const aidrianModels = {};
+  for (const role of children) {
+    if (!overrides[role.id] && !role.ref && !role.effort) continue;
+    aidrianModels[role.id] = choiceFor(role);
   }
   const metadata = { aidrianModels };
-  if (profile.name) metadata.coordinatorProfile = profile.name;
+  if (profile.name) {
+    metadata.coordinatorProfile = profile.name;
+    const aidrianFutureModels = {};
+    for (const role of profile.futureRoles ?? []) {
+      try {
+        aidrianFutureModels[role.id] = choiceFor(role);
+      } catch {
+        // An unavailable optional assignment cannot block the installed roles.
+      }
+    }
+    if (Object.keys(aidrianFutureModels).length) Object.assign(metadata, { aidrianFutureModels });
+  }
   return { agent: coordinator, model, metadata };
 }
 
@@ -216,8 +234,20 @@ export function effortGuidance(session) {
   ].join('\n');
 }
 
+async function laterModel(context, catalog, id, choice) {
+  const model = nativeName(reference(choice, id));
+  const { data } = await context.agent.list({});
+  if (!Array.isArray(data)) throw new Error(`Cannot verify availability of ${id}.`);
+  const matches = data.filter(agent => agent.id === id);
+  const role = inspectRoles(matches, catalog).roles[0];
+  if (matches.length !== 1 || !role || (role.ref && nativeName(role.ref) !== model)) {
+    throw new Error(`${id} is missing, hidden, modified or has a conflicting native model. Check its packaged definition before dispatch.`);
+  }
+  return model;
+}
+
 // Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
-export async function applyChoices(context, event) {
+export async function applyChoices(context, event, catalog) {
   if (event.tool !== 'subagent' || event.agent !== coordinator) return;
   const input = event.input;
   if (!input || input.sessionID !== undefined) return;
@@ -229,7 +259,7 @@ export async function applyChoices(context, event) {
   }
   if (!session || session.parentID || session.agent !== coordinator) return;
   if (session.metadata?.coordinatorProfile) {
-    const { aidrianModels } = session.metadata;
+    const { aidrianModels, aidrianFutureModels: future } = session.metadata;
     if (!aidrianModels || typeof aidrianModels !== 'object' || Array.isArray(aidrianModels) || !Object.keys(aidrianModels).length) return;
     let model;
     try {
@@ -240,9 +270,12 @@ export async function applyChoices(context, event) {
     } catch {
       return;
     }
-    if (!model) throw new Error('Specialist outside the confirmed profile.');
+    if (!model && specialist(input.agent) && future && Object.hasOwn(future, input.agent)) {
+      model = await laterModel(context, catalog, input.agent, future[input.agent]);
+    }
+    if (!model) throw new Error(`Specialist outside the confirmed profile: missing role ${input.agent}. For a packaged role, enable it, then preview and reapply while idle. Named profiles do not support project roles. Use native inheritance and verify availability in OpenCode.`);
     if (input.model !== undefined && input.model !== model) {
-      if (permittedModels(session.metadata, input.agent).includes(input.model)) return;
+      if (Object.hasOwn(aidrianModels, input.agent) && permittedModels(session.metadata, input.agent).includes(input.model)) return;
       throw new Error('Model differs from the confirmed profile.');
     }
     event.input = { ...input, model };

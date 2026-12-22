@@ -74,6 +74,22 @@ function comparison(options, observed) {
   return profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison;
 }
 
+test('future assignments supply the requested model only for children without an installed choice', () => {
+  const aidrianFutureModels = { [agent]: { model: 'local/alternate' } };
+  const observed = { ...model, id: 'alternate', variant: 'default' };
+  assert.equal(comparison({ aidrianModels: { other: { model: 'local/probe' } }, aidrianFutureModels }, observed), 'match');
+  assert.equal(comparison({ aidrianFutureModels }, model), 'match');
+  assert.equal(comparison({ aidrianFutureModels }, observed), 'different-model');
+});
+
+test('future-only assignments stay fixed even when the snapshot lists extra options', () => {
+  const future = { aidrianModels: { other: { model: 'local/probe' } }, aidrianFutureModels: metadata.aidrianModels };
+  const high = { ...model, variant: 'high' };
+  assert.equal(comparison({ ...future, aidrianEfforts: { [agent]: ['low', 'high'] } }, high), 'different-variant');
+  const alternate = { ...high, id: 'alternate' };
+  assert.equal(comparison({ ...future, modelAlternatives: { [agent]: 'local/alternate#high' } }, alternate), 'different-model');
+});
+
 test('launch plans omit default child effort; only the observed variant can remain unknown', () => {
   const ref = { ...model, variant: 'default' };
   const roles = [{ id: session.agent, ref }, { id: agent, ref }];

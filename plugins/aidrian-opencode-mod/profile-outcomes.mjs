@@ -11,7 +11,8 @@ function identity(model) {
 
 function requested(root, session) {
   if (root === session) return identity(root.model);
-  const choices = root.metadata.aidrianModels;
+  const { aidrianModels, aidrianFutureModels } = root.metadata;
+  const choices = Object.hasOwn(aidrianModels ?? {}, session.agent) ? aidrianModels : aidrianFutureModels;
   if (!choices || !Object.hasOwn(choices, session.agent)) return null;
   try {
     // launchPlan omits effort when the child uses its model's default.
@@ -61,6 +62,8 @@ export function usage({ tokens, cost }) {
 
 function describe(root, { session, messages }) {
   const expected = requested(root, session);
+  const installed = root !== session && Object.hasOwn(root.metadata.aidrianModels ?? {}, session.agent);
+  const options = installed ? root.metadata : null;
   const observations = new Map();
   const boundary = session.revert?.messageID;
   const end = boundary ? messages?.findIndex(m => m.id === boundary) : messages?.length;
@@ -74,7 +77,6 @@ function describe(root, { session, messages }) {
       continue;
     }
     const key = JSON.stringify(model);
-    const options = root === session ? null : root.metadata;
     const row = observations.get(key) ?? { ...model, comparison: compare(expected, model, options, session.agent), messages: 0 };
     row.messages++;
     observations.set(key, row);

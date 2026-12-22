@@ -25,6 +25,15 @@ test('frozen profile reaches the same child and leaves the resume untouched', ()
   assert.throws(() => verify('default', [first, read, resume, { ...read, sessionID: 'ses_other' }], requests), assert.AssertionError);
 });
 
+test('deferred dispatch requires the future assignment and preserves the child model on resume', () => {
+  const snapshot = { coordinatorProfile: 'fixture', aidrianModels: { 'aidrian-code-reviewer': { model: 'localprobe/probe' } },
+    aidrianFutureModels: metadata.aidrianModels };
+  const events = [{ ...base, metadata: snapshot, after: frozen }, read, { ...resume, metadata: snapshot }, read];
+  verify('deferred', events, requests);
+  assert.throws(() => verify('default', events, requests), assert.AssertionError);
+  assert.throws(() => verify('deferred', [...events.slice(0, 3), { ...read, model: { ...read.model, id: 'probe' } }], requests), assert.AssertionError);
+});
+
 test('a rejected model or effort cannot reach the child provider', () => {
   const denied = { ...base, before: 'localprobe/second', rejected: 'Model differs from the confirmed profile.' };
   verify('mismatch', [denied], []);

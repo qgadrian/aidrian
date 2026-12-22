@@ -142,6 +142,10 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
+Update the cockpit and server plugin together. Named profiles require matching protocol
+versions so reapplying a profile replaces consent for later installations. **Native inheritance**
+remains available across versions.
+
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
 in the open session, in one new session, or as the project or personal
 default for new orchestrator sessions. The terminal stores
@@ -154,6 +158,31 @@ A different installed native model or variant still requires a terminal override
 when a personal project setting masks it. With **Native inheritance**
 or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
+
+Before starting or applying a profile, the confirmation lists any product quorum roles
+missing from the inspected specialists, using the project's quorum settings or the defaults.
+Other work can continue. A named profile allows new direct calls only to the specialists
+confirmed for that session. An unlisted role does not inherit the orchestrator model.
+The confirmation groups absent packaged specialists by the exact model and variant authorized
+if installed later. These use the named profile and terminal pins, not project defaults.
+Unavailable assignments, hidden roles and conflicting definitions are excluded. Nothing is installed
+or granted permissions. After enabling a matching [agent definition](#optional-agent-definitions),
+each new direct call checks the role again, including its instructions, restrictions and any native
+model. Only the confirmed fixed model is allowed, even with adaptive effort or alternatives.
+The check uses OpenCode's current agent list. Changes on disk can take time to appear.
+Confirm that OpenCode lists a newly installed specialist before relying on it. Once the list
+reflects removal, new direct calls to that specialist stop.
+Older sessions and roles not covered by the confirmation
+need a new preview and profile application while idle.
+Project roles appear under their own names. Named profiles cannot dispatch them, even after
+reapplying. With **Native inheritance**, check their availability in OpenCode before product
+quorum: the profile inspection verifies only packaged roles.
+
+`node scripts/opencode-profile-proof.mjs` checks deferred dispatch in an isolated standalone
+session with a loopback provider. The fixture supplies scripted session metadata with the explorer
+only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
+live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
+on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
 
 **Apply to this session** appears when an open root session belongs to the terminal's project.
 After a confirmation that lists the assignments, it switches that session to `aidrian-coordinator`
@@ -246,14 +275,17 @@ counters include usage from before the switch.
 
 Each named coordinator profile lists root outcome counts and individual runs with
 their direct children. `requested` is the root's current session selection or the
-child's profile assignment; neither establishes the original request after a switch.
+child's profile assignment. An installed assignment takes precedence over a future assignment
+for the same role. Neither establishes the original request after a switch.
 `observed` counts supplied assistant messages by provider, model and variant before
 the revert boundary. `unidentified` counts missing model identities. A missing
 message list or revert boundary gives `unidentified: null`; an empty observation
 list supplies no model evidence. Omitted effort in a child assignment means
 `default`. A missing observed variant stays `null`. `comparison`
 checks exact provider, model and variant IDs against the selection. `match` means
-the selection itself. For direct children, `listed-variant` matches that role's
+the selection itself. Only direct children with installed assignments can match listed options.
+Future-only assignments stay fixed even if the snapshot lists extra options.
+`listed-variant` matches that role's
 `aidrianEfforts` on the assigned model; `listed-alternative` matches its
 `modelAlternatives` entry including the variant. A bare alternative requires
 an observed `default` variant; missing variant evidence stays `unknown-variant`.

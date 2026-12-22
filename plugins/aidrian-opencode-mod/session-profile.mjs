@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { nativeName } from '../aidrian/opencode/orchestration.mjs';
+import { nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
 import { planTable } from './assignment-table.mjs';
 
-const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
+const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianFutureModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
 const sameModel = (model, ref) => Boolean(model) && nativeName(model) === nativeName(ref);
 
 export function sameChoices(metadata, plan) {
@@ -29,7 +29,36 @@ async function promptFollows(context, ref) {
   return false;
 }
 
-export async function applyToSession(context, plan, { id, directory, name, checkPins }) {
+export function profileNotice({ missingProductRoles, projectProductRoles }, { coordinatorProfile: named, aidrianFutureModels: future }) {
+  const lines = [];
+  if (missingProductRoles?.length) {
+    lines.push(`Product quorum incomplete. Missing roles: ${missingProductRoles.join(', ')}.`,
+      'Enable matching packaged roles before product quorum.');
+    if (named && missingProductRoles.some(id => !future?.[id])) {
+      lines.push('For roles not covered below, preview and reapply the profile while idle after installation.');
+    }
+  }
+  if (projectProductRoles?.length) {
+    lines.push(`Product quorum project roles: ${projectProductRoles.join(', ')}.`);
+    if (named) lines.push('Named profiles do not support project roles. Use native inheritance and verify availability in OpenCode.');
+    else lines.push('Availability unverified. Check these roles in OpenCode before product quorum.');
+  }
+  if (lines.length) lines.push('Other work can continue.', '');
+  if (future) {
+    const groups = new Map();
+    for (const [id, choice] of Object.entries(future)) {
+      const model = nativeName(reference(choice, id));
+      if (!groups.has(model)) groups.set(model, []);
+      groups.get(model).push(id);
+    }
+    lines.push('Also authorize these fixed models if matching packaged roles are installed later:');
+    for (const [model, ids] of groups) lines.push(`${model}: ${ids.join(', ')}`);
+    lines.push('');
+  }
+  return lines;
+}
+
+export async function applyToSession(context, plan, { id, directory, name, checkPins, profile = {} }) {
   const { session } = context.client;
   const { dialog } = context.ui;
   const check = () => {
@@ -40,9 +69,11 @@ export async function applyToSession(context, plan, { id, directory, name, check
   check();
   const before = await session.get({ sessionID: id });
   // The plan was read again after the preview, so show exactly what gets stored.
-  const message = [planTable(plan), ''];
+  const message = [...profileNotice(profile, plan.metadata), planTable(plan), ''];
   if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
-  message.push('Specialists not listed use the orchestrator model. Specialists already started keep their model.');
+  if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
+  else message.push('Specialists not listed use the orchestrator model.');
+  message.push('Specialists already started keep their model.');
   if (!sameModel(before.model, plan.model)) message.push('The next reply can cost more: the new model starts without a prompt cache.');
   if (before.model?.providerID !== plan.model.providerID) message.push(`The conversation so far is sent to ${plan.model.providerID}.`);
   message.push('Other sessions and saved defaults stay as they are.');

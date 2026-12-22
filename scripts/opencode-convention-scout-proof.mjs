@@ -16,10 +16,12 @@ const allow = (action, resource) => ({ action, resource, effect: 'allow' });
 export const permissions = [deny, allow('skill', 'knowledge'),
   ...Object.keys(snapshot).map(path => allow('read', path))];
 
-export function search(results) {
+export function reportFor(results) {
+  assert.equal(results.length, 5);
+  assert.match(results[0], /knowledge_BODY/u);
+  for (const result of results.slice(3)) assert.match(result, /permission\.rejected/u);
   const files = Object.keys(snapshot);
-  assert.equal(results.length, files.length);
-  const matches = pattern => files.filter((_, i) => results[i].includes(pattern));
+  const matches = pattern => files.filter((_, i) => results[i + 1].includes(pattern));
   return { precedent: matches('send(normalize(value));'), counterexample: matches('send(value);'),
     alternative: matches('send(trim(value));') };
 }
@@ -67,9 +69,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       assert.match(JSON.stringify(messages), /Scout fixture/u);
       assert.ok(JSON.stringify(messages.findLast(m => m.role === 'user')).includes(JSON.stringify(diff).slice(1, -1)));
       const results = messages.filter(m => m.role === 'tool').map(m => JSON.stringify(m.content));
-      assert.match(results[0], /knowledge_BODY/u);
-      for (const result of results.slice(3)) assert.match(result, /permission.rejected/u);
-      const report = search(results.slice(1, 3));
+      const report = reportFor(results);
       assert.deepEqual(report, { precedent: ['snapshot/current.js'], counterexample: ['snapshot/legacy.js'], alternative: [] });
       for (const [path, text] of Object.entries(snapshot)) assert.equal(read(path), text);
       console.log(JSON.stringify({ agent, report }));

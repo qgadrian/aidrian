@@ -61,7 +61,7 @@ test('a standalone run that fails says whether OpenCode had reached the model, w
     }
     throw Object.assign(new Error(secret), { killed });
   };
-  const at = async (...args) => failedStage(await caught(() => run(probe, failing(...args))));
+  const at = async (...args) => failedStage(await caught(() => run(probe, { launch: failing(...args), checkBase() {} })));
   assert.match(await at(0, true), /^startup: timed out at \d+\.\d s, before any model request$/u);
   assert.match(await at(2, false), /^work or shutdown after the last answer: exited at .*; model requests: 2,/u);
 });

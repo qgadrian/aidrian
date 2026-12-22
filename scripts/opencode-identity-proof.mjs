@@ -87,10 +87,11 @@ export function verifyIdentity(events, root, child) {
   });
 }
 
-// `launch` starts OpenCode; a test gives its own. A failed launch carries its stage and timing (opencode-proof-stage.mjs).
-export async function run(probe, launch = promisify(execFile)) {
+// A failed launch carries its stage and timing (opencode-proof-stage.mjs). Only a test gives `launch` or `checkBase`:
+// it starts no OpenCode, and its temporary folder may sit under a shared one that a real run refuses.
+export async function run(probe, { launch = promisify(execFile), checkBase = checkParents } = {}) {
   const base = realpathSync(tmpdir());
-  checkParents(base);
+  checkBase(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-identity-'));
   const arrivals = [];
   let answered = 0;

@@ -158,6 +158,7 @@ if not os.fork():
 time.sleep(60)
 `;
   const waits = driver('[(b"DescendantReady", lambda: globals().update(seconds=1)), (b"SourceRoot", b"")]');
+  // process-proof: only a real terminal session shows that a timeout also stops the descendant that ignores the hangup.
   const result = spawnSync('python3', ['-c', waits, '20', 'python3', '-c', stub], {
     cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
   assert.ok(existsSync(join(dir, 'stopped')), result.stderr);

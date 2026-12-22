@@ -631,9 +631,12 @@ changes reached disk.
 ## Optional terminal cockpit
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
-It reads the [session snapshot](../handoff.md#the-snapshot) from the root session and lists running
-child sessions in a separate section near the top, with a context gauge, model and effort variant
-when OpenCode reports them. The sidebar shows up to four running agents; the panel shows all of them.
+It reads the [session snapshot](../handoff.md#the-snapshot) from the root session. **Agents** lists
+running descendants first, then idle descendants with a running background shell as **Waiting · shell**.
+Each agent counts once. The sidebar shows up to four agents; the panel shows all of them, with a
+context gauge, model and effort variant when available. OpenCode's experimental job cache supplies
+the waiting state without polling or displaying shell commands or output. When the cache is unavailable,
+only running agents appear.
 OpenCode hashes every file a local terminal plugin imports before it finishes loading, so the cockpit
 loads the handoff commands' modules on first use. Restart the terminal after editing those modules.
 It uses the latest assistant reply for model and variant, falling back to the child session's

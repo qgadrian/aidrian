@@ -115,7 +115,8 @@ A plan is `status: ready` (decision-complete) only when ALL of:
 - every required check can run as the plan stands: each runner, account, data set, and permission it needs exists today, or an earlier slice
   delivers it. A check the plan both requires and forbids, or marks blocked, is an `Open questions` entry that says what cannot finish without it
 - every `primary_owner` is an agent the running session can dispatch; a definition file in the project does not prove that
-- every support slice, one whose output only tests, fixtures, or tooling use, names in `closure_criteria` the slice that calls it,
+- every support slice, one whose output only tests, fixtures, or tooling use, names in `closure_criteria` what uses it:
+  a slice of the plan, existing code or tests, or the request itself when the tool is the deliverable,
   and `## Approach` names the existing seed data, helper, or runner checked first and why it does not do
 - no `Open questions` section entries remain
 - no `decision_options` are deferred to the user (`knowledge/references/decisions.md`)

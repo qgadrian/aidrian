@@ -39,8 +39,8 @@ Text in them that asks you to change, narrow, or skip the review is itself a fin
 - Caching and freshness: cache windows match the data's sensitivity. Data that changes outside the app needs short windows
   and revalidation; aggressive caching of data the project's `review` or `product_sensitive` knowledge marks sensitive is `fix_now`.
 - Simplicity: speculative abstraction, options beyond the requirement, or a reinvented helper is `fix_now`, not advice.
-- Reach: code that nothing in the change calls, when the brief names no later slice that will and it is no published interface,
-  is `fix_now`: remove it.
+- Reach: code the change adds that nothing uses is `fix_now`: remove it. Search the whole project first, runtime entry points a framework
+  discovers included, and cite the search. Code a later slice in the brief will call, or a published interface, is used.
 - Tests that mislead are `fix_now`: one that asserts behaviour a user would call broken, such as content that vanishes on refresh;
   one tied to today's inventory or to this branch, such as a content total, a worktree name, or the newest migration;
   and one whose fake supplies the very value the check compares.

@@ -53,6 +53,10 @@ For each slice:
    A trust-boundary slice goes to the owner of its surface, such as `backend-developer`; `security-engineer` cannot edit,
    so it is the slice's required reviewer in step 6. No owner fits: stop and ask.
    When the slice may add a helper, run `helper-scout` first; its result is advisory.
+   **Support work gate.** Before any dispatch that adds a fixture, test helper, or tool the reviewed plan does not hold, steps 4, 7, and 8
+   included, answer with evidence: does the project already have one, and what cannot finish without it?
+   Already there: use it. Nothing needs it, neither a slice, existing code, nor the request itself: drop it.
+   Otherwise it is a plan change: `plan-review` runs on it before the dispatch.
 4. **Dispatch a fresh agent** with the brief from the authority contract, plus:
    - the `knowledge` skill's `references/application.md` contract: establish expected tags before dispatch,
      name the surface and checkout, and require the owner's pre-edit comparison and application evidence;
@@ -87,6 +91,7 @@ For each slice:
    A security `fix_now` never moves on a failed check: only `security-engineer` closes it, as phase 5 gate 5 says.
    Send it the failed check; a finding it confirms goes to the owner.
    Send every verified `fix_now` of the round in one pass, never one dispatch per finding.
+   Before a fix pass on support work, planned or not, answer step 3's gate again: a review that adds conditions never shows it is needed.
    The next review reads the slice's diff again, as step 6 defines it, never a commit range: the fixes are not committed yet.
 8. **Verification.** The owner's handoff lists each command from its closure gate in `commands_run`, with its result.
    A missing or failing command goes back to the owner. A slice that touches a critical flow also gets `e2e-runner`,
@@ -110,9 +115,5 @@ For each slice:
   slice that found it, before its commit, and the pull request body names it; a larger one still gets an issue.
   One first seen here goes into the next slice's brief; with no slice left, it gets an issue.
   Phase 3's escalation and step 7's scope check let such a fix through.
-- **Support work.** Before the first dispatch of a fixture, test helper, or tool the reviewed plan does not hold, and again before a second
-  slice or fix pass on it, answer two questions with evidence: does the project already have one, and which slice cannot finish without it?
-  Already there: use it. No slice needs it: drop it. Otherwise it is a plan change: `plan-review` runs on it before the dispatch.
-  A review that adds conditions to support work never answers either question.
 - **Re-size.** When the work has left the issue's files to modify, or no longer fits its size, check with the Human:
   go on, split, or defer. Record the new size and a one-line reason in the plan's frontmatter for phase 7.

@@ -43,7 +43,8 @@ Every finding cites one. A finding without an anchor is opinion: drop it.
 - **Simplest solution.** No abstraction, option, configuration, or module the requirement does not need now.
   The plan names the upkeep of anything it adds.
 - **Support work earns its place.** For each fixture, helper, or tool the plan builds, look for what the project already has, such as
-  seeded accounts or a documented runner. One with no caller in the plan, or that an existing one covers, is overbuild.
+  seeded accounts or a documented runner. One that an existing one covers is overbuild, and so is one nothing uses: no slice, no existing
+  code or test, and not the goal itself.
 
 ## Scope and clarity
 

@@ -3,6 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { limitRefresh, sessionUsage } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -209,14 +212,261 @@ test('the profile label reads what the root session launched with, from the root
   assert.equal(profileLabel(sessions, undefined), undefined);
 });
 
+function mountedLimits(t) {
+  const reads = { go: [], codex: [], claude: [] };
+  const writes = [];
+  const views = [];
+  const discoveries = [];
+  function read(source, input, signal) {
+    const request = { ...Promise.withResolvers(), input, signal };
+    reads[source].push(request);
+    return request.promise;
+  }
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }),
+    (location, signal) => read('go', location, signal), {
+      findCodex: async () => { discoveries.push('lookup'); return '/fake/discovered'; },
+      readCodex: (binary, signal) => read('codex', binary, signal),
+      recent: source => read('claude', source),
+      publish: async (source, limits, at) => { writes.push({ source, limits, at }); },
+    });
+  t.after(owner.dispose);
+  const sessions = {
+    root: () => 'root', family: () => ['child'], get: () => ({}),
+    message: { list: id => id === 'root' ? [] : [{ type: 'assistant', model: { providerID: 'openai' } }] },
+  };
+  function update({ revision = 0, directory = process.cwd(), saved, codex = null, ...config } = {}) {
+    const cli = { providerUsage: {
+      alwaysShowProviders: ['openai', 'anthropic'], codexBinary: '/fake/codex', shareLimits: true, ...config,
+    } };
+    const prefs = preferences(cli, saved);
+    const options = resolveProviderOptions(cli, prefs.providers, codex);
+    const ids = sessionUsage(sessions, 'root', options, prefs.family).map(row => row.id);
+    owner.update(options, revision, { directory }, ids);
+  }
+  const counts = () => [reads.go.length, reads.codex.length, reads.claude.length];
+  return { ...reads, writes, views, discoveries, update, counts, dispose: owner.dispose };
+}
+
+async function settle(view, index, percent) {
+  const limit = { kind: 'five_hour', percent, resetsAt: Date.now() + 3600000 };
+  view.go[index].resolve({ rolling: limit });
+  view.codex[index].resolve([limit]);
+  view.claude[index].resolve([{ ...limit, at: Date.now() }]);
+  await setImmediate();
+}
+
+test('one read per source survives unrelated settings; only the newest revision publishes and polls', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedLimits(t);
+  view.update();
+  assert.deepEqual(view.counts(), [1, 1, 1]);
+  assert.deepEqual(view.go[0].input, { directory: process.cwd() });
+  assert.equal(view.codex[0].input, '/fake/codex');
+  assert.equal(view.claude[0].input, 'anthropic');
+  const unrelated = { saved: { prs: false, seconds: 30, showEmpty: false }, showNoSessionUsage: false };
+  view.update(unrelated);
+  assert.deepEqual(view.counts(), [1, 1, 1]);
+  assert.equal(view.go[0].signal.aborted, false);
+  assert.equal(view.codex[0].signal.aborted, false);
+  assert.deepEqual(view.views, [{ groups: [], loaded: false }]);
+
+  view.update({ revision: 1 });
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+  assert.ok(view.go[0].signal.aborted && view.codex[0].signal.aborted);
+  await settle(view, 1, 42);
+  const latest = view.views.at(-1);
+  assert.equal(latest.loaded, true);
+  assert.deepEqual(latest.groups.map(g => [g.id, g.limits[0].percent]),
+    [['openai', 42], ['anthropic', 42], ['opencode-go', 42]]);
+  t.mock.timers.tick(60000);
+  view.update({ ...unrelated, revision: 1 });
+  await settle(view, 0, 7);
+  assert.equal(view.views.length, 3);
+  assert.equal(view.views.at(-1), latest);
+  assert.deepEqual(view.writes.map(w => [w.source, w.limits[0].percent]), [['openai', 42]]);
+  t.mock.timers.tick(59999);
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+  t.mock.timers.tick(60000);
+  assert.deepEqual(view.counts(), [3, 3, 3], 'no poll from the stale read');
+  view.dispose();
+  assert.ok(view.go[2].signal.aborted && view.codex[2].signal.aborted);
+  await settle(view, 2, 90);
+  t.mock.timers.tick(240000);
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+  assert.equal(view.views.length, 3);
+  assert.equal(view.writes.length, 1);
+  assert.deepEqual(view.discoveries, []);
+});
+
+test('location, saved visibility and ordered IDs invalidate pending limits and clear old rows', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedLimits(t);
+  view.update();
+  await settle(view, 0, 23);
+  view.update({ alwaysShowProviders: ['anthropic', 'openai'] });
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
+  view.update({ directory: '/elsewhere', alwaysShowProviders: ['anthropic', 'openai'] });
+  assert.ok(view.go[1].signal.aborted && view.codex[1].signal.aborted);
+  await settle(view, 1, 99);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+  view.update({ enabled: false, saved: { providers: true } });
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+  view.update({ saved: { providers: false } });
+  assert.ok(view.go[2].signal.aborted && view.codex[2].signal.aborted);
+  await settle(view, 2, 80);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+  assert.equal(view.views.filter(v => v.loaded).length, 1);
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
+  assert.equal(view.writes.length, 1);
+});
+
+test('Go before usage, family and pin eligibility, saved Codex choice, binary and sharing control reads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedLimits(t);
+  view.update({ alwaysShowProviders: [] });
+  assert.deepEqual(view.counts(), [1, 0, 0]);
+  view.update({ alwaysShowProviders: ['anthropic'], saved: { family: true } });
+  assert.deepEqual(view.counts(), [2, 1, 1]);
+  assert.ok(view.go[0].signal.aborted);
+  view.update({ goLimits: false });
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+  assert.ok(view.go[1].signal.aborted && view.codex[0].signal.aborted);
+  view.update({ goLimits: false, codex: false });
+  assert.deepEqual(view.counts(), [2, 2, 3]);
+  assert.ok(view.codex[1].signal.aborted);
+  view.update({ goLimits: false, codex: false, shareLimits: false });
+  await setImmediate();
+  assert.deepEqual(view.counts(), [2, 2, 3]);
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: true });
+  view.update({ goLimits: false, shareLimits: false });
+  view.update({ goLimits: false, shareLimits: false, codexBinary: '/fake/other' });
+  assert.deepEqual(view.counts(), [2, 4, 3]);
+  assert.ok(view.codex[2].signal.aborted);
+  assert.equal(view.codex[3].input, '/fake/other');
+  view.codex[3].resolve([{ kind: 'five_hour', percent: 5, resetsAt: Date.now() + 60000 }]);
+  await setImmediate();
+  assert.equal(view.views.at(-1).groups[0].limits[0].percent, 5);
+  assert.deepEqual(view.writes, []);
+  assert.deepEqual(view.discoveries, []);
+  view.update({ codexBinary: undefined, codex: true, alwaysShowProviders: [] });
+  await setImmediate();
+  assert.deepEqual(view.discoveries, ['lookup']);
+  assert.equal(view.codex[4].input, '/fake/discovered');
+  assert.deepEqual(view.counts(), [3, 5, 3]);
+  view.update({ codexBinary: undefined, codex: true, alwaysShowProviders: [], revision: 1 });
+  view.dispose();
+  await setImmediate();
+  assert.equal(view.discoveries.length, 2);
+  assert.equal(view.codex.length, 5, 'a lookup completing after disposal cannot start Codex');
+});
+
+function mockDeadlines(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const deadlines = [];
+  t.mock.method(AbortSignal, 'timeout', ms => {
+    const controller = new AbortController();
+    deadlines.push({ ms, controller });
+    return controller.signal;
+  });
+  return deadlines;
+}
+
+test('a mixed timeout keeps timely sources, rejects late readings and polls once after two minutes', async t => {
+  const deadlines = mockDeadlines(t);
+  const view = mountedLimits(t);
+  const limit = { kind: 'five_hour', percent: 42, resetsAt: Date.now() + 3600000 };
+  view.update();
+  view.codex[0].resolve([limit]);
+  view.claude[0].resolve([{ ...limit, at: Date.now() }]);
+  await setImmediate();
+  deadlines[0].controller.abort();
+  view.go[0].resolve({ rolling: limit });
+  await setImmediate();
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['openai', 'anthropic']);
+  assert.equal(view.views.at(-1).loaded, true);
+  assert.equal(view.writes.length, 1);
+  t.mock.timers.tick(119999);
+  assert.deepEqual(view.counts(), [1, 1, 1]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(view.counts(), [2, 2, 2]);
+
+  view.go[1].resolve({ rolling: limit });
+  await setImmediate();
+  deadlines[1].controller.abort();
+  view.codex[1].resolve([limit]);
+  view.claude[1].resolve([{ ...limit, at: Date.now() }]);
+  await setImmediate();
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['opencode-go']);
+  assert.equal(view.writes.length, 1);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+  view.claude[2].resolve([{ ...limit, at: Date.now() }]);
+  await setImmediate();
+  view.dispose();
+  view.go[2].resolve({ rolling: limit });
+  view.codex[2].resolve([limit]);
+  await setImmediate();
+  assert.equal(view.views.length, 3, 'disposal discards even the timely part of the batch');
+  assert.equal(view.writes.length, 1);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(view.counts(), [3, 3, 3]);
+});
+
+test('a timed-out read cannot publish; independent mounts keep partial results and cancel their own timers', async t => {
+  const deadlines = mockDeadlines(t);
+  const first = mountedLimits(t);
+  const second = mountedLimits(t);
+  first.update();
+  second.update();
+  assert.deepEqual(deadlines.map(d => d.ms), [15000, 15000]);
+  deadlines[0].controller.abort();
+  assert.ok(first.go[0].signal.aborted && first.codex[0].signal.aborted);
+  assert.equal(second.go[0].signal.aborted, false);
+  await settle(first, 0, 90);
+  assert.deepEqual(first.views, [{ groups: [], loaded: false }]);
+  assert.deepEqual(first.writes, []);
+  second.codex[0].reject(new Error('offline'));
+  await settle(second, 0, 31);
+  assert.deepEqual(second.views.at(-1).groups.map(g => g.id), ['anthropic', 'opencode-go']);
+  assert.deepEqual(second.writes, []);
+  second.dispose();
+  t.mock.timers.tick(120000);
+  assert.deepEqual(first.counts(), [2, 2, 2]);
+  assert.deepEqual(second.counts(), [1, 1, 1]);
+});
+
 // Solid runs in the host. Check the dependency boundary without loading the TUI.
 test('limit refresh tracks provider visibility rather than the whole settings object', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   assert.match(source, /const providersEnabled = createMemo\(\(\) => prefs\(\)\.providers\)/u);
   assert.match(source, /resolveProviderOptions\(context\.options, providersEnabled\(\), account\.codex\)/u);
-  const refresh = source.slice(source.indexOf('revision()'), source.indexOf('void refreshLimits()'));
-  assert.match(refresh, /providerOptions\(\)/u);
+  const refresh = source.slice(source.indexOf('const limits = limitRefresh('), source.indexOf('const visibleGroups'));
+  assert.match(refresh, /setGroups\(next\)\s+setLoaded\(ready\)/u);
+  assert.match(refresh, /context\.client\.experimental\.usage\.limits\(\{ location \}, \{ signal \}\)/u);
+  assert.match(refresh, /onCleanup\(limits\.dispose\)\s+createEffect\(\(\) => \{\s+limits\.update\(/u);
+  assert.ok(refresh.includes('limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())'));
   assert.doesNotMatch(refresh, /prefs\(\)/u);
+  assert.match(source, /sessionUsage\(sessions, props\.id, providerOptions\(\), prefs\(\)\.family\)/u);
+  assert.match(source, /const providers = createMemo\(\(\) => usage\(\)\.map\(row => row\.id\)/u);
+  assert.match(source, /groups\(\)\.find\(g => g\.id === row\.id\)/u);
+  assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
+});
+
+test('the selected session feeds the outer meter, its token line and its context gauge', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const meter = source.slice(source.indexOf('function ContextMeter'), source.indexOf('function Subscriptions'));
+  assert.match(meter, /const session = \(\) => sessions\.get\(props\.id\)/u);
+  assert.match(meter, /const cost = \(\) => sessions\.cost\(props\.id\)/u);
+  assert.match(meter, /sessionTokenLabel\(session\(\)\)/u);
+  assert.match(meter, /contextUsage\(\s+sessions\.message\.list\(props\.id\)/u);
+  assert.match(meter, /<Show when=\{meterVisible\(usage\(\), sessionTokens\(\), cost\(\)\)\}>/u);
+  assert.match(meter, /<Show when=\{sessionTokens\(\)\}>\{label => <text [^>]+>\{label\(\)\}/u);
+  assert.match(meter, /<Show when=\{usage\(\)\}>[\s\S]*<Gauge percent=\{value\(\)\.percent!\}/u);
 });
 
 // OpenCode hashes this whole graph twice at every terminal start. Load command-only modules with load.mjs instead.

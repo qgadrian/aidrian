@@ -679,6 +679,8 @@ including compaction summaries (169 tokens in the loopback trial below). It coun
 on its own and never adds descendants, even when spending includes subagents. Unlike the Context gauge,
 the total does not depend on loaded replies. Zero displays as zero. Forks, active reverts, missing or
 invalid counters and totals outside the safe integer range hide the line.
+The Context section appears for a session total alone, even zero. A measured reply or positive
+spend can also show the section without a session total.
 
 OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
 rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. If the
@@ -713,10 +715,15 @@ Omit `alwaysShowProviders` for session providers only, or set it to `true` to pi
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
-default in either direction for totals, pins and all limit reads. Changing unrelated cockpit
-settings does not restart limit reads. **Refresh cockpit** requests fresh limits.
-Go checks for available limits even before the
-first model reply; Codex and Claude need a used or pinned provider.
+default in either direction for totals, pins and all limit reads. Go checks for available limits
+even before the first model reply; Codex and Claude need a used or pinned provider.
+
+Each mounted sidebar reads limits only when the selected session's directory matches the launch
+directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the
+location, ordered provider list or limit settings. Unrelated settings leave pending reads, results
+and the next poll alone. Leaving the launch directory or closing the section stops polling.
+If a source misses the 15-second deadline, readings that arrived on time still appear.
+Superseded reads cannot update the sidebar or share late Codex results.
 
 Subscription meters are independent of the Context meter:
 

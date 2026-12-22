@@ -902,8 +902,10 @@ Each mounted sidebar reads limits only when the selected session's directory mat
 directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the
 location, ordered provider list or limit settings. Unrelated settings leave pending reads, results
 and the next poll alone. Leaving the launch directory or closing the section stops polling.
-If a source misses the 15-second deadline, readings that arrived on time still appear.
-Superseded reads cannot update the sidebar or share late Codex results.
+The refresh ends when all sources respond or after 15 seconds, whichever comes first.
+The sidebar shows only readings received in time and clears old readings even if none arrived.
+The next poll starts two minutes later. Late or superseded readings cannot update the sidebar
+or start sharing Codex results. A cache write already submitted can finish without delaying the refresh.
 
 Subscription meters are independent of the Context meter:
 

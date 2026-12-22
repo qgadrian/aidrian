@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { limitRefresh, sessionUsage } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -217,7 +217,7 @@ test('the profile label reads what the root session launched with, from the root
   assert.equal(profileLabel(sessions, undefined), undefined);
 });
 
-function mountedLimits(t) {
+function mountedLimits(t, { discovery, publication } = {}) {
   const reads = { go: [], codex: [], claude: [] };
   const writes = [];
   const views = [];
@@ -229,10 +229,10 @@ function mountedLimits(t) {
   }
   const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }),
     (location, signal) => read('go', location, signal), {
-      findCodex: async () => { discoveries.push('lookup'); return '/fake/discovered'; },
+      findCodex: async () => { discoveries.push('lookup'); return discovery ?? '/fake/discovered'; },
       readCodex: (binary, signal) => read('codex', binary, signal),
       recent: source => read('claude', source),
-      publish: async (source, limits, at) => { writes.push({ source, limits, at }); },
+      publish: async (source, limits, at) => { writes.push({ source, limits, at }); return publication; },
     });
   t.after(owner.dispose);
   const sessions = {
@@ -245,8 +245,9 @@ function mountedLimits(t) {
     } };
     const prefs = preferences(cli, saved);
     const options = resolveProviderOptions(cli, prefs.providers, codex);
-    const ids = sessionUsage(sessions, 'root', options, prefs.family).map(row => row.id);
-    owner.update(options, revision, { directory }, ids);
+    const usage = sessionUsage(sessions, 'root', options, prefs.family);
+    owner.update(options, revision, { directory }, usage.map(row => row.id));
+    return { usage, prefs };
   }
   const counts = () => [reads.go.length, reads.codex.length, reads.claude.length];
   return { ...reads, writes, views, discoveries, update, counts, dispose: owner.dispose };
@@ -383,26 +384,37 @@ function mockDeadlines(t) {
 
 test('a mixed timeout keeps timely sources, rejects late readings and polls once after two minutes', async t => {
   const deadlines = mockDeadlines(t);
-  const view = mountedLimits(t);
+  const publication = Promise.withResolvers();
+  const view = mountedLimits(t, { publication: publication.promise });
   const limit = { kind: 'five_hour', percent: 42, resetsAt: Date.now() + 3600000 };
   view.update();
-  view.codex[0].resolve([limit]);
   view.claude[0].resolve([{ ...limit, at: Date.now() }]);
+  view.codex[0].resolve([limit]);
   await setImmediate();
+  assert.equal(view.writes.length, 1, 'sharing started while the reading was current');
+  assert.equal(view.views.length, 1);
+  assert.equal(deadlines[0].ms, 15000);
   deadlines[0].controller.abort();
-  view.go[0].resolve({ rolling: limit });
   await setImmediate();
-  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['openai', 'anthropic']);
-  assert.equal(view.views.at(-1).loaded, true);
-  assert.equal(view.writes.length, 1);
+  const timely = view.views.at(-1);
+  assert.deepEqual(timely.groups.map(g => g.id), ['openai', 'anthropic']);
+  assert.equal(timely.loaded, true);
   t.mock.timers.tick(119999);
   assert.deepEqual(view.counts(), [1, 1, 1]);
   t.mock.timers.tick(1);
   assert.deepEqual(view.counts(), [2, 2, 2]);
 
+  view.go[0].resolve({ rolling: limit });
+  publication.reject(new Error('cache unavailable'));
+  await setImmediate();
+  assert.equal(view.views.at(-1), timely);
+  assert.deepEqual(timely.groups.map(g => g.id), ['openai', 'anthropic']);
+  assert.equal(view.writes.length, 1);
   view.go[1].resolve({ rolling: limit });
   await setImmediate();
   deadlines[1].controller.abort();
+  await setImmediate();
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['opencode-go']);
   view.codex[1].resolve([limit]);
   view.claude[1].resolve([{ ...limit, at: Date.now() }]);
   await setImmediate();
@@ -422,18 +434,22 @@ test('a mixed timeout keeps timely sources, rejects late readings and polls once
   assert.deepEqual(view.counts(), [3, 3, 3]);
 });
 
-test('a timed-out read cannot publish; independent mounts keep partial results and cancel their own timers', async t => {
+test('a first timeout completes empty for pins; independent mounts keep partial results and cancel their own timers', async t => {
   const deadlines = mockDeadlines(t);
   const first = mountedLimits(t);
   const second = mountedLimits(t);
-  first.update();
+  const { usage, prefs } = first.update({ showNoSessionUsage: false });
+  assert.deepEqual(usage.map(row => [row.id, usageLabel(row, prefs.showEmpty)]), [['openai', ''], ['anthropic', '']]);
   second.update();
   assert.deepEqual(deadlines.map(d => d.ms), [15000, 15000]);
   deadlines[0].controller.abort();
   assert.ok(first.go[0].signal.aborted && first.codex[0].signal.aborted);
   assert.equal(second.go[0].signal.aborted, false);
+  await setImmediate();
+  assert.deepEqual(first.views, [{ groups: [], loaded: false }, { groups: [], loaded: true }]);
   await settle(first, 0, 90);
-  assert.deepEqual(first.views, [{ groups: [], loaded: false }]);
+  assert.equal(first.views.length, 2);
+  assert.deepEqual(first.views.at(-1), { groups: [], loaded: true });
   assert.deepEqual(first.writes, []);
   second.codex[0].reject(new Error('offline'));
   await settle(second, 0, 31);
@@ -443,6 +459,65 @@ test('a timed-out read cannot publish; independent mounts keep partial results a
   t.mock.timers.tick(120000);
   assert.deepEqual(first.counts(), [2, 2, 2]);
   assert.deepEqual(second.counts(), [1, 1, 1]);
+});
+
+test('a timely empty cache read clears the previous reading when Go times out', async t => {
+  const deadlines = mockDeadlines(t);
+  const view = mountedLimits(t);
+  view.update({ codex: false });
+  view.go[0].resolve();
+  view.claude[0].resolve([{ kind: 'five_hour', percent: 31, at: Date.now(), resetsAt: Date.now() + 3600000 }]);
+  await setImmediate();
+  assert.equal(view.views.at(-1).groups[0].limits[0].percent, 31);
+  t.mock.timers.tick(120000);
+  view.claude[1].resolve([]);
+  await setImmediate();
+  deadlines[1].controller.abort();
+  view.go[1].reject(new Error('late'));
+  await setImmediate();
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: true });
+  assert.equal(view.views.length, 3);
+  assert.deepEqual(view.writes, []);
+});
+
+test('an already expired batch completes without starting lookups', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort());
+  const view = mountedLimits(t);
+  view.update({ codexBinary: undefined, codex: true });
+  await setImmediate();
+  assert.deepEqual(view.counts(), [0, 0, 0]);
+  assert.deepEqual(view.discoveries, []);
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: true });
+});
+
+test('stalled discovery cannot hold the next poll or launch Codex after its deadline', async t => {
+  const deadlines = mockDeadlines(t);
+  const discovery = Promise.withResolvers();
+  const view = mountedLimits(t, { discovery: discovery.promise });
+  view.update({ codexBinary: undefined, codex: true });
+  const limit = { kind: 'five_hour', percent: 12, resetsAt: Date.now() + 3600000 };
+  view.go[0].resolve({ rolling: limit });
+  view.claude[0].resolve([{ ...limit, at: Date.now() }]);
+  await setImmediate();
+  deadlines[0].controller.abort();
+  await setImmediate();
+  const timely = view.views.at(-1);
+  assert.deepEqual(timely.groups.map(g => g.id), ['anthropic', 'opencode-go']);
+  t.mock.timers.tick(119999);
+  assert.deepEqual(view.counts(), [1, 0, 1]);
+  assert.equal(view.discoveries.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual(view.counts(), [2, 0, 2]);
+  assert.equal(view.discoveries.length, 2);
+  discovery.resolve('/fake/discovered');
+  await setImmediate();
+  assert.deepEqual(view.counts(), [2, 1, 2]);
+  assert.equal(view.codex[0].signal, view.go[1].signal, 'only the current lookup starts a read');
+  assert.equal(view.views.at(-1), timely);
+  assert.deepEqual(view.writes, []);
+  t.mock.timers.tick(120000);
+  assert.deepEqual(view.counts(), [2, 1, 2], 'late discovery cannot schedule another poll');
 });
 
 test('an idle child stays visible until its last background shell ends', () => {
@@ -483,6 +558,9 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   assert.match(source, /sessionUsage\(sessions, props\.id, providerOptions\(\), prefs\(\)\.family\)/u);
   assert.match(source, /const providers = createMemo\(\(\) => usage\(\)\.map\(row => row\.id\)/u);
   assert.match(source, /groups\(\)\.find\(g => g\.id === row\.id\)/u);
+  assert.match(source, /const unavailable = loaded\(\) && configured && !limits\.length/u);
+  assert.match(source, /group\.usage \|\| group\.limits\.length \|\| group\.unavailable/u);
+  assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
 });
 

@@ -2638,6 +2638,18 @@ The probe does not follow skill instructions or test model selection.
   `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6.
   It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
   advertised a disabled agent. The installed plugin leaves registration off.
+
+  **Permission order.** On 2.6.6 `node scripts/opencode-permission-order-proof.mjs` found no
+  global or project markers in a fresh `agent.transform` target. A second transform saw the first
+  append. At child read time `ctx.agent.list` showed both appends, then global rules, project rules
+  and the same-ID project agent's rules, in that order. The project description won. Its exact
+  `restricted.txt` deny overrode the transform's allow: the child read `sibling.txt` but received
+  `Permission denied: read` for `restricted.txt`. In a second disposable home the child read both
+  files. The proof compares the full ordered permissions on both reads: only the same-ID agent's
+  exact deny may be absent from this control. This checks project-relative filenames, not glob
+  equivalence. Transform input alone cannot establish effective permissions. The opt-in proof uses
+  a disposable home and loopback model; it does not change project export or install agents.
+
   `node scripts/opencode-agent-opt-in-proof.mjs` verified that project JSON disables apply to global
   JSON definitions. Partial overrides inherit omitted fields and restrictions. Global Markdown could
   recreate an agent disabled in the same global layer. Check project disables before installing global Markdown roles.

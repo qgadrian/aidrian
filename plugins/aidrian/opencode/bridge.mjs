@@ -54,7 +54,7 @@ import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage } from '../lib/hosts/opencode-transcript.mjs';
-import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
+import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
@@ -122,6 +122,7 @@ async function registerAll(context, seams) {
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
+    reviewTurns: new Map(),
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
   // A PreToolUse context reaches the model with its call's result, so a routed before-hook registers the after-hook too.
@@ -327,10 +328,18 @@ function idleSteps(runner, hook) {
       const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
       const message = lastAssistantText(messages);
       const sample = measure && !runner.historyClient && contextSample(messages);
+      const dispatch = measure && Array.isArray(background) && !background.length && reviewDispatch(messages);
+      // Repeated idle events can outlive the one-shot stop_hook_active flag.
+      const review = {};
+      if (dispatch && runner.reviewTurns.get(sessionID) !== dispatch.turn) {
+        runner.reviewTurns.set(sessionID, dispatch.turn);
+        review.review_dispatch = { pr: dispatch.pr };
+      }
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
       const brief = who.agent ? briefFor(runner, who) : {};
-      return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
+      return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }),
+        ...review, ...brief }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict, call) {
@@ -359,6 +368,7 @@ function listen(runner) {
     await runner.starts.get(sessionID);
     await end(event);
     runner.stops.delete(sessionID);
+    runner.reviewTurns.delete(sessionID);
     runner.starts.delete(sessionID);
     dropBriefs(runner, sessionID);
     forgetSession(runner, sessionID);

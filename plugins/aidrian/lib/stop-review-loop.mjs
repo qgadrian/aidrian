@@ -11,6 +11,7 @@ import { backgroundRunning } from './stop-announce.mjs';
 
 // The reason's first sentence, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const REVIEW_LOOP_LEAD = 'This turn opened or updated a draft pull request and ran no review after it.';
+export const DISPATCH_LEAD = 'The review workflow requested a reviewer for #';
 
 // Why the agent is sent back, or null. `actions` is turnActions' result, or null with no transcript to read; `reviewLoop`
 // is config.json `github.reviewLoop`; `human` the name config.json `names` gives (docs/config.md#names). Null unless the
@@ -25,7 +26,14 @@ const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? 
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
 export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human' } = {}) {
-  if (reviewLoop !== 'auto' || !Array.isArray(actions) || backgroundRunning(input)) return null;
+  if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
+  const last = actions?.at(-1);
+  const pr = last?.kind === 'dispatch' ? pullOf(last) : pullOf(input.review_dispatch);
+  if (pr && input.stop_hook_active === false) {
+    return `${DISPATCH_LEAD}${pr}. Check the current assignment, ownership and head. ` +
+      'Continue only if authorized and still pending. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
+  }
+  if (!Array.isArray(actions)) return null;
   const owed = actions.filter((action, at) => action?.kind === 'draft'
     && !actions.slice(at + 1).some((later) => SETTLES.has(later?.kind) && samePull(pullOf(later), pullOf(action))));
   if (!owed.length) return null;

@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { costUsd, priceFor, promptTokens } from './model-prices.mjs';
 import { isPrompt } from './names.mjs';
+import { dispatchPull } from './review-dispatch.mjs';
 import { readBodyCall, readPrCall } from './rules/github/pr-body.mjs';
 import { readWords, switchValue } from './rules/github/review-request.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
@@ -161,7 +162,7 @@ export function filesRead(text, keep = () => true) {
     if (!Array.isArray(content) || !keep(requestKey(entry))) continue;
     for (const block of content) {
       if (block?.type !== 'tool_use') continue;
-      if (block.name === 'Read' && typeof block.input?.file_path === 'string') read.add(block.input.file_path);
+      if (block.name === READ_TOOL && typeof block.input?.file_path === 'string') read.add(block.input.file_path);
       if (block.name === SHELL_TOOL && typeof block.input?.command === 'string') for (const file of shellReads(block.input.command)) read.add(file);
     }
   }
@@ -170,6 +171,7 @@ export function filesRead(text, keep = () => true) {
 
 // Claude Code's shell tool, whose commands the readers here walk.
 const SHELL_TOOL = 'Bash';
+const READ_TOOL = 'Read';
 
 // The programs whose operands are files they print, whole or in part.
 const FILE_READERS = new Set(['cat', 'head', 'tail', 'sed', 'awk', 'less', 'more', 'bat', 'nl']);
@@ -679,6 +681,45 @@ const HOOK_PREFIX = /^\[.*?\]: /u;
 export const sentBackLines = (text) => text.split('\n')
   .map((line) => (line.startsWith(SENT_BACK) ? line.slice(SENT_BACK.length).trimStart() : line).replace(HOOK_PREFIX, ''));
 
+// A loaded loop and its last completed command must belong to this prompt.
+// Drop ambiguous parallel calls, questions, delegation and compaction boundaries.
+function dispatchTracker() {
+  const ids = new Set();
+  let loaded = false;
+  let tool;
+  let pending = null;
+  return entry => {
+    if (entry.isCompactSummary || entry.subtype === 'compact_boundary' || entry.isMeta) {
+      loaded = false;
+      tool = pending = null;
+      return null;
+    }
+    if (entry.message?.stop_reason === 'end_turn') loaded = false;
+    const blocks = entry.message?.content;
+    if (!Array.isArray(blocks)) return pending;
+    for (const block of blocks) {
+      if (block?.type === 'tool_use') {
+        pending = null;
+        const ambiguous = tool || ids.has(block.id);
+        if (ambiguous || !['Skill', SHELL_TOOL, READ_TOOL].includes(block.name)) loaded = false;
+        tool = ambiguous ? null : block;
+        ids.add(block.id);
+      }
+      if (block?.type !== 'tool_result') continue;
+      const call = tool;
+      tool = pending = null;
+      if (!call?.id || call.id !== block.tool_use_id || block.is_error || entry.toolUseResult?.backgroundTaskId) {
+        loaded = false;
+      } else if (call.name === 'Skill') {
+        loaded = call.input?.skill === 'aidrian:pr-review-loop';
+      } else if (loaded && call.name === SHELL_TOOL && typeof call.input?.command === 'string') {
+        pending = dispatchPull(call.input.command, resultText(block.content));
+      }
+    }
+    return pending;
+  };
+}
+
 // What the main session did since the Human's last prompt, in transcript order: { kind: 'draft' | 'review', pr },
 // { kind: 'gate', pr, path }, { kind: 'merge', pr }, { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
 // whole transcript's with no such prompt. A `pr` of null is a pull request the transcript does not name.
@@ -706,6 +747,8 @@ export function turnActions(text) {
   const start = Math.max(entries.findLastIndex(humanPrompt), 0);
   const calls = new Map();
   const actions = [];
+  const track = dispatchTracker();
+  let pending = null;
   let writing = false;
   const reviewed = [];
   const review = (pr) => {
@@ -718,6 +761,7 @@ export function turnActions(text) {
   // branch would replace it.
   const reviewedBefore = (pr) => reviewed.some((each) => each === null || pr === null || each === pr);
   for (const entry of entries.slice(start)) {
+    pending = track(entry);
     if (entry.type === 'user' && entry.isMeta === true) {
       const text = resultText(entry.message?.content);
       if (text.startsWith(SENT_BACK)) actions.push({ kind: 'sent-back', text });
@@ -742,6 +786,7 @@ export function turnActions(text) {
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
     }
   }
+  if (pending && humanPrompt(entries[start])) actions.push({ kind: 'dispatch', pr: pending });
   return actions;
 }
 

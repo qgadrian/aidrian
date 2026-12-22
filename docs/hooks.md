@@ -44,7 +44,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code, Codex, OpenCode (native summary context) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement and token reminder at root idle. The review-loop and merge hand-back checks require a transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -2584,8 +2584,18 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+An automatic review can also stop after the CLI requests a reviewer. On Claude Code and OpenCode,
+the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
+last tool was a successful `aidrian pr review N` with a complete `dispatch` result. Every requested
+pass must match the result's repository, pull request and commit. A later tool, new prompt, compaction,
+running background task or another status such as `checks_pending` leaves this reminder silent.
+The check uses the current turn only. It never scans saved plans or review records, polls a forge,
+starts reviewers or approves work. The session must recheck the assignment and current head first.
+An earlier request to pause or only report still governs, even if a reminder appears.
 
 ## Merge hand-back check
 

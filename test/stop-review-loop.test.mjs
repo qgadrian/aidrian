@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { reviewLoopOwed } from '../plugins/aidrian/lib/stop-review-loop.mjs';
+import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 
@@ -46,6 +47,42 @@ function setup(t, config = {}) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('a review workflow stopping on an unconsumed dispatch gets one check, regardless of report wording', t => {
+  const { stop } = setup(t);
+  const identity = { pr: 40, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const pass = { ...identity, pass: 'local', agent: 'critic' };
+  const dispatch = { ...identity, status: 'dispatch', dispatch: [pass] };
+  const loop = [human('review'), skillRun('k', 'aidrian:pr-review-loop')];
+  const command = call('r', 'Bash', { command: 'aidrian pr review 40' });
+  const output = result('r', JSON.stringify(dispatch));
+  const turn = [...loop, command, output, said('Status recorded.')];
+  // process-proof: check that a real Stop hook reads the structured result and refuses the premature stop.
+  const first = stop(turn);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /reviewer.*#40/i);
+  assert.doesNotMatch(first.stderr, /acme|critic|merge/i);
+  // process-proof: the hook must recognize its dispatch feedback and still handle a later gate refusal.
+  const next = stop([...turn, sentBack(first.stderr), REFUSED, NOT_MERGED], { stop_hook_active: true });
+  assert.match(next.stderr, MERGE_SENT);
+  const owed = (entries, fields = {}, reviewLoop = 'auto') =>
+    reviewLoopOwed({ stop_hook_active: false, ...fields }, turnActions(jsonl(...entries)), { reviewLoop });
+  assert.match(owed(turn), /reviewer.*#40/i);
+  const earlier = said('Earlier reply');
+  earlier.message.stop_reason = 'end_turn';
+  assert.equal(owed([...loop, earlier, command, output, DONE]), null);
+  assert.equal(owed([...loop, command, output, command, output, DONE]), null);
+  assert.equal(owed(turn, { stop_hook_active: true }), null);
+  assert.equal(owed(turn, { background_tasks: [{ id: 'a', status: 'running' }] }), null);
+  assert.equal(owed([...turn, human('pause')]), null);
+  assert.equal(owed([...turn, call('a', 'Agent', {})]), null);
+  assert.equal(owed([human('inspect'), command, output, DONE]), null);
+  assert.equal(owed(turn, {}, 'ask'), null);
+  for (const change of [{ status: 'checks_pending' }, { pr: 41 }, { repo: 'other/repo' },
+    { dispatch: [] }, { head: 'b'.repeat(40) }, { status: 'human_required' }]) {
+    assert.equal(owed([...loop, command, result('r', JSON.stringify({ ...dispatch, ...change })), DONE]), null);
+  }
+});
 
 test('a turn that opened a draft and ran no review is sent back once, and the stop the hook caused ends', (t) => {
   const { stop } = setup(t);

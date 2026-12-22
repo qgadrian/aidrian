@@ -3,10 +3,11 @@
 // The change is the checkout's files against `--base`, else the branch's remote copy while it is not at HEAD, else the
 // merge base with the default branch on `origin`: committed, uncommitted, and untracked files that git does not ignore. A test file it touches
 // is one the change itself adds or edits, one that names a changed file (needlesOf), or a Go `_test.go` beside a changed
-// `.go` file. A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
+// `.go` file. Config.json `testing.changedAlso` adds the ones no name leads to (alsoTests).
+// A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
 // files go to `node --test`, so a test file must also be a module node loads with no flag (NODE_MODULE); any other file
 // in a test folder, such as a fixture, is an input, and its tests are the ones that name it. A configured command gets
-// every changed file in a test folder that is a file on disk, outside a nested package, as it is, with no search for its users. With nothing to run it prints the
+// every changed file in a test folder that is a file on disk, outside a nested package, as it is, and the tests that name it. With nothing to run it prints the
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
 // files after it; its exit status is the command's. When that command ends in jest or `node --test` (testRunner), which
@@ -14,15 +15,16 @@
 // `app/[org]/page.test.ts` runs its tests.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { CODE_FILE, TEST_FILE } from './check-runs.mjs';
 import { commandConfig } from './config.mjs';
 import { isFile } from './fs.mjs';
-import { currentRoot, runGit } from './git.mjs';
+import { currentRoot, runGit, WHOLE_TREE_BUFFER } from './git.mjs';
 import { findProject } from './project.mjs';
+import { pathPattern } from './review/plan.mjs';
 import { remoteCopy } from './rules/push-first.mjs';
 import { lexPipeline, readInvocation } from './shell-lex.mjs';
 
@@ -31,13 +33,20 @@ export { TEST_FILE };
 // A module `node --test` loads on every supported Node with no flag; a TypeScript project sets `testing.changedCommand`.
 export const NODE_MODULE = /\.[cm]?js$/u;
 
-const lines = (result) => (result.status === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : null);
+// The file names a git call lists, or null when it failed. Every call that lists asks for `-z`, so git quotes no name, and
+// takes WHOLE_TREE_BUFFER, so runGit reads a list cut at the buffer as no answer.
+const listed = (result) => (result.status === 0 ? result.stdout.split('\0').filter(Boolean) : null);
+const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 
-// The base the change is read against, as a revision, or null when none can be found. A remote copy at HEAD, as on a
+// The base the change is read against, as a revision, or null when none can be found: `base` itself as the commit it names,
+// so a value git would read as an option is none. A remote copy at HEAD, as on a
 // branch just pushed, holds the whole change already, so the base is then the merge base, as with no remote copy, and
 // the remote copy only when git finds no merge base.
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
-  if (base) return base;
+  if (base) {
+    const read = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], root);
+    return read.status === 0 ? read.stdout.trim() : null;
+  }
   const copy = remoteCopy(root, git);
   const commit = (ref) => {
     const read = git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], root);
@@ -48,19 +57,21 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
   return merged.status === 0 ? merged.stdout.trim() : (copy?.ref ?? null);
 }
 
-// The files the change touches, from the checkout's top, or null when git cannot say.
+// The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
+// branch left `base`, so what others merged there since is not part of it; from `base` itself when the two share no commit.
 export function changedFiles(root, base, git = runGit) {
-  const diffed = lines(git(['diff', '--name-only', '--no-renames', base, '--'], root));
-  const untracked = lines(git(['ls-files', '--others', '--exclude-standard'], root));
+  const names = (...from) => listed(git(['diff', '--name-only', '--no-renames', '-z', ...from, '--'], root, WHOLE));
+  const diffed = names('--merge-base', base) ?? names(base);
+  const untracked = listed(git(['ls-files', '-z', '--others', '--exclude-standard'], root, WHOLE));
   return diffed && untracked ? [...new Set([...diffed, ...untracked])].sort() : null;
 }
 
 // A script named as a test, which no other test imports. A module in a test folder named otherwise, such as a helper, is
 // one tests import, and a fixture named like a test, such as `expected.test.json` or a `.jsx` one `node --test` does not
-// load, one tests read: under the default runner their users are searched for too.
+// load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
-// The words a test names a changed file by: a code file by its name, and by its name with no extension, as an import often
+// The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
 // test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
 export function needlesOf(file) {
@@ -72,29 +83,93 @@ export function needlesOf(file) {
   return [...new Set([named, ...(short.length >= 4 ? [short] : [])])];
 }
 
+// A file whose tests import it by path: the ones of any other language name it as a word, such as Python's `app.models`.
+const PATH_IMPORTS = /\.(?:[cm]?[jt]sx?|json)$/u;
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+// The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
+// another word, such as `hookCall` or `hook-call.mjs`:
+// - A path is itself, wherever it stands. A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
+// - A name with no extension stands as an import or a path writes it: after a quote, a quote and an alias sign such as
+//   `#` or `@`, a `/`, or a template's `}`, and before a quote, a `.`, a `/`, a query's `?`, or a template's `$`; or after
+//   a folder and before anything that ends a word, such as `node bin/server --port 0`. Where imports are words, or the name is distinct on its own by a
+//   capital letter, such as `useAuth` imported from a folder's index, it is any whole word.
+export function patternsOf(file) {
+  const extension = path.posix.extname(file);
+  return needlesOf(file).map((needle) => {
+    const text = literal(needle);
+    if (needle === file && file.includes('/')) return text;
+    if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;
+    if (!PATH_IMPORTS.test(file) || /[A-Z]/u.test(needle)) return `(?<!\\w)${text}(?!\\w)`;
+    return `(?<=["'\`][#@~$]?|[/}])${text}(?=["'\`./$?])|(?<=[\\w.}]/)${text}(?![\\w-])`;
+  });
+}
+
+// False for a path not on disk too, such as one git still lists below a folder that a file replaced.
+function isLink(file) {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
+// It throws when git cannot list or search the files: a failed search is not a change that no test touches.
 export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
-  const listed = lines(git(['ls-files', '--cached', '--others', '--exclude-standard'], root)) ?? [];
-  const exists = new Set(listed);
-  const packages = listed.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
+  const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
+  if (!all) throw new Error('git could not list the files');
+  const exists = new Set(all);
+  const packages = all.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
   const isTest = (file) => TEST_FILE.test(file) && (!nodeOnly || NODE_MODULE.test(file));
-  const ours = (file) => isTest(file) && !packages.some((folder) => file.startsWith(folder));
+  const nested = (file) => packages.some((folder) => file.startsWith(folder));
+  const ours = (file) => isTest(file) && !nested(file);
   // A file on disk too: git still lists a tracked file deleted, or replaced by a folder, until that is staged.
   const own = files.filter((file) => ours(file) && exists.has(file) && isFile(path.join(root, file)));
-  // No search for the users of a file the active runner gets as a test: under a configured command any file of `own`, as it
-  // is; under `nodeOnly`, one of them named as a test. A helper `nodeOnly` runs, or a file left out of `own`, is searched for.
-  const runs = new Set(own.filter((file) => !nodeOnly || NAMED_TEST.test(file)));
-  const needles = [...new Set(files.filter((file) => !runs.has(file)).flatMap(needlesOf))];
+  // No search for the users of a file named as a test, which the runner gets. A helper or a fixture it gets too is searched
+  // for: run alone it can pass with no test in it. So is a file left out of `own`.
+  const runs = new Set(own.filter((file) => NAMED_TEST.test(file)));
+  const searched = files.filter((file) => !runs.has(file));
   // Go tests a package from the same folder, and names no file: every `_test.go` beside a changed `.go` file.
   const goFolders = new Set(files.filter((file) => file.endsWith('.go') && !file.endsWith('_test.go')).map((file) => path.posix.dirname(file)));
-  const beside = nodeOnly ? [] : listed.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
-  const named = needles.length
-    ? lines(git(['grep', '--no-recurse-submodules', '--untracked', '-l', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root)) ?? []
-    : [];
+  const beside = nodeOnly ? [] : all.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
+  const inFolder = (file) => TEST_FILE.test(file) && !nested(file);
+  // The files of the test folders that name one of `files`. One fixed-string search finds the ones that hold a needle, which
+  // git does in a fraction of a pattern's time; then only those are read for the needle as a name, and the symbolic links,
+  // which git does not search.
+  const links = all.filter((file) => inFolder(file) && isLink(path.join(root, file)));
+  const naming = (files) => {
+    if (!files.length) return [];
+    const needles = [...new Set(files.flatMap(needlesOf))].flatMap((needle) => ['-e', needle]);
+    const held = git(['grep', '--no-recurse-submodules', '--no-color', '--untracked', '-l', '-z', '-F', ...needles, '--'], root, WHOLE);
+    if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
+    const names = new RegExp([...new Set(files.flatMap(patternsOf))].join('|'), 'u');
+    return [...new Set([...(listed(held) ?? []), ...links])].filter((file) => inFolder(file) && isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
+  };
+  const found = naming(searched);
+  const named = found.filter(isTest);
+  // A file in a test folder that names a changed file and is no test itself, such as a helper that imports it, brings the
+  // files that name it in turn, and so on, through data files too. Only code files reached that way go to the runner.
+  // A helper and a test in any language of CODE_FILE count, not JavaScript alone.
+  const inputs = (files) => files.filter((file) => !(isTest(file) && NAMED_TEST.test(file)));
+  const reached = new Set(found);
+  for (let next = inputs(found); next.length;) {
+    const users = naming(next).filter((file) => !reached.has(file));
+    for (const file of users) reached.add(file);
+    named.push(...users.filter((file) => isTest(file) && CODE_FILE.test(file) && !file.endsWith('.json')));
+    next = inputs(users);
+  }
   // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
-  return [...new Set([...own, ...beside, ...named.filter(ours)])].filter((file) => isFile(path.join(root, file))).sort();
+  return [...new Set([...own, ...beside, ...named])].filter((file) => isFile(path.join(root, file))).sort();
+}
+
+// The tests `testing.changedAlso` adds for the changed `files`: a rule's `tests` when one of its `paths` matches a changed
+// file, a removed one included. It is for a test that names none of the files it reads, such as one that walks a folder.
+export function alsoTests(files, rules = []) {
+  const matched = rules.filter((rule) => rule.paths.map(pathPattern).some((pattern) => files.some((file) => pattern.test(file))));
+  return [...new Set(matched.flatMap((rule) => rule.tests))];
 }
 
 // The command that runs test files, or null: the configured one, else `npm test --` for a package.json test script.
@@ -221,7 +296,7 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 export const commands = {
   test: {
     usage: 'changed [--base <revision>] [--list]',
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base; --list prints them',
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds; --list prints them',
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' } } });
       if (positionals.length !== 1 || positionals[0] !== 'changed') {
@@ -238,11 +313,38 @@ export const commands = {
       const base = changeBase(root, { base: values.base ?? null, defaultBranch: config?.git.defaultBranch });
       const files = base ? changedFiles(root, base) : null;
       if (!files) {
-        console.error(`aidrian test changed: git cannot read the change against ${base ?? 'a base'}; pass --base <revision>`);
+        console.error(`aidrian test changed: git cannot read the change against ${values.base ?? base ?? 'a base'}; pass --base <revision>`);
         return 2;
       }
-      const tests = touchedTests(root, files, runGit, { nodeOnly: !config?.testing?.changedCommand });
+      const also = alsoTests(files, config?.testing?.changedAlso);
+      // Never left out in silence: the rule would then guard nothing.
+      const missing = also.filter((file) => !isFile(path.join(root, file)));
+      if (missing.length) {
+        console.error(`aidrian test changed: config.json testing.changedAlso names ${missing.join(', ')}, which is no file here: fix the rule`);
+        return 2;
+      }
       const command = testCommand(root, config?.testing);
+      const nodeOnly = !config?.testing?.changedCommand;
+      // A rule's test passes the same check as a found one: the default command loads only NODE_MODULE files.
+      const unloadable = nodeOnly ? also.filter((file) => !NODE_MODULE.test(file)) : [];
+      if (unloadable.length) {
+        console.error(`aidrian test changed: config.json testing.changedAlso names ${unloadable.join(', ')}, which the default command does not load: set testing.changedCommand`);
+        return 2;
+      }
+      let touched;
+      try {
+        touched = touchedTests(root, files, runGit, { nodeOnly });
+      } catch (error) {
+        console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
+        return 2;
+      }
+      const tests = [...new Set([...touched, ...also])].sort();
+      // The runner would read it as an option, which can filter out every test and pass.
+      const dashed = tests.filter((file) => file.startsWith('-'));
+      if (dashed.length) {
+        console.error(`aidrian test changed: ${dashed.join(', ')} starts with a dash, so a test runner reads it as an option: rename it`);
+        return 2;
+      }
       if (values.list) {
         console.log(tests.join('\n'));
         return 0;
@@ -259,7 +361,10 @@ export const commands = {
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}: ${line}`);
       const ran = spawnSync(line, { cwd: root, shell: true, stdio: 'inherit' });
-      return ran.status ?? 1;
+      const status = ran.status ?? 1;
+      // Last, so a run read through `tail` still tells how it ended, whatever its runner's counts say.
+      console.error(`aidrian test changed: exit ${status}${ran.signal ? `, ${ran.signal} ended the command` : ''}`);
+      return status;
     },
   },
 };

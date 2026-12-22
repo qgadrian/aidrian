@@ -8,9 +8,10 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { closingProblems, headPolicyProblem, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
@@ -54,7 +55,8 @@ function repo(t, { working = { ...TEAM, allow: true }, lists = CHECKS, local = '
 
 const finished = (state, head = HEAD, status = 'received') => (state.outcome = { status, head, at: '2026-11-03T14:00:00.000Z' });
 
-const VIEW_FIELDS = 'number,headRefOid,baseRefName,baseRefOid,author,url,files,changedFiles,reviewDecision,latestReviews';
+// What the gate asks of the pull request: the shared fields, and what its head branch is.
+const VIEW_FIELDS = 'number,headRefOid,baseRefName,baseRefOid,author,url,files,changedFiles,reviewDecision,latestReviews,headRefName,isCrossRepository';
 // The base branch's tip, as the view's baseRefOid gives it.
 const BASE_TIP = 'b'.repeat(40);
 
@@ -68,7 +70,8 @@ const BASE_TIP = 'b'.repeat(40);
 // A `files` value that is a list of names is a folder: `contents` lists it. `modes` maps a path from the top of the
 // repository to its git mode at the head, over every file `files` holds there and every changed file of the view, each a
 // regular file unless named; `tree` reads a folder of that tree by its SHA, the head itself for the root, or is a function
-// standing in for it, given the SHA and the tree's folders by SHA.
+// standing in for it, given the SHA and the tree's folders by SHA. `onto` is the open pull requests `changesOnto` gives as
+// based on the head branch, or a function standing in for it.
 // What gh prints and how each call reads it is the adapter's (test/forge-github.test.mjs).
 // The head's tree as the forge gives it, one folder a SHA: the root is HEAD, a folder `tree:<path>`. `modes` maps a path
 // from the top of the repository to its git mode; a folder on the way is a tree entry.
@@ -92,14 +95,14 @@ function headTree(modes) {
 const notStubbed = () => {
   throw Object.assign(new Error('Command failed: gh api'), { stderr: 'gh: Not Found (HTTP 404)\n' });
 };
-function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configText(TEAM) }, view = {}, user = 'Adrian', defaultBranch = 'main', comments = {}, restFiles = notStubbed, pullHead = HEAD, modes = {}, tree = null, compare = { behind_by: 0 } } = {}) {
+function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configText(TEAM) }, view = {}, user = 'Adrian', defaultBranch = 'main', comments = {}, restFiles = notStubbed, pullHead = HEAD, modes = {}, tree = null, compare = { behind_by: 0 }, onto = [] } = {}) {
   const calls = [];
   const list = (method, key) => (repo, n, { host } = {}) => {
     calls.push([method, repo, n, host]);
     const value = comments[key] ?? [];
     return typeof value === 'function' ? value() : value;
   };
-  const described = { number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: BASE_TIP, author: { login: 'adrian' }, url: URL7, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], changedFiles: 1, reviewDecision: '', latestReviews: [], ...view };
+  const described = { number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: BASE_TIP, author: { login: 'adrian' }, url: URL7, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], changedFiles: 1, reviewDecision: '', latestReviews: [], headRefName: 'feat/x', isCrossRepository: false, ...view };
   const present = Array.isArray(described.files) ? described.files.filter((file) => typeof file?.path === 'string' && file.changeType !== 'DELETED').map((file) => file.path) : [];
   const paged = Array.isArray(restFiles) ? restFiles.filter((entry) => typeof entry?.filename === 'string' && entry.status !== 'removed').map((entry) => entry.filename) : [];
   const held = Object.keys(files).filter((key) => key.includes(`@${HEAD}:`)).map((key) => key.slice(key.indexOf(':') + 1));
@@ -147,6 +150,10 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
     conversationComments: list('conversationComments', 'issues'),
     reviews: list('reviews', 'reviews'),
     reviewComments: list('reviewComments', 'pulls'),
+    changesOnto: (repo, branch, { host } = {}) => {
+      calls.push(['changesOnto', repo, branch, host]);
+      return typeof onto === 'function' ? onto() : onto;
+    },
   };
   return { forge, calls };
 }
@@ -193,7 +200,8 @@ test('both layers on, the Human\'s own pull request, and a finished review on it
     // The product feedback check reads the default branch's config again, as `status` does, and the base is that branch.
     ['contents', 'acme/notes', '.aidrian.json', 'refs/heads/main', 'github.com'],
     ['contents', 'acme/notes', '.aidrian/config.json', 'refs/heads/main', 'github.com'],
-  ], 'the base is the default branch: its config is read once, then the knowledge folder beside it, then again for product feedback');
+    ['changesOnto', 'acme/notes', 'feat/x', 'github.com'],
+  ], 'the base is the default branch: its config is read once, then the knowledge folder beside it, then again for product feedback; last, what is based on the head branch');
   const human = run(t, r, ['7']);
   assert.equal(human.code, 0);
   assert.equal(human.out.length, 1);
@@ -243,7 +251,7 @@ function runCommand(t, r, argv, status, ghOptions = {}) {
 const OPEN = { state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false };
 const MERGE_7 = `gh pr merge 7 --repo github.com/acme/notes --squash --match-head-commit ${HEAD} --delete-branch`;
 
-test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, names the merge command, and never reads as done (#620, #622)', (t) => {
+test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, names the merge command, and never reads as done (#620, #622)', (t) => withGitFacts(() => {
   const r = repo(t);
   r.record((state) => finished(state));
   const plain = runCommand(t, r, ['7'], OPEN);
@@ -270,6 +278,48 @@ test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, nam
   assert.match(unsetDeleting.out[0], new RegExp(`then runs \`gh pr merge 7 --repo github\\.com/acme/notes --match-head-commit ${HEAD} --delete-branch\` with its flag$`, 'u'), 'no strategy set: the branch flag the team asks for stays');
   assert.doesNotMatch(keep.out[0], /[<>|]/u, 'nothing a shell reads as a redirect or a pipe');
   assert.equal(json(runCommand(t, r, ['7', '--json'], OPEN, { files: unset })).command, null, 'no strategy set: no command to run as it is');
+}));
+
+test('a head branch that an open pull request is based on is kept: no command deletes it, and the verdict says why', (t) => withGitFacts(() => {
+  // process-proof: only the gate over a real project's record and config shows that a kept branch changes no verdict.
+  const r = repo(t);
+  r.record((state) => finished(state));
+  const kept = 'open pull request #8 is based on it, and deleting the base branch can close it';
+  assert.match(run(t, r, ['7'], { onto: [8] }).out[0], /: squash, keep the branch \(open pull request #8 is based on it, and deleting the base branch can close it\), keep the worktree$/u);
+  const command = runCommand(t, r, ['7', '--json'], OPEN, { onto: [8] });
+  const given = json(command);
+  assert.deepEqual([command.code, given.effective, given.deleteBranch, given.keepBranch], [4, true, false, kept], 'the merge stays allowed');
+  assert.equal(given.command, MERGE_7.replace(' --delete-branch', ''));
+  const noStrategy = runCommand(t, r, ['7'], OPEN, { onto: [8], files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, strategy: null }) } }).out[0];
+  assert.doesNotMatch(noStrategy, /--delete-branch/u);
+  assert.ok(noStrategy.endsWith(`. Keep the branch: ${kept}`), noStrategy);
+  const fails = () => {
+    throw Object.assign(new Error('Command failed'), { stderr: 'gh: Server Error (HTTP 502)\n' });
+  };
+  const unread = run(t, r, ['7', '--json'], { onto: fails });
+  assert.deepEqual([unread.code, json(unread).deleteBranch], [0, false], 'a read that fails keeps the branch, and never the merge');
+  assert.equal(json(unread).keepBranch, 'whether an open pull request is based on it could not be read (gh: Server Error (HTTP 502))');
+  // The Human's own merge reads the answer too, when the gate is off or the team keeps branches.
+  const off = run(t, r, ['7', '--json'], { onto: [8], view: { reviewDecision: 'CHANGES_REQUESTED' } });
+  assert.deepEqual([off.code, json(off).reason, json(off).deleteBranch, json(off).keepBranch], [1, 'review', false, kept]);
+  const offLine = run(t, r, ['7'], { onto: [8], view: { reviewDecision: 'CHANGES_REQUESTED' } }).out[0];
+  assert.ok(offLine.startsWith('auto-merge off for #7: ') && offLine.endsWith(`. Keep the branch: ${kept}`), offLine);
+  const queued = runCommand(t, r, ['7'], { ...OPEN, queued: true }, { onto: [8] }).out[0];
+  assert.ok(queued.endsWith(`once the queue's checks pass. Keep the branch: ${kept}`), queued);
+  const fork = json(runCommand(t, r, ['7', '--json'], OPEN, { view: { isCrossRepository: true } }));
+  assert.deepEqual([fork.effective, fork.deleteBranch, fork.command], [true, false, MERGE_7.replace(' --delete-branch', '')], 'no command deletes the branch of a fork');
+  const keeps = run(t, r, ['7', '--json'], { onto: [8], files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, deleteBranch: false }) } });
+  assert.equal(json(keeps).keepBranch, kept, 'a --delete-branch the Human typed is answered too');
+}));
+
+test('keepBranchWhy names what is based on the head branch, or the read that failed, and asks nothing about a fork\'s branch', () => {
+  const why = (onto, view = {}) => keepBranchWhy(fakeForge({ onto }).forge, { repo: 'acme/notes', host: 'github.com' }, { headRefName: 'feat/x', isCrossRepository: false, ...view });
+  assert.match(why(() => null), /could not be read \(gh returned no list\)$/u);
+  assert.match(why([], { headRefName: undefined }), /could not be read \(gh returned no head branch\)$/u);
+  assert.equal(why([]), null);
+  assert.equal(why([8, 9]), 'open pull requests #8, #9 are based on it, and deleting the base branch can close them');
+  assert.equal(why([8, 9, 10, 11]), 'open pull requests #8, #9, #10 and 1 more are based on it, and deleting the base branch can close them');
+  assert.equal(why(() => assert.fail('asked about a fork'), { isCrossRepository: true }), 'it is in a fork, which a merge deletes no branch of');
 });
 
 test('aidrian pr auto-merge exits 0 only when GitHub merged the pull request, queued it, or holds an auto-merge request for it, and says which', (t) => {
@@ -346,7 +396,7 @@ test('every forge call after the view names the host of the pull request\'s URL'
   });
   assert.equal(result.code, 0);
   const api = result.calls.filter((call) => call[0] !== 'change');
-  assert.equal(api.length, 10, 'with the product feedback check\'s two config reads');
+  assert.equal(api.length, 11, 'with the product feedback check\'s two config reads, and what is based on the head branch');
   for (const call of api) assert.equal(call.at(-1), 'ghe.acme.io', call[0]);
 });
 
@@ -2227,7 +2277,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
     '- review: eve requested changes',
     `- review: ${NO_RECORD}`,
   ]);
-  assert.deepEqual(plain.calls.map(([name]) => name), ['change', 'repository', 'contents', 'contents', 'contents'], 'the reads the first refusal took, and no other');
+  assert.deepEqual(plain.calls.map(([name]) => name), ['change', 'repository', 'contents', 'contents', 'contents', 'changesOnto'], 'the reads the first refusal took, then what is based on the head branch, for a merge the Human asks for, and no other');
   const asJson = json(run(t, r, ['7', '--json'], { view }));
   assert.deepEqual([asJson.reason, asJson.why, asJson.othersComplete], ['paths', guardedWhy('AGENTS.md'), false]);
   assert.deepEqual(asJson.others.map(({ reason }) => reason), ['paths', 'paths', 'local', 'review', 'review', 'review']);

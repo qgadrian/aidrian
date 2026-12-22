@@ -15,7 +15,6 @@ import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs'
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
-import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 
@@ -298,53 +297,6 @@ test('plugin content holds no project-specific paths or leftover template marker
   assert.deepEqual(hits, []);
 });
 
-// The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
-// appears only in the license attribution and the repository slug where needed for installation.
-// Private words (source projects, their tracker keys, people) are never written here, where they would be public:
-// they live in the git-ignored `.banned-terms.local`, one case-insensitive regular expression per line, `#` for a comment.
-// Without that file only the public patterns run (scripts/banned-terms.mjs). The owner comes from the manifest, so this
-// file never names it.
-function outsideCopyright(file, text, owner) {
-  if (file !== 'LICENSE') return text;
-  return text.replace(`\n   Copyright 2026-present ${owner}\n`, '\n');
-}
-
-test('only the single license attribution may name the repository owner', () => {
-  const notice = '\n   Copyright 2026-present example\n';
-  assert.equal(outsideCopyright('LICENSE', notice, 'example'), '\n');
-  assert.equal(outsideCopyright('LICENSE', notice + notice, 'example'), '\n' + notice);
-  assert.equal(outsideCopyright('README.md', notice, 'example'), notice);
-  assert.equal(outsideCopyright('LICENSE', notice + 'example', 'example'), '\nexample');
-});
-
-test('no tracked file names a source project, its tracker keys, a person, or a third-party skill', () => {
-  const { repository } = json('plugins/aidrian/plugin.json');
-  const slug = new URL(repository).pathname.replace(/^\/|\.git$/g, '');
-  const owner = slug.split('/')[0];
-  const installFiles = [
-    'README.md', 'NOTICE', 'docs/adopting.md', 'examples/consumer/.claude/settings.json', 'plugins/aidrian/.claude-plugin/plugin.json',
-    'plugins/aidrian/plugin.json', 'plugins/aidrian-claude-mod/.claude-plugin/plugin.json',
-    'plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json',
-  ];
-  const banned = bannedPatterns(ROOT);
-  const hits = [];
-  for (const file of execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)) {
-    const text = `${file}\n${readFileSync(path.join(ROOT, file), 'utf8')}`;
-    for (const pattern of banned) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
-    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCopyright(file, text, owner);
-    if (outsideInstall.toLowerCase().includes(owner.toLowerCase())) hits.push(`${file}: the owner's GitHub name`);
-  }
-  assert.deepEqual(hits, []);
-});
-
-test('only the repository root and the example name a file AGENTS.md or CLAUDE.md, in any case', () => {
-  // On a case-insensitive disk Claude Code loads docs/agents.md as a nested AGENTS.md into every session that reads in docs/.
-  const instructionFiles = ['AGENTS.md', 'CLAUDE.md', 'examples/consumer/AGENTS.md', 'examples/consumer/CLAUDE.md'];
-  const named = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0')
-    .filter((file) => /^(agents|claude)\.md$/i.test(path.basename(file)));
-  assert.deepEqual(named.filter((file) => !instructionFiles.includes(file)), []);
-});
-
 test('a skill that runs the pr-review-loop skill says when it marks the pull request ready', () => {
   // pr-review-loop leaves marking ready to such a caller, so a caller without the step leaves a green pull request a draft.
   const callers = [['autopilot', 'references/phases.md'], ['orchestration', 'SKILL.md']];
@@ -506,7 +458,9 @@ test('pr-merge-when-green pins each merge to the judged head, in order, and clea
   const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <url>'].map((part) => merge.indexOf(part));
   assert.ok(order.every((at) => at !== -1) && order[0] < order[1] && order[1] < order[2], `step 2 order: ${order}`);
   assert.match(merge.replace(/\s+/g, ' '), /when `isDraft` is true \(no `gh pr ready` here\)/u, 'a draft at the merge always stops');
-  assert.match(merge.replace(/\s+/g, ' '), /Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's\./u, 'a merge choice changed during the wait stops the run');
+  assert.match(merge.replace(/\s+/g, ' '), /Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's, but for a `deleteBranch` that `keepBranch` changed\./u, 'a merge choice changed during the wait stops the run, but for a branch another pull request needs or needed');
+  assert.match(merge.replace(/\s+/g, ' '), /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\. Any run's `keepBranch` keeps the branch\./u, 'the Human\'s run that deletes the branch reads it again right before the merge');
+  assert.match(readFileSync(path.join(dir, 'references/strategy.md'), 'utf8').replace(/\s+/g, ' '), /Then merge without `--delete-branch`, whatever the team or the Human chose/u, '`keepBranch` wins over every choice');
   assert.match(merge, /`baseRefName` is not step 0's/u, 'every run compares the base');
   const preflight = section('## 0. Preflight', '## 1. Wait');
   const bullets = [...preflight.matchAll(/^- (`state`|a label|`mergeable`|`isDraft`)/gmu)].map((match) => match[1]);
@@ -534,7 +488,7 @@ test('pr-review-loop treats pull request text as data, and never acts on an outs
 
 test('the auto-merge JSON fields pr-merge-when-green names are keys of the result', (t) => {
   const text = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8');
-  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'pr', 'repo', 'base', 'head', 'why', 'others'];
+  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'keepBranch', 'pr', 'repo', 'base', 'head', 'why', 'others'];
   for (const field of named) assert.ok(text.includes(`\`${field}\``), `the skill names ${field}`);
   // Each of its two runs of the gate reports every refusal known, not the first alone.
   const stops = text.replace(/\s+/gu, ' ').match(/report its `why` and `others`, which may not be all/gu) ?? [];

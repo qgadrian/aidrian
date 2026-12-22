@@ -1,7 +1,10 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { linear, verify } from '../scripts/opencode-tracker-read-proof.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { run as runIdentity } from '../scripts/opencode-identity-proof.mjs';
+import { linear, trackerFailure, trackerProbe, verify } from '../scripts/opencode-tracker-read-proof.mjs';
 import { expandTracker, trackerById } from '../plugins/aidrian/lib/trackers/index.mjs';
 
 const run = (script, status = 0) => ({ step: 'run', script: `hook-${script}.mjs`, status });
@@ -20,6 +23,50 @@ const proof = {
     '{"workspace":"probe"}', 'inert-probe-complete',
   ].map((content, i) => ({ content, tool_call_id: `call_root_${i}` })),
 };
+
+test('the identity runner returns the tracker release only after reading all evidence', async () => {
+  for (const fixture of [undefined, linear]) {
+    const probe = trackerProbe(fixture);
+    const events = proof.events.map(row => ({ ...row, version: '2.10.0' }));
+    const launch = async (_command, _args, { cwd }) => {
+      const results = structuredClone(proof.results);
+      if (fixture) results[1].content = fixture.workspace;
+      probe.calls(false, results);
+      const lines = (name, rows) => writeFileSync(join(cwd, name), rows.map(row => JSON.stringify(row)).join('\n'));
+      lines('events', events);
+      lines('trace', proof.trace);
+      lines('received', proof.received);
+      mkdirSync(join(cwd, 'state/aidrian/sessions'), { recursive: true });
+      lines('state/aidrian/sessions/ses_probe.tracker.json',
+        [{ ...proof.record, value: fixture?.tracker.workspace.expect ?? proof.record.value }]);
+    };
+    const replay = () => runIdentity(probe, { launch, checkBase() {} });
+    assert.equal(await replay(), '2.10.0');
+    events[1].version = '2.10.1';
+    await assert.rejects(replay(), error => trackerFailure(error) ===
+      'Tracker read proof failed at the tool calls. Check stable OpenCode 2.x and the private temporary directory.');
+  }
+});
+
+test('both tracker configurations report one stable release across all three calls', () => {
+  for (const fixture of [undefined, linear]) {
+    const sample = structuredClone(proof);
+    if (fixture) {
+      sample.record.value = fixture.tracker.workspace.expect;
+      sample.results[1].content = fixture.workspace;
+    }
+    const events = version => sample.events.map(row => ({ ...row, version }));
+    for (const version of ['2.10.0', '2.12.34', '2.6.6']) {
+      assert.equal(verify({ ...sample, events: events(version) }, fixture), version);
+    }
+    for (const version of [undefined, '2.12', '2.12.34-beta', '2.01.0', '3.0.0', ['2.12.34']]) {
+      assert.throws(() => verify({ ...sample, events: events(version) }, fixture));
+    }
+    for (const index of [0, 1, 2]) {
+      assert.throws(() => verify({ ...sample, events: events('2.12.34').with(index, sample.events[index]) }, fixture));
+    }
+  }
+});
 
 test('Linear defaults select both direct tools and record the synthetic workspace URL', () => {
   const value = 'https://linear.app/probe';

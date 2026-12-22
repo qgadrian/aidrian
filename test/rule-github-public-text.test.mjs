@@ -148,6 +148,12 @@ test('a body file another command on the line changes is refused with that cause
   assert.equal(run(`gh pr edit 3 --body-file ${file}`), null, 'gh as its own command reads the file');
 });
 
+test('a body file the line changes by a relative name after a later cd is not read from the disk', (t) => {
+  const run = project(t, WITH_PATTERNS, { 'bad.md': BAD, 'good.md': GOOD });
+  assert.match(run(`git push && cd ${run.dir} && cp bad.md good.md && gh pr comment 3 -F ${path.join(run.dir, 'good.md')}`) ?? '', /^Blocked/u);
+  assert.equal(run(`git push && cd ${run.dir} && gh pr comment 3 -F ${path.join(run.dir, 'good.md')}`), null);
+});
+
 test('a body the rule cannot read names its own cause first', (t) => {
   const run = project(t);
   for (const [command, cause] of [

@@ -101,6 +101,7 @@ export function nativeConsent(directory, role, choice) {
 export function inspectRoles(agents, catalog) {
   const roles = [];
   const conflicts = [];
+  let coordinatorIssue;
   for (const agent of agents) {
     const primary = agent.id === coordinator;
     const id = primary ? 'aidrian-orchestrator' : agent.id;
@@ -113,6 +114,7 @@ export function inspectRoles(agents, catalog) {
       return broad >= 0 && relevant.slice(broad).every(p => p.effect === rule.effect);
     });
     if (agent.mode !== mode || agent.system !== expected.system || !restricted) {
+      if (primary && agent.mode === mode) coordinatorIssue = restricted ? 'instructions' : 'permissions';
       conflicts.push(agent.id);
       continue;
     }
@@ -121,7 +123,7 @@ export function inspectRoles(agents, catalog) {
   // Hidden and conflicting definitions are present, never candidates for later installation.
   const present = new Set(agents.map(agent => agent.id));
   const candidates = Object.keys(catalog).filter(id => specialist(id) && !present.has(id));
-  return { roles, conflicts, candidates, adaptiveEffort: true, adaptiveModels: true };
+  return { roles, conflicts, candidates, ...(coordinatorIssue && { coordinatorIssue }), adaptiveEffort: true, adaptiveModels: true };
 }
 
 // A native model without a variant requests its own default. It must not
@@ -161,9 +163,21 @@ export function assignment(role, overrides, parent) {
   return { ref, sources };
 }
 
+export class CoordinatorError extends Error {}
+
+function coordinatorError(issue) {
+  if (issue === 'permissions') return new CoordinatorError('aidrian-coordinator permissions differ. Check the effective deny rules.');
+  if (issue !== 'instructions') return new CoordinatorError('Coordinator missing or modified. Check the native profile and permissions.');
+  return new CoordinatorError([
+    'aidrian-coordinator instructions differ from the installed package. The role may be outdated or edited.',
+    'From the matching installed aidrian package, preview instruction updates: node scripts/opencode-agent-setup.mjs sync --managed',
+    'Review preserved, edited or unmanaged definitions manually.',
+  ].join('\n'));
+}
+
 export function launchPlan(profile, overrides, models, selected) {
   const primary = profile.roles.find(role => role.id === coordinator);
-  if (!primary) throw new Error('Coordinator missing or modified. Check the native profile and permissions.');
+  if (!primary) throw coordinatorError(profile.coordinatorIssue);
   const children = profile.roles.filter(role => role !== primary);
   if (!children.length) throw new Error('Install at least one matching specialist role.');
   const resolve = (role, parent) => {

@@ -33,7 +33,7 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 
 ## Project setup
 
-Run this skill from a checkout of the pull request's repository. Read `references/project-setup.md`, which says why,
+Run this skill from a checkout of the pull request's repository. Read `references/project-setup.md`
 when a verdict surprises you or `aidrian pr auto-merge` says off. Never add an entry on your own during a merge run.
 
 ## 0. Preflight
@@ -53,7 +53,7 @@ Keep `baseRefName` for step 2. The auto-merge JSON's `strategy`, `deleteBranch`,
   unless it exits 0, its `pr` is `<n>`, its `repo` is `<owner>/<repo>`, ignoring case, and its `base` is `baseRefName`.
 - The Human's run: they fill only the choices the Human left out. On exit 3, report its stderr; those choices keep the branch and worktree.
 
-Then pick the strategy as `references/strategy.md` says, and stop when the chosen one is not allowed.
+Then settle the strategy and `keepBranch` as `references/strategy.md` says, and stop when the strategy is not allowed.
 
 Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another repository. Stop and report when:
 
@@ -87,14 +87,13 @@ echo "exit $code head $head now $(gh pr view <n> --repo <owner>/<repo> --json he
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 3 | error | stop with the error |
 
-A required check that has not reported yet keeps the verdict pending.
-
 ## 2. Merge
 
 Read the hard rules again. Right before each merge attempt, the retry too:
 
-1. Unattended run: run step 0's `aidrian pr auto-merge` again. Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`,
-   and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's.
+1. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again. Any run's `keepBranch` keeps the branch.
+   Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`,
+   and `deleteWorktree` are step 0's, but for a `deleteBranch` that `keepBranch` changed.
    Then report its `why` and `others`, which may not be all, as data.
 2. Run step 0's `gh pr view` again, last: a label such as `do-not-merge` can arrive without a new commit. Stop on any
    of its stop conditions, when `isDraft` is true (no `gh pr ready` here), when `baseRefName` is not step 0's, or when `headRefOid` is not `<sha>`.
@@ -102,12 +101,12 @@ Read the hard rules again. Right before each merge attempt, the retry too:
 Then run this once:
 
 ```bash
-gh pr merge <url> --<strategy> --match-head-commit <sha>   # step 0's <url>; add --delete-branch when the run deletes it
+gh pr merge <url> --<strategy> --match-head-commit <sha>   # step 0's <url>; add --delete-branch to delete it
 ```
 
 With `--dry-run`, print the command and stop.
 A strategy-not-allowed error ends the run. If the merge fails for a new commit, a race, or a branch-protection mismatch,
-run step 1 once more, and retry once with the `<sha>` it printed when the verdict is still ready; otherwise stop and report.
+rerun step 1, and retry once with the `<sha>` it printed when still ready; else stop and report.
 
 ## 3. Confirm
 
@@ -117,7 +116,6 @@ Once `gh pr merge` succeeded, run § Confirm of `references/after-merge.md`: it 
 
 Report the `aidrian pr checks` line as printed, the detail from `aidrian pr checks <n> -R <owner>/<repo> --json`,
 `mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase.
-Then end the run.
 
 ## 5. Cleanup
 

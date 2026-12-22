@@ -65,15 +65,30 @@ const NEVER_TESTS = new Set([
 // of only NEVER_TESTS programs, `aidrian` commands other than `test changed`, and nothing.
 export function mayRunTests(command, cwd = null) {
   try {
-    return walkCommands(command, cwd).some(({ invocation }) => {
-      if (invocation.dynamic) return false;
-      const own = aidrianArgs(invocation);
-      if (own) return own[0]?.text === 'test';
-      return typeof invocation.program === 'string' && invocation.program !== '' && !NEVER_TESTS.has(invocation.program);
-    });
+    return walkCommands(command, cwd).some(({ invocation }) => mayBeTestRun(invocation));
   } catch {
     return false;
   }
+}
+
+// gh's own commands, none a test runner. One missing here only costs the look for its project, as
+// `extension` is, whose `exec` runs an extension.
+const GH_COMMANDS = new Set(['agent-task', 'alias', 'api', 'attestation', 'auth', 'browse', 'cache', 'co', 'codespace', 'completion', 'config', 'copilot',
+  'discussion', 'event', 'gist', 'gpg-key', 'help', 'image', 'issue', 'label', 'licenses', 'org', 'pr', 'preview', 'project', 'release', 'repo',
+  'ruleset', 'run', 'search', 'secret', 'skill', 'ssh-key', 'status', 'variable', 'version', 'workflow']);
+
+// The folders of the line's commands that may be a test run, each as walkCommands gives it. One of gh's own commands, which
+// a line often holds beside a move into another checkout, is none; a gh extension may be a project's suite.
+export const testFolders = (command, cwd) => walkCommands(command, cwd)
+  .filter(({ invocation }) => mayBeTestRun(invocation) && !ghOwn(invocation)).map((entry) => entry.folder);
+const ghOwn = ({ program, args }) => program === 'gh' && (!args[0] || args[0].text.startsWith('-') || GH_COMMANDS.has(args[0].text));
+
+// Whether one `invocation` of a line could run tests (mayRunTests).
+function mayBeTestRun(invocation) {
+  if (invocation.dynamic) return false;
+  const own = aidrianArgs(invocation);
+  if (own) return own[0]?.text === 'test';
+  return typeof invocation.program === 'string' && invocation.program !== '' && !NEVER_TESTS.has(invocation.program);
 }
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -284,9 +299,9 @@ export function workingTree(cwd, read = runGit) {
     const tree = read(['write-tree'], cwd, { env });
     return tree.status === 0 ? tree.stdout.trim() : null;
   };
-  const others = read(['ls-files', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
+  const others = read(['ls-files', '-z', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
   const untrackedCode = others.status === 0
-    ? others.stdout.split('\n').filter((file) => file && (CODE_FILE.test(file) || TEST_FILE.test(file))).slice(0, UNTRACKED_MAX)
+    ? others.stdout.split('\0').filter((file) => file && (CODE_FILE.test(file) || TEST_FILE.test(file))).slice(0, UNTRACKED_MAX)
     : [];
   try {
     return { tree: write('-A'), trackedTree: write('-u'), untrackedCode };
@@ -328,7 +343,7 @@ export function outputText(output, persisted = null) {
 // The rows a finished shell call adds, one a test run on its top level: `exitZero` as runStatus takes it, before the
 // line's own reach, and `persisted` as outputText takes it. `tree` reads a folder's trees (workingTree), once a folder;
 // a row whose trees git cannot give keeps them null, so a claim it cannot support names why, and a run whose folder is
-// unknown reads none and says so. `keep` picks the runs by the folder each runs in, null when unknown, as the PostToolUse
+// unknown reads none and says so. `keep` picks the runs by the folder each runs in, null when unknown, and its command, as the PostToolUse
 // hook files each run with the project it runs in; `lineRuns`, how many runs
 // the whole line holds when other projects' configs read some of them, so the line's one count goes to a lone run only.
 export function checkRows({
@@ -337,17 +352,21 @@ export function checkRows({
 }) {
   const runs = testRuns(command, cwd, testing);
   if (!runs.length) return [];
-  const counts = runCounts(outputText(output, persisted));
+  const text = outputText(output, persisted);
+  const counts = runCounts(text);
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
-    if (!keep(folder)) return [];
+    if (!keep(folder, key)) return [];
     if (!trees.has(folder)) trees.set(folder, folder === null ? {} : tree(folder) ?? {});
     const { tree: full = null, trackedTree = null, untrackedCode = [] } = trees.get(folder);
     // One count for the line: with two runs on it, only the one whose status the line carries is judged by its exit.
     const own = (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
-    const status = exitNonzero && verdict === 'passed' ? 'unjudged' : verdict;
+    // `aidrian test changed` states its exit last: a nonzero one rules a pass out where a pipe hid the real status. A zero
+    // proves nothing, since a test can print the line too.
+    const hidden = !(exitZero && carries) && /\baidrian test changed\b/u.test(key) && Number([...text.matchAll(/^aidrian test changed: exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
+    const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];

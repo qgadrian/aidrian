@@ -1,7 +1,20 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-brief-compaction-proof.mjs';
+import { runCompaction, verify } from '../scripts/opencode-brief-compaction-proof.mjs';
+import { runAssignments } from '../scripts/opencode-assignment-proof.mjs';
+import { cliVersion } from '../scripts/opencode-proof-version.mjs';
+
+for (const pair of [runCompaction, runAssignments]) {
+  test(`${pair.name} compares the validated CLI releases from both trials`, async () => {
+    const trial = second => {
+      const versions = ['2.10.0', second];
+      return pair(async () => cliVersion(`opencode v${versions.shift()}`));
+    };
+    await assert.rejects(trial('2.10.1'), /OpenCode release changed/u);
+    assert.equal(await trial('2.10.0'), '2.10.0');
+  });
+}
 
 const child = 'ses_child';
 function sample(compact) {

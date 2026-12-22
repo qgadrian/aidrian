@@ -7,6 +7,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { heldFolders, noteFeedbackFolder } from '../plugins/aidrian/lib/feedback-record.mjs';
+import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check } from '../plugins/aidrian/lib/rules/product-feedback-post.mjs';
 
 process.env.XDG_STATE_HOME = mkdtempSync(path.join(tmpdir(), 'aidrian-state-'));
@@ -210,6 +211,69 @@ test('a record that does not say limited false holds post, and so does a post be
   assert.match(member.run(chained), /Run `record` on its own first/u);
   const fresh = project(t);
   assert.ok(fresh.run(chained.replaceAll(member.body, fresh.body)), 'a record written in the same command');
+});
+
+const RULE_FILE = 'plugins/aidrian/lib/rules/product-feedback-post.mjs';
+
+test('a command that only names the rule\'s own file, or its joined word, is no post, a subagent\'s included', (t) => {
+  const p = project(t, { limited: true });
+  // One command of a line each: a refusal of any one refuses the whole.
+  const command = [
+    `git show origin/main:${RULE_FILE} | sed -n 1,90p`,
+    `printf '{"evidence":"${RULE_FILE} reads its own name as a call"}' | aidrian lesson update 83fd2b06 --triage -`,
+    `node -e "import('./${RULE_FILE}')"`,
+    `python3 edit.py ${RULE_FILE} plugins/aidrian/lib/rules/product-feedback-answer.mjs`,
+    'node --test test/product-feedback-post.test.mjs',
+    `git add ${RULE_FILE}`,
+    'git ls-files | xargs grep -n product-feedback-post',
+  ].join('\n');
+  assert.equal(p.run(command), null);
+  assert.equal(p.run(command, { ...p.main, agent_id: 'a1' }), null, 'subagent');
+});
+
+test('every form that can run a post stays held, also beside the name of the rule\'s file', (t) => {
+  const p = project(t, { limited: true });
+  const words = '\'pr\', \'product-feedback\', \'post\', \'7\'';
+  const forms = [
+    p.post,
+    `sh -c "npx ${p.post}"`,
+    `eval '${p.post}'`,
+    `cat <<'EOF' | bash\n${p.post}\nEOF`,
+    'echo 7 | xargs aidrian pr product-feedback post',
+    'echo 7 | parallel aidrian pr product-feedback post',
+    `find . -name x -exec ${p.post} \\;`,
+    `pnpm exec ${p.post}`,
+    `python3 -c "import subprocess; subprocess.run(['aidrian', ${words}])"`,
+    `python3 <<'EOF'\nimport subprocess; subprocess.run(['aidrian', ${words}])\nEOF`,
+    `node -e "require('child_process').execFileSync('aidrian', [${words}])"`,
+    'node -e "require(\'child_process\').execFileSync(\'aidrian\', \'pr/product-feedback/post/7\'.split(\'/\'))"',
+    `C='${p.post}'; eval "$C"`,
+    `B='${p.post}'; $B`,
+    'aidrian pr product-feedback "$ACTION" 7',
+    'X=product-feedback-post; aidrian pr "${X%-post}" "${X##*-}" 7',
+  ];
+  assert.equal(p.run(`cat ${RULE_FILE}`), null, 'the name alone refuses nothing, so each refusal below is the form\'s');
+  for (const command of forms) assert.ok(p.run(`cat ${RULE_FILE}; ${command}`), command);
+  assert.ok(p.run(`python3 run.py ${RULE_FILE} aidrian pr product-feedback post 7`), 'both among one command\'s words');
+});
+
+test('each host\'s shell call is judged the same: the file\'s name runs, and a post is held', (t) => {
+  const p = project(t, { limited: true });
+  // The payload each host sends, in the standard names the Bash hook reads: the rule sees the command only through these.
+  const hosts = {
+    'claude-code': { tool_name: 'Bash' },
+    codex: { tool_name: 'Bash', turn_id: 'turn_1' },
+    opencode: { tool_name: 'shell', opencode: { version: '2.6.7', info: {}, provider: 'localprobe', model: 'probe' } },
+  };
+  for (const [host, fields] of Object.entries(hosts)) {
+    const call = (command) => {
+      const input = normalizeHookInput({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: p.dir, transcript_path: p.transcript, ...fields, tool_input: { command } });
+      assert.equal(input.tool_name, 'Bash', `${host}: the name the hook runs its rules on`);
+      return check(input.tool_input.command, { cwd: input.cwd, input, env: {} });
+    };
+    assert.equal(call(`git show origin/main:${RULE_FILE} | sed -n 1,90p`), null, host);
+    assert.match(call(`npx ${p.post}`) ?? '', /product-feedback post/u, host);
+  }
 });
 
 test('the Bash hook runs the post rule and blocks with exit 2', (t) => {

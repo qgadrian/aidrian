@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { agentSnippet, setupRoot } from '../plugins/aidrian/opencode/agent-export.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
 import { quorumRoles } from '../plugins/aidrian/lib/quorum.mjs';
@@ -27,6 +28,85 @@ function fixture(t) {
   const run = (operation, apply = true) => setup(root, operation, [id], apply)[0].action;
   return { root, file, run };
 }
+
+function revision(root, role, edit) {
+  const file = join(root, 'agents', `${role}.md`);
+  const original = readFileSync(file, 'utf8');
+  const body = edit(original.split('\n').slice(2).join('\n'));
+  const checksum = createHash('sha256').update(body).digest('hex');
+  writeFileSync(file, `---\n# aidrian-managed ${role} ${checksum}\n${body}`);
+  return original;
+}
+
+test('managed sync previews only the installed custom subset and converges after approval', t => {
+  const { root } = fixture(t);
+  const sync = apply => setup(root, 'sync', ['--managed'], apply);
+  assert.deepEqual(sync(true), []);
+  assert.deepEqual(readdirSync(root), []);
+  const ids = ['aidrian-coordinator', ...Object.keys(readCatalog()).slice(0, 15)].sort();
+  setup(root, 'install', ids, true);
+  const originals = ids.map(role => revision(root, role, body => body.split('\n---\n')[0] + '\n---\n\nOld prompt\n'));
+  const read = () => ids.map(role => readFileSync(join(root, 'agents', `${role}.md`), 'utf8'));
+  const before = read();
+  const preview = sync();
+  assert.deepEqual(preview, ids.map(id => ({ id, action: 'sync' })));
+  assert.deepEqual(read(), before);
+  assert.deepEqual(sync(true), preview);
+  assert.deepEqual(read(), originals);
+  assert.deepEqual(sync(true), ids.map(id => ({ id, action: 'unchanged' })));
+  assert.equal(readdirSync(join(root, 'agents')).length, 16);
+});
+
+test('managed sync preserves non-instruction changes, disabled and retired roles and refuses ambiguous files', t => {
+  const { root, file } = fixture(t);
+  const ids = [id, 'aidrian-coordinator', 'aidrian-architect', 'aidrian-orchestrator', 'aidrian-designer'];
+  setup(root, 'install', ids, true);
+  const folder = join(root, 'agents');
+  revision(root, id, body => body.replace(/^permissions: .*$/mu, 'permissions: [{"action":"shell","resource":"*","effect":"deny"}]'));
+  revision(root, ids[1], body => body.replace('mode: primary', 'mode: subagent'));
+  revision(root, ids[2], body => `model: local/test\n${body}`);
+  revision(root, ids[3], body => body.replace(/^description: .*$/mu, 'description: old'));
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [ids[4]]: { disabled: true } } }));
+  revision(root, ids[4], body => `${body}old\n`);
+  writeFileSync(join(folder, 'aidrian-retired.md'), readFileSync(file, 'utf8').replace(`managed ${id}`, 'managed aidrian-retired'));
+  const read = () => readdirSync(folder).map(name => readFileSync(join(folder, name), 'utf8'));
+  const before = read();
+  const sync = () => setup(root, 'sync', ['--managed'], true);
+  assert.deepEqual(sync(), [...ids, 'aidrian-retired'].sort().map(id => ({ id, action: 'preserve' })));
+  assert.deepEqual(read(), before);
+  fs.appendFileSync(file, 'local edit');
+  assert.throws(sync, /Unmanaged or edited/u);
+  assert.ok(readFileSync(file, 'utf8').endsWith('local edit'));
+});
+
+test('managed sync stops if a JSON disable appears during staging', t => {
+  const { root, file, run } = fixture(t);
+  run('install');
+  revision(root, id, body => `${body}old\n`);
+  const before = readFileSync(file, 'utf8');
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, 'writeFileSync', (...args) => {
+    write(...args);
+    write(join(root, 'opencode.json'), JSON.stringify({ agents: { [id]: { disabled: true } } }));
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => setup(root, 'sync', ['--managed'], true), /changed during sync/u);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.deepEqual(readdirSync(join(root, 'agents')), [`${id}.md`]);
+});
+
+test('managed selector is exclusive to sync and cannot mix with other selectors', t => {
+  const { root } = fixture(t);
+  for (const [verb, ...args] of [['install'], ['remove'], ['sync', id], ['sync', '--review-team'], ['sync', '--managed']]) {
+    assert.throws(() => setup(root, verb, ['--managed', ...args], true), /Usage/u);
+  }
+  assert.deepEqual(readdirSync(root), []);
+});
 
 test('review team matches explicit default product roles on preview, rerun and removal', t => {
   const { root } = fixture(t);
@@ -135,6 +215,37 @@ test('publication stays on the destination filesystem and survives interrupted c
   assert.equal(run('install'), 'install');
   link(file, join(root, 'external'));
   assert.equal(run('remove'), 'preserve');
+});
+
+test('managed sync recovers interrupted writes only for eligible installed roles on apply', t => {
+  const { root, file } = fixture(t);
+  const folder = join(root, 'agents');
+  const stage = suffix => join(folder, `.agent-stage-99999999-12345678-1234-1234-1234-123456789ab${suffix}.tmp`);
+  const preserved = 'aidrian-architect';
+  const absent = 'aidrian-designer';
+  const stale = 'aidrian-coordinator';
+  setup(root, 'install', [id, preserved, absent, stale], true);
+  fs.renameSync(join(folder, `${absent}.md`), stage(1));
+  writeFileSync(join(root, 'opencode.json'), JSON.stringify({ agents: { [preserved]: {} } }));
+  fs.linkSync(join(folder, `${preserved}.md`), stage(2));
+  writeFileSync(stage(3), readFileSync(file, 'utf8').slice(0, -10));
+  fs.linkSync(file, stage(4));
+  fs.copyFileSync(file, stage(5));
+  fs.copyFileSync(join(folder, `${stale}.md`), stage(6));
+  const original = revision(root, stale, body => `${body}old\n`);
+  t.mock.method(process, 'kill', (pid, signal) => {
+    assert.deepEqual([pid, signal], [99999999, 0]);
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  const snapshot = () => readdirSync(folder).sort().map(name => [name, readFileSync(join(folder, name), 'utf8')]);
+  const before = snapshot();
+  const preview = setup(root, 'sync', ['--managed']);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(setup(root, 'sync', ['--managed'], true), preview);
+  for (const n of [4, 5, 6]) assert.equal(fs.existsSync(stage(n)), false);
+  assert.equal(readFileSync(join(folder, `${stale}.md`), 'utf8'), original);
+  const retained = ([name]) => name !== `${stale}.md` && !/ab[456]\.tmp$/u.test(name);
+  assert.deepEqual(snapshot().filter(retained), before.filter(retained));
 });
 
 test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {

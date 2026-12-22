@@ -16,6 +16,7 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { reviewEvidence, reviewPreflight } from '../lib/review-dispatch.mjs';
 
 // How many sessions the root walk reads at most, how many parent links, the last used, and root folders the bridge keeps,
 // and how long all the session reads of one call may take together: past that the call is sent with what was read.
@@ -36,9 +37,10 @@ const isFolder = (dir) => {
   }
 };
 
-// What one event of the standard tool `name` sends, { base, cwd, event, root, agent, info }, or { skip: <why> }:
+// What one event of the standard tool `name` sends, { base, cwd, event, root, agent, info, started }, or { skip: <why> }:
 // `base` the folder the script is spawned in, `cwd` the payload's, `root` the root of the calling session's tree, and
-// `agent` the calling session's id when the call is not the root session's own, or when who made it could not be read.
+// `agent` the calling session's id when the call is not the root session's own, or when who made it could not be read,
+// and `started` when the root was created, on a guarded shell call whose walk to the root finished.
 export async function callOf(runner, { blocking, name, event, info }) {
   if (!blocking && event.status !== 'completed') return { skip: 'status' };
   if (!blocking && name === 'Bash' && typeof event.input?.command !== 'string') return { skip: 'command' };
@@ -71,7 +73,8 @@ export async function callOf(runner, { blocking, name, event, info }) {
   const known = sessionFolder !== null || (typeof workdir === 'string' && path.isAbsolute(expandedOf(workdir, home)));
   if (!blocking && (cwd === null || !known)) return { skip: 'cwd' };
   const dispatcher = !blocking && name === 'Agent' ? session.dispatcher : undefined;
-  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity, turn };
+  const started = blocking && name === 'Bash' && Number.isSafeInteger(session.rootCreated) ? session.rootCreated : undefined;
+  return { base, cwd: cwd ?? base, event, root: session.root, agent: session.agent, dispatcher, info, identity, turn, started };
 }
 
 // Traces a `skip` for each route of a call sent nothing, and gives that call.
@@ -331,6 +334,41 @@ export function childTurn(messages, event) {
     if (message?.type !== 'assistant' || !valid(message.id)) return null;
   }
   return messages.filter(m => m?.id === boundary.id).length === 1 ? boundary.id : null;
+}
+
+// Use the idle snapshot already read for Stop. Only a final, single successful
+// shell call in an uninterrupted review turn can leave a review step pending.
+export function reviewDispatch(messages) {
+  const end = messages?.at(-1);
+  if (end?.type !== 'assistant' || end.finish !== 'stop' || end.error || end.retry ||
+      !Array.isArray(end.content) || end.content.some(p => p?.type === 'tool')) return null;
+  const last = messages.at(-2);
+  if (last?.finish !== 'tool-calls' || !Array.isArray(last.content)) return null;
+  const tools = last.content.filter(p => p?.type === 'tool');
+  const state = tools[0]?.state;
+  if (tools.length !== 1 || tools[0].name !== 'shell' || state?.status !== 'completed' ||
+      state.metadata?.exit !== 0 || state.metadata.truncated !== false || state.metadata.status !== 'completed' ||
+      !Array.isArray(state.content) || state.content.length !== 1 || state.content[0]?.type !== 'text') return null;
+  const evidence = reviewEvidence(state.input?.command, state.content[0].text);
+  const turn = evidence && childTurn(messages);
+  if (!turn) return null;
+  const ids = new Set([end.id]);
+  for (let i = messages.length - 2; i >= 0 && messages[i].type === 'assistant'; i--) {
+    const m = messages[i];
+    if (ids.has(m.id) || m.finish !== 'tool-calls' || m.error || m.retry || !Array.isArray(m.content)) return null;
+    ids.add(m.id);
+    const calls = m.content.filter(p => p?.type === 'tool');
+    if (calls.length !== 1) return null;
+    const part = calls[0];
+    if (part.state?.status !== 'completed') return null;
+    if (part.name === 'skill') {
+      const id = part.state.input?.id;
+      if (reviewPreflight(id)) continue;
+      return id === 'pr-review-loop' ? { evidence, turn } : null;
+    }
+    if (part.name !== 'shell' && part.name !== 'read') return null;
+  }
+  return null;
 }
 
 export function lastAssistantText(messages) {

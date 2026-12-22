@@ -88,7 +88,7 @@ export async function trial(proposals) {
     { action: '*', resource: '*', effect: 'deny' }, { action: 'read', resource: 'locale.json', effect: 'ask' },
   ] };
   let directory, captured;
-  await runBrief({
+  const version = await runBrief({
     server, observer, config: { agents: { translator: role, scout: role } },
     prepare(dir) { directory = dir; },
     check(events) {
@@ -101,13 +101,15 @@ export async function trial(proposals) {
   await assert.rejects(readProposal({ ...spec, session: children[0] }, ids[0], transport));
   const records = await Promise.all(ids.map(id => readProposal(spec, id, transport)));
   assert.ok(JSON.stringify(records) === JSON.stringify(expected));
+  if (process.argv[1] === import.meta.filename) {
+    console.log(`OpenCode ${version}: scout excluded, fresh and resumed translator proposals verified.`);
+  }
   return records;
 }
 
 if (process.argv[1] === import.meta.filename) {
   try {
     await trial();
-    console.log('OpenCode 2.6.6: scout excluded, fresh and resumed translator proposals verified.');
   } catch {
     console.error('OpenCode locale proof failed. Check the standalone host and sandbox.');
     process.exitCode = 1;

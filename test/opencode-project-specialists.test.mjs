@@ -9,9 +9,33 @@ import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
+import { verifyOffer } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
 const review = 'Review permissions before installation: agent ask rules can override global denials.';
+
+test('the 2.6.6 editor must see worktree removal alongside editing, but not delegation', () => {
+  const tools = ['edit', 'write', 'read', 'shell', 'question', 'glob', 'grep', 'skill', 'opencode_worktree_remove'];
+  const text = 'Role-synthetic-editor Synthetic-knowledge-marker Synthetic-local-guide-marker';
+  const check = (names, version = '2.6.6') => verifyOffer(version, 'synthetic-editor', { tools: names, text });
+  check(tools);
+  for (const name of tools) assert.throws(() => check(tools.filter(tool => tool !== name)), { message: `Missing ${name}` });
+  assert.throws(() => check([...tools, 'subagent']));
+  assert.throws(() => check(tools, '2.6.4'));
+});
+
+test('the reviewer sees discovery tools only and cannot load knowledge unattended', () => {
+  const tools = ['skill', 'read', 'grep', 'glob'];
+  const text = 'Role-synthetic-reviewer Synthetic-knowledge-marker';
+  const rejected = 'permission.rejected: non-interactive run cannot ask';
+  const check = (result, names = tools) => verifyOffer('2.6.6', 'synthetic-reviewer', { tools: names, text }, result);
+  check(rejected);
+  assert.throws(() => check(rejected, [...tools, 'opencode_worktree_remove']));
+  assert.throws(() => check(rejected, ['read', 'glob', 'skill']));
+  for (const result of ['permission.rejected', 'non-interactive run cannot ask', `${rejected} Body-knowledge-marker`]) {
+    assert.throws(() => check(result));
+  }
+});
 
 function setup(t, fields = '', skills = 'sample:guide') {
   const project = mkdtempSync(join(tmpdir(), 'specialists-'));

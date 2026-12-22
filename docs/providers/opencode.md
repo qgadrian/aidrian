@@ -104,6 +104,9 @@ Discovery does not mean permission to load. On OpenCode 2.6.6,
 the reviewer saw only the declared skill, while the editor with `Skill` saw both fixtures.
 The unattended reviewer received `permission.rejected` when loading `knowledge`. Use an
 attended session for approval; the export does not grant automatic access.
+The 2.6.6 probe also requires the editor's tool list to include `opencode_worktree_remove`.
+Removal [shares the `edit` permission](#limits). The probe checks the offer only:
+it neither authorizes nor requests removal.
 
 ### Managed global setup
 
@@ -786,6 +789,11 @@ Each server and its explicit `--server` clients share a fresh `OPENCODE_SERVER_P
 [OpenCode 2.6.6's CLI configuration](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/cli/src/env.ts#L7-L13)
 accepts that legacy name for both roles when `OPENCODE_PASSWORD` is absent.
 Neither case contacts a public repository or the shared service.
+
+For both refs the probe gives the private server three seconds to exit after `SIGTERM`
+and, if still running, three more after `SIGKILL`. It waits at most three additional seconds
+for the pipes to close. Without confirmed closure the probe fails and keeps the private
+temporary home. The loopback model and its connections close even on failure.
 
 - A branch entry, such as `#main`, is checked at OpenCode's startup and every 24 hours.
 - A tag entry, such as `#vX.Y.Z`, or a full commit stays where it is. To move it, change the tag in the entry.

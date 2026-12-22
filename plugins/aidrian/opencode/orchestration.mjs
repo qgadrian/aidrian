@@ -43,12 +43,17 @@ export function available(ref, models, role) {
   return ref;
 }
 
-const reserved = new Set(['build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
+// Keep the gate selectors out without loading the host and shell parsers into the cockpit.
+const reserved = new Set(['main', '*', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
   'aidrian', 'coordinator', 'orchestrator', ...Object.getOwnPropertyNames(Object.prototype)]);
+export function reservedSpecialist(id) {
+  return reserved.has(id) || id.startsWith('aidrian-');
+}
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function customId(id, catalog = {}) {
-  return typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id) && !reserved.has(id) &&
-    !id.startsWith('aidrian-') && !Object.hasOwn(catalog, id) && !Object.hasOwn(catalog, `aidrian-${id}`);
+  return typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id) && !reservedSpecialist(id) &&
+    !Object.hasOwn(catalog, id) && !Object.hasOwn(catalog, `aidrian-${id}`);
 }
 
 // Hash the entire server-side Agent.Info, including request options and ordered rules.

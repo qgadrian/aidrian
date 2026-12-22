@@ -175,7 +175,7 @@ test('unavailable session authorization stops only readable fresh coordinator ca
     const ctx = { session: { get } };
     await assert.rejects(applyChoices(ctx, event, catalog), /session authorization/u);
     for (const other of [null, {}, { ...event, input: {} }, { ...event, sessionID: undefined }, { ...event, agent: 'build' },
-      { ...event, input: { ...event.input, sessionID: 'ses_child' } }, ...[worker, 'general', 'explore', 'architect'].map(agent => ({ ...event, input: { agent } }))]) {
+      { ...event, input: { ...event.input, sessionID: 'ses_child' } }, ...[worker, 'main', 'general', 'explore', 'architect'].map(agent => ({ ...event, input: { agent } }))]) {
       await applyChoices(ctx, other, catalog);
     }
   }
@@ -189,7 +189,7 @@ test('only selected native definitions get fixed direct calls in the confirmed d
   const permissions = [{ action: '*', resource: '*', effect: 'allow' }, { action: 'edit', resource: 'private-path', effect: 'deny' }];
   const role = { id: 'translator', mode: 'subagent', hidden: false, permissions, system: 'private-system',
     request: { headers: { authorization: 'private-key' } } };
-  const agents = [role, ...['convention-scout', 'unused', 'general', 'explore', 'aidrian-other', 'architect', 'duplicate', 'duplicate']
+  const agents = [role, ...['convention-scout', 'unused', 'main', 'general', 'explore', 'aidrian-other', 'architect', 'duplicate', 'duplicate']
     .map(id => ({ ...role, id })), { ...role, id: 'primary', mode: 'all' }, { ...role, id: 'disabled', disabled: true },
     { ...role, id: 'hidden', hidden: true }, { ...role, id: 'conflict', model: { providerID: 'local', id: 'other' } }];
   const state = fixture();

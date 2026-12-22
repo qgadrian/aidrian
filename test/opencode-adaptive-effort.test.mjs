@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adaptiveEfforts, applyChoices, coordinator, effortGuidance, launchPlan, profileVersion, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, applyChoices, coordinator, effortGuidance, launchPlan, nativeConsent, profileVersion, projectRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { withProfile, templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { confirmSession, openSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { contextHook } from '../plugins/aidrian/opencode/session-hooks.mjs';
@@ -64,6 +64,55 @@ test('one-session authorization names the exact choices and cancellation creates
   assert.ok(prompt.message.includes(`${worker}: ${model}#low, ${model}#high (default: low)`));
   assert.match(prompt.message, /this session only/u);
   assert.ok(prompt.message.split('\n').includes(`aidrian-critic: ${model}#low`));
+});
+
+test('new sessions confirm fixed native selections separately from adaptive choices before creation', async () => {
+  const location = { directory: process.cwd() };
+  const role = { id: 'translator', ref, permissions: 'allow read', fingerprint: 'original' };
+  const profile = { ...raw, nativeRoles: [role, { ...role, id: 'unused' }] };
+  for (const stop of ['picker', 'confirmation', 'start', 'lost metadata']) {
+    const answers = [role.id, stop === 'picker' ? undefined : ':review'];
+    let stored, prompt, route;
+    const dialog = {
+      select({ title, options }) {
+        assert.match(title, /Optional native specialists/);
+        assert.equal(options[0].title, `Review assignments (${2 - answers.length} selected)`);
+        return answers.shift();
+      },
+      confirm(request) {
+        prompt = request;
+        return stop !== 'confirmation';
+      },
+    };
+    const session = {
+      create(plan) {
+        assert.ok(prompt);
+        stored = { ...structuredClone(plan), id: 'ses_new' };
+        if (stop === 'lost metadata') delete stored.metadata.aidrianNativeModels;
+        return stored;
+      },
+      get: () => stored,
+    };
+    const router = { current: () => ({ type: 'home' }), navigate: target => { route = target; } };
+    const start = () => confirmSession({ location, ui: { dialog, router }, client: { session } }, adaptive(), location, profile);
+    if (stop === 'lost metadata') await assert.rejects(start(), /did not retain/);
+    else await start();
+    assert.equal(answers.length, 0);
+    if (stop === 'picker') assert.equal(prompt, undefined);
+    else {
+      assert.ok(prompt.message.includes(`translator: ${model}#low · allow read`));
+      assert.ok(prompt.message.includes(`${worker}: ${model}#low, ${model}#high`));
+      assert.doesNotMatch(prompt.message, /unused/);
+    }
+    if (stop === 'picker' || stop === 'confirmation') assert.equal(stored, undefined);
+    assert.equal(route?.sessionID, stop === 'start' ? 'ses_new' : undefined);
+    if (stop !== 'start') continue;
+    assert.deepEqual(stored.metadata.aidrianNativeModels, {
+      translator: nativeConsent(location.directory, role, { model, effort: 'low' }),
+    });
+    assert.deepEqual(stored.metadata.aidrianEfforts, { [worker]: ['low', 'high'] });
+    assert.equal(stored.metadata.aidrianModels.translator, undefined);
+  }
 });
 
 test('fresh dispatch permits exact choices only; default, resumes and fixed profiles stay intact', async () => {

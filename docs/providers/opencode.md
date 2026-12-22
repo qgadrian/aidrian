@@ -38,7 +38,8 @@ node scripts/opencode-project-specialists.mjs /path/to/project local-reviewer lo
 
 Each ID must start with a lowercase ASCII letter or digit and contain only lowercase ASCII
 letters, digits and hyphens. The filename stem and frontmatter `name` must match it exactly.
-OpenCode built-ins (including hidden agents) and the `aidrian-` prefix are reserved.
+Project export and the native specialist picker reserve OpenCode built-ins (including hidden agents),
+the `main` session, `aidrian`, `coordinator`, `orchestrator`, `constructor` and the `aidrian-` prefix.
 Use a trusted, stable project root. Both directories below it must be real directories, and
 each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
 Duplicate IDs or any failed selection leave stdout empty.

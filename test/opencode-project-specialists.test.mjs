@@ -37,7 +37,8 @@ function rejected(result, reason) {
 
 test('rejects invalid and reserved IDs before lookup', t => {
   const { run } = setup(t);
-  for (const id of ['local_role', 'Local', 'aidrian-local', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary']) {
+  for (const id of ['local_role', 'Local', 'aidrian-local', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
+    'main', 'aidrian', 'coordinator', 'orchestrator', 'constructor']) {
     rejected(run(id), /Invalid or reserved/);
   }
 });

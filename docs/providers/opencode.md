@@ -2354,6 +2354,18 @@ one consistent host version throughout each run.
   transport, not model judgment, real confirmation or GitHub uploads.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog because its case runner uses Claude.
+  On macOS, `node scripts/opencode-skill-cases-proof.mjs` compares a disposable project copy with
+  the skill absent (tested on 2.6.6). Each arm starts with a fresh home and the same empty Git fixture.
+  Only the create and near-miss prompt bodies come from the shared evals, not their repository
+  scaffolds, permissions or graders. A scripted loopback provider requests the skill and checklist
+  only for create with the draft present. The proof checks catalog visibility, tool calls and returned
+  content, and no calls in the other three runs. It tests transport, not independent model selection,
+  false-positive rates, answer quality or improvement over baseline.
+  Separate probes on installed OpenCode 2.6.6 checked permission order and paths. After a blanket
+  deny, an exact project-relative read rule for `.opencode/skills/skill-writer/references/checklist.md`
+  allowed both relative and absolute read requests for that file and rejected a sibling `SKILL.md`.
+  An absolute rule rejected both forms. Appending a final `read` deny for `*` removed the read tool
+  from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides

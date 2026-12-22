@@ -244,6 +244,8 @@ profile fallback model and ordered permissions (resource patterns omitted). Nati
 conflicts, hidden, disabled, duplicate, built-in and reserved names are excluded. OpenCode
 reports effective definitions, not their origin: global roles can appear alongside project roles.
 No role is imported or registered. Host permissions still apply.
+Inspection omits the model reference for inherited roles and the variant for models that use
+their default. Both can appear in the picker without an explicit effort setting.
 
 Consent lasts for this session only, never a saved default, adaptive option or future installation.
 Each fresh direct call checks the directory, original ID, fixed model and fingerprint of the entire

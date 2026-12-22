@@ -56,6 +56,13 @@ function customId(id, catalog = {}) {
     !Object.hasOwn(catalog, id) && !Object.hasOwn(catalog, `aidrian-${id}`);
 }
 
+// The RPC validates JSON before serialization. Omit absent fields on the wire only.
+function inspectedModel(model) {
+  if (!model) return { source: 'inherit' };
+  const { providerID, id, variant } = model;
+  return { source: 'native', ref: { providerID, id, ...(variant !== undefined && { variant }) } };
+}
+
 // Hash the entire server-side Agent.Info, including request options and ordered rules.
 // Resource patterns can contain private paths or command arguments.
 export function nativeRoles(agents, catalog) {
@@ -73,8 +80,7 @@ export function nativeRoles(agents, catalog) {
       const tool = /^(?:\*|read|edit|write|shell|subagent|glob|grep|webfetch|websearch|external_directory|skill|question|bash)$/u.test(action) ? action : 'other';
       rules.push(`${effect} ${tool}${resource === '*' ? '' : ' (scoped)'}`);
     }
-    const ref = model && { providerID: model.providerID, id: model.id, variant: model.variant };
-    roles.push({ id, source: ref ? 'native' : 'inherit', ref, permissions: rules.join(' → ') || 'host defaults',
+    roles.push({ id, ...inspectedModel(model), permissions: rules.join(' → ') || 'host defaults',
       fingerprint: digest(agent) });
   }
   return roles;
@@ -104,8 +110,7 @@ export function inspectRoles(agents, catalog) {
       conflicts.push(agent.id);
       continue;
     }
-    const ref = agent.model;
-    roles.push({ id: agent.id, source: ref ? 'native' : 'inherit', ...(ref && { ref }) });
+    roles.push({ id: agent.id, ...inspectedModel(agent.model) });
   }
   // Hidden and conflicting definitions are present, never candidates for later installation.
   const present = new Set(agents.map(agent => agent.id));
@@ -131,7 +136,7 @@ export function projectRoles(roles, defaults = {}, local = {}) {
     if (personal.effort) effortSource = 'personal project';
     else if (effort) effortSource = native ? 'native' : 'team';
     const sources = { model: modelSource, effort: effortSource };
-    if (!model) return { id: role.id, effort, sources };
+    if (!model) return { id: role.id, ...(effort !== undefined && { effort }), sources };
     const resolved = { id: role.id, ref: reference({ model, effort }, role.id), sources };
     // Keep the installed pair for profile conflict checks across the project helper's JSON boundary.
     if (native && (personal.model || personal.effort)) resolved.nativeRef = native;

@@ -150,10 +150,14 @@ function entry(file) {
 const KNOWN_ENV = /^GIT_(?:CONFIG_(?:GLOBAL|NOSYSTEM|COUNT|KEY_\d+|VALUE_\d+)|EXEC_PATH|NO_REPLACE_OBJECTS|(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|TERMINAL_PROMPT|ASKPASS|SSH|SSH_COMMAND|EDITOR|SEQUENCE_EDITOR|PAGER|OPTIONAL_LOCKS)$/u;
 const KEY_ENV = /^(?:GIT_|(?:PATH|HOME|XDG_CONFIG_HOME|LANG|LANGUAGE|LC_[A-Z]+|SUDO_UID)$)/u;
 
+// A setting the environment gives that would bring in another config file or change how the repository is laid out: evidence
+// looks for those in the config files alone.
+const UNPLAIN_KEY = /^(?:include|extensions\.|core\.(?:worktree|bare|repositoryformatversion)$)/iu;
+
 // The part of `env` an answer depends on, or null when it may point git elsewhere or bring in another config file.
 function environmentKey(env) {
   const held = Object.entries(env).filter(([name, value]) => value !== undefined && KEY_ENV.test(name)).sort(([a], [b]) => (a < b ? -1 : 1));
-  if (held.some(([name, value]) => name.startsWith('GIT_') && (!KNOWN_ENV.test(name) || /^include/iu.test(value)))) return null;
+  if (held.some(([name, value]) => name.startsWith('GIT_') && (!KNOWN_ENV.test(name) || (name.startsWith('GIT_CONFIG_KEY_') && UNPLAIN_KEY.test(value))))) return null;
   return held.map(([name, value]) => `${name}=${value}`).join('\0');
 }
 
@@ -222,11 +226,19 @@ function evidence(cwd, question, configs) {
   if (question.index) seen.push(text(path.join(own, 'index')));
   let absent = false;
   for (const ref of question.refs) {
-    const found = follow(ref, (name) => path.join(name === 'HEAD' ? own : common, name), text, seen);
+    const found = follow(ref, (name) => placeIn(name === 'HEAD' ? own : common, name, marks), text, seen);
     if (found === null) return null;
     absent = !found;
   }
   return { seen, marks, absent };
+}
+
+// Where the ref `name` is in the git folder `folder`, with a mark of each folder between the two added to `marks`: one of
+// them swapped and put back changes nothing in the folders below it.
+function placeIn(folder, name, marks) {
+  const file = path.join(folder, name);
+  for (let at = path.dirname(path.dirname(file)); at.length > folder.length; at = path.dirname(at)) marks.push(folderMark(at));
+  return file;
 }
 
 // Adds to `seen` the files the ref `ref` is read from, through each ref it points at; `at(name)` is where a ref's own file

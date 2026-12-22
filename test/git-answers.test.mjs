@@ -4,14 +4,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
-import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { resetGitStall, runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
@@ -172,8 +172,8 @@ test('a call that can point git elsewhere, reads more than the kept files, or wr
   const twice = (args, options) => (ask(args, dir, options), ask(args, dir, options).ran);
   const folders = ['rev-parse', '--show-toplevel'];
   assert.equal(twice(folders, { env }), false);
-  for (const more of [{ GIT_DIR: path.join(dir, '.git') }, { GIT_CEILING_DIRECTORIES: dir }, { GIT_CONFIG_PARAMETERS: "'user.name=x'" }, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '/x' }, { GIT_CONFIG_GLOBAL: 'relative' }]) {
-    assert.equal(twice(folders, { env: { ...env, ...more } }), true, Object.keys(more).join());
+  for (const more of [{ GIT_DIR: path.join(dir, '.git') }, { GIT_CEILING_DIRECTORIES: dir }, { GIT_CONFIG_PARAMETERS: "'user.name=x'" }, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '/x' }, ...['core.worktree', 'Core.Bare', 'extensions.refStorage', 'core.repositoryFormatVersion'].map((key) => ({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: 'false' })), { GIT_CONFIG_GLOBAL: 'relative' }]) {
+    assert.equal(twice(folders, { env: { ...env, ...more } }), true, Object.values(more).join());
   }
   assert.equal(twice(folders, { env, form: null }), true, 'a call whose options are not known');
   for (const args of [
@@ -256,6 +256,23 @@ test('a repository that changes while git answers keeps no answer', POSIX, (t) =
   }, () => []);
   assert.equal(other.stdout, `${first}\n`);
   assert.equal(ask(main, dir, { env }).answer.stdout, `${run([['rev-parse', 'HEAD']])}\n`, 'another refs folder, for a moment');
+  // A folder further up a branch's name, and a file written over in place, then back.
+  run([['branch', 'a/b/c']]);
+  const deep = ['rev-parse', '--verify', '--quiet', 'refs/heads/a/b/c^{commit}'];
+  const [file, text] = [path.join(heads, 'a/b/c'), `${run([['rev-parse', 'HEAD']])}\n`];
+  const swap = () => (renameSync(path.join(heads, 'a'), away), mkdirSync(path.dirname(file), { recursive: true }), writeFileSync(file, `${first}\n`));
+  const back = () => (rmSync(path.join(heads, 'a'), { recursive: true }), renameSync(away, path.join(heads, 'a')));
+  for (const [name, change, undo] of [['a folder above', swap, back], ['a file written in place', () => writeFileSync(file, `${first}\n`), () => writeFileSync(file, text)]]) {
+    forgetGitAnswers();
+    const given = keptAnswer({ args: deep, cwd: dir, env, form: 'utf8' }, () => {
+      change();
+      const { answer } = ask(deep, dir, { env, form: null });
+      undo();
+      return answer;
+    }, () => []);
+    assert.equal(given.stdout, `${first}\n`);
+    assert.equal(ask(deep, dir, { env }).answer.stdout, text, name);
+  }
   const top = ['rev-parse', '--show-toplevel'];
   const [sub, moved] = [path.join(dir, 'sub'), path.join(dir, 'moved')];
   const moment = keptAnswer({ args: top, cwd: sub, env, form: 'utf8' }, () => {
@@ -298,17 +315,65 @@ test('the system`s config is looked for only when a question comes back, and a c
 });
 
 test('runGit keeps answers, and a test`s own spawn sees every call', POSIX, (t) => {
-  const { dir } = folder(t, INIT);
-  // process-proof: runGit itself must keep and give again what its real git answered
-  const before = runGit(['rev-parse', '--show-toplevel'], dir);
-  // process-proof: the second call goes the same way as the first, and starts no git
-  const again = runGit(['rev-parse', '--show-toplevel'], dir);
-  assert.deepEqual(shown(again), shown(before));
+  const { base, dir } = folder(t, INIT);
+  const PATH = gitNoting(base, 'exec "$REAL" "$@"');
+  const before = process.env.PATH;
+  t.after(() => (process.env.PATH = before));
+  process.env.PATH = PATH;
+  const log = path.join(base, 'log');
+  // process-proof: runGit itself must reach git once and give that answer again, which only a real call shows
+  const answers = [1, 2, 3].map(() => shown(runGit(['rev-parse', '--show-toplevel'], dir)));
+  assert.deepEqual(answers, Array(3).fill({ status: 0, stdout: `${dir}\n`, stderr: '' }));
+  assert.equal(readFileSync(log, 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 1, 'git ran once for the three');
   t.after(() => stubGitSpawn());
   stubGitSpawn(() => ({ status: 0, stdout: 'faked', stderr: '' }));
   // process-proof: a stand-in spawn answers this one, so no git starts
   const faked = runGit(['rev-parse', '--show-toplevel'], dir);
   assert.equal(faked.stdout, 'faked');
+});
+
+// A PATH whose git writes its arguments to `base`/log and then runs `script`, with git's own place in $REAL.
+function gitNoting(base, script) {
+  const bin = path.join(base, 'bin');
+  mkdirSync(bin);
+  const found = process.env.PATH.split(path.delimiter).map((each) => path.join(each, 'git')).find((file) => existsSync(file));
+  writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nREAL='${found}'\necho "$*" >> '${path.join(base, 'log')}'\n${script}\n`, { mode: 0o755 });
+  return `${bin}${path.delimiter}${process.env.PATH}`;
+}
+
+test('a git that never names the system`s config holds back no other call', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  env.PATH = gitNoting(base, 'case "$*" in *" var "*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
+  t.after(resetGitStall);
+  // process-proof: only a git that does not end shows what its timeout leaves behind, and the calls after it must run
+  const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
+  assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
+  assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
+});
+
+test('a git that names no full path for the system`s config has no answer kept', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  env.PATH = gitNoting(base, 'case "$*" in *" var "*) echo etc/gitconfig; exit 0 ;; esac\nexec "$REAL" "$@"');
+  // process-proof: only counting the starts of a real git shows that every question still reaches it
+  const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
+  assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
+  assert.equal(readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 6);
+});
+
+test('a config text too large to keep is parsed each time, and the kept ones stay within one limit', () => {
+  let ran = 0;
+  const parse = (text) => parseOnce(text, 'limit', () => (ran += 1, { status: 0, stdout: text }));
+  const large = (name) => `${name}${'x'.repeat(1024 * 1024)}`;
+  assert.deepEqual([parse(large('a')), parse(large('a')), ran].at(-1), 1);
+  parse(large('b'));
+  parse(large('a'));
+  assert.equal(ran, 3, 'the second one passed the limit, so the first was dropped');
+  const over = 'y'.repeat(3 * 1024 * 1024);
+  parse(over);
+  parse(over);
+  assert.equal(ran, 5);
 });
 
 test('a file with a `[` in its name that a commit lacks is not there, not empty', POSIX, (t) => {

@@ -45,8 +45,35 @@ function delegated() {
   { role: 'user', content: `<background-result kind="subagent" sessionID="ses_123" state="completed" description="${input.description}">
 ${marker}
 </background-result>` });
-  return { trial, root, child };
+  return { trial, root, child, pending: root.slice(0, -1) };
 }
+
+for (const wait of [false, true]) {
+  const timing = wait ? 'with a pending receipt' : 'without a pending receipt';
+  test(`delegated knowledge completes in five leaf steps ${timing}`, () => {
+    const { trial, root, child, pending } = delegated();
+    let step = 2;
+    if (wait) {
+      assert.equal(trial.call({ messages: pending }, step++), undefined);
+      assert.equal(trial.reply(), 'Waiting.');
+    }
+    const id = `call_${step + 1}`;
+    assert.deepEqual(trial.call({ messages: child }, step++), ['read', { path: doc }]);
+    assert.equal(trial.call({ messages: [...child, ...read(id)] }, step++), undefined);
+    assert.equal(trial.reply(), marker);
+    assert.equal(trial.call({ messages: root }, step), undefined);
+    assert.equal(trial.reply(), 'Done.');
+    trial.verify();
+    assert.equal(trial.expectedSteps, 5);
+    assert.equal(trial.leafSteps(), trial.expectedSteps);
+  });
+}
+
+test('a second pending dispatch is rejected', () => {
+  const { trial, pending } = delegated();
+  trial.call({ messages: pending }, 2);
+  assert.throws(() => trial.call({ messages: pending }, 3), /repeated pending dispatch/);
+});
 
 test('a completed dispatch cannot substitute for the specialist reminder and read', () => {
   const { trial, root, child } = delegated();

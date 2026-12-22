@@ -62,6 +62,15 @@ export function verify(events, child, compact) {
   assert.deepEqual(final.calls, [...retained, call('resume', resumed.message, follow(child))]);
 }
 
+export function reply(res, streaming, content, tokens = 42) {
+  const message = { role: 'assistant', content };
+  const usage = { prompt_tokens: tokens, completion_tokens: 4 };
+  if (streaming) return stream(res, message, false, usage);
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ id: 'chatcmpl-test', model: 'probe', created: 1, object: 'chat.completion',
+    usage, choices: [{ index: 0, message, finish_reason: 'stop' }] }));
+}
+
 function provider(compact) {
   let child;
   let summaries = 0;
@@ -74,14 +83,7 @@ function provider(compact) {
       for await (const chunk of req) text += chunk;
       const { messages, stream: streaming } = JSON.parse(text);
       const kind = req.headers['x-kind'];
-      const answer = (content, tokens = 42) => {
-        const message = { role: 'assistant', content };
-        const usage = { prompt_tokens: tokens, completion_tokens: 4 };
-        if (streaming) return stream(res, message, false, usage);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ id: 'chatcmpl-test', model: 'probe', created: 1, object: 'chat.completion',
-          usage, choices: [{ index: 0, message, finish_reason: 'stop' }] }));
-      };
+      const answer = (content, tokens) => reply(res, streaming, content, tokens);
       if (kind === 'compaction') {
         assert.ok(child && compact && !resumed);
         summaries++;
@@ -114,20 +116,20 @@ function provider(compact) {
   } };
 }
 
-async function run(compact) {
+export async function runBrief({ server, beginResume, check, config = {}, observer = observe, prepare, prompt = 'Run the probe' }) {
   const base = realpathSync(tmpdir());
   checkParents(base);
   const dir = mkdtempSync(path.join(base, 'brief-compact-'));
   const file = name => path.join(dir, name);
-  const { server, beginResume, check } = provider(compact);
   try {
+    prepare?.(dir);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     writeFileSync(file('package.json'), JSON.stringify({ name: 'brief-compact', type: 'module', exports: { '.': './observer.mjs' } }));
     writeFileSync(file('observer.mjs'), `import { appendFileSync } from 'node:fs';
-      export default { id: 'brief-compact', setup: ctx => (${observe})(ctx,
+      export default { id: 'brief-compact', setup: ctx => (${observer})(ctx,
         event => appendFileSync(${JSON.stringify(file('events'))}, JSON.stringify(event) + '\\n')) };`);
-    writeFileSync(file('opencode.json'), JSON.stringify({ plugins: [dir], model: 'localprobe/probe', small_model: 'localprobe/probe',
+    writeFileSync(file('opencode.json'), JSON.stringify({ ...config, plugins: [dir], model: 'localprobe/probe', small_model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible',
         options: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'dummy' },
         models: { probe: { name: 'probe', tool_call: true, limit: { context: 64000, output: 4096 } } } } } }));
@@ -139,10 +141,12 @@ async function run(compact) {
     const exec = (...args) => promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, ...args],
       { cwd: dir, env, timeout: 45000 });
     assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
-    await exec('run', '--standalone', 'Run the probe');
+    await exec('run', '--standalone', prompt);
     const events = () => readFileSync(file('events'), 'utf8').trim().split('\n').map(JSON.parse);
-    beginResume();
-    await exec('run', '--standalone', '-s', events()[0].parent, 'Resume the child');
+    if (beginResume) {
+      beginResume();
+      await exec('run', '--standalone', '-s', events()[0].parent, 'Resume the child');
+    }
     check(events());
   } finally {
     server.close();
@@ -152,6 +156,6 @@ async function run(compact) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await run(false);
-  await run(true);
+  await runBrief(provider(false));
+  await runBrief(provider(true));
 }

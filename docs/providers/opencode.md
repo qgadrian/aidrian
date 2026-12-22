@@ -896,6 +896,15 @@ compaction nor permission to write handoff files. `node scripts/opencode-brief-c
 verified that the original dispatch vanished from the parent's active context after automatic
 compaction, both before resume and at child idle. It remained available in the uncompacted control.
 
+`node scripts/opencode-assignment-proof.mjs` ran one isolated OpenCode 2.6.6 root each for Build
+and `aidrian-coordinator`. Both requested explorer then code reviewer in parallel. Each parent
+received the reviewer's marker first and the explorer's after a summary request. Both result IDs
+matched the corresponding dispatch and child request. The loopback provider copied the first
+marker into the summary and combined both markers into a filename on the next parent request.
+Each root completed the authorized read with one completed compaction in context, and the provider
+received the synthetic file contents. This verifies delivery and tool execution under a scripted
+sequence, not whether a model preserves results, judges them correctly or chooses to continue.
+
 `node scripts/opencode-launch-proof.mjs` observed `execute.after` before child idle and retained
 the original marker through parent compaction. The bridge parses the original prompt
 at launch, keeping only marker paths and session details in memory for up to 256 launches.

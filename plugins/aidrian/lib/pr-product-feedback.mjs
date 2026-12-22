@@ -427,14 +427,14 @@ function answerFor(number, item, state, entry, decidedBy = 'human') {
 // needs, command }. The answer rule takes an answer to that question whose label is one of these, alone or with
 // " (Recommended)" after it. `decided` is offered only where it releases a held verdict (notFinalProblem). A command
 // names the pull request by its URL and holds no word the shell or the rule cannot read; the value a decision needs is a
-// quoted placeholder, in the first of the ways `needs` names.
+// quoted placeholder, in the first of the ways `needs` names. A minor item's `defer` needs a reason too (tableProblem).
 function askFor(pr, item, entry) {
   const url = shellQuote(`https://${pr.host}/${pr.repo}/pull/${pr.number}`);
   const open = openDecisions(item, entry).filter((decision) => decision !== 'covered' && (decision !== 'decided' || heldFor(item, entry)));
   return {
     question: askQuestion({ pr: pr.number, id: item.id, title: item.title }),
     options: open.map((decision) => {
-      const needs = DECISION_NEEDS[decision] ?? null;
+      const needs = DECISION_NEEDS[decision] ?? (decision === 'defer' && item.kind === 'minor' ? DECISION_NEEDS.drop : null);
       const value = needs ? ` ${needs.split(' or ')[0].replace(/ (<[^>]+>)$/u, " '$1'")}` : '';
       return { label: labelOf(decision), decision, needs, command: `aidrian pr product-feedback answer ${url} ${item.id} ${decision} --by human${value}` };
     }),

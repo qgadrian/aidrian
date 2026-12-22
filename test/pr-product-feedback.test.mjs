@@ -1546,7 +1546,7 @@ test('items prints for each open item a question and labels that record on the f
   const r = repo(t);
   const at = new Date('2026-11-03T10:00:00.000Z').toISOString();
   recorded(t, r, [finding('F1', 'The page says "Save your work" and "No table"'), finding('F2', 'No table', { owner: 'product-manager' })],
-    { extra: [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }] });
+    { extra: [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }, { source: 'product-manager', title: 'A wider margin', kind: 'minor' }] });
   rewrite(r, (value) => { value.recorded_at = at; });
   const listed = () => JSON.parse(run(t, r, ['items', '7', '--json']).out.join('\n')).items;
   const [quoted, , plain] = listed();
@@ -1589,7 +1589,7 @@ test('items prints for each open item a question and labels that record on the f
   assert.notEqual(run(t, r, ['items', '7', '--json']).code, 0);
   writeFileSync(r.file, good);
   // Nothing is left to ask on an answered item, and a fix to re-check asks the Human nothing.
-  assert.deepEqual(listed().map(({ state, ask }) => [state, ask]), [['answered', null], ['answered', null], ['answered', null]]);
+  assert.deepEqual(listed().map(({ state, ask }) => [state, ask]), [['answered', null], ['answered', null], ['answered', null], ['answered', null]]);
   assert.equal(run(t, r, ['answer', '7', 'PF3', 'fix-now', '--by', 'human']).code, 0);
   assert.deepEqual([listed()[2].state, listed()[2].ask], ['not_rechecked', null]);
 });

@@ -17,6 +17,7 @@
 // budget, naming each such file and the two ways out on stderr, or when the budget file cannot be read. It exits 1 too
 // when a file that started left no row, naming the file, or when the log cannot be read, as when it was removed or
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
+// With AIDRIAN_TEST_GIT=real, git answers every fixture call (quick-git.mjs), and no count is held to a budget.
 //
 // Summary: the last lines on stderr name each failing file's first failure, what the budget check found, and the exit
 // status (run-failures.mjs), so a run read through `tail` keeps why it failed.
@@ -181,7 +182,9 @@ function judge(lines, unreadable) {
   if (lost.length) attempt('name the files that left no row', () => process.stderr.write(`\n${lost.join('\n')}\n`));
   let over;
   try {
-    over = overBudget(lines, readBudget());
+    const budget = readBudget();
+    // The budget counts a run with quick fixture calls; with git answering them all, only a lost row is judged.
+    over = process.env.AIDRIAN_TEST_GIT === 'real' ? [] : overBudget(lines, budget);
   } catch (error) {
     attempt('name the budget it could not read', () => process.stderr.write(`Could not read the child-process budget ${BUDGET_FILE}: ${error.message}\n`));
     return [...lost, `The child-process budget ${BUDGET_FILE} could not be read.`];

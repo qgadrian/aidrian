@@ -128,9 +128,11 @@ function folder(t, budget) {
 
 // The script run in `dir`. A runner started inside a test reports as that test's child unless NODE_TEST_CONTEXT is gone.
 // `node` holds node's own arguments for the script's process, such as an --import.
-function runTests({ dir, temp }, args, node = []) {
+function runTests({ dir, temp }, args, node = [], more = {}) {
   const env = { ...process.env, TMPDIR: temp };
   delete env.NODE_TEST_CONTEXT;
+  delete env.AIDRIAN_TEST_GIT;
+  Object.assign(env, more);
   return spawnSync(process.execPath, [...node, SCRIPT, ...args], { cwd: dir, encoding: 'utf8', env });
 }
 
@@ -305,6 +307,15 @@ test('a file at its budget passes', (t) => {
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
   assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);
+});
+
+test('with AIDRIAN_TEST_GIT=real no count is held to a budget, and a lost row still fails the run', (t) => {
+  const where = folder(t, { default: 0, files: {} });
+  // process-proof: only a whole run shows which of its checks the setting turns off
+  const run = runTests(where, ['trio.test.mjs'], [], { AIDRIAN_TEST_GIT: 'real' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  // process-proof: the same setting on a file that loses its row, which the script must still refuse
+  assert.equal(runTests(where, ['loses.test.mjs'], [], { AIDRIAN_TEST_GIT: 'real' }).status, 1);
 });
 
 test('a file with no entry is held to the default', (t) => {

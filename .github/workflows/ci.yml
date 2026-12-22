@@ -50,6 +50,8 @@ jobs:
       - name: Run the tests of this shard
         env:
           SHARD: ${{ matrix.shard }}
+          # On one Node version git answers every call, also the fixture calls scripts/quick-git.mjs answers on the others.
+          AIDRIAN_TEST_GIT: ${{ matrix.node == 22 && 'real' || 'quick' }}
         run: npm test -- --test-shard="$SHARD/2"
 
       - name: Require real OpenCode package registration

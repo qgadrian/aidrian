@@ -37,6 +37,12 @@ function recordNames(job) {
   return sets.map((values) => expand(upload.with.name, values));
 }
 
+test('one Node version of the matrix runs the tests with git answering every fixture call', async () => {
+  const { test: job } = (await ciWorkflow()).jobs;
+  const [, node] = /^\$\{\{ matrix\.node == (\d+) && 'real' \|\| 'quick' \}\}$/u.exec(job.steps.find((step) => /npm test/u.test(step.run ?? '')).env.AIDRIAN_TEST_GIT) ?? [];
+  assert.ok(job.strategy.matrix.node.includes(Number(node)), `the matrix runs Node ${node}`);
+});
+
 test('Check (Node N) waits for every other job, and passes only when every one succeeded and left its record', async (t) => {
   const { jobs } = await ciWorkflow();
   const { check } = jobs;

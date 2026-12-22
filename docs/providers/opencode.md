@@ -565,6 +565,12 @@ last measured reply and model capacity. It keeps cache and cost information when
 The bar changes to warning at 20%, orange at 40% and error at 70%. Unknown capacity hides the bar.
 The cockpit toggle leaves Context visible.
 
+**Session tokens** adds the selected session's input, output, reasoning, cache reads and cache writes,
+including compaction summaries (169 tokens in the loopback trial below). It counts a selected child
+on its own and never adds descendants, even when spending includes subagents. Unlike the Context gauge,
+the total does not depend on loaded replies. Zero displays as zero. Forks, active reverts, missing or
+invalid counters and totals outside the safe integer range hide the line.
+
 OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
 rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. If the
 provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and

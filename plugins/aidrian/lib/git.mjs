@@ -99,8 +99,8 @@ export function runGit(args, cwd, options = {}) {
   if (held) return held;
   const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
   const plain = !spawnGit && spawnSync === nodeSpawn && Object.keys(options).every((name) => KEPT_OPTIONS.includes(name));
-  const form = plain && (options.encoding ?? 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
-  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, options, env), () => systemConfig(env));
+  const form = plain && (Object.hasOwn(options, 'encoding') ? options.encoding : 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
+  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, options, env), () => systemConfig(env, options));
 }
 
 // The options of a call whose answer may be kept: none of them changes what git answers, only how long it may take and
@@ -110,9 +110,10 @@ const KEPT_OPTIONS = ['timeout', 'env', 'encoding', 'maxBuffer', 'killSignal'];
 const nodeSpawn = spawnSync;
 
 // The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
-// so that this extra call, when it is stopped, holds back no other one (startGit).
-function systemConfig(env) {
-  const { status, stdout, error } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: GIT_TIMEOUT_MS }, env);
+// so that this extra call, when it is stopped, holds back no other one (startGit), and never longer than the call it is for
+// may take, stopped the same way.
+function systemConfig(env, { timeout = GIT_TIMEOUT_MS, killSignal: signal } = {}) {
+  const { status, stdout, error } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: Math.min(timeout, GIT_TIMEOUT_MS), ...(signal ? { killSignal: signal } : {}) }, env);
   const files = status === 0 && !error ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : [];
   return files.length > 0 ? files : null;
 }

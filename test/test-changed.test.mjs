@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { alsoTests, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
+import { alsoTests, changedFiles, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const RULES = [
@@ -36,12 +36,16 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   write('package.json', JSON.stringify({ scripts: { test: 'exit 7' } }));
   write('test/setup.test.mjs', '');
   write('test/text.test.mjs', '');
-  // process-proof: the change is what git itself lists, an untracked file beside a real commit.
-  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'first']]) execFileSync('git', args, { cwd: dir });
+  // process-proof: the change is what git itself lists, an untracked file beside a real commit, with a base that moved on.
+  const git = (...args) => execFileSync('git', args, { cwd: dir });
+  for (const args of [['init', '-q', '-b', 'work'], ['add', '-A'], ['commit', '-q', '-m', 'first'], ['switch', '-q', '-c', 'base']]) git(...args);
+  write('lib/merged-by-others.mjs', '');
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'second'], ['switch', '-q', 'work']]) git(...args);
   const changed = (...args) => cliCall(['test', 'changed', '--base', 'HEAD', ...args], { cwd: dir, env: process.env });
 
   // A new test file: nothing names it, and the check that reads the whole folder runs beside it.
   write('test/new.test.mjs', '');
+  assert.deepEqual(changedFiles(dir, 'base'), ['test/new.test.mjs'], 'what others merged into the base since is no part of the change');
   assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/new.test.mjs\ntest/setup.test.mjs\n', stderr: '' });
   write('skills/a/SKILL.md', 'x\n');
   assert.equal((await changed('--list')).stdout, 'test/new.test.mjs\ntest/setup.test.mjs\ntest/text.test.mjs\n');

@@ -50,9 +50,11 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
   return merged.status === 0 ? merged.stdout.trim() : (copy?.ref ?? null);
 }
 
-// The files the change touches, from the checkout's top, or null when git cannot say.
+// The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
+// branch left `base`, so what others merged there since is not part of it; from `base` itself when the two share no commit.
 export function changedFiles(root, base, git = runGit) {
-  const diffed = lines(git(['diff', '--name-only', '--no-renames', base, '--'], root));
+  const names = (...from) => lines(git(['diff', '--name-only', '--no-renames', ...from, '--'], root));
+  const diffed = names('--merge-base', base) ?? names(base);
   const untracked = lines(git(['ls-files', '--others', '--exclude-standard'], root));
   return diffed && untracked ? [...new Set([...diffed, ...untracked])].sort() : null;
 }

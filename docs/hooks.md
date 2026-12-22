@@ -3105,7 +3105,8 @@ aidrian test changed --base origin/main
 ```
 
 `aidrian test changed` reads the change against `--base`, else the branch's remote copy, else its merge base with the
-default branch on `origin`, uncommitted and untracked files included.
+default branch on `origin`, uncommitted and untracked files included. It counts from where the branch left that base, so
+what others merged there since selects no test.
 A remote copy at HEAD, as on a branch just pushed, holds the whole change, so the merge base is the base there, else that copy.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the

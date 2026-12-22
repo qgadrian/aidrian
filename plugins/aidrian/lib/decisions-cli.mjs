@@ -249,7 +249,7 @@ export function scanDecisions(project, { unindexed = true, config = commandConfi
 function gitReader(project, classes) {
   const git = (...args) => runGit(args, project.root, GIT_READ);
   const show = (rev, file) => {
-    const shown = git('show', `${rev}:./${file}`);
+    const shown = git('show', `${rev}:./${file}`, '--');
     return shown.status === 0 ? shown.stdout : null;
   };
   const markerFiles = (rev) => filesHolding('aidrian:decision', '*.md', project.root, rev, GIT_READ);

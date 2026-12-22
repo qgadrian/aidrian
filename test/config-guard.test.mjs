@@ -12,6 +12,7 @@ import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mj
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { forgetGateSnapshot, saveGateSnapshot } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { configFiles, findProject, LOCAL_FILE as LOCAL_NAME, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
@@ -1908,6 +1909,9 @@ test('a gated subagent`s Read in the project its session started in runs one git
   const log = path.join(bin, 'calls.log');
   const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(realGit)} "$@"\n`, { mode: 0o755 });
+  // Every call reaches git: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
+  stubGitSpawn(spawnSync);
+  t.after(() => stubGitSpawn());
   const calls = async (toolName, toolInput) => {
     rmSync(log, { force: true });
     const ran = await inHook({

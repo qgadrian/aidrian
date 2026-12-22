@@ -159,7 +159,7 @@ function configOnBranch(project, cwd) {
     ['refs/remotes/origin/HEAD', `refs/heads/${DEFAULTS.git.defaultBranch}`].find(resolves) ?? names.find(heldAt);
   if (ref === undefined) return DEFAULTS;
   // 128 is git saying the ref has no such file.
-  const shown = runGit(['show', `${ref}:${heldAt(ref) ?? files[0]}`], cwd, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
+  const shown = runGit(['show', `${ref}:${heldAt(ref) ?? files[0]}`, '--'], cwd, { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 });
   if (shown.status === 128) return DEFAULTS;
   return shown.status === 0 ? configFromText(shown.stdout, project.paths.config) : null;
 }

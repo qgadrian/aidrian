@@ -240,7 +240,7 @@ export function gitDecisionReads(project, prefix, limit = () => ({ timeout: READ
       if (files === null) throw new Error(`git cannot search commit ${short(rev)} for decision markers here, or not in time: fetch it first`);
       return files.map((file) => `${prefix}${file}`);
     },
-    show: (rev, file) => read(['show', `${rev}:${file}`], `${file} at commit ${short(rev)}`, 'buffer'),
+    show: (rev, file) => read(['show', `${rev}:${file}`, '--'], `${file} at commit ${short(rev)}`, 'buffer'),
   };
 }
 

@@ -15,6 +15,7 @@ import test from 'node:test';
 import { isStartRow, ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 
 import { arm, CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { forgetGitAnswers } from '../plugins/aidrian/lib/git-answers.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -1102,6 +1103,8 @@ test('policyFilesAt reads a nested project\'s pointer from the whole tree, and r
   assert.deepEqual(spellingAt(app, linked, { policyFiles: policyFiles.slice(0, 1), startLoaded: startDocsAt(app, linked, policyFiles[1], 'app/') }).problem, `the base tip ${linked.slice(0, 7)} holds "app/HARNESS" is "app/harness" in another spelling, which a disk that ignores case or Unicode form reads as the same path`);
   const blob = git('rev-parse', `${tip}:app/.aidrian.json`).trim();
   rmSync(path.join(top, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  // As a new process reads it: this one still holds what the file said.
+  forgetGitAnswers();
   assert.deepEqual(policyFilesAt(app, tip, 'app/'), { problem: `git cannot read app/.aidrian.json at the base tip ${tip.slice(0, 7)}, so where its policy lives cannot be told` });
 });
 

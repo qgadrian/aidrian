@@ -1,9 +1,7 @@
 # Contributing
 
-This page is for changing the plugin itself. To use the plugin in a project, start at the [README](../README.md#install).
-[architecture.md](architecture.md) maps the repository.
-
-Read [working-agreement.md](working-agreement.md) first: the rules every change keeps, and where to work.
+Read the [working agreement](working-agreement.md) first. See the [repository map](architecture.md),
+[test practice](test-practice.md) and [installation guide](../README.md#install).
 
 ## Build and check
 

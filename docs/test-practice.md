@@ -1,0 +1,53 @@
+# Writing and reviewing tests
+
+Start with the failure a user would notice. Run the smallest case that reproduces it before the fix,
+then run the same case after it. Record the command, the wrong result and the corrected result.
+A setup error is not proof of the bug. A skipped case, an empty selection or a missing measurement
+is not a pass or a measured zero.
+
+Assert the observable result: which paths changed, which operation was refused, what the next session
+received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
+copies of the policy in the expected result and assertions that merely repeat the implementation.
+
+## Spend processes on what they prove
+
+- Import `../scripts/test-state.mjs` first in a test file. Keep state, homes and repositories disposable.
+  Use the smallest independent fixture. Vary inputs in memory rather than rebuilding the same repository
+  for each row. Reuse an existing helper before adding setup, a wrapper or another layer of fixtures.
+- Prefer a direct function call, [cliCall](test-processes.md#commands-in-the-tests-process) or
+  [hookCall](contributing.md#hooks-in-the-tests-process). Keep real Git for history and trust decisions,
+  real refusal and handover paths, and real processes for entry points, stdin, signals and exit behaviour.
+  Keep [deadline tests](contributing.md#load-independent-deadlines) on the clock they test.
+- Compare like runs with the same cases and loop counts. Check Git calls **and** total direct starts in
+  the [process table](test-processes.md#child-process-budget). Moving work to descendants hides it from
+  the counter; it does not save work. Spare budget is not a reason to repeat setup.
+
+## Explain each new or reworked call
+
+If a cheaper test would lose evidence, put a standalone `// process-proof:` comment immediately above
+the call. Name the observation the process makes possible, not boilerplate such as “needs Git”.
+
+```js
+// process-proof: the staged paths must still be empty after the refusal.
+assert.equal(r.git('diff', '--cached', '--name-only'), '');
+```
+
+Give each site its own line and reason. Empty, inline, distant or shared markers and repeated reasons
+after trimming among changed sites fail. A reviewer checks the reason, including how often the call runs.
+
+Run `npm test -- test/test-process-growth.test.mjs` after committing. The guard reads **committed** test
+modules under `test/`, including helpers and itself. Locally it compares HEAD with the merge base with
+`refs/remotes/origin/main`. GitHub Actions compares the checked-out commit with its first parent; a pull
+request needs a merge commit. Push and release check the latest commit only, not the event SHA or dirty
+version files. Missing history or unreadable inputs fail the check. Run the focused test explicitly when
+the changed-test selection omits it.
+
+The guard checks added lines where a token starts, from the callee through the closing parenthesis,
+including in multiline arguments. Review edits confined to the interior of a single multiline string
+or template segment by hand. Blank and comment-only lines do not count. It recognizes `spawnSync`, `spawn`,
+`execFileSync`, `execFile`, `execSync`, `fork`, `git`, `.git`, `runGit`, `runProcess`, `runFixture`, `routeRepo`,
+bare `repo(t, …)` and calls to simple same-file arrows that directly return a child launch.
+For a bare call, a local arrow takes precedence over a same-named launcher in another block.
+The guard matches names, not a call graph. Review `exec` by hand: regular expressions and callbacks
+share the name, but the runtime budget still counts child launches. Also check aliases, indirect helpers
+and growth in tables or loops that leave the call unchanged.

@@ -14,7 +14,7 @@ Before planning, dispatching, implementing or reviewing a change, follow [Apply 
 2. When the task touches the area of one of your tags, read the docs routed to that tag.
    Your tags are your agent's knowledge tags, plus any tag your dispatcher or the task names.
    Add `product_sensitive` when the task touches what users see, money, data, or lifecycle rules.
-3. Otherwise search summaries and read matching docs.
+3. Also search summaries for other relevant docs and read them.
 4. Read each doc once unless it changes. Avoid blanket reads.
 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.

@@ -19,7 +19,8 @@ export function committedConfig(project, commit, errors = [], options = {}) {
   if (refused) throw new Error(`git show ${commit}:./${project.paths.config} failed: ${refused}`);
   // `./`: the path from project.root, where git runs, so a project below the repository root reads its own file.
   const shown = runGit(['show', `${commit}:./${project.paths.config}`, '--'], project.root, { maxBuffer: 16 * 1024 * 1024, timeout: 15_000, ...options });
-  if (shown.error || shown.signal) throw new Error(`git show ${commit}:./${project.paths.config} failed: ${shown.error?.message ?? shown.signal}`);
+  // 128 is git saying the commit has no such file; any other failure is no answer.
+  if (shown.error || ![0, 128].includes(shown.status)) throw new Error(`git show ${commit}:./${project.paths.config} failed: ${shown.error?.message ?? shown.signal ?? `exit ${shown.status}`}`);
   return configFromText(shown.status === 0 ? shown.stdout : null, project.paths.config, errors);
 }
 

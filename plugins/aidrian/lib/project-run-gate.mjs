@@ -869,10 +869,11 @@ function parkUnreconciled({ state, run, key, session, held, policy, park, pr, or
 // the commit lacks, or { failed } when git cannot read one the commit has. The tree is listed whole (`--full-tree`), so
 // a project folder below the repository's top reads the same path.
 function textAt(root, tip, file) {
-  const shown = gateGit(['cat-file', '-p', `${tip}:${file}`], root, { timeout: 30_000 });
-  if (shown.status === 0) return { text: shown.stdout };
   const known = gateGit(['ls-tree', '-z', '--full-tree', '--name-only', tip, '--', file], root, { timeout: 30_000 });
-  return known.status !== 0 || known.stdout !== '' ? { failed: file } : null;
+  if (known.status !== 0) return { failed: file };
+  if (known.stdout === '') return null;
+  const shown = gateGit(['cat-file', '-p', `${tip}:${file}`], root, { timeout: 30_000 });
+  return shown.status === 0 ? { text: shown.stdout } : { failed: file };
 }
 
 // The policy files of the commit `tip`, the pinned base the overlay copies from, as pr-auto-merge.mjs branchPolicies

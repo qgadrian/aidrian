@@ -365,8 +365,9 @@ choices and never rewrites a correction or starts a replacement. Packaged childr
 native model behavior. Consent checks the current live role, not files on disk or the child's
 history. Do not resume across a definition change, even after confirming a new profile.
 
-The usual location is the coordinator's directory. A packaged author can also continue from
-the root of a registered linked Git worktree when the coordinator remains at the main checkout.
+The usual location is the coordinator's directory. The experimental linked checkout check
+applies only to a packaged author already at the root of a registered linked Git worktree
+when the coordinator remains at the main checkout.
 Use the original role and child session ID together and omit any model override. The plugin
 checks the same local project, reciprocal Git registration, attached branches, matching named
 profile assignment and current model, and identical live role definitions including ordered
@@ -379,7 +380,12 @@ It declines configuration includes, worktree-specific configuration and relocate
 The check never moves a session, starts a replacement or grants permissions. Native permissions
 still apply. Before continuing, the owner must verify the intended checkout, branch, reviewed
 files and outstanding authorization. Git registration alone cannot establish approval to publish.
-Install the updated server plugin at the coordinator location before relying on this check.
+OpenCode 2.6.6 in a standalone scripted trial created a child in the parent's main checkout
+even with an explicit linked directory, through both the plugin and HTTP creation APIs.
+A relative marker read on follow-up confirmed the main checkout. A separate root session
+honored the linked directory. This trial leaves native continuation of an already relocated
+child unverified. Keep publication on hold until a host trial verifies the original child's
+location on follow-up and the coordinator loads the reviewed server plugin.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.

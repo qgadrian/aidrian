@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path';
 
 const maxBytes = 16 << 20;
 
-function checkoutEnv() {
+export function checkoutEnv() {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith('GIT_') && !['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT'].includes(key)) {

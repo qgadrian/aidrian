@@ -73,8 +73,9 @@ IDs from step events and reads the standalone API records. It rejects the scout 
 Without the flag, the test supplies those proposals directly.
 The integration test uses synthetic checks, 26 locale files, one declaration and a local bare remote.
 It verifies the workflow functions. It does not certify real project scripts, interactive approval,
-OS isolation or remote concurrency. The command bounds direct child runtime; trusted scripts and hooks
-can start other processes and affect ignored files. Keep this path out of unattended workflows.
+OS isolation or remote concurrency. Each generator or check has a five-minute deadline. Publication
+has no deadline, including Git hooks and transport. Trusted scripts and hooks can start other processes
+and affect ignored files. Keep this path out of unattended workflows.
 
 #### Export project roles
 

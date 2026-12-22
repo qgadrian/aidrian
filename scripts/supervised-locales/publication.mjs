@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { checkoutEnv } from './workspace.mjs';
 
 function requireMatch(ok, subject) {
   if (!ok) throw new Error(`Publication refused: ${subject}`);
@@ -26,12 +27,7 @@ function checkout({ cwd, branch, paths, base, remote }, index) {
     const file = `${cwd}/${path}`;
     requireMatch(typeof path === 'string' && realpathSync(file) === file && statSync(file).isFile(), 'regular file required');
   }
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (key.startsWith('GIT_') && !['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT'].includes(key)) {
-      delete env[key];
-    }
-  }
+  const env = checkoutEnv();
   if (index) env.GIT_INDEX_FILE = index;
   return (...args) => execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', ...args], {
     cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],

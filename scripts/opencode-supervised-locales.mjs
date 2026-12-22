@@ -3,14 +3,14 @@ import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
-import { runGit, withoutLocation } from '../plugins/aidrian/lib/git.mjs';
+import { runGit } from '../plugins/aidrian/lib/git.mjs';
 import { advance } from './supervised-locales/flow.mjs';
 import { readProposal } from './supervised-locales/opencode.mjs';
 import * as workspace from './supervised-locales/workspace.mjs';
 import * as publication from './supervised-locales/publication.mjs';
 
 function clean({ cwd }) {
-  const result = runGit(['status', '--porcelain', '--untracked-files=all'], cwd, { env: withoutLocation() });
+  const result = runGit(['status', '--porcelain', '--untracked-files=all'], cwd, { env: workspace.checkoutEnv() });
   return !result.error && result.status === 0 && result.stdout === '';
 }
 
@@ -46,7 +46,7 @@ async function main([dir, action, id, ...extra]) {
   const proposal = id ? await readProposal(spec, id) : undefined;
   if (action === 'commit' || action === 'push') {
     if (status.stage !== (action === 'commit' ? 'review' : 'committed')) throw new Error('Review unavailable');
-    const diff = runGit(['diff', '--no-color', spec.base, status.tree, '--'], spec.cwd, { env: withoutLocation() });
+    const diff = runGit(['diff', '--no-color', spec.base, status.tree, '--'], spec.cwd, { env: workspace.checkoutEnv() });
     if (diff.error || diff.status !== 0 || !diff.stdout) throw new Error('Cannot display reviewed tree');
     for (const line of diff.stdout.split('\n')) console.log(JSON.stringify(line));
   }

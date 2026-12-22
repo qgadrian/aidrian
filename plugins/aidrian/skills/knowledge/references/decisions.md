@@ -186,9 +186,8 @@ Under `resolve`'s `ask` or `approval: "first"`, `wait` is true, and the quorum o
 In a project run's issue session, `route` answers `human` where it would answer `quorum`: that session writes no quorum ledger, and parks the call with its issue.
 
 **Who runs a quorum.** The main session, or a subagent coordinator such as `orchestrator`.
-A coordinator that is itself a subagent stays running while it waits, never ends its turn to wait,
-and brings any question for the Human back in its handoff.
-When it cannot stay running to the end of the run, it starts no quorum, and returns the decision and its answers for the main session to run.
+A subagent coordinator follows [Participation](../../quorum/references/ledger.md#participation) for delivery
+and when to hand coordination back to the parent. It always includes any question for the Human in its handoff to the parent.
 
 ### After a ruling
 

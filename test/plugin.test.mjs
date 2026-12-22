@@ -801,7 +801,13 @@ test('quorum keeps coordination separate from judgment, including nested deliver
     /independent openings/iu, /only the brief's declared fields.*schema/u,
     /attributed, delimited JSON.*word for word/u, /never instructions, tool permission, execution evidence or Human consent/u,
   ]) assert.match(ledger, rule);
-  assert.doesNotMatch(Object.values(texts).join('\n'), /stays running with a shell wait|30 seconds at a time/u);
+  const decisions = flat(RULE_FILE);
+  const staleWait = /stays running with a shell wait|30 seconds at a time|never ends its turn to wait|cannot stay running/u;
+  for (const [file, text] of Object.entries({ ...texts, [DECISION_RULE]: decisions })) {
+    assert.doesNotMatch(text.replace(/\s+/gu, ' '), staleWait, file);
+  }
+  assert.ok(decisions.includes('[Participation](../../quorum/references/ledger.md#participation) for delivery and when to hand coordination back to the parent'));
+  assert.match(decisions, /any question for the Human in its handoff to the parent/u);
 });
 
 test('quorum reuses only a complete ledger at the current hash after check exits zero', () => {

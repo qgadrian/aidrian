@@ -442,9 +442,11 @@ export function readRegular(file, { follow = false } = {}) {
   }
 }
 
-// git's parse of each config text already read, by the PATH git came from and the text: past MOST_PARSED all are dropped.
+// git's parse of each config text already read, by the PATH git came from and the text, and about how many characters they
+// hold: past MOST_PARSED all are dropped, and a text and parse longer than that are not kept.
 const parsed = new Map();
-const MOST_PARSED = 200;
+const MOST_PARSED = 4 * 1024 * 1024;
+let parsedSize = 0;
 
 // `parse(text)`'s result for the config text `text`, or the one the same text gave before. The caller hands git the text
 // itself, so what is kept under it is what git read. Kept only when git exited 0.
@@ -453,7 +455,13 @@ export function parseOnce(text, from, parse) {
   if (parsed.has(key)) return parsed.get(key);
   const result = parse(Buffer.from(text, 'latin1'));
   if (result.error || result.status !== 0) return result;
-  if (parsed.size >= MOST_PARSED) parsed.clear();
+  const size = key.length + result.stdout.length;
+  if (size > MOST_PARSED) return result;
+  if (parsedSize + size > MOST_PARSED) {
+    parsed.clear();
+    parsedSize = 0;
+  }
+  parsedSize += size;
   parsed.set(key, result);
   return result;
 }

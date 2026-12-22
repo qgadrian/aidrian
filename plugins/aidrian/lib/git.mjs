@@ -109,9 +109,10 @@ const KEPT_OPTIONS = ['timeout', 'env', 'encoding', 'maxBuffer', 'killSignal'];
 // Node's own spawnSync, as this module loaded it: a test that replaces it sees every call.
 const nodeSpawn = spawnSync;
 
-// The system's config files as the git on `env`'s PATH names them, or null when it does not say.
+// The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
+// so that this extra call, when it is stopped, holds back no other one (startGit).
 function systemConfig(env) {
-  const { status, stdout } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, {}, env);
+  const { status, stdout } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: GIT_TIMEOUT_MS }, env);
   return status === 0 ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : null;
 }
 

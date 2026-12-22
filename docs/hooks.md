@@ -2593,6 +2593,7 @@ the first unprompted Stop can remind the root once when this turn loaded `pr-rev
 last tool was a successful `aidrian pr review N` with a complete `dispatch` result. Every requested
 pass must match the result's repository, pull request and commit. A later tool, new prompt, compaction,
 running background task or another status such as `checks_pending` leaves this reminder silent.
+If another draft still needs review, the same send-back names both pull requests.
 The check uses the current turn only. It never scans saved plans or review records, polls a forge,
 starts reviewers or approves work. The session must recheck the assignment and current head first.
 An earlier request to pause or only report still governs, even if a reminder appears.

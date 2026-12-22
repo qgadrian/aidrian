@@ -689,7 +689,11 @@ function dispatchTracker() {
   let tool;
   let pending = null;
   return entry => {
-    if (entry.isCompactSummary || entry.subtype === 'compact_boundary' || entry.isMeta) {
+    const compact = entry.isCompactSummary || entry.subtype === 'compact_boundary';
+    if (compact || entry.isMeta) {
+      // Claude Code injects the skill body after the successful Skill result.
+      if (!compact && loaded && !tool && !pending && entry.type === 'user' &&
+          /^Base directory for this skill: .*\/pr-review-loop(?:\r?\n|$)/u.test(resultText(entry.message?.content))) return null;
       loaded = false;
       tool = pending = null;
       return null;

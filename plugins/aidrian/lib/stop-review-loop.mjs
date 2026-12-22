@@ -29,10 +29,14 @@ export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human'
   if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
   const last = actions?.at(-1);
   const pr = last?.kind === 'dispatch' ? pullOf(last) : pullOf(input.review_dispatch);
-  if (pr && input.stop_hook_active === false) {
-    return `${DISPATCH_LEAD}${pr}. Check the current assignment, ownership and head. ` +
-      'Continue only if authorized and still pending. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
-  }
+  const draft = draftReminder(actions, human);
+  if (!pr || input.stop_hook_active !== false) return draft;
+  const dispatch = `${DISPATCH_LEAD}${pr}. Check the current assignment, ownership and head. ` +
+    'Continue only if authorized and still pending. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
+  return draft ? `${draft} ${dispatch}` : dispatch;
+}
+
+function draftReminder(actions, human) {
   if (!Array.isArray(actions)) return null;
   const owed = actions.filter((action, at) => action?.kind === 'draft'
     && !actions.slice(at + 1).some((later) => SETTLES.has(later?.kind) && samePull(pullOf(later), pullOf(action))));

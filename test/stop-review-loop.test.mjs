@@ -68,6 +68,12 @@ test('a review workflow stopping on an unconsumed dispatch gets one check, regar
   const owed = (entries, fields = {}, reviewLoop = 'auto') =>
     reviewLoopOwed({ stop_hook_active: false, ...fields }, turnActions(jsonl(...entries)), { reviewLoop });
   assert.match(owed(turn), /reviewer.*#40/i);
+  const body = { ...human('Base directory for this skill: /p/skills/pr-review-loop\n\nInstructions'), isMeta: true };
+  assert.match(owed([...loop, body, command, output, DONE]), /reviewer.*#40/i);
+  for (const boundary of [sentBack(first.stderr), { subtype: 'compact_boundary' },
+    { ...human('Base directory for this skill: /p/skills/pr-write'), isMeta: true }]) {
+    assert.equal(owed([...loop, boundary, command, output, DONE]), null);
+  }
   const earlier = said('Earlier reply');
   earlier.message.stop_reason = 'end_turn';
   assert.equal(owed([...loop, earlier, command, output, DONE]), null);
@@ -82,6 +88,22 @@ test('a review workflow stopping on an unconsumed dispatch gets one check, regar
     { dispatch: [] }, { head: 'b'.repeat(40) }, { status: 'human_required' }]) {
     assert.equal(owed([...loop, command, result('r', JSON.stringify({ ...dispatch, ...change })), DONE]), null);
   }
+});
+
+test('one send-back covers an outstanding draft and a different review dispatch', t => {
+  const { stop } = setup(t);
+  const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const turn = [human('review both'), DRAFT[0], result('d1', 'https://github.com/acme/notes/pull/41'),
+    call('k', 'Skill', { skill: 'aidrian:pr-review-loop', args: '42' }), result('k', 'Launching skill: aidrian:pr-review-loop'),
+    call('r', 'Bash', { command: 'aidrian pr review 42' }),
+    result('r', JSON.stringify({ ...identity, status: 'dispatch', dispatch: [{ ...identity, agent: 'critic', pass: 'local' }] })), DONE];
+  // process-proof: the hook must return both obligations in one blocking exit.
+  const first = stop(turn);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /draft owed a review: #41/);
+  assert.match(first.stderr, /reviewer for #42/);
+  // process-proof: replay the emitted feedback through the active Stop entry point to verify the shared marker.
+  assert.deepEqual(stop([...turn, sentBack(first.stderr), DONE], { stop_hook_active: true }), QUIET);
 });
 
 test('a turn that opened a draft and ran no review is sent back once, and the stop the hook caused ends', (t) => {

@@ -153,6 +153,13 @@ test('a possessive inside a cancelled plan leaves its promise quoted', () => {
   assert.deepEqual(examples.filter(message => fires(message)), []);
 });
 
+test('the first direct verification promise after an example controls the reminder', () => {
+  const example = 'Example: “Ready? I will continue testing.” Done.';
+  assert.equal(announceReason({ message: example }), null);
+  assert.match(announceReason({ message: `${example} We will continue reviewing.` }), /"We will continue reviewing"/u);
+  assert.equal(announceReason({ message: `${example} We will continue reviewing tomorrow. I will continue testing.` }), null);
+});
+
 test('only explicit commitments to continue verification announce work', () => {
   const promises = ['HAL9K will continue verification.', 'I’ll continue testing.',
     'We will continue reviewing.', 'I will continue verifying the results.',

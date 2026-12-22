@@ -22,16 +22,17 @@ export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at
 // A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
 
-// A quote or fence can span paragraphs. Check the actor's line before dropping completed fenced output.
-function directPromise(prefix) {
-  const fenced = fencedLines(prefix);
-  if (fenced.at(-1)) return false;
-  const prose = prefix.split(/\r?\n/u).filter((_, i) => !fenced[i]).join('\n')
-    .replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, ' ')
+// Keep offsets aligned with the original message, including CRLF and examples spanning paragraphs.
+function directProse(message) {
+  const mask = text => ' '.repeat(text.length);
+  const fenced = fencedLines(message);
+  const prose = message.split('\n').map((line, i) => fenced[i] ? mask(line) : line).join('\n')
+    .replace(/(?<!`)`[^`\r\n]+`(?!`)/gu, mask)
     // Remove apostrophes before pairing quotes so a plural possessive cannot close a quoted plan.
-    .replace(/(?<=\p{L})['’](?=\p{L})|(?<=s)['’](?=\s)/giu, '')
-    .replace(/"[^"]*"|“[^“”]*”|(?<!\p{L})'[^']*'|‘[^‘’]*’/gu, ' ');
-  return !/[\p{Quotation_Mark}`>]|~{3}/u.test(prose);
+    .replace(/(?<=\p{L})['’](?=\p{L})|(?<=s)['’](?=\s)/giu, ' ')
+    .replace(/"[^"]*"|“[^“”]*”|(?<!\p{L})'[^']*'|‘[^‘’]*’/gu, mask);
+  const uncertain = prose.search(/[\p{Quotation_Mark}`>]|~{3}/u);
+  return uncertain < 0 ? prose : prose.slice(0, uncertain);
 }
 
 // The phrases that announce imminent work, for the AI named `ai`. `actor` is the AI by name, "I", or "we".
@@ -52,8 +53,15 @@ function announceMatches(actor, paragraph, message) {
     new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
   const matches = patterns.map(pattern => pattern.exec(paragraph)).filter(Boolean);
-  const promise = new RegExp(`(?<=(?:^|[.!?]\\s+)([*_]{0,3}))(?:${actor})\\1?${will}\\s+continue\\s+(?:verification|verifying|testing|reviewing)\\b`, 'iu').exec(paragraph);
-  if (promise && directPromise(message.slice(0, message.lastIndexOf(paragraph) + promise.index))) matches.push(promise);
+  const promises = new RegExp(`(?<=(?:^|[.!?]\\s+)([*_]{0,3}))(?:${actor})\\1?${will}\\s+continue\\s+(?:verification|verifying|testing|reviewing)\\b`, 'giu');
+  let prose;
+  for (const promise of paragraph.matchAll(promises)) {
+    prose ??= directProse(message).slice(message.lastIndexOf(paragraph));
+    if (promise.index >= prose.length) break;
+    if (prose[promise.index] === ' ') continue;
+    matches.push(promise);
+    break;
+  }
   return matches;
 }
 

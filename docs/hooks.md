@@ -2510,7 +2510,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 - "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
 - “I'll continue testing”, “we will continue reviewing” and promises to continue verification or verifying.
   These forms must start a sentence with “I”, “we” or the configured AI name, optionally with Markdown emphasis.
-  The check looks back across paragraphs to skip promises inside quotes or fenced examples. Completed fenced
+  The check skips quoted and fenced examples across paragraphs and uses the first direct promise,
+  even when that promise defers the work. Completed fenced
   output, paired straight or curly quotes, single-backtick spans on one line and ordinary apostrophes in
   contractions or possessives can precede a promise. A single quote after `s` before whitespace counts
   as a possessive, even inside a quoted plan. Unmatched quotes, stray backticks, `>` or three

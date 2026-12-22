@@ -1,6 +1,7 @@
 // Scripted owner commit (optionally from --plan), or --issue for local push and simulated draft.
-// No real tracker, hosted publication or merge. Requires macOS and OpenCode 2.6.6.
+// No real tracker, hosted publication or merge. Requires macOS and OpenCode 2.x.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -607,7 +608,7 @@ async function prove(home, mode) {
   const options = { env, encoding: 'utf8', timeout: 45000 };
   const run = (...args) => execFileSync(sandbox, ['-p', policy, ...args], { ...options, cwd: main }).trimEnd();
   const cli = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(cli, '--version'), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(cli, '--version'))}`);
   const git = (...args) => run('git', ...args);
   const task = (...args) => git('-C', cwd, ...args);
   git('init', '-q', '-b', 'main');

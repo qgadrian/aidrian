@@ -38,6 +38,9 @@ test('proof reports print the stage and never the message', async () => {
   assert.doesNotMatch(trackerFailure(new Error(secret)), /secret|private\/path/u);
   const calls = await caught(() => verify({ events: [{ sessionID: secret }] }));
   assert.match(trackerFailure(calls), /failed at the tool calls\./u);
+  const invalid = await caught(() => verify({ events: [{ sessionID: 'ses_probe', version: secret }] }));
+  assert.equal(trackerFailure(invalid),
+    'Tracker read proof failed at the tool calls. Check stable OpenCode 2.x and the private temporary directory.');
 });
 
 test('run timing separates startup, an unanswered request and the time after the last answer', () => {

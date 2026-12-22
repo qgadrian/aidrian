@@ -42,6 +42,11 @@ cases use fixture responses.
 
 ## Optional agent definitions
 
+The role, tracker read, terminal history and installed catalog proofs accept stable OpenCode
+2.x releases (`2.minor.patch`, no suffix or leading zeros). They report the observed version
+on success and require matching versions across records from the same run. The versions below
+identify completed trials, not a guarantee for other releases. Each run still checks host behavior.
+
 From a checkout, print the native JSON for selected agents:
 
 ```sh
@@ -228,7 +233,7 @@ attended session for approval; the export does not grant automatic access.
 
 ### Convention scout on a fixed snapshot
 
-Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.6.6 and a private
+Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.x and a private
 temporary directory. The disposable standalone project dispatches `convention-scout`
 with an inline diff. The child loads a synthetic `knowledge` skill and reads two
 read-only files. A third file and another skill must be refused. Only `read` and
@@ -2116,7 +2121,8 @@ history is complete. The probe supplies a synthetic end cursor to measure the lo
 paginated history endpoint.
 
 On macOS, `node scripts/opencode-tui-history-proof.mjs` runs that synthetic conversation in an isolated
-OpenCode 2.6.6 standalone terminal. Its supplied client exposes `ctx.client.message.list(query, { signal })`;
+OpenCode standalone terminal. The terminal version must match all four conversation rows.
+On 2.6.6 the supplied client exposed `ctx.client.message.list(query, { signal })`;
 `ctx.client.session.message` exposes only `get`. For the root created by the probe, ascending order and
 then `cursor.next` returned six one-message pages and an empty final page. The projected usage retained
 both contexts (42 and 17 tokens) and the completed boundary ID seen at idle. A pre-aborted request rejected.
@@ -2592,6 +2598,7 @@ IDs and descriptions against the bridge tests' independent classification and th
 checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
 and reads the full code style reference from `knowledge`. A second checkout supplies a project
 `knowledge` override and checks that all seven unavailable IDs fail to load.
+Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 
 #### Workflow probes
@@ -2952,7 +2959,7 @@ The probe does not follow skill instructions or test model selection.
 
   On 2.6.6 the Git installation probe compared the registration helper, metadata and every prompt byte
   with the source package and saw no aidrian agent advertised. All four installation scenarios passed.
-  The probe takes the expected hook version from the tested CLI and accepts 2.6.4 and 2.6.6.
+  The probe takes the expected hook version from the tested OpenCode 2.x CLI.
 - The production bridge leaves `hook-agent-pre.mjs` disabled and start lines give no model defaults.
   A test-only route runs the shared hook through the bridge for fresh and resumed `subagent` calls. It reads
   [`models.opencode.agents`](../config.md#models) only for names in the generated OpenCode catalog.

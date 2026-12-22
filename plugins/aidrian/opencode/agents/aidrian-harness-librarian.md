@@ -5,7 +5,7 @@ mode: subagent
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Use these OpenCode agent IDs: `aidrian-doc-updater`, `aidrian-product-manager`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-doc-updater`, `aidrian-product-manager`.
 Before starting, load these skills: `knowledge`.
 
 You are the project's aidrian consultant.

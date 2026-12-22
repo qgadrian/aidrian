@@ -6,7 +6,7 @@ permissions: [{action: edit, resource: "*", effect: deny}]
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Use these OpenCode agent IDs: `aidrian-feedback-synthesizer`, `aidrian-product-manager`, `aidrian-support-agent`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-feedback-synthesizer`, `aidrian-product-manager`, `aidrian-support-agent`.
 Before starting, load these skills: `knowledge`.
 
 You find scalable acquisition and activation opportunities, prioritize practical experiments,

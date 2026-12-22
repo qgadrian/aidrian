@@ -48,8 +48,7 @@ Read the sections of the issue format the project's `issue_tracker` knowledge de
 files to modify, create, reference, and reuse, constraints, dependencies and sequencing, acceptance criteria with ids
 such as `AC1`, verification, and the agent action plan with its owners, reviewers, and validators.
 
-Every agent the action plan names must exist, as a project agent or this plugin's.
-A missing one: ask whether to substitute by the routing rule.
+Apply the authority contract's **Named agents** check to the action plan.
 
 ## 7. Precedence
 

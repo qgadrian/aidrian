@@ -113,6 +113,9 @@ A project may keep its own agents beside the plugin's, such as a reviewer that k
 To make the plugin's agents use them, write an agent registry: a doc tagged `orchestration` that names each project agent and the work it owns.
 The `knowledge` skill's [shared defaults](../plugins/aidrian/skills/knowledge/SKILL.md#shared-defaults) say how an agent chooses:
 the project's agent wins when it fits the task or has the same name as the plugin's.
+OpenCode keeps the project's agent ID unchanged. The generated `aidrian-` IDs apply only to plugin agents.
+On all hosts, issue and local plan implementation check named agents before dependent work starts.
+They report missing agents by name and ask before substituting another agent.
 
 ## Commands
 

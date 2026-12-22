@@ -372,13 +372,30 @@ test('a marked session may not run the handoff gate with a variable that moves t
 // The user's own state folder is read beside the state root's, and no HOME or XDG_STATE_HOME moves it, so a call that
 // gives no `home` reads the marks and floors of the sessions running on the machine, and fails while one hands off.
 test('every test call that reads the unattended marks or the user\'s own chain floors passes a home folder', () => {
-  const reader = /\b(?:readUnattendedMark|unattendedHere|continueBrief|routeOf|startedUnattended)\(/u;
+  const reader = /\b(?:readUnattendedMark|unattendedHere|continueBrief|routeOf|startedUnattended|runWriter|resultHoldReason|noHumanReads|isAttended|liftAttended|readDriverMark|listMarks|readBeacon|runIssueOf)\(/u;
+  // Assemble the calls as text so this file's own scan never sees a literal omission.
+  const controls = [
+    ['runWriter', ''], ['listMarks', ''],
+    ['resultHoldReason', 'input, '], ['noHumanReads', 'input, '],
+    ['isAttended', 'session, '], ['readDriverMark', 'session, '], ['readBeacon', 'session, '],
+    ['liftAttended', 'session, transcript, '],
+    ['runIssueOf', 'session, '],
+  ].flatMap(([name, args]) => {
+    const options = name === 'runWriter' ? 'session, env' : 'env';
+    return [`${name}(${args}{ ${options} })`, `${name}(${args}{ ${options}, home: TEST_HOME })`];
+  });
+  assert.equal(controls.length, 18);
+  const detected = [];
   const missing = [];
-  for (const name of readdirSync(import.meta.dirname).filter((each) => each.endsWith('.test.mjs')).sort()) {
-    readFileSync(path.join(import.meta.dirname, name), 'utf8').split('\n').forEach((line, at) => {
-      if (reader.test(line) && !/^\s*(?:import|\/\/|\*)/u.test(line) && !/[{,]\s*home\s*[:,}]/u.test(line)) missing.push(`${name}:${at + 1}: ${line.trim()}`);
+  const files = readdirSync(import.meta.dirname).filter((each) => each.endsWith('.test.mjs')).sort();
+  for (const name of ['controls', ...files]) {
+    const lines = name === 'controls' ? controls : readFileSync(path.join(import.meta.dirname, name), 'utf8').split('\n');
+    const violations = name === 'controls' ? detected : missing;
+    lines.forEach((line, at) => {
+      if (reader.test(line) && !/^\s*(?:import|\/\/|\*)/u.test(line) && !/[{,]\s*home\s*[:,}]/u.test(line)) violations.push(`${name}:${at + 1}: ${line.trim()}`);
     });
   }
+  assert.deepEqual(detected, [1, 3, 5, 7, 9, 11, 13, 15, 17].map((line) => `controls:${line}: ${controls[line - 1]}`));
   assert.deepEqual(missing, [], 'pass `home`, such as TEST_HOME from test/fixtures/test-home.mjs');
 });
 

@@ -1,6 +1,7 @@
 // Opt-in macOS transport proof. The provider scripts the stop in both cases.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,7 +32,7 @@ export const choice = { source: 'product-manager', kind: 'choice', title: 'Shoul
 
 function install({ dir, file, run }, auto) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
   const config = JSON.stringify({ version: 1, state: { dir: 'probe-state' }, review: { productFeedback: { auto, files: ['ui/**'] } } });

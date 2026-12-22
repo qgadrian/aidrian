@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
+import { failedStage } from './opencode-proof-stage.mjs';
 import { probe as dialogue } from './opencode-agent-defaults-proof.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -204,6 +205,16 @@ if (process.argv[1] === import.meta.filename) {
   const args = process.argv.slice(2);
   assert.ok(!args.length || (args.length === 1 && ['--adaptive', '--native'].includes(args[0])));
   for (const [name, scenario] of Object.entries(scenarios)) {
-    if (Boolean(scenario.adaptive) === args.includes('--adaptive') && Boolean(scenario.native) === args.includes('--native')) await run(probe(name));
+    if (Boolean(scenario.adaptive) !== args.includes('--adaptive') || Boolean(scenario.native) !== args.includes('--native')) continue;
+    try {
+      await run(probe(name));
+    } catch (error) {
+      // A failed launch's own message holds the command and its output. A failed check shows only the fixture's values.
+      const stage = failedStage(error);
+      if (!stage) throw error;
+      console.error(`Native profile dispatch failed: ${name}, at ${stage}.`);
+      process.exitCode = 1;
+      break;
+    }
   }
 }

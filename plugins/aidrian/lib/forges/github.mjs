@@ -1218,6 +1218,13 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
       return content !== null && mediaType === null ? json(['api', '--paginate', '--slurp', route]).flat() : list(route);
     },
     pull: (repo, n, { host } = {}) => rest(`repos/${repo}/pulls/${n}`, { host }),
+    // The numbers of the open pull requests of `repo` whose base is `branch`, at most the first 100. Any answer that is no
+    // list of numbered pull requests throws, so it never reads as none.
+    changesOnto: (repo, branch, { host } = {}) => {
+      const open = rest(`repos/${repo}/pulls?state=open&base=${encodeURIComponent(branch)}&per_page=100`, { host });
+      if (!Array.isArray(open) || open.some((each) => !Number.isInteger(each?.number))) throw new Error('GitHub gave no list of the pull requests based on that branch');
+      return open.map((each) => each.number);
+    },
     // Where pull request `n` of `repo` stands after a merge was allowed (lib/pr-auto-merge.mjs runAutoMergeCommand), in one
     // GraphQL call on `host`: { state, merged, mergedAt, head, autoMerge, queued }, `state` `open`, `closed`, or `merged`,
     // `autoMerge` the lowercased merge method of GitHub's auto-merge request or null, and `queued` whether the merge queue

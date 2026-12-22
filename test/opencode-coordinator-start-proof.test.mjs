@@ -91,8 +91,11 @@ function fixture(agent) {
 
 for (const agent of ['build', 'plan']) {
   test(`${agent}: only confirmation adds a root and neither session receives a prompt`, () => {
-    verify(agent, fixture(agent), 0);
-    assert.throws(() => verify(agent, fixture(agent), 1), assert.AssertionError);
+    const version = '2.13.4';
+    const evidence = { version, rows: fixture(agent) };
+    assert.equal(verify(agent, evidence, 0), version);
+    assert.throws(() => verify(agent, { ...evidence, version: '3.0.0' }, 0), assert.AssertionError);
+    assert.throws(() => verify(agent, evidence, 1), assert.AssertionError);
     for (const change of [
       rows => rows[1].sessions.push(rows[2].sessions[1]),
       rows => rows[2].sessions.push(rows[2].sessions[0]),
@@ -111,7 +114,7 @@ for (const agent of ['build', 'plan']) {
     ]) {
       const rows = fixture(agent);
       change(rows);
-      assert.throws(() => verify(agent, rows, 0), assert.AssertionError, change.toString());
+      assert.throws(() => verify(agent, { version, rows }, 0), assert.AssertionError, change.toString());
     }
   });
 }

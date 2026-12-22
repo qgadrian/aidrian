@@ -537,6 +537,7 @@ What each rule matches:
   It also refuses a command it did not judge whose own words or heredoc name a call, such as `find -exec`, `npx`, an interpreter, a
   variable's assignment, or a git global option, unless that command only handles text. So a commit message, `grep`, `rg`, `cat`, `tee`,
   `echo`, `printf`, `git log`, or `gh pr comment` may name a call, as long as a pipe out of it ends in another such command.
+  The one word `product-feedback-answer`, as in the name of the rule's own file, names no call, whatever command holds it.
   It runs no gh, so it finds a record by the pull request's number.
   A command that also runs `aidrian pr product-feedback record`, or an aidrian call whose subcommand it cannot read, can write the
   record a call is judged against only after the hook ran, a first record included. There every `audits record` or `answer` that
@@ -554,7 +555,8 @@ What each rule matches:
   as a `sed -i`, `cp`, `tee`, or `>` on the comment, is refused, and the deny says to run `post` as its own command. A pull
   request, body file, or subcommand it cannot read is refused while a record holds a post; so is text fed to a shell, `xargs`,
   `parallel`, or a command it did not judge, such as `npx`, whose words name `product-feedback` and `post`, and a post in the same
-  command as `record` or an aidrian call it cannot read. The deny says the Human can run `post` in their own shell.
+  command as `record` or an aidrian call it cannot read. The one word `product-feedback-post`, as in the name of the rule's own
+  file, names no post. The deny says the Human can run `post` in their own shell.
 - Ready hold: `gh pr ready` with a number, a URL, a branch, or none, with `-R`, `--repo`, or `GH_REPO`, and with quotes,
   backslashes, or a line continuation the shell takes out anywhere in its words (`r""eady`, a backslash and a line break
   inside `ready`), but a last `--undo` with no value or a true one, read only when every word is written out, as the merge
@@ -3149,18 +3151,27 @@ aidrian test changed --base origin/main
 ```
 
 `aidrian test changed` reads the change against `--base`, else the branch's remote copy, else its merge base with the
-default branch on `origin`, uncommitted and untracked files included.
+default branch on `origin`, uncommitted and untracked files included. It counts from where the branch left that base, so
+what others merged there since selects no test.
 A remote copy at HEAD, as on a branch just pushed, holds the whole change, so the merge base is the base there, else that copy.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
-extension, `index.*` by its folder and name, any other file by its path. A test file in a nested package, a folder with
+extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
+inside a longer word: `call.mjs` is not in `hook-call.mjs`, and `call` alone counts only as an import or a path writes it,
+such as `'../lib/call'`, `'@call'`, `path.join(dir, 'call')`, `${dir}call.${kind}`, or `node bin/call --all`, not as the word `call`. A name with a capital letter, such as
+`useAuth`, and a file outside JavaScript, TypeScript, and JSON, such as `models.py` in `from app.models import User`, count as
+any whole word. So a lowercase function imported from a folder's index, with no path to its file, selects nothing: name such a test in
+[`testing.changedAlso`](config.md#testing). A helper or fixture in a test folder that names a changed file brings the tests that name it. When git cannot list or search the files, `--base` names no commit, or a chosen file's
+path starts with a dash, which a runner reads as an option, the command exits 2 and runs nothing. A test file in a nested package, a folder with
 its own package.json, is left out for that package's runner. It runs `testing.changedCommand` with the files after it,
-else `npm test --` when package.json has a test script, and exits with that command's status. With `npm test --`, a test
+else `npm test --` when package.json has a test script, and exits with that command's status, which its last line on stderr
+states too: `aidrian test changed: exit 1`. With `npm test --`, a test
 file must also be a module `node --test` loads with no flag, `.js`, `.mjs`, or `.cjs`, and no Go test is given. Any other
 file in a test folder, such as a fixture or a `.jsx` file named like a test, counts as a changed file named by its path or
 its file name, so the tests that name it run instead of the fixture itself. A configured command gets every changed file
-in a test folder as it is, with no search for the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
-A project with `.ts` tests sets `testing.changedCommand`.
+in a test folder as it is, beside the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
+A project with `.ts` tests sets `testing.changedCommand`. `testing.changedAlso` adds the tests
+that name none of the files they read, by changed path.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

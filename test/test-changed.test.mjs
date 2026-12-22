@@ -98,6 +98,7 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
   // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
   const listing = (args, cwd, options) => {
+    // process-proof: the search must meet the real files on disk while the listing holds one path that is gone
     const real = runGit(args, cwd, options);
     return args[0] === 'ls-files' ? { ...real, stdout: `${real.stdout}test/helper.mjs/old.test.mjs\0` } : real;
   };

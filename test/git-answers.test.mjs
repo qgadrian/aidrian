@@ -12,6 +12,7 @@ import test from 'node:test';
 import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
 import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
 // process-proof: the one place this file starts git, past everything lib/git.mjs keeps
@@ -68,9 +69,9 @@ const questions = (first) => [
   ['config', '--list', '--show-scope', '-z'],
   ['remote'],
   ['remote', 'get-url', 'origin'],
-  ['show', `${first}:./a.txt`],
-  ['show', `${first}:missing.txt`],
-  ['show', 'HEAD:b.txt'],
+  ['show', `${first}:./a.txt`, '--'],
+  ['show', `${first}:missing.txt`, '--'],
+  ['show', 'HEAD:b.txt', '--'],
   ['cat-file', '-e', `${first}:a.txt`],
   ['ls-tree', '-r', '--name-only', 'HEAD'],
   ['merge-base', '--is-ancestor', first, first],
@@ -78,7 +79,7 @@ const questions = (first) => [
 ];
 
 // The ones whose answer depends on the folder below the top.
-const below = (first) => [questions(first)[0], ['rev-parse', '--show-prefix'], ['show', `${first}:./a.txt`]];
+const below = (first) => [questions(first)[0], ['rev-parse', '--show-prefix'], ['show', `${first}:./a.txt`, '--']];
 
 test('after every kind of change, each kept answer is what git says now, and a question asked again with no change starts no git', POSIX, (t) => {
   const { base, dir, env, run, write } = folder(t, INIT);
@@ -136,8 +137,8 @@ test('after every kind of change, each kept answer is what git says now, and a q
       assert.deepEqual(answer, now, `${name}: git ${args.join(' ')} in ${path.basename(cwd)}`);
     }
     // Git exits 2 for a remote that is not there and 128 for a path a commit lacks, and neither is a kept answer.
-    const missing = `show ${first}:missing.txt`;
-    const starts = { 'nothing yet': ['remote get-url origin', missing, 'show HEAD:b.txt'], 'a remote head': [missing] }[name];
+    const missing = `show ${first}:missing.txt --`;
+    const starts = { 'nothing yet': ['remote get-url origin', missing, 'show HEAD:b.txt --'], 'a remote head': [missing] }[name];
     if (starts) assert.deepEqual(questions(first).filter((args) => ask(args, dir, { env }).ran).map((args) => args.join(' ')), starts, `${name}: only these start git again`);
   }
 });
@@ -176,7 +177,7 @@ test('a call that can point git elsewhere, reads more than the kept files, or wr
   }
   assert.equal(twice(folders, { env, form: null }), true, 'a call whose options are not known');
   for (const args of [
-    ['rev-parse', 'main'], ['rev-parse', 'HEAD~0'], ['rev-parse', '--verify', 'HEAD@{0}'], ['rev-parse', '--all'], ['show', 'HEAD'], ['show', ':a.txt'], ['status', '--porcelain'],
+    ['rev-parse', 'main'], ['rev-parse', 'HEAD~0'], ['rev-parse', '--verify', 'HEAD@{0}'], ['rev-parse', '--all'], ['rev-parse', 'refs/heads/main'], ['show', 'HEAD'], ['show', 'HEAD:a.txt'], ['show', ':a.txt', '--'], ['status', '--porcelain'],
     ['ls-files'], ['diff', '--name-only'], ['log', '-1', '--format=%H'], ['worktree', 'list'], ['config', 'user.name', 'X'], ['config', '--file', 'x', '--list'], ['-C', dir, ...folders], ['rev-parse', '--verify', '--quiet', 'refs/heads/../../HEAD'],
   ]) assert.equal(twice(args, { env }), true, args.join(' '));
 });
@@ -229,6 +230,39 @@ test('a repository that changes while git answers keeps no answer', POSIX, (t) =
   }, () => []);
   assert.equal(swapped.stdout, 'For a moment\n');
   assert.equal(ask(args, dir, { env }).answer.stdout, 'Before\n', 'nor is one kept when the same text is back before git is done');
+  // What was not there before git ran, and is gone again once it is done.
+  const none = { ...env, GIT_CONFIG_GLOBAL: path.join(dir, '../none') };
+  const key = ['config', 'alias.moment'];
+  const brief = keptAnswer({ args: key, cwd: dir, env: none, form: 'utf8' }, () => {
+    writeFileSync(none.GIT_CONFIG_GLOBAL, '[alias]\n\tmoment = x\n');
+    const { answer } = ask(key, dir, { env: none, form: null });
+    rmSync(none.GIT_CONFIG_GLOBAL);
+    return answer;
+  }, () => []);
+  assert.equal(brief.stdout, 'x\n');
+  assert.equal(ask(key, dir, { env: none }).answer.status, 1, 'a user config of a moment');
+  const top = ['rev-parse', '--show-toplevel'];
+  const [sub, moved] = [path.join(dir, 'sub'), path.join(dir, 'moved')];
+  const moment = keptAnswer({ args: top, cwd: sub, env, form: 'utf8' }, () => {
+    run([['init', '-q', sub]]);
+    const { answer } = ask(top, sub, { env, form: null });
+    rmSync(path.join(sub, '.git'), { recursive: true });
+    return answer;
+  }, () => []);
+  assert.equal(moment.stdout, `${sub}\n`);
+  assert.equal(ask(top, sub, { env }).answer.stdout, `${dir}\n`, 'a repository of a moment');
+  forgetGitAnswers();
+  const own = path.join(dir, '.git');
+  const without = keptAnswer({ args, cwd: dir, env, form: 'utf8' }, () => {
+    renameSync(own, moved);
+    run([INIT, ['config', 'user.name', 'For a moment']]);
+    const { answer } = ask(args, dir, { env, form: null });
+    rmSync(own, { recursive: true });
+    renameSync(moved, own);
+    return answer;
+  }, () => []);
+  assert.equal(without.stdout, 'For a moment\n');
+  assert.equal(ask(args, dir, { env }).answer.stdout, 'Before\n', 'another git folder, for a moment');
 });
 
 test('the system`s config is looked for only when a question comes back, and a change in it ends the answer', POSIX, (t) => {
@@ -260,6 +294,14 @@ test('runGit keeps answers, and a test`s own spawn sees every call', POSIX, (t) 
   // process-proof: a stand-in spawn answers this one, so no git starts
   const faked = runGit(['rev-parse', '--show-toplevel'], dir);
   assert.equal(faked.stdout, 'faked');
+});
+
+test('a file with a `[` in its name that a commit lacks is not there, not empty', POSIX, (t) => {
+  const { dir, run, write } = folder(t, INIT);
+  const file = 'app/[slug]/page.js';
+  mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+  run([() => write(file, 'x\n'), ['add', '.'], ['commit', '-q', '-m', 'one'], ['rm', '-q', file], ['commit', '-q', '-m', 'two']]);
+  assert.deepEqual(['HEAD~1', 'HEAD'].map((commit) => fileAt(dir, commit, file)), ['x\n', null]);
 });
 
 test('a config text is parsed once, by git reading that very text', POSIX, (t) => {
@@ -299,7 +341,34 @@ const LAYOUTS = {
   'a commit whose tree comes later': ({ dir, meta, run }) => {
     const tree = run([['rev-parse', 'HEAD^{tree}']]);
     const [file, away] = [meta(`objects/${tree.slice(0, 2)}/${tree.slice(2)}`), path.join(dir, '..', 'tree')];
-    return { make: () => renameSync(file, away), at: dir, asks: ['show', `${run([['rev-parse', 'HEAD']])}:./a.txt`], change: () => renameSync(away, file) };
+    return { make: () => renameSync(file, away), at: dir, asks: ['show', `${run([['rev-parse', 'HEAD']])}:./a.txt`, '--'], change: () => renameSync(away, file) };
+  },
+  'a branch named as git describes a commit that comes later': ({ base, meta, dir, run }) => {
+    const [first, second] = [run([['rev-parse', 'HEAD']]), run([['commit', '-q', '--allow-empty', '-m', 'two'], ['rev-parse', 'HEAD']])];
+    const [file, away] = [meta(`objects/${second.slice(0, 2)}/${second.slice(2)}`), path.join(base, 'commit')];
+    return {
+      make: () => (run([['update-ref', 'refs/heads/main', first]]), renameSync(file, away)), at: dir,
+      asks: ['rev-parse', '--verify', '--quiet', `refs/heads/x-1-g${second.slice(0, 12)}^{commit}`], change: () => renameSync(away, file),
+    };
+  },
+  'a git folder named with a line end of its own': ({ base, dir, meta }) => {
+    const store = path.join(base, 'store');
+    return {
+      make: () => {
+        cpSync(meta(''), `${store}\r`, { recursive: true });
+        renameSync(meta(''), store);
+        writeFileSync(path.join(dir, '.git'), `gitdir: ${store}\r\n`);
+      },
+      at: dir, asks: ['symbolic-ref', '--quiet', 'HEAD'], change: () => writeFileSync(path.join(store, 'HEAD'), 'ref: refs/heads/feat\n'),
+    };
+  },
+  'a git folder that moves behind a link': ({ base, dir, meta }) => {
+    const [link, one, two] = ['link', 'one', 'two'].map((name) => path.join(base, name));
+    const place = (at) => (rmSync(link, { force: true }), symlinkSync(at, link));
+    return {
+      make: () => (renameSync(meta(''), one), place(one), writeFileSync(path.join(dir, '.git'), `gitdir: ${link}\n`)),
+      at: dir, asks: ['rev-parse', '--absolute-git-dir'], change: () => (renameSync(one, two), place(two)),
+    };
   },
   'a tag with the branch`s own name': ({ dir, run }) => ({
     make: () => run([['tag', 'main']]), at: dir, asks: ['symbolic-ref', '--quiet', '--short', 'HEAD'], change: () => run([['tag', '-d', 'main']]),

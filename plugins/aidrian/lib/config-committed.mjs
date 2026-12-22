@@ -18,7 +18,7 @@ export function committedConfig(project, commit, errors = [], options = {}) {
   const refused = cloneGitProblem(project.root);
   if (refused) throw new Error(`git show ${commit}:./${project.paths.config} failed: ${refused}`);
   // `./`: the path from project.root, where git runs, so a project below the repository root reads its own file.
-  const shown = runGit(['show', `${commit}:./${project.paths.config}`], project.root, { maxBuffer: 16 * 1024 * 1024, timeout: 15_000, ...options });
+  const shown = runGit(['show', `${commit}:./${project.paths.config}`, '--'], project.root, { maxBuffer: 16 * 1024 * 1024, timeout: 15_000, ...options });
   if (shown.error || shown.signal) throw new Error(`git show ${commit}:./${project.paths.config} failed: ${shown.error?.message ?? shown.signal}`);
   return configFromText(shown.status === 0 ? shown.stdout : null, project.paths.config, errors);
 }

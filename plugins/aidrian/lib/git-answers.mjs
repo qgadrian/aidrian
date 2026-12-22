@@ -8,8 +8,8 @@
 // all. Anything else, such as a config that includes another file, a ref store of another format, or an environment that
 // points git elsewhere, always runs git. So does a read of the working tree. A failed answer is never kept, but for git's
 // own "there is none", where the same files prove it: no repository, no such key, no such ref. "No such path" in a commit is
-// not among them: git says the same while a fetch has brought the commit and not yet its tree. A commit, tree, or file named by its full id never changes, so
-// a kept answer about one is still right after git drops the object.
+// not among them: git says the same while a fetch has brought the commit and not yet its tree. A commit, tree, or file
+// named by its full id never changes, so a kept answer about one is still right after git drops the object.
 
 import { accessSync, constants, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -31,13 +31,14 @@ const CONFIG_FLAGS = new Set([...CONFIG_READS, '-z', '--show-scope', '--local', 
 const isFlag = (arg) => arg.startsWith('-');
 
 // The revisions `args` name when each is a full commit id or a full ref name, else null. A short name is left to git: it
-// may mean a tag, a branch, a file in the git folder, or the start of an id.
+// may mean a tag, a branch, a file in the git folder, or the start of an id. So may a missing ref that ends as the names of
+// `git describe` do, which git then reads as the commit id at its end.
 function revisions(args) {
   const refs = [];
   for (const arg of args) {
     if (OBJECT.test(arg)) continue;
     const ref = REVISION.exec(arg)?.[1];
-    if (!ref || ref.includes('..')) return null;
+    if (!ref || ref.includes('..') || /-g[0-9a-fA-F]+$/u.test(ref)) return null;
     refs.push(ref);
   }
   return args.length ? refs : null;
@@ -54,7 +55,8 @@ const QUESTIONS = {
     if (args.length && args.every((arg) => FOLDER_FLAGS.has(arg))) return { refs: [] };
     if (!flagsOf(args, ['--verify', '--quiet', '-q', '--end-of-options'])) return null;
     const named = args.filter((arg) => !isFlag(arg));
-    const refs = named.length === 1 ? revisions(named) : null;
+    // Without --verify, git takes a name it cannot resolve for a file of the working tree.
+    const refs = named.length === 1 && args.includes('--verify') ? revisions(named) : null;
     // Exit 1 also says a commit is missing, which a fetch can bring with no ref changed: only an absent ref is proof.
     return refs && { refs, none: 'absent' };
   },
@@ -75,8 +77,9 @@ const QUESTIONS = {
     const names = args.filter((arg) => !isFlag(arg));
     return flagsOf(args, ['--quiet', '-q']) && names.length === 1 && IS_REF.test(names[0]) && !names[0].includes('..') ? { refs: names, none: true } : null;
   },
-  // A file at a commit, whole: `git show` of a commit itself is a diff, which attributes and more config shape.
-  show: (args) => (args.length === 1 && args[0].includes(':') ? wrap(revisions(args)) : null),
+  // A file at a commit, whole: `git show` of a commit itself is a diff, which attributes and more config shape. Only with
+  // the `--` that ends the revisions, else git may take the name for a pattern or a file of the working tree.
+  show: ([name, ...rest]) => (name?.includes(':') && rest.length === 1 && rest[0] === '--' ? wrap(revisions([name])) : null),
   'cat-file': (args) => (args.length === 2 && ['-e', '-t', '-p', '-s'].includes(args[0]) ? wrap(revisions(args.slice(1))) : null),
   'ls-tree'(args) {
     const end = args.includes('--') ? args.indexOf('--') : args.length;
@@ -107,13 +110,22 @@ function textOf(file, marks, options) {
   // The user's config is often this one, which is no regular file.
   if (file === '/dev/null') return '';
   const read = readRegular(file, options);
-  marks.push(read?.mark ?? 'none');
+  marks.push(read?.mark ?? folderMark(path.dirname(file)));
   const text = read ? read.text : ABSENT;
   const last = texts.get(file);
   if (last === text) return last;
   texts.set(file, text);
   size += text === ABSENT ? 0 : text.length;
   return text;
+}
+
+// A mark of `folder`, or of the nearest one above it that is there: any file made, moved, or removed in it changes the mark.
+function folderMark(folder) {
+  for (let at = folder; ; at = path.dirname(at)) {
+    if (!entry(at)) continue;
+    const { dev, ino, ctimeNs } = lstatSync(at, { bigint: true });
+    return `${dev}:${ino}:${ctimeNs}`;
+  }
 }
 
 // The folder a git file names, from its bytes as textOf keeps them, against `base`: resolved by the system, as git's own
@@ -162,15 +174,17 @@ const HEAD_TEXT = new RegExp(`^(?:ref:[ \\t]*refs/[^ \\t\\n\\r]+|${SHA})[ \\t\\n
 const UNPLAIN = /include|refstorage|worktree\s*=/iu;
 
 // What the answer to `question` in the repository `cwd` is in is read from: { seen, marks, absent, outside }, a list of values to
-// compare one by one, a mark of each file read, which any write changes, whether the ref it names is nowhere, and whether `cwd` is in no repository, with no `.git` in it or
-// above it. Null when that is not a plain repository: a `.git` that is a link, a folder that could itself be a bare
-// repository or that git would pass over, an UNPLAIN config, or remotes in files of their own. `configs` are the config files outside the repository.
+// compare one by one, a mark of each file and folder read, which any write changes, whether the ref it names is nowhere, and
+// whether `cwd` is in no repository, with no `.git` in it or above it. Null when that is not a plain repository: a `.git`
+// that is a link, a folder that could itself be a bare repository or that git would pass over, an UNPLAIN config, or
+// remotes in files of their own. `configs` are the config files outside the repository.
 function evidence(cwd, question, configs) {
   const marks = [];
   const text = (file, options) => textOf(file, marks, options);
   let top = cwd;
   let dot;
   for (; ; top = path.dirname(top)) {
+    marks.push(folderMark(top));
     if (entry(path.join(top, 'HEAD'))) return null;
     dot = entry(path.join(top, '.git'));
     if (dot) break;
@@ -183,17 +197,18 @@ function evidence(cwd, question, configs) {
   let own = path.join(top, '.git');
   if (dot.isFile()) {
     const pointer = text(own);
-    const target = pointer === ABSENT ? null : /^gitdir: ([^\n]+)\n?$/u.exec(pointer)?.[1];
+    const target = pointer === ABSENT ? null : /^gitdir: ([^\r\n]+)[\r\n]*$/u.exec(pointer)?.[1];
     if (!target) return null;
     own = folderIn(target, top);
     seen.push(pointer);
   } else if (!dot.isDirectory()) return null;
   const shared = text(path.join(own, 'commondir'));
-  const common = shared === ABSENT ? own : folderIn(shared.replace(/\n$/u, ''), own);
+  const common = shared === ABSENT ? own : folderIn(shared.replace(/[\r\n]+$/u, ''), own);
   const folders = [own, common, path.join(common, 'objects'), path.join(common, 'refs')].map(entry);
   if (!folders.every((stat) => stat?.isDirectory()) || entry(path.join(common, 'reftable'))) return null;
   for (const name of ['objects', 'refs']) accessSync(path.join(common, name), constants.X_OK);
-  seen.push(shared, ...folders.map(placeOf));
+  seen.push(own, common, shared, ...folders.map(placeOf));
+  marks.push(folderMark(own), folderMark(common));
   // The user's own config files are often links to a folder of settings.
   const settings = [...configs.map((file) => text(file, { follow: true })), text(path.join(common, 'config')), text(path.join(own, 'config.worktree'))];
   if (settings.some((each) => each !== ABSENT && UNPLAIN.test(each))) return null;

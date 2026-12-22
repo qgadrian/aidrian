@@ -260,7 +260,7 @@ function workingText(root, file) {
 
 // The file as the index holds it, which is what a commit takes: a later unstaged edit or deletion does not change it.
 function stagedText(root, file) {
-  const { status, stdout } = runGit(['show', `:${file}`], root, { maxBuffer: STAGED_MAX_BYTES, timeout: 0 });
+  const { status, stdout } = runGit(['show', `:${file}`, '--'], root, { maxBuffer: STAGED_MAX_BYTES, timeout: 0 });
   return status === 0 ? stdout : null;
 }
 

@@ -329,7 +329,7 @@ export function configFiles(project) {
 // working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
 // git itself fails, stopped by a timeout or the like. 128 is git saying the commit has no such file.
 export function committedConfigFile(project, commit, options) {
-  const shown = runGit(['show', `${commit}:./${OVERRIDE}`], project.root, options);
+  const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, options);
   if (shown.status === 128) return `${DEFAULT_DIR}/config.json`;
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
   let raw;
@@ -346,7 +346,7 @@ export function committedConfigFile(project, commit, options) {
 // The config path, from the repository top, that the `.aidrian.json` at `<ref>:<prefix>` names, or null when the ref holds
 // none or it names no folder inside the project. Read from the ref alone, for a project the working tree no longer has.
 export function relocatedConfigAt(ref, prefix, cwd) {
-  const shown = runGit(['show', `${ref}:${prefix}${OVERRIDE}`], cwd);
+  const shown = runGit(['show', `${ref}:${prefix}${OVERRIDE}`, '--'], cwd);
   if (shown.status !== 0) return null;
   try {
     const dir = joinedInside('', JSON.parse(shown.stdout)?.dir);

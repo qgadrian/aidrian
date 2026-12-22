@@ -480,7 +480,9 @@ export function cloneConfigProblem(cwd) {
     return `the attempt clone's git config, ${file}, cannot be read`;
   }
   if (!config) return null;
-  const parse = (input) => spawnSync('git', ['config', '--file', '-', '--list', '-z'], { input, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  // Git follows an include of a config it is given this way unless told not to, and reads the config of the repository it
+  // starts in: either could name a file that never ends, so it follows none and starts in no repository.
+  const parse = (input) => spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
   const read = parseOnce(config.text, process.env.PATH, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {

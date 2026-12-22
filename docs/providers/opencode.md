@@ -271,6 +271,8 @@ reflects removal, new direct calls to that specialist stop.
 Older sessions and roles not covered by the confirmation
 need a new preview and profile application while idle.
 
+For a custom subagent, a missing role in the confirmed profile means the session cannot
+authorize the call, not that the agent is uninstalled. Check OpenCode's agent list first.
 For installed custom subagents, select individual names in **Optional native specialists**,
 then **Review assignments**. None start selected. The confirmation groups names by fixed
 profile fallback model and ordered permissions (resource patterns omitted). Native model
@@ -330,6 +332,8 @@ The preview lists one role per line without the `aidrian-` prefix, or two lines 
 too long for the dialog. It names a source only for assignments that the chosen profile did not set.
 Confirmations use the same table, except adaptive effort and model alternatives, which show exact identifiers.
 The picker's title shows the saved default and, separately, the open session's profile.
+Home omits the session label. A child shows its root's profile but cannot apply changes.
+`no named profile` differs from a profile named `none`.
 
 Under **Actions**, choose **Manage profiles** to create a personal profile or duplicate a template.
 To try a change, choose **Duplicate openai**, name the copy, adjust the roles
@@ -356,7 +360,9 @@ selections to native inheritance. Existing sessions keep their original assignme
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
 session launched with a named profile or had one applied, in that session and its children. The
 label names the profile last applied, so it stays after a manual model switch or a later profile edit.
-OpenCode hides it with the other prompt details and in shell mode, so a missing label alone does
+`no named profile` means the root has no named profile. `profile (unavailable)` means the
+cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
+OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
 plugin slot in the row that shows the agent and model.

@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { offeredRoles } from '../scripts/opencode-design-import-proof.mjs';
 import { completion, review, reviewer, route } from '../scripts/opencode-specialist-review-proof.mjs';
 
 const catalog = (...names) => [{ function: { name: 'subagent',
@@ -8,10 +9,10 @@ const catalog = (...names) => [{ function: { name: 'subagent',
 
 test('project architect takes precedence regardless of order; descriptions and partial names do not qualify', () => {
   for (const names of [['architect', 'aidrian-architect'], ['aidrian-architect', 'architect']]) {
-    assert.equal(reviewer(catalog(...names), 'architect'), 'architect');
+    assert.equal(reviewer(offeredRoles(catalog(...names)), 'architect'), 'architect');
   }
-  assert.equal(reviewer(catalog('aidrian-architect'), 'architect'), 'aidrian-architect');
-  assert.equal(reviewer(catalog('architect-helper', 'other-architect'), 'architect'), undefined);
+  assert.equal(reviewer(offeredRoles(catalog('aidrian-architect')), 'architect'), 'aidrian-architect');
+  assert.equal(reviewer(offeredRoles(catalog('architect-helper', 'other-architect')), 'architect'), undefined);
 });
 
 test('an absent specialist ends the turn after loading the skill, listing available owners without dispatch', () => {

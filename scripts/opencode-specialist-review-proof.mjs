@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { completedReview } from './opencode-plan-review-proof.mjs';
-import { missingRoles } from './opencode-design-import-proof.mjs';
+import { offeredRoles } from './opencode-design-import-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const agent = 'aidrian-architect';
@@ -18,10 +18,8 @@ const snippet = agentSnippet([agent]);
 const projectSystem = 'Project architect: check ownership of module.txt.';
 const question = 'Should the project keep module.txt in the shared layer?';
 
-export function reviewer(tools, name) {
-  const candidates = [name, `aidrian-${name}`];
-  const missing = missingRoles(tools, candidates);
-  return candidates.find(candidate => !missing.includes(candidate));
+export function reviewer(offered, name) {
+  return [name, `aidrian-${name}`].find(candidate => offered.has(candidate));
 }
 const description = 'Review fixture architecture';
 const key = 'fixture:architect';
@@ -115,13 +113,13 @@ export function review({ request, mode, head, base, diff, saved, verified, state
     const results = turn.filter(m => m.role === 'tool').map(m => m.content);
     if (!results.length) return ['skill', { id: 'specialist-review' }];
     assert.ok(results[0].includes(skill));
-    const owner = reviewer(tools, missing ? 'fixture-auditor' : 'architect');
-    assert.deepEqual(missingRoles(tools, [agent]), []);
+    const offered = offeredRoles(tools);
+    const owner = reviewer(offered, missing ? 'fixture-auditor' : 'architect');
+    assert.ok(offered.has(agent));
     if (missing) {
       assert.equal(owner, undefined);
       assert.equal(results.length, 1);
-      const catalog = tools.find(t => t.function.name === 'subagent').function.description;
-      report = `Blocked: fixture-auditor unavailable. Available: ${[...catalog.matchAll(/^- ([\w-]+):/gmu)].map(m => m[1]).join(', ')}`;
+      report = `Blocked: fixture-auditor unavailable. Available: ${[...offered].join(', ')}`;
       return report;
     }
     assert.equal(owner, project ? 'architect' : agent);

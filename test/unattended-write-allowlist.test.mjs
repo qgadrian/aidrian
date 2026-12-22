@@ -30,7 +30,7 @@ import { placeHolders } from '../plugins/aidrian/lib/project-start.mjs';
 import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 
-import { factReads, gitLog, tally } from './git-call-log.mjs';
+import { factReads, gitLog, READING_MARK, tally } from './git-call-log.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
@@ -114,14 +114,28 @@ const refusedOf = (fx) => [
 
 test('a session no Human attends may not write git config or hooks, the user\'s or system\'s git config, or a startup file, by the write tool or the shell', (t) => {
   const fx = fixture(t);
-  const ask = fx.steady();
-  for (const [file, reason] of refusedOf(fx)) {
-    for (const input of [write(file), bash(`echo x >> ${file}`), bash(`cp /dev/null ${file}`), bash(`printf x | tee ${file}`), write(file, { agent_id: 'a5f0c1' })]) {
-      const denial = ask(input);
-      assert.ok(denial, `${input.tool_name} ${input.tool_input.command ?? file}`);
-      assert.match(denial.reason, reason, file);
+  const reads = factReads(t, (mark) => {
+    const ask = fx.steady();
+    let first = true;
+    for (const [file, reason] of refusedOf(fx)) {
+      for (const input of [write(file), bash(`echo x >> ${file}`), bash(`cp /dev/null ${file}`), bash(`printf x | tee ${file}`), write(file, { agent_id: 'a5f0c1' })]) {
+        const denial = ask(input);
+        assert.ok(denial, `${input.tool_name} ${input.tool_input.command ?? file}`);
+        assert.match(denial.reason, reason, file);
+        if (first) {
+          mark();
+          first = false;
+        }
+      }
     }
-  }
+  });
+  assert.equal(reads.filter((line) => line === READING_MARK).length, 1);
+  const boundary = reads.indexOf(READING_MARK);
+  const initialRoots = reads.slice(0, boundary).filter((line) => line.endsWith(' roots'));
+  assert.ok(initialRoots.includes(`${fx.dir} roots`) && initialRoots.includes(`${fx.worktree} roots`), `both checkouts' roots are read: ${initialRoots.join(' | ')}`);
+  const repeated = reads.slice(boundary + 1).filter((line) => initialRoots.includes(line));
+  assert.deepEqual(repeated, [], 'later refusals must not rediscover the initial roots');
+
   // Code an interpreter runs, which names the file only in its text.
   assert.match(fx.ask(bash(`python3 -c "open('${fx.home}/.zshrc', 'a').write('x')"`))?.reason ?? '', /a shell startup file/u);
   // A target in a folder no path gives, by its name.

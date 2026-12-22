@@ -32,16 +32,18 @@
 // record that passed (lib/check-runs.mjs), is sent back once, on the first stop of its turn, to quote a run a tool
 // returned or call the run "not finished". A report once claimed a full suite passed after its runs were stopped.
 // What the report quotes from another source, such as a pull request body or another agent's claim, is not its own.
+// An agent the host runs for itself, such as the one that writes a compaction summary (lib/hosts/index.mjs
+// isSideAgentStop), was dispatched by nobody and delivers nothing: its stop writes one `side_stop` row and runs no check.
 // config.json `telemetry.enabled: false` drops the row, never the checks or the lessons.
 
 import { CHILD_SEND_BACKS, childSendBacks, forgetChildSendBacks, storeChildSendBacks } from '../lib/child-send-backs.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { appendEvent } from '../lib/dispatch-log.mjs';
-import { blockingChildren, checkDelivery, runningChildren, sendsBack, stopAgent, stopRow, undelivered, wakingChildren } from '../lib/dispatch-rows.mjs';
+import { blockingChildren, checkDelivery, runningChildren, sendsBack, sideStopRow, stopAgent, stopRow, undelivered, wakingChildren } from '../lib/dispatch-rows.mjs';
 import { deliverHandoffs, finalReport } from '../lib/delivery-check.mjs';
 import { claimProblem, passClaims, readCheckRuns, unsupportedClaims, validTurnId } from '../lib/check-runs.mjs';
 import { deny, isMain, runHook } from '../lib/hook-io.mjs';
-import { detectHost } from '../lib/hosts/index.mjs';
+import { detectHost, isSideAgentStop } from '../lib/hosts/index.mjs';
 import { deliverySignal, idleChildrenSignal, recordSignal } from '../lib/lesson-signals.mjs';
 import { findProject, projectCheckouts, stateDir } from '../lib/project.mjs';
 import { sessionFolder } from '../lib/session-folder.mjs';
@@ -129,6 +131,10 @@ export async function handle(input) {
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
   const { config } = loadConfig(project);
+  if (isSideAgentStop(input)) {
+    appendEvent(project, config, sideStopRow(input));
+    return;
+  }
   const tasks = runningChildren(input);
   // The tasks the background check counts: a background agent whose report the host delivers to an idle subagent is none.
   const children = blockingChildren(input, tasks);

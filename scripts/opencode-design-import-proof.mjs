@@ -21,9 +21,13 @@ const roles = ['aidrian-design-source-explorer', 'aidrian-planning-agent'];
 const labels = ['Import card', 'Plan card'];
 const report = `Review ${output}/plan.md before implementation.`;
 
-export function missingRoles(tools, required = roles) {
+export function offeredRoles(tools) {
   const catalog = tools.find(t => t.function.name === 'subagent')?.function.description ?? '';
-  const offered = new Set([...catalog.matchAll(/^- ([\w-]+):/gmu)].map(match => match[1]));
+  return new Set([...catalog.matchAll(/^- ([\w-]+):/gmu)].map(match => match[1]));
+}
+
+export function missingRoles(tools, required = roles) {
+  const offered = offeredRoles(tools);
   return required.filter(role => !offered.has(role));
 }
 

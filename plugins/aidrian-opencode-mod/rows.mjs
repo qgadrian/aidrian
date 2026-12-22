@@ -72,13 +72,42 @@ export function rows(snapshot, detail = false, settings = {}) {
   return result;
 }
 
+export function validProfileName(name) {
+  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
+}
+
 // The profile the root session launched with or had applied. A saved default does not reach sessions already open.
 export function profileName(sessions, id) {
-  const name = id && sessions.get(sessions.root(id))?.metadata?.coordinatorProfile;
-  return typeof name === 'string' && name ? name : undefined;
+  const root = id && sessions?.root(id);
+  const session = root && sessions.get(root);
+  if (!session || session.parentID) return '(unavailable)';
+  const name = session.metadata?.coordinatorProfile;
+  if (name === undefined) return;
+  return validProfileName(name) ? name : '(unavailable)';
 }
 
 export function profileLabel(sessions, id) {
+  if (!id) return;
   const name = profileName(sessions, id);
-  return name && `profile ${name}`;
+  return name ? `profile ${name}` : 'no named profile';
+}
+
+export function agentRows(data, root) {
+  const owners = new Set();
+  try {
+    for (const job of data.job?.list(root) ?? []) {
+      if (job?.kind === 'shell' && job.status === 'running') owners.add(job.sessionID);
+    }
+  } catch {
+    // The experimental job cache can be unavailable. Keep showing running sessions.
+    owners.clear();
+  }
+  const active = [];
+  const waiting = [];
+  for (const id of new Set(data.session.family(root))) {
+    if (id === root) continue;
+    if (data.session.status(id) === 'running') active.push(id);
+    else if (owners.has(id)) waiting.push(id);
+  }
+  return active.concat(waiting);
 }

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { limitRefresh, sessionUsage } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
@@ -208,7 +208,12 @@ test('the profile label reads what the root session launched with, from the root
   const sessions = { get: id => all[id], root: id => all[id]?.parentID ?? id };
   assert.equal(profileLabel(sessions, 'ses_named'), 'profile claude');
   assert.equal(profileLabel(sessions, 'ses_child'), 'profile claude');
-  assert.equal(profileLabel(sessions, 'ses_native'), undefined);
+  assert.equal(profileLabel(sessions, 'ses_native'), 'no named profile');
+  assert.equal(profileLabel(sessions, 'ses_missing'), 'profile (unavailable)');
+  all.ses_named.metadata.coordinatorProfile = 'private\ntext';
+  assert.equal(profileLabel(sessions, 'ses_child'), 'profile (unavailable)');
+  delete all.ses_named;
+  assert.equal(profileLabel(sessions, 'ses_child'), 'profile (unavailable)');
   assert.equal(profileLabel(sessions, undefined), undefined);
 });
 
@@ -438,6 +443,30 @@ test('a timed-out read cannot publish; independent mounts keep partial results a
   t.mock.timers.tick(120000);
   assert.deepEqual(first.counts(), [2, 2, 2]);
   assert.deepEqual(second.counts(), [1, 1, 1]);
+});
+
+test('an idle child stays visible until its last background shell ends', () => {
+  const shell = sessionID => ({ sessionID, kind: 'shell', status: 'running', command: 'private' });
+  const jobs = ['root', 'other', 'busy', 'child', 'child'].map(shell);
+  const data = {
+    session: {
+      family: () => ['root', 'child', 'busy', 'done'],
+      status: id => id === 'busy' ? 'running' : 'idle',
+    },
+    job: { list: root => root === 'root' ? jobs : [] },
+  };
+  const visible = () => agentRows(data, 'root');
+  assert.deepEqual(visible(), ['busy', 'child']);
+  jobs.at(-1).status = 'error';
+  assert.deepEqual(visible(), ['busy', 'child']);
+  jobs.at(-2).status = 'completed';
+  assert.deepEqual(visible(), ['busy']);
+  jobs.at(-2).status = 'cancelled';
+  assert.deepEqual(visible(), ['busy']);
+  data.job.list = () => { throw new Error('unavailable'); };
+  assert.deepEqual(visible(), ['busy']);
+  delete data.job;
+  assert.deepEqual(visible(), ['busy']);
 });
 
 // Solid runs in the host. Check the dependency boundary without loading the TUI.

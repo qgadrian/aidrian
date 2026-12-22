@@ -5,17 +5,17 @@ description: Load the project's rules from its .aidrian/ knowledge before planni
 
 # Project knowledge
 
-Knowledge buckets index Markdown docs in `.aidrian/` (the project folder at the root or set by `.aidrian.json`).
+Knowledge buckets index Markdown in `.aidrian/` or the folder set by `.aidrian.json`.
 Before planning, dispatching, implementing or reviewing a change, follow [Apply knowledge](references/application.md).
 
 ## Load before you work
 
-1. Read the `always` docs now. A hook names them at the start of every session and subagent.
+1. Read the `always` docs named by the session or subagent start hook.
 2. When the task touches the area of one of your tags, read the docs routed to that tag.
    Your tags are your agent's knowledge tags, plus any tag your dispatcher or the task names.
    Add `product_sensitive` when the task touches what users see, money, data, or lifecycle rules.
-3. For anything else, search the docs' one-line summaries, and read the ones that fit the task.
-4. Read each doc once unless it changes. Never read a whole bucket "to be safe".
+3. Also search summaries for other relevant docs and read them.
+4. Read each doc once unless it changes. Avoid blanket reads.
 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.
 When the command is not on your PATH, run it by the full path the start hook prints.
@@ -48,6 +48,8 @@ A project overrides any of these in an `always` doc, and turns the first off onl
 
 - The `code_style` route ends with this plugin's `references/code-style.md`, beneath the project's docs, which win on conflict.
   `knowledge.defaults.codeStyle: false` in config turns it off.
+- Prefer deterministic checks to model calls. Keep context focused. Reuse evidence only while its inputs remain current.
+  Delegate distinct work, bound retries and preserve required tests, independent reviews and approvals.
 - Local plans live in `<state>/plans/`, where `<state>` is the folder `aidrian state` prints. Create task worktrees with `aidrian worktree new`.
 - No `testing` docs: a step that runs the test commands that knowledge names takes them from `package.json` scripts,
   the `Makefile`, or the CI workflow, and says which. None found: say so in `risks`; a check that never ran never passed.

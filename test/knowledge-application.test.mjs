@@ -31,6 +31,7 @@ function dashboard(t, codeStyle) {
 }
 
 function run(cwd, args, input, exit) {
+  // process-proof: route stdout must supply paths that turn coverage from exit 1 to 0 on corrected handoff stdin.
   const result = spawnSync(path.join(plugin, 'bin/aidrian-knowledge'), args, { cwd, encoding: 'utf8', input });
   assert.equal(result.status, exit, result.stderr + result.stdout);
   return result.stdout.trim();

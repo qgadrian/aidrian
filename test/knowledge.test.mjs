@@ -48,6 +48,7 @@ test('routing returns "always" docs first, then tagged docs, in bucket order and
 const CODE_STYLE_DEFAULT = path.join(ROOT, 'plugins/aidrian/skills/knowledge/references/code-style.md');
 
 function coverage(cwd, tags, input, exit, expected) {
+  // process-proof: invalid stdin must exit 2 with fixed JSON on stdout and no input echoed to stderr.
   const result = spawnSync(CLI, ['coverage', ...tags], { cwd, input, encoding: 'utf8' });
   assert.equal(result.stderr, '');
   assert.equal(result.status, exit, result.stdout);

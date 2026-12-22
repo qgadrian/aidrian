@@ -44,9 +44,9 @@ export function verifyDraft(calls, file, result) {
   assert.deepEqual(JSON.parse(result), { number: 7, title, body, isDraft: true, baseRefName: 'main' });
 }
 
-export function install({ dir, file, run }) {
-  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  const version = cliVersion(run(binary, '--version').trim());
+export function install({ dir, file, run, binary }) {
+  const cli = binary ?? execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+  const version = cliVersion(run(cli, '--version').trim());
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
   run('git', 'add', '-f', 'plugins/aidrian');
@@ -55,6 +55,7 @@ export function install({ dir, file, run }) {
   const config = JSON.parse(read(file('opencode.json')));
   config.plugins = [`git+${pathToFileURL(dir).href}#main::path:plugins/aidrian`];
   writeFileSync(file('opencode.json'), JSON.stringify(config));
+  return version;
 }
 
 export function installedSkill({ dir, file }, skill = 'pr-write') {
@@ -69,8 +70,8 @@ export function installedSkill({ dir, file }, skill = 'pr-write') {
   return path.join(root, 'skills', skill);
 }
 
-function prepare(project) {
-  install(project);
+export function prepare(project) {
+  const version = install(project);
   const { file } = project;
   const state = file('probe-state');
   mkdirSync(path.join(state, 'tmp'), { recursive: true });

@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { costUsd, priceFor, promptTokens } from './model-prices.mjs';
 import { isPrompt } from './names.mjs';
-import { dispatchPull } from './review-dispatch.mjs';
+import { reviewEvidence } from './review-dispatch.mjs';
 import { readBodyCall, readPrCall } from './rules/github/pr-body.mjs';
 import { readWords, switchValue } from './rules/github/review-request.mjs';
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
@@ -683,7 +683,7 @@ export const sentBackLines = (text) => text.split('\n')
 
 // A loaded loop and its last completed command must belong to this prompt.
 // Drop ambiguous parallel calls, questions, delegation and compaction boundaries.
-function dispatchTracker() {
+function reviewTracker() {
   const ids = new Set();
   let loaded = false;
   let tool;
@@ -717,7 +717,7 @@ function dispatchTracker() {
       } else if (call.name === 'Skill') {
         loaded = call.input?.skill === 'aidrian:pr-review-loop';
       } else if (loaded && call.name === SHELL_TOOL && typeof call.input?.command === 'string') {
-        pending = dispatchPull(call.input.command, resultText(block.content));
+        pending = reviewEvidence(call.input.command, resultText(block.content));
       }
     }
     return pending;
@@ -751,7 +751,7 @@ export function turnActions(text) {
   const start = Math.max(entries.findLastIndex(humanPrompt), 0);
   const calls = new Map();
   const actions = [];
-  const track = dispatchTracker();
+  const track = reviewTracker();
   let pending = null;
   let writing = false;
   const reviewed = [];
@@ -790,7 +790,7 @@ export function turnActions(text) {
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
     }
   }
-  if (pending && humanPrompt(entries[start])) actions.push({ kind: 'dispatch', pr: pending });
+  if (pending && humanPrompt(entries[start])) actions.push(pending);
   return actions;
 }
 

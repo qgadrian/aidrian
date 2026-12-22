@@ -1,6 +1,6 @@
 // Only the direct CLI result is evidence. Never forward a brief, a command,
 // repository text or a reviewer name to the model through the Stop hook.
-export function dispatchPull(command, output) {
+export function reviewEvidence(command, output) {
   if (typeof command !== 'string' || !command.startsWith('aidrian pr review ') ||
       typeof output !== 'string' || output.length > 256 * 1024) return null;
   let result;
@@ -9,11 +9,19 @@ export function dispatchPull(command, output) {
   } catch {
     return null;
   }
-  if (result?.status !== 'dispatch') return null;
-  const { pr, repo, head, dispatch } = result;
+  if (result?.status !== 'dispatch' && result?.status !== 'running') return null;
+  const { status: kind, pr, repo, head, dispatch, stage, done, total } = result;
   if (!Number.isSafeInteger(pr) || pr < 1 || command !== `aidrian pr review ${pr}` ||
-      typeof repo !== 'string' || !repo.trim() || typeof head !== 'string' || !/^[a-f0-9]{40}$/u.test(head) ||
-      !Array.isArray(dispatch) || !dispatch.length) return null;
-  return dispatch.every(item => item?.pr === pr && item.repo === repo && item.head === head &&
-    typeof item.agent === 'string' && item.agent.trim() && typeof item.pass === 'string' && item.pass.trim()) ? pr : null;
+      typeof repo !== 'string' || !repo.trim() || typeof head !== 'string' || !/^[a-f0-9]{40}$/u.test(head)) return null;
+  if (kind === 'running') {
+    // Project plans may name their own stages. Only the public batch result
+    // carries progress; the record's intermediate running marker does not.
+    if ('dispatch' in result || typeof stage !== 'string' || !stage.trim() ||
+        !Number.isSafeInteger(done) || !Number.isSafeInteger(total) || done < 0 || done >= total) return null;
+  } else {
+    if ('done' in result || 'total' in result || !Array.isArray(dispatch) || !dispatch.length) return null;
+    if (!dispatch.every(item => item?.pr === pr && item.repo === repo && item.head === head &&
+      typeof item.agent === 'string' && item.agent.trim() && typeof item.pass === 'string' && item.pass.trim())) return null;
+  }
+  return { kind, pr, head };
 }

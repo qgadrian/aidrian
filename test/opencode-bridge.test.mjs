@@ -2453,7 +2453,7 @@ test('a failed first idle read suppresses startup and Stop until the next verifi
   assert.deepEqual(spawn.calls.map(call => sent(call).hook_event_name), ['SessionStart', 'Stop']);
 });
 
-test('only an uninterrupted root review ending on a complete dispatch supplies a PR number to Stop', async () => {
+test('only an uninterrupted root review ending on a pending step supplies evidence to Stop', async () => {
   const identity = { repo: 'private/repo', head: 'a'.repeat(40), pr: 42 };
   const dispatch = [{ ...identity, agent: 'critic', pass: 'local', brief: 'private brief' }];
   const user = { type: 'user', id: 'msg_user' };
@@ -2465,7 +2465,8 @@ test('only an uninterrupted root review ending on a complete dispatch supplies a
     content: [{ type: 'text', text: JSON.stringify({ ...identity, status: 'dispatch', dispatch }) }], ...fields });
   const done = { id: 'msg_done', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Recorded.' }] };
   const turn = [user, skill, shell(), done];
-  assert.deepEqual(reviewDispatch(turn), { pr: 42, turn: user.id });
+  const request = { kind: 'dispatch', pr: 42, head: identity.head };
+  assert.deepEqual(reviewDispatch(turn), { evidence: request, turn: user.id });
   assert.equal(reviewDispatch([user, skill, { ...done, id: 'msg_old' }, shell(), done]), null);
   for (const fields of [{ metadata: { ...metadata, exit: 1 } }, { metadata: { ...metadata, truncated: true } },
     { input: { command: 'aidrian pr review 41' } }, { status: 'error' }, { content: [] }]) {
@@ -2481,15 +2482,22 @@ test('only an uninterrupted root review ending on a complete dispatch supplies a
   const idle = async (background, expected) => {
     await context.hooks['experimental.idle']({ sessionID: 'ses_root', background });
     const payload = sent(spawn.calls.at(-1));
-    assert.deepEqual(payload.review_dispatch, expected);
+    assert.deepEqual(payload.review_evidence, expected);
     assert.doesNotMatch(JSON.stringify(payload), /private brief|private\/repo/);
   };
   await idle([{ kind: 'shell', shellID: 'active' }]);
-  await idle([], { pr: 42 });
+  await idle([], request);
   await idle([]);
+  await idle([]);
+  const progress = { ...identity, status: 'running', stage: 'local', done: 1, total: 2 };
+  turn[2] = shell({ content: [{ type: 'text', text: JSON.stringify(progress) }] });
   await idle([]);
   user.id = 'msg_next';
-  await idle([], { pr: 42 });
+  await idle([], { ...request, kind: 'running' });
+  await idle([]);
+  user.id = 'msg_exit';
+  turn[2].content[0].state.metadata = { ...metadata, exit: 2 };
+  await idle([]);
 });
 
 test('child evidence needs an unambiguous user message and the exact assistant tool call', () => {

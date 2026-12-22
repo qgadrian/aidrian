@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { reviewLoopOwed } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
+import { reviewEvidence } from '../plugins/aidrian/lib/review-dispatch.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 
@@ -47,6 +48,40 @@ function setup(t, config = {}) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('only complete and unmixed review steps leave evidence', () => {
+  const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const running = { ...identity, status: 'running', stage: 'local', done: 0, total: 3 };
+  const dispatch = [{ ...identity, agent: 'critic', pass: 'local' }];
+  const parse = (fields, command = 'aidrian pr review 42') =>
+    reviewEvidence(command, JSON.stringify({ ...running, ...fields }));
+  assert.deepEqual(parse({}), { kind: 'running', pr: 42, head: identity.head });
+  for (const fields of [{ done: -1 }, { done: 3 }, { done: 4 }, { done: 1.5 }, { total: 0 },
+    { total: Number.MAX_SAFE_INTEGER + 1 }, { done: '1' }, { stage: ' ' }, { stage: undefined },
+    { repo: '' }, { head: 'short' }, { dispatch }, { dispatch: null }, { status: 'dispatch', dispatch },
+    { status: 'checks_pending' }, { status: 'received' }]) assert.equal(parse(fields), null);
+  assert.equal(parse({}, 'aidrian pr review 42 && true'), null);
+  assert.equal(parse({}, 'aidrian pr review 41'), null);
+});
+
+test('a split review reminder expires with the current successful step', () => {
+  const loop = [human('review'), skillRun('k', 'aidrian:pr-review-loop'), call('r', 'Bash', { command: 'aidrian pr review 42' })];
+  const step = JSON.stringify({ status: 'running', pr: 42, repo: 'private/repo', head: 'a'.repeat(40), stage: 'local', done: 1, total: 3 });
+  const owed = (entries, active = false) => reviewLoopOwed({ stop_hook_active: active },
+    turnActions(jsonl(...entries)), { reviewLoop: 'auto' });
+  const turn = [...loop, result('r', step), DONE];
+  assert.match(owed(turn), /split review.*#42/i);
+  const review_evidence = { kind: 'running', pr: 42, head: 'a'.repeat(40) };
+  assert.deepEqual(turnActions(jsonl(...turn)).at(-1), review_evidence);
+  assert.equal(reviewLoopOwed({ review_evidence, stop_hook_active: false }, null, { reviewLoop: 'auto' }), owed(turn));
+  assert.ok(owed(turn).includes(review_evidence.head));
+  assert.doesNotMatch(owed(turn), /private|poll/i);
+  assert.equal(owed(turn, true), null);
+  assert.equal(owed([...loop, result('r', step, true), DONE]), null);
+  for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {
+    assert.equal(owed([...turn, boundary]), null);
+  }
+});
 
 test('a review workflow stopping on an unconsumed dispatch gets one check, regardless of report wording', t => {
   const { stop } = setup(t);

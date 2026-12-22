@@ -65,7 +65,7 @@ import { recordResume, resolvedHandoff, resumeState } from '../lib/resume-tokens
 import { continuation, sampleReminder, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
 import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
 import { HAND_BACK_LEAD, handBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
-import { DISPATCH_LEAD, REVIEW_LOOP_LEAD, reviewLoopOwed } from '../lib/stop-review-loop.mjs';
+import { REVIEW_LOOP_LEAD, reviewLoopOwed, reviewStepFeedback } from '../lib/stop-review-loop.mjs';
 import { readText, SENT_BACK, sentBackLines, turnActions } from '../lib/transcript.mjs';
 import { issueHeld, liftAttended, readUnattendedMark } from '../lib/unattended-mark.mjs';
 
@@ -198,7 +198,7 @@ function sentBack(actions) {
 // not name each reason's hook reliably. It can only skip a send-back, and another hook writing this plugin's words is
 // contrived.
 function marked(text) {
-  return sentBackLines(text).flatMap((reason) => reason.startsWith(DISPATCH_LEAD)
+  return sentBackLines(text).flatMap((reason) => reviewStepFeedback(reason)
     ? [REVIEW_LOOP_LEAD] : MARKS.filter((mark) => reason.startsWith(mark)));
 }
 

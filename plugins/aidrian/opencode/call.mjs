@@ -16,7 +16,7 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { dispatchPull } from '../lib/review-dispatch.mjs';
+import { reviewEvidence } from '../lib/review-dispatch.mjs';
 
 // How many sessions the root walk reads at most, how many parent links, the last used, and root folders the bridge keeps,
 // and how long all the session reads of one call may take together: past that the call is sent with what was read.
@@ -332,7 +332,7 @@ export function childTurn(messages, event) {
 }
 
 // Use the idle snapshot already read for Stop. Only a final, single successful
-// shell call in an uninterrupted review turn can leave a dispatch unconsumed.
+// shell call in an uninterrupted review turn can leave a review step pending.
 export function reviewDispatch(messages) {
   const end = messages?.at(-1);
   if (end?.type !== 'assistant' || end.finish !== 'stop' || end.error || end.retry ||
@@ -344,8 +344,8 @@ export function reviewDispatch(messages) {
   if (tools.length !== 1 || tools[0].name !== 'shell' || state?.status !== 'completed' ||
       state.metadata?.exit !== 0 || state.metadata.truncated !== false || state.metadata.status !== 'completed' ||
       !Array.isArray(state.content) || state.content.length !== 1 || state.content[0]?.type !== 'text') return null;
-  const pr = dispatchPull(state.input?.command, state.content[0].text);
-  const turn = pr && childTurn(messages);
+  const evidence = reviewEvidence(state.input?.command, state.content[0].text);
+  const turn = evidence && childTurn(messages);
   if (!turn) return null;
   const ids = new Set([end.id]);
   for (let i = messages.length - 2; i >= 0 && messages[i].type === 'assistant'; i--) {
@@ -356,7 +356,7 @@ export function reviewDispatch(messages) {
     if (calls.length !== 1) return null;
     const part = calls[0];
     if (part.state?.status !== 'completed') return null;
-    if (part.name === 'skill') return part.state.input?.id === 'pr-review-loop' ? { pr, turn } : null;
+    if (part.name === 'skill') return part.state.input?.id === 'pr-review-loop' ? { evidence, turn } : null;
     if (part.name !== 'shell' && part.name !== 'read') return null;
   }
   return null;

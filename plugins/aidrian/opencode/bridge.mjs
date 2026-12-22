@@ -333,7 +333,7 @@ function idleSteps(runner, hook) {
       const review = {};
       if (dispatch && runner.reviewTurns.get(sessionID) !== dispatch.turn) {
         runner.reviewTurns.set(sessionID, dispatch.turn);
-        review.review_dispatch = { pr: dispatch.pr };
+        review.review_evidence = dispatch.evidence;
       }
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };

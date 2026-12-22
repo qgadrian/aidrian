@@ -2588,14 +2588,17 @@ The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnAc
 On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
 
-An automatic review can also stop after the CLI requests a reviewer. On Claude Code and OpenCode,
+An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
 the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
-last tool was a successful `aidrian pr review N` with a complete `dispatch` result. Every requested
-pass must match the result's repository, pull request and commit. A later tool, new prompt, compaction,
+last tool was a successful `aidrian pr review N`. For `dispatch`, every requested
+pass must match the result's repository, pull request and commit. For `running`, the result must
+name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
+and progress counts does not qualify. A later tool, new prompt, compaction,
 running background task or another status such as `checks_pending` leaves this reminder silent.
 If another draft still needs review, the same send-back names both pull requests.
 The check uses the current turn only. It never scans saved plans or review records, polls a forge,
-starts reviewers or approves work. The session must recheck the assignment and current head first.
+starts reviewers or approves work. The session must recheck scope, ownership and the current head
+against the reported commit before continuing the existing review, never duplicating a dispatch.
 An earlier request to pause or only report still governs, even if a reminder appears.
 
 ## Merge hand-back check

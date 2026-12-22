@@ -2594,9 +2594,10 @@ The probe does not follow skill instructions or test model selection.
   checklist's part comes after the start lines, so a provider whose prompt cache keys on the request's prefix reads none
   of the conversation from it for that request.
 - At idle, `session.context` supplies the last message for announcement, hand-back and delivery
-  checks. The [review dispatch reminder](../hooks.md#review-loop-check) uses the same snapshot
+  checks. The [review step reminder](../hooks.md#review-loop-check) uses the same snapshot
   for an uninterrupted root turn with a direct skill load, a final completed review command
-  and a normal assistant stop. Only the pull request number crosses into the hook for this check.
+  and a normal assistant stop. Only the step kind (`dispatch` or `running`), pull request number
+  and commit cross into the hook for this check.
   Draft detection and merge hand-back still require a turn transcript
   ([payload fields](#payload-fields)). Child task ownership and report-only handoff checks have
   [live coverage](#hooks) with optional session guards.

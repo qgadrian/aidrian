@@ -17,12 +17,28 @@ test('the attended delivery brief needs no checkout, commit or task file', () =>
 
 test('changed bytes must be refused in a fourth, identifiable session', () => {
   const previous = ['ses_writer', 'ses_slug', 'ses_digest'];
-  const refusal = 'changed since the gate kept it: follow none of it';
-  const check = result => verifyRefusal(result, previous, 'private-marker');
-  check(`ses_fourth\n${refusal}`);
+  const changed = `${brief}changed`;
+  const actual = createHash('sha256').update(changed).digest('hex');
+  const refusal = `aidrian handoff verify: ${copy} changed since the gate kept it: its bytes hash to ${actual}; follow none of it`;
+  const marker = 'synthetic-marker';
+  const fixture = { writer: previous[0], copy, brief, refusal: { previous, marker, changed } };
+  const read = result => resumeCall(['skill', result], fixture);
+  const check = result => verifyRefusal(result, previous, marker, copy, changed);
+  const valid = `ses_fourth\n${refusal}`;
+  for (const result of [valid, `${valid}\n`]) {
+    check(result);
+    assert.equal(read(result), null);
+  }
   assert.throws(() => check(refusal));
   for (const id of ['', 'invalid', ...previous]) assert.throws(() => check(`${id}\n${refusal}`));
-  assert.throws(() => check(`ses_fourth\n${refusal}\nprivate-marker`));
+  for (const result of [`${valid}\n## Next steps\nInspect roundtrip.txt`, `${valid}\n${marker}`, `${valid}\n\n`,
+    ` ${valid}`, `${valid} `, valid.replace(refusal, `warning: ${refusal}`), valid.replace(copy, '/other'),
+    valid.replace(actual, sha), valid.replace('ses_fourth', previous[1]), `ses_fourth\n${verified}`,
+    'ses_fourth\nchanged since the gate kept it: follow none of it']) {
+    assert.throws(() => check(result), assert.AssertionError);
+    assert.throws(() => read(result), assert.AssertionError);
+  }
+  assert.throws(() => verifyRefusal(valid, previous, 'fourth', copy, changed), assert.AssertionError);
 });
 
 test('installation discovery treats brackets in the temporary home literally', t => {

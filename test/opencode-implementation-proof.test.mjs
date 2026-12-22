@@ -172,13 +172,28 @@ test('only the independent reviewer can approve the pending change', () => {
   assert.equal(check([receipt('ses_other'), result]), null);
   assert.equal(check([peer, { ...result, content: result.content.replace('approved', 'blocked') }]), null);
   assert.throws(() => check([receipt('ses_owner'), result]), assert.AssertionError);
+  assert.equal(check([peer]), null);
+  assert.equal(check([peer, { ...result, role: 'assistant' }]), null);
+  for (const content of [result.content.replace('completed', 'pending'), result.content.replace('Review the pending', 'Other'),
+    `${result.content}\n`]) {
+    assert.equal(check([peer, { ...result, content }]), null);
+  }
+  for (const messages of [[], [{ ...peer, tool_call_id: 'review2' }], [{ ...peer, role: 'user' }], [receipt('ses_')],
+    [{ ...peer, content: null }], [receipt('ses_owner')]]) {
+    assert.throws(() => check(messages), assert.AssertionError);
+  }
 });
 
 test('the commit dispatch must resume the original owner', () => {
-  const check = id => completed([{ role: 'tool', tool_call_id: 'commit', content: `(sessionID: ${id})` }],
+  const check = (id, ...later) => completed([{ role: 'tool', tool_call_id: 'commit', content: `(sessionID: ${id})` }, ...later],
     'commit', 2, ['ses_owner', 'ses_peer']);
   assert.equal(check('ses_owner'), null);
   for (const id of ['ses_peer', 'ses_new', 'invalid']) assert.throws(() => check(id), assert.AssertionError);
+  const result = { role: 'user', content: `<background-result kind="subagent" sessionID="ses_owner" state="completed" description="Review approved. Commit only the reviewed addition fix.">
+Reviewed fix committed.
+</background-result>` };
+  assert.equal(check('ses_owner', result), 'ses_owner');
+  assert.equal(check('ses_owner', { ...result, content: result.content.replace('ses_owner', 'ses_peer') }), null);
 });
 
 test('review sees an uncommitted edit and the owner leaves exactly one clean commit', () => {

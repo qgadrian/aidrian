@@ -30,13 +30,21 @@ export function received(out, head) {
 }
 
 export function completed(messages, id, verdict = clean) {
-  const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === id);
-  const session = messages[index]?.content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
-  assert.ok(session);
-  const expected = `<background-result kind="subagent" sessionID="${session}" state="completed" description="${description}">
-${verdict}
+  return completion(messages, id, description, verdict) !== null;
+}
+
+export function completion(messages, call, label, reply, check) {
+  const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === call);
+  assert.ok(index >= 0);
+  const content = messages[index].content;
+  assert.equal(typeof content, 'string');
+  const id = content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
+  assert.ok(id);
+  check?.(id);
+  const expected = `<background-result kind="subagent" sessionID="${id}" state="completed" description="${label}">
+${reply}
 </background-result>`;
-  return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected);
+  return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected) ? id : null;
 }
 
 export function recordCommand(pass, head, state, verdict, repo = 'o--r') {

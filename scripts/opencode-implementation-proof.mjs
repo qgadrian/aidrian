@@ -12,7 +12,7 @@ import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { install } from './opencode-proof-install.mjs';
 import { choice, pull, reads, verifyFeedback, verifyRecord } from './opencode-feedback-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
-import { clean, config, description, passFor, received, recordCommand } from './opencode-review-receipt-proof.mjs';
+import { clean, completion, config, description, passFor, received, recordCommand } from './opencode-review-receipt-proof.mjs';
 
 const developer = 'aidrian-backend-developer';
 const reviewer = 'aidrian-code-reviewer';
@@ -298,18 +298,6 @@ export function completed(messages, call, phase, ids) {
     if (phase === 1) assert.notEqual(id, ids[0]);
     if (phase === 2) assert.equal(id, ids[0]);
   });
-}
-
-function completion(messages, call, label, reply, check) {
-  const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === call);
-  assert.ok(index >= 0);
-  const id = messages[index].content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
-  assert.ok(id);
-  check?.(id);
-  const expected = `<background-result kind="subagent" sessionID="${id}" state="completed" description="${label}">
-${reply}
-</background-result>`;
-  return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected) ? id : null;
 }
 
 export function verifyState({ main, base, branch, parents, status, mainStatus, diff, expected }, committed) {

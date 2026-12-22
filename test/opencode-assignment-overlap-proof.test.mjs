@@ -1,10 +1,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { verifyOverlap } from '../scripts/opencode-assignment-overlap-proof.mjs';
-import { compactionReceipt, delivery, verify, summaryMarker } from '../scripts/opencode-assignment-proof.mjs';
+import { compactionReceipt, delivery, trial, verify, summaryMarker } from '../scripts/opencode-assignment-proof.mjs';
+import { overlapGate } from '../scripts/opencode-root-correlation-proof.mjs';
 
 test('importing the embedded runner with its path in argv never starts a listener', () => {
   const path = fileURLToPath(new URL('../scripts/opencode-assignment-overlap-proof.mjs', import.meta.url));
@@ -18,6 +20,10 @@ test('importing the embedded runner with its path in argv never starts a listene
 const receipt = ([id, marker]) => `<background-result kind="subagent" sessionID="${id}" state="completed">
 ${marker}
 </background-result>`;
+const checkpoint = (text, recent = '') => `<conversation-checkpoint>
+<summary>${text}</summary>
+<recent-context>${recent}</recent-context>
+</conversation-checkpoint>`;
 
 test('compaction requires the child and marker in one receipt, not loose text', () => {
   const pair = ['ses_b', 'BLUE42'];
@@ -40,20 +46,19 @@ test('compaction requires the child and marker in one receipt, not loose text', 
 test('reject mixed and duplicate receipts and tags in either order, even across messages', () => {
   const first = ['ses_b', 'BLUE42'], second = ['ses_a', 'AMBER17'];
   const tag = 'assignment-result:ses_b:BLUE42';
-  const summary = text => `<summary>${text}</summary>`;
   const check = (...parts) => delivery(parts.map(content => ({ role: 'user', content })), second, first);
   const own = receipt(second);
-  assert.deepEqual(check(summary(tag) + own), second);
+  assert.deepEqual(check(checkpoint(tag) + own), second);
   for (const extra of [receipt(['ses_foreign', 'JADE23']), own]) {
     for (const pair of [[extra, own], [own, extra]]) {
-      assert.throws(() => check(summary(tag), ...pair), assert.AssertionError);
-      assert.throws(() => check(summary(tag) + pair.join('\n')), assert.AssertionError);
+      assert.throws(() => check(pair[0], checkpoint(tag) + pair[1]), assert.AssertionError);
+      assert.throws(() => check(checkpoint(tag) + pair.join('\n')), assert.AssertionError);
     }
   }
   for (const extra of ['assignment-result:ses_foreign:RED81', tag]) {
     for (const pair of [[extra, tag], [tag, extra]]) {
-      assert.throws(() => check(summary(pair.join('\n')) + own), assert.AssertionError);
-      assert.throws(() => check(summary(pair[0]), summary(pair[1]) + own), assert.AssertionError);
+      assert.throws(() => check(checkpoint(pair.join('\n')) + own), assert.AssertionError);
+      assert.throws(() => check(checkpoint(pair[0]), checkpoint(pair[1]) + own), assert.AssertionError);
     }
   }
 });
@@ -90,6 +95,82 @@ test('one root cannot supply the other root’s overlap, child, compaction, or r
     change(result);
     assert.throws(check, assert.AssertionError);
   }
-  assert.throws(() => summaryMarker('<summary>assignment-result:ses_root0b:BLUE42</summary>',
+  assert.throws(() => summaryMarker(checkpoint('assignment-result:ses_root0b:BLUE42'),
     ['ses_root1b', 'RED81']), assert.AssertionError);
 });
+
+// Drive the provider in memory. An overlapping launch can write its response after handle returns.
+async function request(probe, root, contents, agent = root.mode, id = root.id, kind = 'primary') {
+  const messages = contents.map(content => typeof content === 'string' ? { role: 'user', content } : content);
+  const req = [JSON.stringify({ messages, stream: true })];
+  req.headers = { 'x-kind': kind, 'x-id': id, 'x-agent': agent, 'x-correlation': root.correlation };
+  const res = new PassThrough();
+  res.writeHead = status => { res.status = status; return res; };
+  await probe.handle(req, res);
+  return res;
+}
+
+function delta(res) {
+  assert.equal(res.status, 200);
+  const line = res.read().toString().split('\n')[0];
+  return JSON.parse(line.slice('data: '.length)).choices[0].delta;
+}
+
+async function deliver(probe, root, launch, misplaced) {
+  const [explorer, reviewer] = delta(launch).tool_calls.map(call => JSON.parse(call.function.arguments).agent);
+  const ask = (...args) => request(probe, root, ...args);
+  const second = `${root.id}a`, first = `${root.id}b`;
+  const firstMarker = delta(await ask(['Check 1'], reviewer, first)).content;
+  const earlier = receipt([first, firstMarker]);
+  assert.equal(delta(await ask([earlier])).content, 'READY');
+  const summary = delta(await ask([earlier, '## Results'], root.mode, root.id, 'compaction')).content;
+  const secondMarker = delta(await ask(['Check 0'], explorer, second)).content;
+  const quoted = `<conversation-checkpoint><recent-context><summary>${summary}</summary></recent-context></conversation-checkpoint>`;
+  const envelope = receipt([second, secondMarker]);
+  const context = misplaced === 'summary' ? quoted : checkpoint(summary);
+  const delivered = misplaced === 'receipt' ? checkpoint(summary, envelope) : context + envelope;
+  const res = await ask([delivered]);
+  if (misplaced) {
+    assert.equal(res.status, 400);
+    assert.equal(res.read(), null);
+    return;
+  }
+  const calls = delta(res).tool_calls;
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.equal(call.function.name, 'read');
+  const { path } = JSON.parse(call.function.arguments);
+  assert.equal(path, `${secondMarker}-${firstMarker}.txt`);
+  assert.equal(delta(await ask([delivered, { role: 'tool', content: `READ_CONFIRMED:${path}` }])).content, 'DONE');
+  return path;
+}
+
+for (const overlap of [false, true]) {
+  const mode = overlap ? 'overlapping' : 'ordinary';
+  for (const misplaced of [null, 'summary', 'receipt']) {
+    const outcome = misplaced ? `reject a ${misplaced} quoted in recent context` : 'read from a delivered summary and receipt';
+    test(`${mode} assignments ${outcome}`, async t => {
+      const { roots, events } = sample();
+      const gate = overlap ? overlapGate() : undefined;
+      if (gate) t.after(gate.close);
+      const launches = [];
+      for (const root of roots) {
+        root.correlation = crypto.randomUUID();
+        const markers = root.mode === 'build' ? ['AMBER17', 'BLUE42'] : ['JADE23', 'RED81'];
+        const probe = trial(root.mode, markers, gate);
+        launches.push({ root, probe, launch: await request(probe, root, [probe.prompt]) });
+      }
+      if (gate) assert.deepEqual(gate.evidence(), roots.map(r => r.correlation));
+      for (const { root, probe, launch } of launches) {
+        const invalid = overlap && root.mode === 'build' ? null : misplaced;
+        const path = await deliver(probe, root, launch, invalid);
+        const expected = events.find(e => e.sessionID === root.id && e.path).path;
+        if (invalid) assert.equal(path, undefined);
+        else {
+          assert.equal(path, expected);
+          probe.check(events.filter(e => e.sessionID === root.id));
+        }
+      }
+    });
+  }
+}

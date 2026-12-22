@@ -25,4 +25,18 @@ test('a different child or an early answer cannot supply findings', () => {
   assert.equal(completed([receipt, finding], 'call_3'), false);
   assert.equal(completed([result, receipt], 'call_3'), false);
   assert.equal(completed([receipt, { ...result, content: result.content.replace('ses_one', 'ses_two') }], 'call_3'), false);
+  assert.equal(completed([receipt], 'call_3'), false);
+  assert.equal(completed([receipt, { ...result, role: 'assistant' }], 'call_3'), false);
+  for (const content of [result.content.replace('completed', 'pending'), result.content.replace('Review local change', 'Other'),
+    `${result.content}\n`]) {
+    assert.equal(completed([receipt, { ...result, content }], 'call_3'), false);
+  }
+});
+
+test('review requires a valid child on the exact tool call even before a verdict', () => {
+  const receipt = { role: 'tool', tool_call_id: 'call_3', content: '(sessionID: ses_one)' };
+  for (const messages of [[], [{ ...receipt, role: 'user' }], [{ ...receipt, tool_call_id: 'call_30' }],
+    [{ ...receipt, content: '' }], [{ ...receipt, content: '(sessionID: ses_bad-id)' }], [{ ...receipt, content: null }]]) {
+    assert.throws(() => completed(messages, 'call_3'), assert.AssertionError);
+  }
 });

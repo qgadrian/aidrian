@@ -43,34 +43,44 @@ export function verify(mode, root, events, children, receipts, steps, markers = 
 }
 
 export function summaryMarker(content, [child, marker]) {
-  const summaries = [...content.matchAll(/<summary>(.*?)<\/summary>/gsu)];
-  const tag = summaries[0]?.[1].match(/assignment-result:(ses_\w+):(\w+)/u);
+  const checkpoint = content.match(/<conversation-checkpoint>\s*<summary>([^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>\s*<\/conversation-checkpoint>/su);
+  const tag = checkpoint?.[1].match(/(?:^|\s)assignment-result:(ses_\w+):(\w+)(?=\s|$)/u);
   assert.deepEqual(tag?.slice(1), [child, marker], 'Missing first receipt in delivered summary');
-  assert.equal(summaries.length, 1);
+  // The match accounts for one opening and closing tag of each kind. Reject any others.
+  assert.equal(content.match(/<\/?(?:conversation-checkpoint|summary|recent-context)\b/gu).length, 6);
   assert.equal(content.match(/assignment-result:/gu)?.length, 1);
   return tag[2];
 }
 
 function receiptInHistory(messages, expected, first) {
-  for (const { role, content } of messages) {
+  let receipt, checkpoint;
+  for (const message of messages) {
+    const { role, content } = message;
     if (role !== 'user' || typeof content !== 'string') {
       // Native system and tool instructions quote opening tags without a session ID.
-      assert.doesNotMatch(JSON.stringify(content ?? ''), /<background-result\b[^>]*\bsessionID=|<\/background-result>/u);
+      assert.doesNotMatch(JSON.stringify(content ?? ''), /<background-result\b[^>]*\bsessionID=|<\/background-result>|assignment-result:/u);
+      continue;
     }
+    if (content.includes('assignment-result:') || (first && content.includes('<summary>'))) {
+      assert.ok(first, 'Summary before first receipt');
+      assert.ok(!checkpoint, 'Multiple delivered summaries');
+      summaryMarker(content, first);
+      checkpoint = message;
+    }
+    const count = content.match(/<background-result\b/gu)?.length ?? 0;
+    if (!count) continue;
+    assert.ok(count === 1 && !receipt, 'Multiple child receipts');
+    const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
+    assert.deepEqual(match?.slice(1), expected, 'Unexpected child receipt');
+    if (checkpoint === message) {
+      const before = match.index + match[0].length <= content.indexOf('<conversation-checkpoint>');
+      const after = match.index > content.indexOf('</conversation-checkpoint>');
+      assert.ok(before || after, 'Second receipt must be outside the checkpoint');
+    }
+    receipt = message;
   }
-  const content = messages.filter(m => m.role === 'user').map(m => m.content).join('\n');
-  const count = content.match(/<background-result\b/gu)?.length ?? 0;
-  const tagged = content.includes('assignment-result:');
-  if (tagged) {
-    assert.ok(first, 'Summary before first receipt');
-    summaryMarker(content, first);
-  }
-  if (!count) return;
-  assert.equal(count, 1, 'Multiple child receipts');
-  const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
-  assert.deepEqual(match?.slice(1), expected, 'Unexpected child receipt');
-  assert.ok(messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(match[0])));
-  return match[0];
+  if (receipt && first) assert.ok(checkpoint === receipt, 'Missing checkpoint on second receipt');
+  return receipt;
 }
 
 export function compactionReceipt(messages, expected) {
@@ -78,9 +88,8 @@ export function compactionReceipt(messages, expected) {
 }
 
 export function delivery(messages, expected, first) {
-  const envelope = receiptInHistory(messages, expected, first);
-  const last = messages.at(-1);
-  if (envelope && last.role === 'user' && last.content.includes(envelope)) return expected;
+  const receipt = receiptInHistory(messages, expected, first);
+  if (receipt && receipt === messages.at(-1)) return expected;
 }
 
 export function trial(mode, markers = defaults, overlap) {

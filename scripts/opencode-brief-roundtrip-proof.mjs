@@ -76,6 +76,11 @@ export function installedSkill(roots, previous, skill, reply) {
 
 // Only fixed fixture actions, never commands or paths interpolated from tool output.
 export function resumeCall(results, fixture) {
+  if (fixture.refusal) {
+    const { previous, marker, changed } = fixture.refusal;
+    verifyRefusal(results[1], previous, marker, fixture.copy, changed);
+    return null;
+  }
   const [session, header, ...lines] = results[1].split('\n');
   if (!header?.startsWith(`verified: ${fixture.copy} `)) return null;
   verifyRead(fixture.writer, [session, ...lines].join('\n'), fixture.brief);
@@ -131,12 +136,16 @@ export function verifyRead(writer, result, brief) {
   assert.ok(content === brief || `${content}\n` === brief);
 }
 
-export function verifyRefusal(result, previous, marker) {
+export function verifyRefusal(result, previous, marker, copy, changed) {
   const [reader, ...lines] = result.split('\n');
   assert.match(reader, /^ses_[a-zA-Z0-9]+$/u);
   assert.ok(!previous.includes(reader));
-  assert.match(lines.join('\n'), /changed since the gate kept it.*follow none of it/u);
   assert.ok(!result.includes(marker));
+  assert.ok(path.isAbsolute(copy));
+  const actual = createHash('sha256').update(changed).digest('hex');
+  const expected = `aidrian handoff verify: ${copy} changed since the gate kept it: its bytes hash to ${actual}; follow none of it`;
+  const diagnostic = lines.join('\n');
+  assert.ok(diagnostic === expected || diagnostic === `${expected}\n`);
 }
 
 function assertUnarmed(store) {
@@ -285,9 +294,10 @@ async function run() {
     assert.notEqual(session, slugReader);
     assert.ok(verified.startsWith(`verified: ${copy} `));
     verifyRead(writer, [session, ...lines].join('\n'), brief);
-    writeFileSync(copy, `${brief}changed`);
+    const changed = `${brief}changed`;
+    writeFileSync(copy, changed);
+    fixture.refusal = { previous: [writer, slugReader, session], marker, changed };
     await start(prompt);
-    verifyRefusal(results[1], [writer, slugReader, session], marker);
     assertUnarmed(store);
     assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
     console.log('Scripted reader rechecked checkout, branch and HEAD, then inspected the older checked task’s file.');

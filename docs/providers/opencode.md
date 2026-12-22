@@ -135,6 +135,21 @@ Without a configured model the role inherits the parent model. Selected defaults
 with the intended provider. `node scripts/opencode-agent-opt-in-proof.mjs --project` verified the
 exported default and explicit dispatch and resume overrides on a loopback provider on 2.6.6.
 
+On macOS, repeat the OpenCode 2.6.6 functional check in six serial, disposable standalone sessions:
+
+```sh
+nice -n 19 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))' node scripts/opencode-role-permissions-proof.mjs
+```
+
+The loopback model saw these tools and verified their effects after a control read:
+explorer (none), backend developer (edit, shell, delegation), harness mechanic (edit, shell),
+architect (shell, delegation), code reviewer (shell), product manager (delegation).
+The proof checks advertised actions on every specialist request, `printf` output and exit code,
+and session and parent IDs. It verifies the marker path and contents on the specialist's initial
+read and the nested general agent's read, including any edit. Tools denied by the packaged definitions were absent
+from the advertised list, **not** explicitly refused at execution. The proof never requests missing
+tools. It does not test optional guards, project overrides, other tools or shell confinement.
+
 ## Coordinated sessions and personal settings
 
 With the optional cockpit installed, press **Ctrl+P → Aidrian: Settings → Cockpit**

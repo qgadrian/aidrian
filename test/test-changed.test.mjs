@@ -1,0 +1,209 @@
+// `aidrian test changed` with `testing.changedAlso` (lib/test-changed.mjs alsoTests): the tests a rule adds for changed
+// paths that no test names. test/check-runs.test.mjs holds the rest of the selection.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { checkRows } from '../plugins/aidrian/lib/check-runs.mjs';
+import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { alsoTests, changeBase, changedFiles, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
+import { cliCall } from './cli-call.mjs';
+
+const RULES = [
+  { paths: ['test/**/*.test.mjs'], tests: ['test/setup.test.mjs'] },
+  { paths: ['skills/**', 're:^docs/.*\\.md$'], tests: ['test/setup.test.mjs', 'test/text.test.mjs'] },
+];
+
+test('a rule adds its tests, each once, when one of its paths matches a changed file', () => {
+  assert.deepEqual(alsoTests(['test/new.test.mjs'], RULES), ['test/setup.test.mjs']);
+  assert.deepEqual(alsoTests(['test/new.test.mjs', 'skills/a/SKILL.md'], RULES), ['test/setup.test.mjs', 'test/text.test.mjs']);
+  assert.deepEqual(alsoTests(['docs/deep/a.md'], RULES), ['test/setup.test.mjs', 'test/text.test.mjs']);
+  assert.deepEqual(alsoTests(['lib/a.mjs', 'docs/a.txt'], RULES), []);
+  assert.deepEqual([alsoTests([], [{ paths: ['**'], tests: ['test/setup.test.mjs'] }]), alsoTests(['a'], undefined)], [[], []], 'no change, or no rule, adds nothing');
+});
+
+test('aidrian test changed lists and runs the tests testing.changedAlso adds, and stops on a rule it cannot follow', async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-test-changed-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  const config = (changedAlso, more = {}) => write('.aidrian/config.json', JSON.stringify({ version: 1, testing: { changedAlso, ...more } }));
+  config(RULES);
+  write('package.json', JSON.stringify({ scripts: { test: 'exit 7' } }));
+  write('test/setup.test.mjs', '');
+  write('test/text.test.mjs', '');
+  // process-proof: the change is what git itself lists, an untracked file beside a real commit, with a base that moved on.
+  const git = (...args) => execFileSync('git', args, { cwd: dir });
+  // process-proof: git itself makes the first commit the change is read against.
+  for (const args of [['init', '-q', '-b', 'work'], ['add', '-A'], ['commit', '-q', '-m', 'first'], ['switch', '-q', '-c', 'base']]) git(...args);
+  write('lib/merged-by-others.mjs', '');
+  // process-proof: git itself makes the base that moved on after the branch left it.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'second'], ['switch', '-q', 'work']]) git(...args);
+  const changed = (...args) => cliCall(['test', 'changed', '--base', 'HEAD', ...args], { cwd: dir, env: process.env });
+
+  // A new test file: nothing names it, and the check that reads the whole folder runs beside it.
+  write('test/new.test.mjs', '');
+  assert.deepEqual(changedFiles(dir, 'base'), ['test/new.test.mjs'], 'what others merged into the base since is no part of the change');
+  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/new.test.mjs\ntest/setup.test.mjs\n', stderr: '' });
+  write('skills/a/SKILL.md', 'x\n');
+  assert.equal((await changed('--list')).stdout, 'test/new.test.mjs\ntest/setup.test.mjs\ntest/text.test.mjs\n');
+  // A configured command gets them after the touched ones, and its status is the run's.
+  config(RULES, { changedCommand: 'test 3 = 4 #' });
+  const ran = await changed();
+  assert.deepEqual([ran.status, ran.stderr], [1, 'aidrian test changed: exit 1\n'], 'the last line is the real exit status');
+  assert.match(ran.stdout, /: test 3 = 4 # test\/new\.test\.mjs test\/setup\.test\.mjs test\/text\.test\.mjs$/mu);
+
+  // process-proof: only git makes a commit with no parent, which shares no history with the branch.
+  const alone = git('commit-tree', '-m', 'alone', 'base^{tree}').toString().trim();
+  assert.ok(changedFiles(dir, alone).includes('lib/merged-by-others.mjs'), 'a base with no common commit is read as it is');
+  for (const base of ['--output=victim.txt', '--cached', 'gone']) {
+    assert.equal(changeBase(dir, { base }), null, base);
+    const refused = await cliCall(['test', 'changed', `--base=${base}`], { cwd: dir, env: process.env });
+    assert.deepEqual([refused.status, refused.stderr], [2, `aidrian test changed: git cannot read the change against ${base}; pass --base <revision>\n`]);
+  }
+  assert.ok(!existsSync(path.join(dir, 'victim.txt')));
+
+  // Git quotes this name in a list with no -z, and no rule then matches it.
+  config([{ paths: ['guides/se\u00f1al.md'], tests: ['test/text.test.mjs'] }]);
+  write('guides/se\u00f1al.md', '');
+  assert.match((await changed('--list')).stdout, /^test\/text\.test\.mjs$/mu);
+  for (const [what, call, answer] of [['search', 'grep', { status: 128, stdout: '', stderr: '' }], ['list', 'ls-files', { status: 0, stdout: 'test/new.te', stderr: '', error: Object.assign(new Error('cut'), { code: 'ENOBUFS' }) }]]) {
+    // process-proof: every other git call of the command answers for real beside the one that fails.
+    stubGitSpawn((program, args, options) => (args.includes(call) ? answer : spawnSync(program, args, options)));
+    try {
+      const stopped = await changed();
+      assert.deepEqual([stopped.status, stopped.stdout], [2, ''], `a ${what} git could not finish`);
+    } finally {
+      stubGitSpawn();
+    }
+  }
+  // Forced colour writes its codes into a list of names. A helper brings its test through the command itself too.
+  // process-proof: git alone reads this setting of the repository.
+  git('config', 'color.ui', 'always');
+  config([], { changedCommand: 'c8 node --test' });
+  write('lib/served.mjs', '');
+  write('test/helper.mjs', "import '../lib/served.mjs';\n");
+  write('test/served.test.mjs', "import './helper.mjs';\n");
+  write('shared/linked.mjs', "import '../test/helper.mjs';\n");
+  symlinkSync('../shared/linked.mjs', path.join(dir, 'test/linked.test.mjs'));
+  // process-proof: the helper and its test must be old, so only the search finds them.
+  for (const args of [['add', '-A'], ['commit', '-q', '-m', 'served']]) git(...args);
+  write('lib/served.mjs', 'export {};\n');
+  assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
+  // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
+  const listing = (args, cwd, options) => {
+    // process-proof: the search must meet the real files on disk while the listing holds one path that is gone
+    const real = runGit(args, cwd, options);
+    return args[0] === 'ls-files' ? { ...real, stdout: `${real.stdout}test/helper.mjs/old.test.mjs\0` } : real;
+  };
+  assert.deepEqual(touchedTests(dir, ['lib/served.mjs'], listing), ['test/helper.mjs', 'test/linked.test.mjs', 'test/served.test.mjs'], 'a listed path below a file is not on disk');
+  write('--test-only.test.mjs', '');
+  const dashed = await changed();
+  assert.deepEqual([dashed.status, dashed.stdout], [2, '']);
+  assert.match(dashed.stderr, /--test-only\.test\.mjs starts with a dash/u);
+  rmSync(path.join(dir, '--test-only.test.mjs'));
+
+  write('test/typed.test.ts', '');
+  config([{ paths: ['**'], tests: ['test/typed.test.ts'] }]);
+  const typed = await changed();
+  assert.deepEqual([typed.status, typed.stdout], [2, '']);
+  assert.match(typed.stderr, /names test\/typed\.test\.ts, which the default command does not load: set testing\.changedCommand/u);
+
+  config([{ paths: ['**'], tests: ['test/setup.test.mjs', 'test/gone.test.mjs'] }]);
+  for (const args of [['--list'], []]) {
+    const gone = await changed(...args);
+    assert.deepEqual([gone.status, gone.stdout], [2, ''], 'a rule whose test is gone never passes in silence');
+    assert.match(gone.stderr, /testing\.changedAlso names test\/gone\.test\.mjs, which is no file here/u);
+  }
+  for (const rules of [{}, [{ paths: ['**'] }], [{ paths: [], tests: ['a'] }], [{ paths: ['re:('], tests: ['a'] }], [{ paths: ['**'], tests: ['../a'] }], [{ paths: ['**'], tests: ['/a'] }], [{ paths: ['**'], tests: ['--test-only'] }], [{ paths: ['**'], tests: ['a'], when: 1 }]]) {
+    config(rules);
+    const bad = await changed('--list');
+    assert.notEqual(bad.status, 0, JSON.stringify(rules));
+    assert.match(bad.stderr, /"testing\.changedAlso" must be a list of \{ "paths": \[globs\], "tests": \[test files\] \}/u, JSON.stringify(rules));
+  }
+});
+
+// A checkout of `files` with no git: the two calls touchedTests makes, answered from the texts.
+function checkout(t, files) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-touched-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  }
+  const calls = [];
+  const git = (args) => {
+    calls.push(args[0]);
+    if (args[0] === 'ls-files') return { status: 0, stdout: Object.keys(files).join('\0') };
+    const needles = args.filter((_, i) => args[i - 1] === '-e');
+    const found = Object.keys(files).filter((file) => needles.some((needle) => files[file].includes(needle)));
+    return { status: found.length ? 0 : 1, stdout: found.join('\0') };
+  };
+  return { calls, touched: (changed, options) => touchedTests(dir, changed, git, options) };
+}
+
+test('a changed file with a short common name selects the tests that name it as a file, not those that hold the word', (t) => {
+  const { calls, touched } = checkout(t, {
+    'lib/call.mjs': '',
+    'test/hook-call.mjs': 'export const hookCall = 1;\n',
+    'test/word.test.mjs': "import { hookCall } from './hook-call.mjs';\n// a call of call\nconst call = hookCall; call('a call');\n",
+    'test/import.test.mjs': "import { call } from '../lib/call.mjs';\n",
+    'test/bare.test.mjs': "import { call } from '../lib/call';\n",
+    'test/joined.test.mjs': "path.join(LIB, 'call.mjs');\n",
+    'test/template.test.mjs': 'import(`${LIB}call.${kind}`);\n',
+    'test/fixture.mjs': "import '../lib/call.mjs';\n",
+    'test/through.test.mjs': "import './fixture.mjs';\n",
+    'test/fixtures/uses.json': '{ "helper": "fixture.mjs" }\n',
+  });
+  assert.deepEqual(touched(['lib/call.mjs'], { nodeOnly: true }),
+    ['bare', 'fixture', 'import', 'joined', 'template', 'through'].map((name) => `test/${name}${name === 'fixture' ? '' : '.test'}.mjs`), 'a test reaches the file through its fixture too');
+  assert.deepEqual(calls, ['ls-files', 'grep', 'grep', 'grep'], 'one search a step of the chain: the file, its helpers, and the data file that names one');
+  assert.ok(touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'under a configured command too, whose runner can pass a helper with no test in it');
+  assert.ok(!touched(['lib/call.mjs']).includes('test/fixtures/uses.json'), 'a data file that names the helper is no test');
+  const data = checkout(t, { 'lib/order.mjs': '', 'test/make-order.mjs': "import '../lib/order.mjs';\n", 'test/fixtures/cases.json': '["make-order.mjs"]\n', 'test/cases.test.mjs': "read('fixtures/cases.json');\n" });
+  for (const nodeOnly of [true, false]) assert.deepEqual(data.touched(['lib/order.mjs'], { nodeOnly }), ['test/cases.test.mjs', 'test/make-order.mjs'], 'through a data file, which is never run');
+  const view = checkout(t, { 'lib/order.mjs': '', 'test/fixtures/view.test.jsx': "import '../../lib/order.mjs';\n", 'test/view.test.mjs': "read('fixtures/view.test.jsx');\n" });
+  assert.deepEqual(view.touched(['lib/order.mjs'], { nodeOnly: true }), ['test/view.test.mjs'], 'through a fixture named like a test that node does not load');
+  const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_order.py': 'from factories import order\n' });
+  assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
+});
+
+test('a name is matched as each language writes it', () => {
+  const names = (file, text) => patternsOf(file).some((pattern) => new RegExp(pattern, 'u').test(text));
+  for (const [file, text] of [
+    ['app/models.py', 'from app.models import User'], ['app/models.py', 'import models'], ['src/parser.rs', 'use crate::parser::parse;'],
+    ['src/Order.java', 'new Order(1)'], ['lib/order.rb', "require_relative '../lib/order'"], ['src/useAuth.ts', "import { useAuth } from '../src'"],
+    ['src/Button.tsx', "jest.mock('../src/Button')"], ['src/page.ts', "import page from './page.js'"], ['src/hosts/index.ts', "from '../src/hosts/index'"],
+    ['scripts/sync.sh', 'sh scripts/sync.sh --all'], ['test/fixtures/a.json', "read('a.json')"], ['test/fixtures/notes.md', 'node run.mjs notes.md'],
+    ['lib/database.js', "import { db } from '#database'"], ['src/worker.ts', "import('../src/worker?worker')"], ['bin/server.js', "execSync('node bin/server --port 0')"],
+    ...["import { v } from '@database'", "from '~database'"].map((text) => ['src/database.js', text]),
+    ...['execSync(`node ${bin}/server --port 0`)', 'node bin/server; test $? = 0', 'node bin/server|cat', '(node bin/server)'].map((text) => ['bin/server.js', text]),
+  ]) assert.ok(names(file, text), `${file} in ${text}`);
+  for (const [file, text] of [
+    ['app/models.py', 'supermodels = 1'], ['src/Order.java', 'new OrderLine(1)'], ['src/useAuth.ts', 'reuseAuthor()'], ['src/page.ts', 'the page; homepage.js'],
+    ['src/page.ts', "from './page-title'"], ['src/page.ts', 'a page of # page'], ['src/page.ts', 'src/page-title'], ['src/page.ts', 'src/pages'], ['lib/call.mjs', "from './hook-call.mjs'"],
+  ]) assert.ok(!names(file, text), `${file} not in ${text}`);
+});
+
+test('a search git could not finish stops the command, and never reads as no test', (t) => {
+  const { touched } = checkout(t, { 'lib/call.mjs': '' });
+  assert.deepEqual(touched(['lib/call.mjs']), []);
+  for (const failing of ['ls-files', 'grep']) {
+    assert.throws(() => touchedTests('/', ['lib/call.mjs'], (args) => (args[0] === failing ? { status: null, stdout: '' } : { status: 0, stdout: '' })), /git could not/u);
+  }
+});
+
+test('a piped run that states a nonzero exit is no pass, and a stated zero proves nothing', () => {
+  const status = (output, more) => checkRows({ command: 'aidrian test changed 2>&1 | tail -5', cwd: '/', output, exitZero: true, tree: () => ({ tree: 't', trackedTree: 't' }), ...more })[0].status;
+  assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n'), 'failed');
+  assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 0\n'), 'passed');
+  assert.equal(status('aidrian test changed: exit 0\nℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n'), 'failed', 'the last one counts');
+  assert.equal(status('aidrian test changed: exit 0\n'), 'unjudged');
+  assert.equal(status('ℹ pass 1\nℹ fail 0\naidrian test changed: exit 1\n', { command: 'aidrian test changed' }), 'passed', 'the host saw the real status');
+});

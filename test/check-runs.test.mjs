@@ -240,6 +240,9 @@ test('the working trees count uncommitted files, with and without the untracked 
   mkdirSync(path.join(dir, 'lib'));
   writeFileSync(path.join(dir, 'lib/new.mjs'), 'x\n');
   assert.deepEqual(workingTree(path.join(dir, '.aidrian')).untrackedCode, ['lib/new.mjs'], 'untracked code, from the top');
+  writeFileSync(path.join(dir, 'lib/se\u00f1al.mjs'), '');
+  assert.deepEqual(workingTree(dir).untrackedCode, ['lib/new.mjs', 'lib/se\u00f1al.mjs'], 'a name git would quote');
+  rmSync(path.join(dir, 'lib/se\u00f1al.mjs'));
 });
 
 test('a row a finished run, with the status the line carries', () => {
@@ -1158,7 +1161,7 @@ test('aidrian test changed finds the changed test files and the ones that name a
   writeFileSync(path.join(dir, 'pkg/sum_test.go'), goTest);
   const nodeOnly = (files) => touchedTests(dir, files, undefined, { nodeOnly: true });
   assert.deepEqual(touchedTests(dir, ['lib/b.mjs']), ['test/b.test.mjs', 'test/fixtures/a.json', 'test/fixtures/notes.md'], 'a configured command decides what it runs');
-  assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/fixtures/a.json'], 'a configured command gets a changed fixture alone, as before');
+  assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/b.test.mjs', 'test/fixtures/a.json'], 'a configured command gets a changed fixture, and the tests that name it');
   assert.deepEqual(touchedTests(dir, ['test/fixtures/gone.json']), ['test/reads.test.mjs'], 'a removed fixture it cannot get selects the tests that name it');
   rmSync(path.join(dir, 'test/fixtures/a.json'));
   assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/b.test.mjs'], 'a tracked fixture deleted in the working tree selects the tests that name it');

@@ -1,24 +1,33 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { attended, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { catalog, guidance, loaded, verifyReference } from '../scripts/opencode-installed-catalog-proof.mjs';
 
 const entries = catalog('/copy');
-const offered = entries.filter(entry => entry.base);
+const offered = entries.filter(entry => entry.base && !attended.includes(entry.id));
 const missing = entries.find(entry => !entry.base);
 const item = ({ id, description }) =>
   `<skill><id>${id}</id><name>${id}</name><description>${description}</description></skill>`;
 
 test('installed guidance rejects each missing offered skill and each extra manual or excluded registration', () => {
-  assert.deepEqual(offered.map(entry => entry.id), offeredSkills);
+  assert.deepEqual(entries.filter(entry => entry.base).map(entry => entry.id), offeredSkills);
   assert.deepEqual(entries.filter(entry => !entry.base).map(entry => entry.id), unavailableSkills);
   const list = offered.map(item);
-  for (const id of offeredSkills) {
+  for (const { id } of offered) {
     assert.throws(() => guidance(offered.filter(entry => entry.id !== id).map(item), entries), id);
   }
-  for (const id of unavailableSkills) {
+  for (const id of [...attended, ...unavailableSkills]) {
     assert.throws(() => guidance([...list, item({ id, description: 'Unexpected registration' })], entries), id);
+  }
+});
+
+test('initial guidance rejects a leaked manual description or body outside the skill list', () => {
+  const list = offered.map(item);
+  for (const { id, description, content } of entries.filter(entry => attended.includes(entry.id))) {
+    for (const leak of [description, content]) {
+      assert.throws(() => guidance([...list, `extra: ${leak}`], entries), { message: id });
+    }
   }
 });
 

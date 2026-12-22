@@ -6,7 +6,9 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
-and `pr-product-feedback`. For attended product feedback, export the read-only `aidrian-product-manager`.
+`pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, and `harness-setup`.
+For example, ask “Load the visual-brief skill by ID and summarize this change.”
+For attended product feedback, export the read-only `aidrian-product-manager`.
 The Human handles limited posts and Human decisions in an independent shell.
 For attended pull requests, export the required reviewers first. Also export `aidrian-doc-updater`
 when decision markers need the new pull request number. The Human merges on OpenCode.

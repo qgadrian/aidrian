@@ -2313,7 +2313,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | The bridge excludes manual-only skills. Hiding guidance on 2.6.6 did not prevent loading by ID. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Four skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2486,18 +2486,23 @@ one consistent host version throughout each run.
   from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
-- On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
-  guidance but still permits loading a skill by ID. The bridge therefore omits manual-only skills
-  from its catalog; it cannot prevent another source from supplying them.
+- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`
+  or `harness-setup` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+  guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
+  Keep the original approval steps. Export `aidrian-planning-agent` for planning and
+  `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
+  Review decisions only in the main session, with a person's answer for each change and
+  `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
+  Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
 
 #### Installed skill catalog
 
-On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2.6.6
+On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-loads all 29 offered skills by ID, compares their bodies and base directories,
+checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
 and reads the full code style reference from `knowledge`. A second checkout supplies a project
-`knowledge` override and checks that all 11 manual-only or excluded IDs fail to load.
+`knowledge` override and checks that all seven unavailable IDs fail to load.
 The probe does not follow skill instructions or test model selection.
 
 #### Workflow probes
@@ -2634,7 +2639,7 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage`, `decision-review`, and `persona-audit-triage`, remain unavailable
+  Other skills, including `lesson-triage` and `persona-audit-triage`, remain unavailable
   unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved

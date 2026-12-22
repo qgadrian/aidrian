@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { catalog, guidance, loaded, verifyReference } from '../scripts/opencode-installed-catalog-proof.mjs';
 
 const entries = catalog('/copy');
@@ -9,10 +10,22 @@ const missing = entries.find(entry => !entry.base);
 const item = ({ id, description }) =>
   `<skill><id>${id}</id><name>${id}</name><description>${description}</description></skill>`;
 
-test('installed guidance distinguishes shipped IDs from host skills and rejects omissions, duplicates and leaks', () => {
+test('installed guidance rejects each missing offered skill and each extra manual or excluded registration', () => {
+  assert.deepEqual(offered.map(entry => entry.id), offeredSkills);
+  assert.deepEqual(entries.filter(entry => !entry.base).map(entry => entry.id), unavailableSkills);
+  const list = offered.map(item);
+  for (const id of offeredSkills) {
+    assert.throws(() => guidance(offered.filter(entry => entry.id !== id).map(item), entries), id);
+  }
+  for (const id of unavailableSkills) {
+    assert.throws(() => guidance([...list, item({ id, description: 'Unexpected registration' })], entries), id);
+  }
+});
+
+test('installed guidance distinguishes host skills and rejects duplicates and stale descriptions', () => {
   const list = offered.map(item);
   guidance([...list, item({ id: 'host-only', description: 'Builtin' })], entries);
-  for (const bad of [list.slice(1), [...list, list[0]], [...list, item(missing)],
+  for (const bad of [[...list, list[0]],
     [item({ ...offered[0], description: 'stale' }), ...list.slice(1)]]) {
     assert.throws(() => guidance(bad, entries));
   }

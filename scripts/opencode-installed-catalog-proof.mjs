@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
+import { offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
@@ -12,12 +12,14 @@ const reference = 'references/code-style.md';
 
 export function catalog(copy) {
   const skills = path.join(plugin, 'skills');
-  return readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(({ name: id }) => {
-    if (!projectSkillId(`aidrian:${id}`)) return { id };
+  const shipped = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
+  assert.deepEqual(shipped.map(entry => entry.name).sort(), [...offeredSkills, ...unavailableSkills].sort());
+  const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
     const [, description, content] = source.match(/^---\nname: [\w-]+\ndescription: (.+)\n---\n\n([\s\S]+)/u);
     return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
+  return [...offered, ...unavailableSkills.map(id => ({ id }))];
 }
 
 export function guidance(body, entries) {

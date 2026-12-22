@@ -2307,7 +2307,8 @@ one consistent host version throughout each run.
 
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2.6.6
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
-IDs and descriptions, loads all 29 offered skills by ID, compares their bodies and base directories,
+IDs and descriptions against the bridge tests' independent classification and the skill sources,
+loads all 29 offered skills by ID, compares their bodies and base directories,
 and reads the full code style reference from `knowledge`. A second checkout supplies a project
 `knowledge` override and checks that all 11 manual-only or excluded IDs fail to load.
 The probe does not follow skill instructions or test model selection.

@@ -2039,6 +2039,7 @@ including both paths of a rename. Only the Human's sign-off store supplies appro
 | 1 | `pending` | `unsigned` lists the missing flows, `flow` names the first, and `signoffClass` classifies the decision. |
 | 3 | `unverified` | `why` describes the uncertainty, such as a moved head, missing review flow list, incomplete policy or unreadable store. |
 
+If either the default or target branch treats any unsigned flow as a security decision, `signoffClass` is `security`.
 Both verified answers include `repo`, `pr`, `head` and `base`. Match all four before relying on the result.
 Neither a missing answer nor a clean review stands in for `clear`.
 

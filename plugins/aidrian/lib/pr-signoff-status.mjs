@@ -66,7 +66,8 @@ function status(argv, project, { forge = forgeFor(project.root), held = () => ho
   const missing = signoffVerdict(inputs);
   if (!missing) return { ...identity, signoffs: 'clear' };
   const { flow, unsigned } = missing;
-  return { ...identity, signoffs: 'pending', flow, unsigned, signoffClass: signoffClassOf(policies.policy, unsigned) };
+  const security = inputs.configs.some((policy) => signoffClassOf(policy, unsigned) === 'security');
+  return { ...identity, signoffs: 'pending', flow, unsigned, signoffClass: security ? 'security' : 'product' };
 }
 
 export function runSignoffStatus(argv, project, options = {}) {

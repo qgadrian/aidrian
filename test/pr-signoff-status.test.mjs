@@ -88,6 +88,21 @@ test('signoff-status rejects uncertain identity, moved heads, incomplete records
   assert.match(check(nested, scoped, 3).why, /out-of-project/u);
 });
 
+test('signoff-status treats a security reviewer required only on the target branch as a security decision', (t) => {
+  const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS } } }));
+  r.record(forged([]));
+  const { forge } = cliForge(r.text, { files: ['src/pay/charge.js'] });
+  assert.deepEqual(check(r, forge, 1), pending);
+  const payments = { ...PAYMENTS, require: ['agent:security-engineer'] };
+  const target = cliForge(JSON.stringify(configOf({ review: { flows: { payments } } }))).forge;
+  const release = {
+    ...forge,
+    change: () => ({ ...forge.change(), baseRefName: 'release' }),
+    contents: (name, file, ref) => (ref === 'refs/heads/release' ? target : forge).contents(name, file, ref),
+  };
+  assert.deepEqual(check(r, release, 1), { ...pending, base: 'release', signoffClass: 'security' });
+});
+
 test('signoff-status includes the base policy and both sides of a rename, rejecting an incomplete or moving comparison', (t) => {
   const r = repo(t);
   r.record(forged([]));

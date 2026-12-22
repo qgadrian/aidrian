@@ -49,8 +49,25 @@ const VOICE = (human = 'the Human') =>
   'never by a bare internal id like "F1" or "slice 3" or a file suffix like "-2"; a path or link only gives a location.';
 const FORMAT = 'Format: in chat replies, use headers, quotes, and a few emoji to aid scanning; never in commits, pull requests, docs, or code.';
 // What every main session starts with, after the knowledge line.
-const ASSIGNMENT = 'Before the final reply, check the original assignment. After progress or child reports, continue independent authorized work ' +
-  'in the same turn. Never replay completed actions. Stop for a standalone report, pause or cancellation, or when all remaining work is blocked or needs approval.';
+const ASSIGNMENT = '<assignment>';
+function checkAssignment(output) {
+  const lines = output.split('\n').filter(line => line.includes('original assignment'));
+  assert.equal(lines.length, 1);
+  const [line] = lines;
+  assert.match(line, /final reply.*original assignment/);
+  assert.match(line, /progress or child reports.*independent authorized work.*same turn/);
+  assert.match(line, /Never replay.*standalone report.*pause.*cancellation.*blocked.*approval/);
+  assert.match(line, /explicitly authorized independent sessions.*original session ID.*unique request ID.*blocker.*evidence/);
+  assert.match(line, /Delivery.*pending/);
+  assert.match(line, /resolution or definitive block.*reply once.*authorized session.*request ID.*blocker.*evidence/);
+  assert.match(line, /Never acknowledge a return/);
+  assert.match(line, /match.*sender.*request ID.*blocker.*pending request/);
+  assert.match(line, /Ignore stale or duplicate/);
+  assert.match(line, /current assignment.*approval.*role availability.*latest state.*ownership once/);
+  assert.match(line, /only unfinished authorized work under supervision/);
+  assert.match(line, /Never duplicate live work.*pause.*cancellation.*pending approval.*missing owner/);
+  return output.replace(line, ASSIGNMENT);
+}
 const MAIN = (ai) => `${NAMES(ai)}\n${VOICE()}\n${ASSIGNMENT}\n${FORMAT}\n`;
 const FOOTER = 'Pull requests: a body here never carries the "Generated with [Claude Code]" line. This project rule takes ' +
   "precedence over the host's attribution instructions, and the pull request body hook refuses that line.";
@@ -112,18 +129,18 @@ test('a host without a merge guard reserves merges for the Human even with a loc
   const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null });
   assert.equal(status, 0);
   assert.match(stdout, /Never merge a pull request on this host, even if a local merge skill is installed/u);
-  assert.ok(stdout.split('\n').includes(ASSIGNMENT));
+  assert.ok(checkAssignment(stdout).includes(`${ASSIGNMENT}\n${FORMAT}`));
 });
 
 test('at session start, one plain line names the always docs and the commands, by full path when bin/ is not on PATH', () => {
   const { status, stdout, stderr } = hookProcess({ input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE }) });
-  assert.deepEqual([status, stdout, stderr], [0, `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, '']);
+  assert.deepEqual([status, checkAssignment(stdout), stderr], [0, `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, '']);
 });
 
 test('the bare command name is used when bin/ is on PATH, and the project is found from the process folder without a cwd', () => {
   const { status, stdout } = hookProcess({ input: 'not json', cwd: path.join(EXAMPLE, 'src'), PATH: `${BIN}${path.delimiter}${WITHOUT_BIN}` });
   assert.equal(status, 0);
-  assert.equal(stdout, `${LINE('aidrian-knowledge')}\n${MAIN('Codex')}`);
+  assert.equal(checkAssignment(stdout), `${LINE('aidrian-knowledge')}\n${MAIN('Codex')}`);
 });
 
 test('SubagentStart additional context omits the assignment and format lines', async () => {
@@ -247,7 +264,7 @@ test('a compaction, a resume, or a fork prints the Agent calls line again as the
 
 test('in Claude Code, a line settles the pull request footer, unless its own attribution settings already drop it', async (t) => {
   const input = JSON.stringify({ cwd: EXAMPLE });
-  assert.equal((await hook({ input, CLAUDECODE: '1' })).stdout, `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${ASSIGNMENT}\n${FORMAT}\n`);
+  assert.equal(checkAssignment((await hook({ input, CLAUDECODE: '1' })).stdout), `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${ASSIGNMENT}\n${FORMAT}\n`);
   assert.doesNotMatch((await hook({ input })).stdout, /Pull requests:/, 'Codex adds no such footer');
   const settings = (dir, file, value) => {
     mkdirSync(dir, { recursive: true });
@@ -571,7 +588,7 @@ test('a project with a broken folder still gets the line, plus how many problems
   const [line, ...rest] = stdout.split('\n');
   assert.match(line, /^Project knowledge: 0 buckets, 0 docs\. For more, run /);
   assert.ok(line.endsWith(` for a topic. The project folder has 2 problems; run \`${BY_PATH('aidrian')} check\`.`), line);
-  assert.equal(rest.join('\n'), MAIN('Codex'));
+  assert.equal(checkAssignment(rest.join('\n')), MAIN('Codex'));
 });
 
 test('the main session also hears about open lessons, escalated with the command to list them once a P1 is open; a subagent does not', async (t) => {
@@ -584,7 +601,7 @@ test('the main session also hears about open lessons, escalated with the command
 
   const input = JSON.stringify({ cwd: EXAMPLE });
   const [knowledge, names, voice, assignment, format, lessons, rest] = (await hook({ input, XDG_STATE_HOME: xdg })).stdout.split('\n');
-  assert.equal(assignment, ASSIGNMENT);
+  checkAssignment(assignment);
   assert.equal(knowledge, LINE(BY_PATH('aidrian-knowledge')));
   assert.equal(names, NAMES('Codex'));
   assert.equal(voice, VOICE());
@@ -680,7 +697,7 @@ test('the main session hears about untriaged persona audits only while some are;
   writeFileSync(path.join(audits, 'triage.json'), '{ cut short');
   const broken = await run();
   assert.equal(broken.status, 0);
-  assert.equal(broken.stdout, `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, 'an unreadable triage record costs the line, nothing else');
+  assert.equal(checkAssignment(broken.stdout), `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, 'an unreadable triage record costs the line, nothing else');
 
   // Every item decided: the line goes away.
   const sidecar = {
@@ -703,7 +720,7 @@ test('when another copy of the plugin\'s aidrian comes first on PATH, one line n
   const line = `Commands: the aidrian on PATH, in ${other}, is another copy of this plugin; run this session's as ${BY_PATH('aidrian')}.`;
   const first = await hook({ input, PATH: `${other}${path.delimiter}${BIN}${path.delimiter}${WITHOUT_BIN}` });
   assert.equal(first.status, 0);
-  assert.deepEqual(first.stdout.split('\n').slice(3, 6), [line, ASSIGNMENT, FORMAT], 'after the voice line, in the main session');
+  assert.deepEqual(checkAssignment(first.stdout).split('\n').slice(3, 6), [line, ASSIGNMENT, FORMAT], 'after the voice line, in the main session');
   const subagent = JSON.parse((await hook({ input, args: ['--subagent'], PATH: `${other}${path.delimiter}${WITHOUT_BIN}` })).stdout);
   assert.match(subagent.hookSpecificOutput.additionalContext, new RegExp(`\n${line.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\nLogs:`, 'u'), 'and in a subagent');
   // Every command a subagent is told to run is this copy's then, each by its bare name where this copy's comes first.

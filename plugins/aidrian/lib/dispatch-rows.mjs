@@ -1,5 +1,5 @@
 // The rows the hooks write to the dispatch log (dispatch-log.mjs): `dispatch` after an Agent call, `stop` when a subagent
-// stops, `session` when a session ends, and `hook_deny` when one of the plugin's rules blocks a call. The delivery check
+// stops, `side_stop` when an agent the host ran for itself does, `session` when a session ends, and `hook_deny` when one of the plugin's rules blocks a call. The delivery check
 // behind a `stop` row, which reads the paths a subagent's last message presents as written, is delivery-check.mjs.
 // The stop hook's other check reads which background shells and agents the subagent started are still running (runningChildren).
 // docs/dispatch-log.md describes every field.
@@ -137,6 +137,14 @@ export function wakingChildren(input, children, { env = process.env } = {}) {
 // Which subagent stopped, as its `stop` row names it: { session_id, agent_id, agent_type }.
 export function stopAgent(input) {
   return { session_id: text(input.session_id), agent_id: text(input.agent_id), agent_type: text(input.agent_type) ?? GENERAL };
+}
+
+// SubagentStop of an agent the host ran for itself (hosts isSideAgentStop): an event of its own, so no reader of `stop`
+// rows counts it as a run. `agent_type` is what the host sent, the main session's, or null.
+export function sideStopRow(input, { now = Date.now() } = {}) {
+  return {
+    event: 'side_stop', ts: stamp(now), session_id: text(input.session_id), agent_id: text(input.agent_id), agent_type: text(input.agent_type),
+  };
 }
 
 // A block by one of the plugin's own hooks (lib/hook-deny.mjs): which rule, on which tool, for which agent, and `match`,

@@ -93,6 +93,12 @@ At the start of every session and subagent, the hook prints:
 - in the main session only, on every host, a reminder to check the original assignment before the final reply.
   A standalone report ends the task. After progress or a child report, continue independent authorized work
   in the same turn without replaying completed actions. Respect pauses, cancellations, blockers and approvals.
+  For an explicitly authorized exchange between independent sessions, give the return session ID, a unique
+  request ID, blocker and evidence needed. Delivery leaves the request pending. On resolution or definitive
+  block the recipient replies once to the authorized original session with the request ID, blocker, outcome
+  and evidence. No acknowledgment follows. The owner matches sender, request ID and blocker
+  to a pending request, ignores stale or duplicate replies and checks the current assignment, approval, available
+  roles, latest state and ownership once before resuming unfinished authorized work under supervision.
   The reminder grants no permission and starts no turn;
 - in the main session only, one `Format:` line: headers, quotes, and a few emoji in chat replies, never in commits,
   pull requests, docs, or code, which a subagent's report feeds, so a subagent does not get it;
@@ -2282,6 +2288,14 @@ the hook's folder, its checkout and the main checkout, the project, the project'
 skill's folder (`references/tracker.md`), or the end of a file the agent's own Read, Write, or Edit calls named, such as a
 doc in another project. An absolute or `~/` path is checked as written.
 A path shortened with `...` or `…`, such as `.../review/x.json`, cannot be checked, so it is never sent back.
+Nor is the tail of a glob, such as `kills/x.md` in `.claude/[!{}]kills/x.md`.
+
+An agent the host runs for itself delivers nothing, so its stop is never checked: no send-back, no lesson, and one
+[`side_stop`](dispatch-log.md#side_stop-when-an-agent-the-host-runs-for-itself-ends) row instead of a `stop` row.
+Claude Code runs one for a prompt suggestion after a turn and one for a compaction's summary
+([Side agents](providers/claude-code.md#side-agents)). The adapter says which stops these are
+(`capabilities.sideAgentStop`). On a host whose adapter declares none, OpenCode and Codex, every stop is checked,
+one with no transcript included.
 
 The check also reads the subagent's brief, the first prompt of its transcript.
 A brief names the run's own handoff file with a `Handoff file:` marker, such as

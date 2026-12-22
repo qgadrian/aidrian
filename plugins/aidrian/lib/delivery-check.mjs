@@ -34,8 +34,8 @@ import { issueHeld, readUnattendedMark } from './unattended-mark.mjs';
 import { CLAIMED_PATHS, handoffMarkers, reportRequest } from './brief-markers.mjs';
 export { handoffMarkers };
 // A path an agent's last message names: a .md or .json token with a `/`, not inside a URL or a template, and not after
-// an ellipsis character, which shortens it.
-const CLAIM = /(?<![\w.~/:@<>{}$*%#…-])(~?[\w.-]*\/[\w.~/-]*\.(?:md|json))(?![\w/<>{}*-])/gu;
+// an ellipsis character, which shortens it, nor after `]` or `?`, where it is the tail of a glob such as `[ab]x/y.md`.
+const CLAIM = /(?<![\w.~/:@<>{}$*%#…\]?-])(~?[\w.-]*\/[\w.~/-]*\.(?:md|json))(?![\w/<>{}*-])/gu;
 // A line that presents a file as delivered: a delivery word that is not part of a path, or the 📄 file marker.
 const DELIVERY_LINE = /(?<![\w./-])(?:wrote|written|created|saved|handoffs?|outputs?)(?![\w./-])|📄/iu;
 // A path shortened with `...`, such as `.../review/x.json`: its full form is unknown, so it cannot be checked.

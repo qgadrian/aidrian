@@ -5,30 +5,29 @@ description: Load the project's rules from its .aidrian/ knowledge before planni
 
 # Project knowledge
 
-The aidrian plugin ships generic agents and skills.
-Each project brings its own rules as knowledge buckets: folders of Markdown docs, indexed in the project folder,
-`.aidrian/` at the repository root or the folder `.aidrian.json` names (`.aidrian/` below means that folder; `aidrian check` validates it).
-This skill says how to find and read them, and the defaults when a project says nothing.
+Knowledge buckets index Markdown in `.aidrian/` or the folder set by `.aidrian.json`.
+Before planning, dispatching, implementing or reviewing a change, follow [Apply knowledge](references/application.md).
 
 ## Load before you work
 
-1. Read the `always` docs now. A hook names them at the start of every session and subagent.
+1. Read the `always` docs named by the session or subagent start hook.
 2. When the task touches the area of one of your tags, read the docs routed to that tag.
    Your tags are your agent's knowledge tags, plus any tag your dispatcher or the task names.
    Add `product_sensitive` when the task touches what users see, money, data, or lifecycle rules.
-3. For anything else, search the docs' one-line summaries, and read the ones that fit the task.
-4. Read each doc once. Never read a whole bucket "to be safe".
+3. Also search summaries for other relevant docs and read them.
+4. Read each doc once unless it changes. Avoid blanket reads.
 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.
 When the command is not on your PATH, run it by the full path the start hook prints.
 
-Without a shell, or without the command, read the indexes `.aidrian/knowledge/*.json` with your file tools
-(Read and Grep in Claude Code), in file-name order. Each index has:
+Without the CLI ask a dispatcher with routing access for this assignment's `route` path column
+including local sources and defaults. Use only allowed tools. If sources or guidance are uncertain,
+coverage is unknown. Block affected work on inaccessible required guidance.
+For project docs read `.aidrian/knowledge/*.json` in file-name order:
 
-- `dir`: its docs' folder, from the project root (the folder holding `.aidrian/` or `.aidrian.json`); doc paths are relative to it.
-- `always`: the docs of step 1. Read them when the hook did not name them.
-- `docs`: each doc with its `summary` and `tags`. Step 2 reads the docs whose `tags` hold the tag;
-  step 3 searches the `summary` lines for your words.
+- `dir`: docs folder relative to the project root. Resolve doc paths from it.
+- `always`: step 1 docs, even if the hook missed them.
+- `docs`: match `tags` for step 2 and search `summary` for step 3.
 
 A tag from the Tags list below that no bucket defines loads nothing; one on neither is a typo, and `route` fails on it.
 
@@ -49,6 +48,8 @@ A project overrides any of these in an `always` doc, and turns the first off onl
 
 - The `code_style` route ends with this plugin's `references/code-style.md`, beneath the project's docs, which win on conflict.
   `knowledge.defaults.codeStyle: false` in config turns it off.
+- Prefer deterministic checks to model calls. Keep context focused. Reuse evidence only while its inputs remain current.
+  Delegate distinct work, bound retries and preserve required tests, independent reviews and approvals.
 - Local plans live in `<state>/plans/`, where `<state>` is the folder `aidrian state` prints. Create task worktrees with `aidrian worktree new`.
 - No `testing` docs: a step that runs the test commands that knowledge names takes them from `package.json` scripts,
   the `Makefile`, or the CI workflow, and says which. None found: say so in `risks`; a check that never ran never passed.

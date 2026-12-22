@@ -44,6 +44,7 @@ code is the implementer's.
 - Each slice gets its own owner and review; one agent for a modest slice; no second verifier after its owner's.
 - Each dispatch is fresh and carries only its slice: acceptance criteria, scope, files, upstream summary, non-goals, and knowledge tags.
   Never load an agent's knowledge yourself.
+  For briefs and coverage follow `knowledge/references/application.md`.
 - A design brief asks for the cleanest design, names separation invariants, and freezes behaviour, not code.
 - Only read-only exploration and light review run in the background; wait for the rest.
 - Require a machine handoff file: each brief names its absolute path on its own `Handoff file: <path>` line,

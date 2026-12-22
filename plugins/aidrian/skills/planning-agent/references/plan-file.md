@@ -106,6 +106,9 @@ notes: ""                        # free-form notes added during execution; safe 
 
 ## Decision-complete definition
 
+Apply the `knowledge` skill's `references/application.md` planning check. Reject stale guidance deferred
+to later work. Include affected pages and indexes in scope and their discovery in integration verification.
+
 A plan is `status: ready` (decision-complete) only when ALL of:
 
 - every slice has `files_in_scope` and `verification_path`

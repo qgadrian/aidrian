@@ -1,5 +1,6 @@
 // Command line for knowledge.mjs. Users run it through bin/aidrian-knowledge. `aidrian check` validates the same data.
 
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { defaultDocs, indexRows, initBucket, listTags, loadKnowledge, pluginTags, routeKnowledge, searchKnowledge } from './knowledge.mjs';
@@ -8,6 +9,7 @@ import { findProject, noProjectMessage } from './project.mjs';
 const USAGE = `usage: aidrian-knowledge <command> [--project DIR] [args]
 
   route TAG...     print the docs to read for these tags, "always" docs first, the plugin's defaults last
+  coverage [TAG...] compare loaded_docs in JSON on stdin with the routed paths
   tags             print each tag and how many docs it loads
   search WORD...   print the best 8 docs whose tags, path, or summary hold these words; --all prints every match;
                    words after -- may start with -, such as -- --wrap
@@ -45,44 +47,78 @@ while (args.length) {
   }
 }
 
-if (!['route', 'tags', 'search', 'index', 'init'].includes(command)) fail(USAGE);
+if (!['route', 'coverage', 'tags', 'search', 'index', 'init'].includes(command)) fail(USAGE);
 if (['tags', 'index'].includes(command) && rest.length) fail(`${USAGE}\n\nunexpected argument: ${rest[0]}`);
 if (command === 'search' && !rest.length) fail(`${USAGE}\n\nsearch needs at least one word.`);
 if (command === 'init' && rest.length !== 1) fail(`${USAGE}\n\ninit needs one folder.`);
 
-const project = findProject(start);
-if (!project) fail(noProjectMessage(path.resolve(start)));
-if (command === 'init') init(project, rest[0]);
+if (command === 'coverage') {
+  try {
+    coverage();
+  } catch {
+    coverageError();
+  }
+} else {
+  run();
+}
 
-const { buckets, config, errors } = loadKnowledge(project);
-if (errors.length) fail(errors.join('\n'));
+function knowledge() {
+  const project = findProject(start);
+  if (!project) fail(noProjectMessage(path.resolve(start)));
+  if (command === 'init') init(project, rest[0]);
+  const result = loadKnowledge(project);
+  if (result.errors.length) fail(result.errors.join('\n'));
+  return result;
+}
 
-// One output line: the doc path, `columns`, and the source when the doc comes from a local source.
-const sourceOf = new Map(indexRows(buckets).map((doc) => [doc.path, doc.source]));
-const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].join('\t');
-
-if (command === 'route') {
-  // A tag the plugin asks for may be one the project does not define; it loads nothing. Any other tag is a typo.
+function routed(buckets, config) {
+  // Plugin tags can be unused in a project. Any other unknown tag is a typo.
   const known = [...new Set([...pluginTags(), ...listTags(buckets).map(([tag]) => tag)])].sort();
   const unknown = rest.filter((tag) => !known.includes(tag));
   if (unknown.length) fail(`unknown tag: ${unknown.join(', ')}\nknown tags: ${known.join(', ')}`);
-  const docs = routeKnowledge(buckets, rest, config.knowledge.defaults);
-  for (const doc of docs) console.log(line(doc));
-  // A tag no doc carries yet still routes: to the "always" docs alone. Say so on stderr, which a script reading the
-  // paths does not read. A plugin default doc for the tag counts as a doc that carries it.
-  const projectTagged = buckets.some((bucket) => rest.some((tag) => Object.hasOwn(bucket.tags, tag) && bucket.tags[tag].length > 0));
-  const tagged = projectTagged || defaultDocs(rest, config.knowledge.defaults).length > 0;
-  if (!tagged) console.error(`no docs tagged ${rest.join(', ')}${docs.length ? '; printed only the "always" docs' : ', and no "always" docs'}`);
-} else if (command === 'tags') {
-  const tags = listTags(buckets);
-  for (const [tag, count] of tags) console.log(`${tag}\t${count}`);
-  if (!tags.length) console.error('no tags in use yet: add tags to the docs in the knowledge indexes');
-} else if (command === 'search') {
-  const hits = searchKnowledge(buckets, rest, all ? Infinity : 8);
-  if (!hits.length) fail('no match');
-  for (const doc of hits) console.log(line(doc.path, doc.summary));
-} else {
-  for (const doc of indexRows(buckets)) console.log(line(doc.path, doc.tags.join(','), doc.summary));
+  return routeKnowledge(buckets, rest, config.knowledge.defaults);
+}
+
+function coverage() {
+  const { buckets, config } = knowledge();
+  const docs = routed(buckets, config);
+  const paths = JSON.parse(readFileSync(0, 'utf8'))?.loaded_docs;
+  if (!Array.isArray(paths) || !paths.every((entry) => typeof entry === 'string')) return coverageError();
+  const declared = new Set(paths);
+  const missing = docs.filter((doc) => !declared.has(doc));
+  const status = missing.length ? 'missing' : 'covered';
+  console.log(JSON.stringify({ status, missing }));
+  process.exitCode = missing.length ? 1 : 0;
+}
+
+function coverageError() {
+  console.log(JSON.stringify({ status: 'error', reason: 'invalid input or unresolved project' }));
+  process.exit(2);
+}
+
+function run() {
+  const { buckets, config } = knowledge();
+  const sourceOf = new Map(indexRows(buckets).map((doc) => [doc.path, doc.source]));
+  const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].join('\t');
+
+  if (command === 'route') {
+    const docs = routed(buckets, config);
+    for (const doc of docs) console.log(line(doc));
+    // Keep diagnostics off the path stream. A plugin default counts as a tagged doc.
+    const projectTagged = buckets.some((bucket) => rest.some((tag) => Object.hasOwn(bucket.tags, tag) && bucket.tags[tag].length > 0));
+    const tagged = projectTagged || defaultDocs(rest, config.knowledge.defaults).length > 0;
+    if (!tagged) console.error(`no docs tagged ${rest.join(', ')}${docs.length ? '; printed only the "always" docs' : ', and no "always" docs'}`);
+  } else if (command === 'tags') {
+    const tags = listTags(buckets);
+    for (const [tag, count] of tags) console.log(`${tag}\t${count}`);
+    if (!tags.length) console.error('no tags in use yet: add tags to the docs in the knowledge indexes');
+  } else if (command === 'search') {
+    const hits = searchKnowledge(buckets, rest, all ? Infinity : 8);
+    if (!hits.length) fail('no match');
+    for (const doc of hits) console.log(line(doc.path, doc.summary));
+  } else {
+    for (const doc of indexRows(buckets)) console.log(line(doc.path, doc.tags.join(','), doc.summary));
+  }
 }
 
 function init(project, folder) {
@@ -99,6 +135,7 @@ function init(project, folder) {
 }
 
 function fail(message) {
+  if (command === 'coverage') coverageError();
   console.error(message);
   process.exit(1);
 }

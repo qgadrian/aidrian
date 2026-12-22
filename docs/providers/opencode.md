@@ -19,10 +19,14 @@ Keep existing entries, including disabled ones. The command reads the packaged c
 only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
-On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded every packaged subagent
+On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents
 twice, in separate private configurations: once from exported JSON and once from Markdown installed
-by the setup command. Both runs checked the discovered IDs, modes, descriptions, instructions,
-last matching permission rules and absence of fixed models. The primary's first subagent tool
+by the setup command. Both runs checked the discovered IDs, modes, descriptions, instructions
+and absence of fixed models. For each role, the native rules for `*`, `edit`, `shell` and
+`subagent` had to match the fixture's wildcard allow followed by the packaged denials in order.
+Extra scoped rules fail this comparison even on unrestricted roles. Other actions are ignored.
+This checks configuration; the separate execution proof exercises six representative roles.
+The primary's first subagent tool
 listed each role and its description exactly once, without the separate coordinator alias.
 Separate test entries verified project overrides and disables. A scripted dispatch and resume
 delivered the exported explorer instructions to the same child on both turns.

@@ -91,10 +91,12 @@ export function verifyCatalog(actual) {
   assert.deepEqual(actual.map(a => a.id).sort(), Object.keys(expected).sort());
   for (const { id, permissions, mode, description, system, model } of actual) {
     assert.equal(model, undefined, `${id} must inherit the model`);
-    const definition = expected[id];
-    const effective = definition.permissions.map(rule =>
-      permissions.findLast(p => p.action === rule.action || p.action === '*'));
-    assert.deepEqual({ mode, description, system, permissions: effective }, definition);
+    const { permissions: declared, ...definition } = expected[id];
+    assert.deepEqual({ mode, description, system }, definition);
+    // Pin the isolated 2.6.6 rule sequence, without interpreting resource patterns.
+    const rules = permissions.filter(p => ['*', 'edit', 'shell', 'subagent'].includes(p.action));
+    assert.deepEqual(rules, [{ action: '*', resource: '*', effect: 'allow' }, ...declared],
+      `${id} must retain the fixture baseline followed by its packaged restrictions`);
   }
 }
 

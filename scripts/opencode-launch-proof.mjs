@@ -171,6 +171,8 @@ async function run(bridge, fresh) {
         return answer(summary(messages.at(-1).content));
       }
       if (kind !== 'primary') return answer('DONE');
+      // SHORTCUT: the last user message identifies the scripted turn but can hide bundled corrections
+      // or duplicate deliveries. Compare full dialogue histories to count each fresh child's messages.
       const last = messages.findLast(m => m.role === 'user')?.content;
       if (last.endsWith(original) || last.endsWith(follow)) lifecycle.push(req.headers['x-session']);
       if (last.endsWith(original)) return answer(bridge ? 'INITIAL' : 'FIRST');

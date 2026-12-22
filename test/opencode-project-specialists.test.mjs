@@ -1,13 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { DEFINITION_CAP, PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
+
+const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
+const review = 'Review permissions before installation: agent ask rules can override global denials.';
 
 function setup(t, fields = '', skills = 'sample:guide') {
   const project = mkdtempSync(join(tmpdir(), 'specialists-'));
@@ -23,52 +27,96 @@ ${fields}
 Keep this.
 ---
 And this.`);
-  const run = (...ids) => spawnSync(process.execPath, ['scripts/opencode-project-specialists.mjs', project, ...ids], { encoding: 'utf8' });
+  function run(...ids) {
+    const warnings = [];
+    const { agents } = projectSpecialists(project, ids, message => warnings.push(message));
+    return { agents, warnings: warnings.join('\n') };
+  }
   return { project, dir, run };
 }
 
-function fixture(t, fields) {
-  return setup(t, fields).run('local');
-}
-
-function rejected(result, reason) {
-  assert.equal(result.status, 1);
+test('importing with the exporter in argv leaves output, exit code and project untouched', t => {
+  const { project, dir } = setup(t);
+  const before = readdirSync(project, { recursive: true });
+  const file = join(dir, 'local.md');
+  const source = readFileSync(file);
+  // process-proof: eval can put the script path in argv[1] without making it the entry point.
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e',
+    'process.exitCode = 7; await import(process.argv[1])', script, project, 'local'], { cwd: project, encoding: 'utf8' });
+  assert.equal(result.status, 7, result.stderr);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, reason);
-}
+  assert.equal(result.stderr, '');
+  assert.deepEqual(readdirSync(project, { recursive: true }), before);
+  assert.deepEqual(readFileSync(file), source);
+});
 
 test('exportable project names survive native inspection without admitting packaged aliases', t => {
-  const { dir, run } = setup(t);
-  const ids = ['2nd-reader', 'reader-'.padEnd(81, 'a')];
+  const { project, dir, run } = setup(t);
+  const ids = ['reader-'.padEnd(81, 'a'), '2nd-reader'];
   for (const id of ids) {
-    writeFileSync(join(dir, `${id}.md`), `---\nname: ${id}\ndescription: Check\n---\nInstructions`);
+    writeFileSync(join(dir, `${id}.md`), `---\nname: ${id}\ndescription: Check\n---\nInstructions for ${id}`);
   }
-  const result = run(...ids);
+  const { agents, warnings } = run(...ids);
+  assert.deepEqual(Object.keys(agents), ids);
+  for (const id of ids) {
+    assert.ok(agents[id].system.endsWith(`Instructions for ${id}`));
+    assert.deepEqual(agents[id].permissions, [
+      { action: '*', resource: '*', effect: 'deny' },
+      ...['read', 'glob', 'grep'].map(action => ({ action, resource: '*', effect: 'ask' })),
+    ]);
+  }
+  assert.equal(warnings, [...ids.map(id => `${id}: inherited tools narrowed to local discovery`), review].join('\n'));
+  // process-proof: the entry must emit the complete ordered JSON and route both roles' warnings to stderr.
+  const result = spawnSync(process.execPath, [script, project, ...ids], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  const { agents } = JSON.parse(result.stdout);
+  assert.equal(result.stdout, `${JSON.stringify({ agents }, null, 2)}\n`);
+  assert.equal(result.stderr, `${warnings}\n`);
+  const exported = JSON.parse(result.stdout).agents;
   const live = [...ids, 'local_role', 'architect', 'aidrian-architect', 'constructor', 'build']
-    .map(id => ({ ...(agents[id] ?? agents[ids[0]]), hidden: false, id }));
+    .map(id => ({ ...(exported[id] ?? exported[ids[0]]), hidden: false, id }));
   assert.deepEqual(nativeRoles(live, readCatalog()).map(role => role.id), [...ids, 'local_role']);
+});
+
+test('a nondefault permission mode on the second role leaves CLI stdout empty', t => {
+  const { project, dir, run } = setup(t);
+  writeFileSync(join(dir, 'other.md'), '---\nname: other\ndescription: Check\npermissionMode: plan\n---\nInstructions');
+  assert.throws(() => run('local', 'other'), /other: unsupported permissionMode/);
+  // process-proof: a late refusal must exit 1 without leaking even the first valid definition to stdout.
+  const result = spawnSync(process.execPath, [script, project, 'local', 'other'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^local: .*no skill preload\nother: unsupported permissionMode\n$/);
 });
 
 test('rejects invalid and reserved IDs before lookup', t => {
   const { run } = setup(t);
+  assert.throws(() => run(), /distinct/);
   for (const id of ['local_role', 'Local', 'aidrian-local', 'build', 'plan', 'general', 'explore', 'compaction', 'title', 'summary',
     'main', 'aidrian', 'coordinator', 'orchestrator', 'constructor']) {
-    rejected(run(id), /Invalid or reserved/);
+    assert.throws(() => run(id), /Invalid or reserved/);
   }
 });
 
 test('duplicate, missing, mismatched and oversized selections never emit partial JSON', t => {
   const { dir, run } = setup(t);
-  rejected(run('local', 'local'), /distinct/);
-  rejected(run('local', 'other'), /missing other.md/);
+  assert.throws(() => run('local', 'local'), /distinct/);
+  assert.throws(() => run('local', 'other'), /missing other.md/);
   const file = join(dir, 'other.md');
   const text = '---\nname: other\ndescription: Check\n---\nInstructions';
   writeFileSync(file, text.replace('other', 'different'));
-  rejected(run('local', 'other'), /matching name/);
-  writeFileSync(file, text.padEnd(DEFINITION_CAP + 1));
-  rejected(run('local', 'other'), /larger than/);
+  assert.throws(() => run('local', 'other'), /matching name/);
+  writeFileSync(file, text.padEnd(65_536));
+  assert.ok(run('local', 'other').agents.other.system.endsWith('Instructions'));
+  writeFileSync(file, text.padEnd(65_537));
+  assert.throws(() => run('local', 'other'), /larger than/);
+});
+
+test('invalid frontmatter and YAML warnings fail without source excerpts', t => {
+  const { dir, run } = setup(t);
+  for (const field of ['extra: [private', 'extra: !private value', 'extra: { [private]: value }']) {
+    writeFileSync(join(dir, 'local.md'), `---\nname: local\ndescription: Check\n${field}\n---\nInstructions`);
+    assert.throws(() => run('local'), { message: 'Invalid project agent frontmatter' });
+  }
 });
 
 test('rejects linked directories and files even when their targets are valid', t => {
@@ -78,19 +126,17 @@ test('rejects linked directories and files even when their targets are valid', t
     const target = `${path}-target`;
     renameSync(path, target);
     symlinkSync(target, path);
-    rejected(run('local'), /unlinked/);
+    assert.throws(() => run('local'), /unlinked/);
   }
   const { dir, run } = setup(t);
   linkSync(join(dir, 'local.md'), join(dir, 'alias.md'));
-  rejected(run('local'), /unlinked/);
+  assert.throws(() => run('local'), /unlinked/);
 });
 
 test('exclusions also close shell and delegation; unsupported tools are reported', t => {
-  const result = fixture(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /not mapped: Unknown/);
-  assert.match(result.stderr, /Review permissions before installation: agent ask rules can override global denials\./);
-  const { agents } = JSON.parse(result.stdout);
+  const { agents, warnings } = setup(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]').run('local');
+  assert.match(warnings, /not mapped: Unknown/);
+  assert.ok(warnings.endsWith(review));
   assert.deepEqual(Object.keys(agents), ['local']);
   assert.equal(agents.local.mode, 'subagent');
   assert.match(agents.local.system, /sample:guide.*\n\nKeep this\.\n---\nAnd this\.$/);
@@ -105,19 +151,17 @@ test('editing does not imply delegation and missing tools narrow to discovery', 
     ['tools: [Edit, Write, Bash, Agent]\ndisallowedTools: Agent', ['edit', 'shell']],
     ['disallowedTools: [Read]', ['glob', 'grep']],
   ]) {
-    const result = fixture(t, fields);
-    assert.equal(result.status, 0, result.stderr);
-    const { permissions } = JSON.parse(result.stdout).agents.local;
-    assert.deepEqual(permissions.map(rule => rule.action), ['*', ...expected]);
-    assert.ok(permissions.every(rule => rule.effect !== 'allow'));
+    const { permissions } = setup(t, fields).run('local').agents.local;
+    assert.deepEqual(permissions, [
+      { action: '*', resource: '*', effect: 'deny' },
+      ...expected.map(action => ({ action, resource: '*', effect: 'ask' })),
+    ]);
   }
 });
 
 test('scoped exclusions fail without a snippet', t => {
-  const result = fixture(t, 'tools: [Read]\ndisallowedTools: Read(private/**)');
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.match(result.stderr, /scoped/);
+  const { run } = setup(t, 'tools: [Read]\ndisallowedTools: Read(private/**)');
+  assert.throws(() => run('local'), error => /scoped/.test(error.message) && !error.message.includes('private'));
 });
 
 test('every prompt requires reporting unresolved work independently of skill loading', t => {
@@ -127,9 +171,7 @@ test('every prompt requires reporting unresolved work independently of skill loa
     ['aidrian:knowledge', 'disallowedTools: Skill', false],
     ['aidrian:knowledge', 'tools: Read', true],
   ]) {
-    const result = setup(t, fields, skills).run('local');
-    assert.equal(result.status, 0, result.stderr);
-    const { system } = JSON.parse(result.stdout).agents.local;
+    const { system } = setup(t, fields, skills).run('local').agents.local;
     assert.match(system, /Report unavailable skills and unsupported checks as unresolved\./);
     assert.equal(system.includes('Load these skills by ID'), load);
     assert.ok(system.endsWith('\n\nKeep this.\n---\nAnd this.'));
@@ -137,13 +179,12 @@ test('every prompt requires reporting unresolved work independently of skill loa
 });
 
 test('reviewer asks only for exact declared skills, not shell, delegation or editing', t => {
-  const result = setup(t, 'tools: [Read, Bash, Agent, LSP]\ndisallowedTools: [Edit, Write]',
+  const { agents, warnings } = setup(t, 'tools: [Read, Bash, Agent, LSP]\ndisallowedTools: [Edit, Write]',
     'aidrian:knowledge, knowledge, local-guide, sample:guide, aidrian:unknown').run('local');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /unresolved skill: sample:guide/);
-  assert.match(result.stderr, /unresolved skill: aidrian:unknown/);
-  assert.match(result.stderr, /Bash \(dependent checks unresolved\)/);
-  const { permissions, system } = JSON.parse(result.stdout).agents.local;
+  assert.match(warnings, /unresolved skill: sample:guide/);
+  assert.match(warnings, /unresolved skill: aidrian:unknown/);
+  assert.match(warnings, /Bash \(dependent checks unresolved\)/);
+  const { permissions, system } = agents.local;
   assert.match(system, /Load these skills by ID before starting: knowledge, local-guide/);
   assert.deepEqual(permissions, [
     { action: '*', resource: '*', effect: 'deny' },
@@ -155,17 +196,18 @@ test('reviewer asks only for exact declared skills, not shell, delegation or edi
 
 test('explicit Skill exclusion wins and an editor keeps its existing Skill scope', t => {
   for (const fields of ['tools: [Read, Skill]\ndisallowedTools: Skill', 'disallowedTools: [Skill]']) {
-    const result = setup(t, fields, 'aidrian:knowledge').run('local');
-    assert.match(result.stderr, /Skill excluded/);
-    const { permissions, system } = JSON.parse(result.stdout).agents.local;
+    const { agents, warnings } = setup(t, fields, 'aidrian:knowledge').run('local');
+    assert.match(warnings, /Skill excluded/);
+    const { permissions, system } = agents.local;
     assert.ok(!permissions.some(rule => rule.action === 'skill'));
     assert.doesNotMatch(system, /Load these skills/);
   }
   const result = setup(t, 'tools: [Edit, Write, Skill]', 'aidrian:knowledge').run('local');
-  assert.deepEqual(JSON.parse(result.stdout).agents.local.permissions, [
+  assert.deepEqual(result.agents.local.permissions, [
     { action: '*', resource: '*', effect: 'deny' },
     { action: 'edit', resource: '*', effect: 'ask' },
     { action: 'skill', resource: '*', effect: 'ask' },
   ]);
-  rejected(setup(t, 'tools: Read', '"local-*"').run('local'), /skill IDs/);
+  const { run } = setup(t, 'tools: Read', '"local-*"');
+  assert.throws(() => run('local'), /skill IDs/);
 });

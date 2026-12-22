@@ -124,15 +124,23 @@ test('a stuck PTY leader exhausts the reap deadline and retains the home', async
 import os, pty, time
 pty.fork = lambda: (123, os.open(os.devnull, os.O_RDONLY))
 os.killpg = lambda pid, sig: None
+elapsed_ms = 0
+def sleep(seconds):
+    global elapsed_ms
+    assert seconds == 0.02 and elapsed_ms < 5000
+    elapsed_ms += round(seconds * 1000)
 def stuck(pid, flags):
-    assert flags == os.WNOHANG
+    assert pid == 123 and flags == os.WNOHANG
+    print(elapsed_ms)
     return (0, 0)
 os.waitpid = stuck
-time.monotonic = iter(range(10)).__next__
+time.monotonic = lambda: elapsed_ms / 1000
+time.sleep = sleep
 `;
   let home, result;
   await assert.rejects(withHome(base, async dir => {
     home = dir;
+    // process-proof: run the serialized Python driver through its timeout and inspect the markers left on exit.
     result = spawnSync('python3', ['-I', '-c', stub + driver('[]'), '1'], {
       cwd: dir, timeout: 5000, encoding: 'utf8',
     });
@@ -140,6 +148,8 @@ time.monotonic = iter(range(10)).__next__
   }), ShutdownUnconfirmed);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /TimeoutError: PTY leader not reaped/u);
+  assert.deepEqual(result.stdout.trim().split('\n').map(Number), Array.from({ length: 251 }, (_, i) => i * 20));
+  assert.ok(existsSync(home));
   assert.ok(existsSync(join(home, 'launching')));
   assert.ok(!existsSync(join(home, 'stopped')));
 });

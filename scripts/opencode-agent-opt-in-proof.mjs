@@ -105,6 +105,8 @@ export function probe(managed = false) {
     configure: (dir, write) => configure(dir, write, managed),
     calls: () => [['read', { path: 'marker.txt' }]],
     observe({ tools }, { root, index }) {
+      // SHORTCUT: the offer suffices for catalog membership. Trace request kind and order independently
+      // of tools to distinguish a title, an empty first primary request and a retry.
       const tool = tools?.find(t => t.function.name === 'subagent');
       if (root && !index && tool) {
         const lines = tool.function.description.split('\n');

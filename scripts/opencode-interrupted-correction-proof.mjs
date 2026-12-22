@@ -26,6 +26,8 @@ export function validCorrections(rows, folder) {
   const current = dialogue(messages);
   const reason = m => m.role === 'user' && content(m).includes(correction);
   if (!previous.some(reason) && !current.some(reason)) return true;
+  // SHORTCUT: preserving the dialogue prefix checks correction order, not draft identity.
+  // To prove both drafts, match each actual assistant draft immediately before its correction.
   if (!isDeepStrictEqual(current.slice(0, previous.length), previous)) return false;
   return current.every((m, i) => !reason(m) || (originalMarker(content(m), folder) &&
     (i < previous.length || i === current.length - 1)));

@@ -1,4 +1,4 @@
-// Observe the first primary request only. No registration, reload or tool calls.
+// Observe catalog visibility only. No registration, reload or tool calls.
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
@@ -56,6 +56,8 @@ if (isProofEntry(import.meta)) {
     configure,
     calls: () => [],
     observe({ tools }, { root, index }) {
+      // SHORTCUT: the first offer suffices for visibility. Trace request kind and order independently
+      // of tools to distinguish a title, an empty first primary request and a retry.
       if (!root || index || !tools?.length || offer !== undefined) return;
       const catalog = tools?.find(t => t.function.name === 'subagent')?.function.description ?? '';
       offer = catalog.split('\n').filter(line => line.includes('proof-')).sort();

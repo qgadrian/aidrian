@@ -67,6 +67,8 @@ time.sleep(.1)
 os.write(1, b"SourceRoot")
 time.sleep(4)
 `;
+  // SHORTCUT: the one-second wait checks PTY input, not observer settlement order under load.
+  // Synchronize the driver with the confirmation observer to prove that ordering.
   const result = spawnSync('python3', ['-I', '-c', terminal, '1', 'python3', '-I', '-c', stub], {
     cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, timeout: 10000, encoding: 'utf8',
   });

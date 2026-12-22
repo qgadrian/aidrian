@@ -99,11 +99,11 @@ test('the summary counts each file`s failures, keeps the first, and ends on the 
 
 test('the reporter joins the default one, and stays out of a run that may name its own', () => {
   const own = [`--test-reporter=${new URL('../scripts/run-failures.mjs', import.meta.url)}`, '--test-reporter-destination=/t/f'];
-  for (const [options, name] of [[{ major: 22 }, 'tap'], [{ major: 22, tty: true }, 'spec'], [{ major: 24, env: '--no-warnings' }, 'spec']]) {
-    assert.deepEqual(reporterArgs(['--test-only', 'a.test.mjs'], '/t/f', options), [...own, `--test-reporter=${name}`, '--test-reporter-destination=stdout']);
+  for (const [options, name] of [[{ major: 22 }, 'tap'], [{ major: 22, tty: true }, 'spec'], [{ major: 24, env: '--no-warnings --test-name-pattern="a --test-reporter=dot"' }, 'spec']]) {
+    assert.deepEqual(reporterArgs(['--test-only', '--test-name-pattern=--test-reporter', 'a.test.mjs'], '/t/f', options), [...own, `--test-reporter=${name}`, '--test-reporter-destination=stdout']);
   }
   for (const [args, env] of [[['--test-reporter', 'dot']], [['--test_reporter=dot']], [[], '--test_reporter=dot'], [['--test-reporter=dot', '--test-reporter-destination=out']], [['a.test.mjs', '--test-reporter=dot']], [[], '--test-reporter=dot'],
-    [['--test-reporter-destination=out'], '--test-reporter=dot'], [['--test-name-pattern', '--test-reporter']]]) {
+    [['--test-reporter-destination=out'], '--test-reporter=dot']]) {
     assert.deepEqual(reporterArgs(args, '/t/f', { major: 24, env }), [], `${args.join(' ')} ${env}`);
   }
 });

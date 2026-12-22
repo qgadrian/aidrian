@@ -119,10 +119,13 @@ export default async function* failures(events) {
 }
 
 // The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
-// none when `args` or `env`, the NODE_OPTIONS text, may name a reporter, in either spelling node takes. Node pairs reporters with destinations in order
+// none when a word of `args` or of `env`, the NODE_OPTIONS text, is a reporter option, in either spelling node takes. An
+// option's value never is: node refuses one that starts with a dash as a word of its own. Node pairs reporters with destinations in order
 // across both, so the run then keeps exactly what it asked for, and its summary names no failing file.
 export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
-  if ([...args, env].some((text) => /--test[-_]reporter/u.test(text))) return [];
+  // NODE_OPTIONS splits at spaces outside double quotes.
+  const words = [...args, ...(env.match(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/gu) ?? []).map((word) => word.replaceAll('"', ''))];
+  if (words.some((word) => /^--test[-_]reporter/u.test(word))) return [];
   return [`--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout'];
 }
 

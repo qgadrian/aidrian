@@ -290,6 +290,7 @@ export function forgetGitAnswers() {
 
 // The system's config files under `env` for the question `key`, or null while git runs for it: git alone can say where it
 // keeps them, which costs a call, so `systemConfig()` is asked only once WORTH_LOOKING asks came back, and once for each PATH.
+// A caller with no time for that call gives none.
 function systemConfigs(env, key, systemConfig) {
   if (/^(?:1|true|yes|on)$/iu.test(env.GIT_CONFIG_NOSYSTEM ?? '')) return [];
   if (!systemFiles.has(env.PATH)) {
@@ -298,7 +299,7 @@ function systemConfigs(env, key, systemConfig) {
       askedOnce.add(key);
       size += key.length;
     }
-    if (repeats < WORTH_LOOKING) return null;
+    if (repeats < WORTH_LOOKING || !systemConfig) return null;
     systemFiles.set(env.PATH, systemConfig());
   }
   return systemFiles.get(env.PATH);

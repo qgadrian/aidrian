@@ -352,15 +352,46 @@ test('a git that never names the system`s config holds back no other call', POSI
   assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
 });
 
-test('a git that names no full path for the system`s config has no answer kept', POSIX, (t) => {
+test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {
   const { base, dir } = folder(t, INIT);
   const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
-  env.PATH = gitNoting(base, 'case "$*" in *" var "*) echo etc/gitconfig; exit 0 ;; esac\nexec "$REAL" "$@"');
-  // process-proof: only counting the starts of a real git shows that every question still reaches it
-  const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
-  assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
-  assert.equal(readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 6);
+  env.PATH = gitNoting(base, 'exec "$REAL" "$@"');
+  const asked = (options) => {
+    // process-proof: the log of a real git says whether the lookup ran before the call it is for
+    for (let i = 0; i < 6; i += 1) assert.equal(runGit(['rev-parse', '--show-toplevel'], dir, { env, ...options }).stdout, `${dir}\n`);
+    return / var GIT_CONFIG_SYSTEM/u.test(readFileSync(path.join(base, 'log'), 'utf8'));
+  };
+  assert.equal(asked({ timeout: 1000, killSignal: 'SIGKILL' }), false, 'as a hook reads with little time left');
+  assert.equal(asked({ timeout: 1999 }), false);
+  assert.equal(asked({ killSignal: 'SIGKILL' }), false);
+  assert.equal(asked({ timeout: 2000 }), true, 'a call with the time the lookup may take');
 });
+
+
+test('a call that asks for bytes gets bytes, whatever was kept', POSIX, (t) => {
+  const { dir } = folder(t, INIT);
+  // process-proof: the kept text must first come from a real git
+  for (let i = 0; i < 4; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
+  for (const encoding of [null, undefined, 'buffer']) {
+    // process-proof: node gives bytes for each of these encodings, and so must a repeat of a kept question
+    assert.ok(Buffer.isBuffer(runGit(['rev-parse', '--show-toplevel'], dir, { encoding }).stdout), String(encoding));
+  }
+});
+
+for (const [what, lookup] of [
+  ['names no full path for the system`s config', 'echo etc/gitconfig; exit 0'],
+  ['is stopped as it names the system`s config, and ends as if it was not', 'trap "exit 0" TERM; echo /etc/gitconfig; sleep 6 >/dev/null 2>&1 & wait'],
+]) {
+  test(`a git that ${what} has no answer kept`, POSIX, (t) => {
+    const { base, dir } = folder(t, INIT);
+    const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+    env.PATH = gitNoting(base, `case "$*" in *" var "*) ${lookup} ;; esac\nexec "$REAL" "$@"`);
+    // process-proof: only counting the starts of a real git shows that every question still reaches it
+    const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
+    assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
+    assert.equal(readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.includes('rev-parse')).length, 6);
+  });
+}
 
 test('a config text too large to keep is parsed each time, and the kept ones stay within one limit', () => {
   let ran = 0;

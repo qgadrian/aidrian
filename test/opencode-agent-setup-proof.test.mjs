@@ -4,7 +4,7 @@ import test from 'node:test';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installFixture, primaryRequests, setupEnv, verify } from '../scripts/opencode-agent-setup-proof.mjs';
+import { installFixture, primaryRequests, setupEnv, verify, verifyRemoval } from '../scripts/opencode-agent-setup-proof.mjs';
 
 test('public setup CLI stays in the fixture and removes only unedited roles', t => {
   const dir = mkdtempSync(join(tmpdir(), 'managed-roles-'));
@@ -41,6 +41,17 @@ test('only a confirmed title request can repeat the root prompt without instruct
   assert.throws(() => primaryRequests(rows, kinds), assert.AssertionError);
 });
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
+
+test('fresh discovery after removal requires only the explorer with its edited system prompt', () => {
+  const id = 'aidrian-explorer';
+  const original = { id, ...agentSnippet([id]).agents[id] };
+  const edited = { ...original, system: `${original.system}\n\nFixture edit.` };
+  verifyRemoval([edited]);
+  for (const agents of [[], [original], [edited, { id: 'aidrian-coordinator' }],
+    [{ ...edited, system: 'Fixture edit.' }]]) {
+    assert.throws(() => verifyRemoval(agents), assert.AssertionError);
+  }
+});
 
 test('managed native proof detects changed roles, inheritance failures and revived disables', () => {
   const catalog = agentSnippet(['aidrian-orchestrator', 'aidrian-explorer']).agents;

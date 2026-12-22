@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { codexWindows, countdown, findCodex, providerUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { codexWindows, countdown, findCodex, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -56,6 +56,36 @@ test('Codex discovery skips directories, project executables and symlinks into t
   const unsafe = [fake, project, link];
   assert.equal(await findCodex(unsafe.join(delimiter), cwd), undefined);
   assert.equal(await findCodex([...unsafe, good].join(delimiter), cwd), await realpath(join(good, 'codex')));
+});
+
+test('provider totals distinguish missing measurements, zero counters and unpriced replies', () => {
+  const reply = { type: 'assistant', model: { providerID: 'example' } };
+  const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+  const label = (...values) => usageLabel(providerUsage(values.map(value => ({ ...reply, ...value })), {})[0], false);
+  assert.equal(label({}), 'Tokens unavailable · cost unavailable');
+  assert.equal(label({ tokens: zero, cost: 0 }), '0 tokens · cost unavailable');
+  assert.equal(label({ tokens: { input: 3 }, cost: 1 }), 'Tokens unavailable · $1.0000');
+  for (const input of [-1, 0.5, '2', Infinity, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(label({ tokens: { ...zero, input, output: 1 }, cost: '1' }), 'Tokens unavailable · cost unavailable');
+  }
+  const large = { tokens: { ...zero, input: Number.MAX_SAFE_INTEGER }, cost: Number.MAX_VALUE };
+  assert.equal(label(large, large, { tokens: zero, cost: 1 }), 'Tokens unavailable · cost unavailable');
+  assert.equal(label({ tokens: zero, cost: 1 }, { tokens: zero, cost: 0 }), '0 tokens · $1.0000 (partial)');
+});
+
+test('family totals mark incomplete measurements but not unused pins', () => {
+  const reply = { type: 'assistant', model: { providerID: 'example' } };
+  const measured = { ...reply, tokens: { input: 2, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+  const sessions = {
+    root: () => 'root', family: () => ['child'], get: () => ({}),
+    message: { list: id => id === 'root' ? [{ ...reply, cost: 1 }] : [measured] },
+  };
+  const options = { alwaysShowProviders: ['example'] };
+  const label = () => usageLabel(sessionUsage(sessions, 'child', options, true)[0]);
+  assert.equal(label(), '2 tokens (partial) · $1.0000 (partial)');
+  sessions.message.list = id => id === 'root' ? [] : [{ ...measured, cost: 1 }];
+  assert.equal(label(), '2 tokens · $1.0000');
+  assert.deepEqual(sessionUsage(null, 'child', { enabled: false }, true), []);
 });
 
 test('active session providers accumulate measured tokens and cost; pins add no invented limits', () => {

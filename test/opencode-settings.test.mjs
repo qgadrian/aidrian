@@ -120,7 +120,7 @@ test('family totals count each session once and respect child reverts', () => {
     message: { list: () => [message, { ...message, id: 'stop' }] },
   };
   assert.equal(sessionUsage(sessions, 'child', {}, false)[0].cost, 1);
-  assert.deepEqual(sessionUsage(sessions, 'child', {}, true), [{ id: 'deepseek', cost: 3, tokens: 0 }]);
+  assert.deepEqual(sessionUsage(sessions, 'child', {}, true), [{ id: 'deepseek', cost: 3, tokens: null }]);
 });
 
 test('OpenCode default readback matches an omitted variant', () => {

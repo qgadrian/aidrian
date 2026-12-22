@@ -498,9 +498,12 @@ These settings do not change provider caching. Use them only when the policy is 
 that provider and session type. The countdown is estimated from the request start of the latest
 measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
 
-Provider usage lists providers with measured replies in the current session. It sums tokens
-(including cache and reasoning) and positive costs reported by OpenCode for loaded messages before
-the revert boundary. These are session totals, separate from account limits. For example, DeepSeek
+Provider usage counts loaded assistant replies before each session's revert boundary, including
+children in family mode. A token count needs all five counters: input, output, reasoning, cache
+reads and cache writes. Explicit zero tokens count. Only positive reported costs count because
+OpenCode can report zero for an unpriced model. Each total says `partial` when some replies lack
+a valid measurement, or `unavailable` when none qualify or the sum overflows. `No session usage`
+means a pinned provider had no matching replies. Account limits are separate. For example, DeepSeek
 shows tokens and reported cost without reading an API key or querying a prepaid balance.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
 `options` alongside `binary`. This example pins three providers and hides empty usage labels:

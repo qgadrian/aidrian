@@ -69,7 +69,6 @@ export function changedFiles(root, base, git = runGit) {
 // A script named as a test, which no other test imports. A module in a test folder named otherwise, such as a helper, is
 // one tests import, and a fixture named like a test, such as `expected.test.json` or a `.jsx` one `node --test` does not
 // load, one tests read: their users are searched for too.
-const SCRIPT = /\.[cm]?[jt]sx?$/u;
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
@@ -142,11 +141,11 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
     : { status: 1 };
   if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
   const named = naming(root, (listed(held) ?? []).filter(ours), searched);
-  // A test helper that names a changed file, such as a fixture that imports it, brings the scripts that name the helper, and
+  // A test helper that names a changed file, such as a fixture that imports it, brings the code files that name the helper, and
   // so on; a data file that names a helper is no test.
   const helpers = (found) => found.filter((file) => !NAMED_TEST.test(file));
   for (let next = helpers(named); next.length;) {
-    const users = naming(root, all.filter((file) => ours(file) && SCRIPT.test(file) && !named.includes(file)), next);
+    const users = naming(root, all.filter((file) => ours(file) && CODE_FILE.test(file) && !file.endsWith('.json') && !named.includes(file)), next);
     named.push(...users);
     next = helpers(users);
   }

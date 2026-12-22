@@ -156,6 +156,9 @@ test('a changed file with a short common name selects the tests that name it as 
     ['bare', 'fixture', 'import', 'joined', 'template', 'through'].map((name) => `test/${name}${name === 'fixture' ? '' : '.test'}.mjs`), 'a test reaches the file through its fixture too');
   assert.deepEqual(calls, ['ls-files', 'grep'], 'one search, whatever it finds');
   assert.ok(touched(['lib/call.mjs']).includes('test/through.test.mjs'), 'under a configured command too, whose runner can pass a helper with no test in it');
+  assert.ok(!touched(['lib/call.mjs']).includes('test/fixtures/uses.json'), 'a data file that names the helper is no test');
+  const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_order.py': 'from factories import order\n' });
+  assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
 });
 
 test('a name is matched as each language writes it', () => {

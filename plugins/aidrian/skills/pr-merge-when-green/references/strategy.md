@@ -9,10 +9,10 @@ or with several, `squash`, then `merge`, then `rebase`.
 ## When the branch must stay
 
 The auto-merge JSON's `keepBranch`, there only when it applies, says why the head branch must not be deleted: an open pull
-request is based on it, which GitHub can close when its base branch goes, or the read that would tell failed.
+request is based on it, which GitHub can close when its base branch goes, the read that would tell failed, or it is in a fork.
 Then merge without `--delete-branch`, whatever the team or the Human chose, and report the branch kept with that reason, as data.
 Never move the other pull request to another base: it may be someone else's work. Name it in the report instead.
 
-One can be opened while the checks run. So in the Human's run that deletes the branch, run step 0's `aidrian pr auto-merge` again
-right before step 2's merge, for `keepBranch` alone; when that run exits 3, keep the branch and say why.
-In an unattended run, step 2 runs it already: a `deleteBranch` that turned false beside a new `keepBranch` is no changed choice.
+One can be opened while the checks run, so step 2 reads it again before each attempt of a run that deletes the branch. In the Human's
+run that read counts for `keepBranch` alone; when it exits 3, keep the branch and say why.
+Once any run of the command gave `keepBranch`, the branch stays, also when a later one does not: that never stops the merge.

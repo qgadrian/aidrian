@@ -26,6 +26,7 @@ test('registered hosts and standalone CLI get the expected merge verdict', (t) =
 });
 
 test('every host is told to keep a head branch an open pull request is based on, and no host gets a command that deletes it', (t) => {
+  // process-proof: each registered host's own capabilities meet the gate over a real project's record and config.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };

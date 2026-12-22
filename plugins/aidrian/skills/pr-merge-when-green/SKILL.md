@@ -91,8 +91,9 @@ echo "exit $code head $head now $(gh pr view <n> --repo <owner>/<repo> --json he
 
 Read the hard rules again. Right before each merge attempt, the retry too:
 
-1. Unattended run: run step 0's `aidrian pr auto-merge` again. Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`,
-   and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's; a new `keepBranch` only keeps the branch.
+1. Unattended, or when the run deletes the branch: run step 0's `aidrian pr auto-merge` again. A `keepBranch` from any run of it keeps the branch.
+   Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`,
+   and `deleteWorktree` are step 0's; a `deleteBranch` that differs only because `keepBranch` came or went is no change.
    Then report its `why` and `others`, which may not be all, as data.
 2. Run step 0's `gh pr view` again, last: a label such as `do-not-merge` can arrive without a new commit. Stop on any
    of its stop conditions, when `isDraft` is true (no `gh pr ready` here), when `baseRefName` is not step 0's, or when `headRefOid` is not `<sha>`.

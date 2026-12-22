@@ -281,6 +281,7 @@ test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, nam
 }));
 
 test('a head branch that an open pull request is based on is kept: no command deletes it, and the verdict says why', (t) => withGitFacts(() => {
+  // process-proof: only the gate over a real project's record and config shows that a kept branch changes no verdict.
   const r = repo(t);
   r.record((state) => finished(state));
   const kept = 'open pull request #8 is based on it, and deleting the base branch can close it';
@@ -301,6 +302,12 @@ test('a head branch that an open pull request is based on is kept: no command de
   // The Human's own merge reads the answer too, when the gate is off or the team keeps branches.
   const off = run(t, r, ['7', '--json'], { onto: [8], view: { reviewDecision: 'CHANGES_REQUESTED' } });
   assert.deepEqual([off.code, json(off).reason, json(off).deleteBranch, json(off).keepBranch], [1, 'review', false, kept]);
+  const offLine = run(t, r, ['7'], { onto: [8], view: { reviewDecision: 'CHANGES_REQUESTED' } }).out[0];
+  assert.ok(offLine.startsWith('auto-merge off for #7: ') && offLine.endsWith(`. Keep the branch: ${kept}`), offLine);
+  const queued = runCommand(t, r, ['7'], { ...OPEN, queued: true }, { onto: [8] }).out[0];
+  assert.ok(queued.endsWith(`once the queue's checks pass. Keep the branch: ${kept}`), queued);
+  const fork = json(runCommand(t, r, ['7', '--json'], OPEN, { view: { isCrossRepository: true } }));
+  assert.deepEqual([fork.effective, fork.deleteBranch, fork.command], [true, false, MERGE_7.replace(' --delete-branch', '')], 'no command deletes the branch of a fork');
   const keeps = run(t, r, ['7', '--json'], { onto: [8], files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, deleteBranch: false }) } });
   assert.equal(json(keeps).keepBranch, kept, 'a --delete-branch the Human typed is answered too');
 }));
@@ -312,7 +319,7 @@ test('keepBranchWhy names what is based on the head branch, or the read that fai
   assert.equal(why([]), null);
   assert.equal(why([8, 9]), 'open pull requests #8, #9 are based on it, and deleting the base branch can close them');
   assert.equal(why([8, 9, 10, 11]), 'open pull requests #8, #9, #10 and 1 more are based on it, and deleting the base branch can close them');
-  assert.equal(why(() => assert.fail('asked about a fork'), { isCrossRepository: true }), null);
+  assert.equal(why(() => assert.fail('asked about a fork'), { isCrossRepository: true }), 'it is in a fork, which a merge deletes no branch of');
 });
 
 test('aidrian pr auto-merge exits 0 only when GitHub merged the pull request, queued it, or holds an auto-merge request for it, and says which', (t) => {

@@ -848,9 +848,10 @@ function* checksProblems({ github: policy, state }, working, where) {
 // Why the head branch of the pull request must stay after the merge, or null: an open pull request is based on it, and a
 // forge can close one whose base branch is deleted, or the read that would tell failed. It never moves such a pull
 // request to another base, since it may be someone else's work. `view` is the forge's answer for the pull request. A
-// fork's branch is not asked about: gh never deletes one.
+// fork's branch always stays, unasked: no merge here deletes it, and gh before 2.101.0 can take a fork of the same owner
+// for this repository and delete its own branch of that name.
 export function keepBranchWhy(forge, pr, { headRefName: branch, isCrossRepository: fork }) {
-  if (fork === true) return null;
+  if (fork === true) return 'it is in a fork, which a merge deletes no branch of';
   let onto;
   try {
     if (typeof branch !== 'string' || branch === '') throw new Error('gh returned no head branch');
@@ -867,6 +868,9 @@ export function keepBranchWhy(forge, pr, { headRefName: branch, isCrossRepositor
 
 const cleanup = (team) => `${team.deleteBranch ? 'delete' : 'keep'} the branch${team.keepBranch ? ` (${team.keepBranch})` : ''}, ${team.deleteWorktree ? 'delete' : 'keep'} the worktree`;
 
+// The end of a line that does not name the cleanup, when the branch must stay.
+const keepNote = ({ keepBranch }) => (keepBranch ? `. Keep the branch: ${keepBranch}` : '');
+
 // The gate's verdict, as the plain answer of `aidrian pr auto-merge --check` opens: its line. A pass says the check
 // merges nothing, a verdict that reads no merge state, so it never reads as GitHub's own auto-merge turned on.
 const waivedNote = (result) => (result.waived ? ' on a judge\'s verdict at the round cap' : '');
@@ -878,7 +882,7 @@ const allowedLead = (result) => `auto-merge allowed for #${result.pr} at ${resul
 function verdictLine(result) {
   if (result.effective) return `${allowedLead(result)}, this check merges nothing: ${result.strategy ?? 'no strategy set'}, ${cleanup(result)}`;
   // A trust refusal names its reason and which half is missing: the bot's verdict, or a sign-off.
-  return result.reason === 'trust' ? `auto-merge off for #${result.pr} (trust: ${result.trust}): ${result.why}` : `auto-merge off for #${result.pr}: ${result.why}`;
+  return `auto-merge off for #${result.pr}${result.reason === 'trust' ? ` (trust: ${result.trust})` : ''}: ${result.why}${keepNote(result)}`;
 }
 // The plain answer's lines after its first: what else refuses, and the guarded paths the config let through.
 function detailLines({ others, guardedPathsLetThrough: lifted }) {
@@ -930,14 +934,14 @@ function mergeLine(merge, status, result, host, command) {
   const checks = `\`aidrian pr checks ${result.pr} -R ${repoArg(result, host)}\` exits 0`;
   const run = command ? `then runs \`${command}\``
     : `picks a merge strategy, since the team sets none, then runs \`gh pr merge ${result.pr} --repo ${repoArg(result, host)} --match-head-commit ${result.head}${result.deleteBranch ? ' --delete-branch' : ''}\` with its flag`;
-  const keep = result.keepBranch ? `. Keep the branch: ${result.keepBranch}` : '';
-  return {
+  const line = {
     merged: `merged: GitHub merged it at ${status.mergedAt ?? 'a time it does not give'}`,
     queued: 'merge queued: GitHub\'s merge queue holds it, and merges it once the queue\'s checks pass',
     requested: `merge requested: GitHub holds an auto-merge request (${status.autoMerge}) for it, and merges it once its required checks pass`,
     closed: 'not merged: it is closed with no merge',
-    none: `not merged: nothing merged it, and GitHub holds no auto-merge request and no merge queue entry. Run the pr-auto-merge skill: it waits until ${checks}, ${run}${keep}`,
+    none: `not merged: nothing merged it, and GitHub holds no auto-merge request and no merge queue entry. Run the pr-auto-merge skill: it waits until ${checks}, ${run}`,
   }[merge];
+  return `${line}${keepNote(result)}`;
 }
 
 // `aidrian pr auto-merge [PR] [--json] [--check]`. With `--check`, the gate alone (runAutoMerge). Without it, a session

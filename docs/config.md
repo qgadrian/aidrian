@@ -587,7 +587,7 @@ A session's own worktree is never removed, and a session usually works in the pu
 That run reports the worktree kept: run the `worktree-cleanup` skill from the main checkout.
 
 `deleteBranch` means the remote branch; removing the worktree takes the local one with it.
-It does not reach a fork: gh never deletes a head branch in another repository.
+It does not reach a fork: its branch always stays, and `keepBranch` below says so.
 
 A head branch that an open pull request is based on stays: GitHub can close that pull request when its base is deleted.
 `aidrian pr auto-merge` reads it from GitHub on every verdict, on or off. When it finds one, or the read fails, `--json`

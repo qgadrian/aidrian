@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { reply, runBrief } from './opencode-brief-compaction-proof.mjs';
+import { reply, runBrief, runBriefPair } from './opencode-brief-compaction-proof.mjs';
 import { summary } from './opencode-compaction-proof.mjs';
 import { stream } from './opencode-proof.mjs';
 
@@ -159,9 +159,14 @@ export function trial(mode, markers = defaults, overlap) {
     } };
 }
 
-if (process.argv[1] === import.meta.filename) {
-  for (const mode of ['build', coordinator]) {
+export function runAssignments(run = runBrief) {
+  return runBriefPair(run, mode => {
     const probe = trial(mode);
-    await runBrief({ ...probe, server: createServer(probe.handle) });
-  }
+    return { ...probe, server: createServer(probe.handle) };
+  }, 'build', coordinator);
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const version = await runAssignments();
+  console.log(`OpenCode ${version}: Build and coordinator assignments verified.`);
 }

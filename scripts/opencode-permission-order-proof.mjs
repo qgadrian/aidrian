@@ -1,5 +1,6 @@
 // Opt in with node scripts/opencode-permission-order-proof.mjs. Only synthetic files and a loopback model.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dispatch, run } from './opencode-identity-proof.mjs';
@@ -62,8 +63,9 @@ export function verify(events, results, control) {
   assert.deepEqual(select(before.permissions), []);
   assert.deepEqual(second.permissions, [...before.permissions, appended]);
   assert.deepEqual(reads.map(e => e.path), [allowed, restricted]);
+  const version = proofVersion(reads[0].version);
   for (const row of reads) {
-    assert.equal(row.version, '2.6.6');
+    assert.equal(row.version, version);
     assert.equal(row.agent, agent);
     assert.equal(row.description, 'Project specialist');
     assert.deepEqual(select(row.permissions), markers);
@@ -85,6 +87,7 @@ export function verify(events, results, control) {
   assert.equal(control.results.length, 2);
   assert.match(control.results[0], /1: "sibling-content"/u);
   assert.match(control.results[1], /1: "restricted-content"/u);
+  return version;
 }
 
 function trial(control) {
@@ -101,6 +104,6 @@ function trial(control) {
 
 if (process.argv[1] === import.meta.filename) {
   const { events, results } = await trial(false);
-  verify(events, results, await trial(true));
-  console.log('OpenCode 2.6.6: verified permission order, sibling read, project denial and positive control.');
+  const version = verify(events, results, await trial(true));
+  console.log(`OpenCode ${version}: verified permission order, sibling read, project denial and positive control.`);
 }

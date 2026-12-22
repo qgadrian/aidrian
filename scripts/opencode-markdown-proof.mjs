@@ -1,6 +1,7 @@
 // Opt-in macOS proof using a local Git install and a scripted loopback model.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { globSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -45,7 +46,7 @@ export function verifyFiles(file, fixed) {
 
 function prepare({ dir, file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  const version = cliVersion(run(binary, '--version').trim());
   // Only the committed package enters the synthetic repository's history.
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
@@ -71,7 +72,7 @@ function prepare({ dir, file, run }) {
         assert.ok(readFileSync(file(`${installed[0]}/${name}`)).equals(readFileSync(file(`plugins/aidrian/${name}`))));
       }
       verifyFiles(file, true);
-      console.log('OpenCode 2.6.6: both writes verified. One scripted edit wrapped long.md:3 without another warning.');
+      console.log(`OpenCode ${version}: both writes verified. One scripted edit wrapped long.md:3 without another warning.`);
     },
   };
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { runSkillProof } from './opencode-health-proof.mjs';
@@ -24,7 +25,7 @@ export function nextCall({ messages }, step) {
 
 function prepare({ file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const config = JSON.parse(readFileSync(file('opencode.json'), 'utf8'));
   config.plugins = [{ package: config.plugins[0], options: { sessionGuards: true } }];
   writeFileSync(file('opencode.json'), JSON.stringify(config));

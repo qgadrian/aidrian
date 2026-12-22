@@ -1,14 +1,109 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { withHome } from '../scripts/opencode-attended-proof.mjs';
 import test from 'node:test';
 import { attended, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
-import { catalog, guidance, loaded, verifyReference } from '../scripts/opencode-installed-catalog-proof.mjs';
+import { catalog, guidance, loaded, runCatalog, verifyReference } from '../scripts/opencode-installed-catalog-proof.mjs';
 
 const entries = catalog('/copy');
 const offered = entries.filter(entry => entry.base && !attended.includes(entry.id));
 const missing = entries.find(entry => !entry.base);
 const item = ({ id, description }) =>
   `<skill><id>${id}</id><name>${id}</name><description>${description}</description></skill>`;
+
+test('version command diagnostics stay private on success and nonzero exit', async t => {
+  const output = [];
+  for (const stream of [process.stdout, process.stderr]) {
+    t.mock.method(stream, 'write', chunk => { output.push(String(chunk)); return true; });
+  }
+  for (const status of [0, 1]) {
+    const env = { STATUS: String(status) };
+    let checkout;
+    const launches = [];
+    const command = 'echo private-error >&2; if [ "$STATUS" = 0 ]; then echo "opencode v2.12.34"; else echo private-output; exit 1; fi';
+    const execute = (binary, args, options) => {
+      launches.push({ binary, args, options, checkout });
+      // process-proof: Node echoes a real child’s stderr unless the version command sets its streams explicitly.
+      return execFileSync('/bin/sh', ['-c', command], options);
+    };
+    const trial = runCatalog(prepare => withHome(tmpdir(), async root => {
+      checkout = join(root, 'checkout');
+      mkdirSync(checkout);
+      writeFileSync(join(checkout, 'opencode.json'), '{}');
+      prepare({ dir: checkout, file: name => join(checkout, name), env });
+    }), () => 'fixture', execute);
+    if (status) await assert.rejects(trial, { message: 'OpenCode catalog version check failed.' });
+    else assert.equal(await trial, '2.12.34');
+    assert.equal(launches.length, status ? 1 : 2);
+    for (const { binary, args, options, checkout: cwd } of launches) {
+      assert.equal(binary, '/usr/bin/sandbox-exec');
+      assert.equal(args[0], '-p');
+      assert.match(args[1], /\(deny network-outbound\)/u);
+      assert.deepEqual(args.slice(2), ['fixture', '--version']);
+      assert.equal(options.env, env);
+      assert.equal(options.cwd, cwd);
+      assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+    }
+  }
+  assert.deepEqual(output, []);
+});
+
+function fakeCatalog(lines, started) {
+  return runCatalog((prepare, options) => withHome(tmpdir(), async root => {
+    assert.equal(options.separateCheckout, true);
+    const dir = join(root, 'checkout');
+    const file = name => join(dir, name);
+    mkdirSync(dir);
+    writeFileSync(file('opencode.json'), '{}');
+    const project = prepare({ dir, file });
+    const override = started.length > 0;
+    started.push(override);
+    const copy = join(root, 'plugin');
+    const expected = catalog(copy);
+    const knowledge = expected.find(entry => entry.id === 'knowledge');
+    if (override) Object.assign(knowledge, { base: file('.opencode/skills/knowledge'),
+      description: 'Project catalog control', content: 'PROJECT_CONTROL' });
+    const messages = expected.filter(entry => entry.base && !attended.includes(entry.id)).map(item);
+    const ids = override ? ['knowledge', ...unavailableSkills] : offeredSkills;
+    assert.equal(project.expectedSteps, ids.length + (override ? 1 : 2));
+    for (const [step, id] of ids.entries()) {
+      assert.deepEqual(project.call({ messages }, step), ['skill', { id }]);
+      const { content, base } = expected.find(entry => entry.id === id);
+      const result = base ? `<skill_content name="${id}">\n# Skill: ${id}\n\n${content}\n\nBase directory for this skill: ${base}\n` :
+        JSON.stringify({ error: { type: 'tool.execution', message: `Unable to load skill ${id}` }, content: [] });
+      messages.push({ role: 'tool', content: result });
+    }
+    if (!override) {
+      const path = join(knowledge.base, 'references/code-style.md');
+      assert.deepEqual(project.call({ messages }, ids.length), ['read', { path }]);
+      const content = readFileSync(path, 'utf8').trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
+      messages.push({ role: 'tool', content });
+    }
+    assert.equal(project.call({ messages }, project.expectedSteps - 1), null);
+    project.verify();
+  }), () => 'fixture', () => lines.shift());
+}
+
+test('installed and override catalogs run only on the same canonical CLI release', async t => {
+  const line = 'opencode v2.12.34\n';
+  const output = [];
+  t.mock.method(console, 'log', text => output.push(text));
+  const started = [];
+  assert.equal(await fakeCatalog([line, line], started), '2.12.34');
+  assert.deepEqual(started, [false, true]);
+  for (const bad of ['opencode v2.12.35', 'opencode v2.01.0', 'opencode v2.1.0-beta', 'opencode v3.0.0', 'private/path']) {
+    const calls = [];
+    const override = bad === 'opencode v2.12.35' || bad === 'private/path';
+    const lines = override ? [line, bad] : [bad, line];
+    await assert.rejects(fakeCatalog(lines, calls), error => !String(error).includes(bad));
+    assert.deepEqual(calls, override ? [false] : []);
+    assert.ok(output.every(text => !text.includes(bad)));
+  }
+});
 
 test('installed guidance rejects each missing offered skill and each extra manual or excluded registration', () => {
   assert.deepEqual(entries.filter(entry => entry.base).map(entry => entry.id), offeredSkills);

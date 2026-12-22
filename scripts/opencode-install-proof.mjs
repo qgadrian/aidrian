@@ -1,5 +1,6 @@
 // Opt-in macOS Git install proof. No plugin test seams or external network.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
@@ -589,8 +590,8 @@ async function run(candidate, mode, revision) {
     const opencode = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
     assert.ok(path.isAbsolute(opencode));
     const cli = execFileSync(sandbox, ['-p', policy, opencode, '--version'], { cwd, env, encoding: 'utf8', timeout: 10000 }).trim();
-    assert.match(cli, /^opencode v2\.6\.(?:4|6)$/u, new ProbeFailure('unexpected CLI version'));
-    env.AIDRIAN_NODE = installLauncher(dir, candidate, mode ? 'ceiling' : stop || reset, cli.slice('opencode v'.length));
+    const version = cliVersion(cli);
+    env.AIDRIAN_NODE = installLauncher(dir, candidate, mode ? 'ceiling' : stop || reset, version);
     console.log(cli);
     env.PATH = `${file('tools')}:/usr/bin:/bin:/usr/sbin:/sbin`;
     server.listen(0, '127.0.0.1');
@@ -638,7 +639,9 @@ async function run(candidate, mode, revision) {
       await turn('Check suppression', '-s', sessionID);
       await turn('Check reset', '-s', sessionID);
       const trace = lines('trace');
-      verifyReset({ sessionID, idle: lines('idle'), requests: observations, trace, verdict: readFileSync(file('verdict'), 'utf8') });
+      const idle = lines('idle');
+      assert.equal(idle[0]?.version, version);
+      verifyReset({ sessionID, idle, requests: observations, trace, verdict: readFileSync(file('verdict'), 'utf8') });
       verifyCompaction(trace, observations, summaryContext(), 0);
       verifyPackage(dir, lines('paths'), trace.filter(row => row.step === 'run').map(row => row.script),
         ['lib/session-length.mjs', 'opencode/session-hooks.mjs']);
@@ -696,7 +699,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const cases = candidate === '--revisions' ? ['tag', 'branch'].map(ref => [undefined, undefined, ref]) : modes.map(mode => [candidate, mode]);
   for (const args of cases) await run(...args).catch(error => {
     const reason = error instanceof ProbeFailure ? error.message : error.code ?? error.name;
-    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.6.4 or 2.6.6.`);
+    console.error(`Git install proof failed (${reason}). Requires macOS sandbox-exec and OpenCode 2.x.`);
     process.exitCode = 1;
   });
 }

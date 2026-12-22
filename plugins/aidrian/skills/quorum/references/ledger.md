@@ -270,8 +270,9 @@ The fields marked optional are absent on a ledger written before them, which sta
 - `trace`: what the tracer found, word for word, for the report and the grillers.
 - `persona_docs`: list each normalized repository-relative path once across buckets. Use the nearest project's
   `aidrian-knowledge index` entries tagged `personas`, excluding `product-access` and local sources. For a pair
-  put the selected paths first in order. On paired replay keep this list intact and recheck the selected pair.
-  Neither recorded nor currently indexed personas can independently back a winner, even through aliases.
+  put the selected paths first in order. On replay keep the original list and recheck any selected pair.
+  For ordinary and paired questions, neither recorded nor currently indexed personas can independently
+  back a winner, even through aliases. The provisional writer applies the same test without exemptions.
 - `premise`: why the decision is open.
   - `premise.summary`: the framer's answer.
   - `premise.citations`: its evidence, never a `plan` citation; with none passing, `quorum check` names the premise invalid.
@@ -311,7 +312,7 @@ The fields marked optional are absent on a ledger written before them, which sta
   - `cross[].claim`: the point.
   - `cross[].citations`: its evidence.
   - `cross[].status`: `pending` until the check runs; then `backed` or `opinion`.
-- `ruling`: the judge's recommendation, or `null` before it. A winner resting only on `persona_docs` or the `witness.persona` doc is invalid, as is a rule with no `outcome` on an open ledger.
+- `ruling`: the judge's recommendation, or `null` before it. The winning case needs a passing citation marked supporting outside the recorded and current persona docs, including any witness. A rule with no `outcome` on an open ledger is invalid.
   - `ruling.decision`: `rule` or `escalate`.
   - `ruling.winner`: `A`, `B`, `C`, or `D` on a rule; `null` on an escalate.
   - `ruling.change_or_reason`: the losing case's strongest claim and what defeats it, or what would settle an escalation.

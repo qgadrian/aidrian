@@ -10,7 +10,7 @@ import { insidePath, joinedInside, readRegularFile } from '../fs.mjs';
 import { runGit } from '../git.mjs';
 import { loadKnowledge } from '../knowledge.mjs';
 import { ACCESS_DOC, personaDocs, personaProblems } from '../personas.mjs';
-import { projectAt } from '../project.mjs';
+import { findProject, projectAt } from '../project.mjs';
 import { passing, refParts, shown } from './citations.mjs';
 import { checkDecideLedger, decideIdProblems, decideVerdictProblems, firstRulingEntries } from './decide-check.mjs';
 import { sameModelProblems, saysText, schemaProblems } from './ledger.mjs';
@@ -48,7 +48,10 @@ const context = /^## Context\r?$/mu;
 export const hasPersonaHeader = (plan) => /^[ \t]*#{2,}[ \t]*Personas\b/imu.test(plan.split(context, 1)[0]);
 
 export function checkProductQuestion(ledger, { cwd, root, plan, bytes, env }) {
-  if (!paired(ledger)) return { problems: hasPersonaHeader(plan) ? ['Personas header requires both paired fields'] : [] };
+  if (!paired(ledger)) {
+    if (hasPersonaHeader(plan)) return { problems: ['Personas header requires both paired fields'] };
+    return ledger.ruling?.decision === 'rule' ? indexedPersonas(findProject(cwd), root) : { problems: [] };
+  }
   const [header, body] = plan.split(context, 2);
   const lines = header.split(/\r?\n/u).filter((line) => line.trim());
   const pair = [ledger.witness.persona, ledger.second_witness.persona];
@@ -62,14 +65,19 @@ export function checkProductQuestion(ledger, { cwd, root, plan, bytes, env }) {
   const hash = runGit(['hash-object', '--stdin'], root, { env, input: bytes });
   if (hash.status !== 0 || hash.stdout.trim() !== ledger.plan_hash) return { problems: ['plan_hash: cannot verify the full paired question'] };
 
-  // The selected pair must still be eligible. Other additions affect backing, not the saved question or its answer.
-  const project = projectAt(cwd);
+  return indexedPersonas(projectAt(cwd), root, pair);
+}
+
+// All known repository personas limit backing. Only a selected pair needs a fully verifiable index.
+export function indexedPersonas(project, root, pair) {
+  if (!project) return { problems: [], currentPersonas: [] };
   const { buckets, errors } = loadKnowledge(project);
-  if (errors.length) return { problems: ['personas: cannot verify the knowledge index'] };
+  if (pair && errors.length) return { problems: ['personas: cannot verify the knowledge index'] };
   const docs = personaDocs(project.root, buckets);
   const currentPersonas = docs.filter(({ id, shown }) => id !== ACCESS_DOC && !path.isAbsolute(shown))
     .map(({ file }) => path.relative(root, file));
-  return { problems: eligibilityProblems(root, pair, docs, currentPersonas), currentPersonas };
+  const problems = pair ? eligibilityProblems(root, pair, docs, currentPersonas) : [];
+  return { problems, currentPersonas };
 }
 
 // Compare the same physical file across symlinks, case aliases and hard links. Use the same contained

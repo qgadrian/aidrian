@@ -557,22 +557,26 @@ An optional `second_look: { agent, sign_off, reason }` records the second look o
 For an ordinary run `provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings to grant continuation. It exits 1 where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,
 a missing Ruling field or `flips_if` boolean, a `trigger` other than `the route, with resolve's decide`, or a fact with `could_harden_undo` true. With no `provisional`, any ordinary `trigger` stays valid. `settles_from_repo` true stays allowed. It also exits 1 on a `marker` no decision marker can hold.
 Product files live under `quorum/product/`. `check` exits 1 when a `complete` ledger misses a case, the ruling, or a rule's outcome.
-On an unanswered `complete` ledger, it also exits 1 on an invalid premise, a winner resting only on the persona doc, or a winner whose case lost its evidence; on an open one it prints each as a line.
+On an unanswered `complete` ledger, it also exits 1 on an invalid premise, a winner backed only by personas, or a winner whose case lost its evidence; on an open one it prints each as a line.
 A `provisional` ledger whose marker is `unconfirmed` or `confirmed` is exempt from those exits, as an answered one is, since implementing the recommendation can change the code its cases quote, and it prints each as a line.
 `check` looks the marker up in the indexed docs: once it is rejected or not on record, as after `aidrian decisions undo` or before the marker is written, the exemption ends, and dead citations exit 1 as on any unanswered ledger, so the next run starts over. A ledger whose citations hold still passes.
 What no code change can cause still exits 1 on a `provisional` ledger: a ruling whose `tested` or `inferences` miss what it rules on, or a rule with no supporting verdict on its winner's case.
 A ledger holding both passes with the full exemption, and `human_answer` governs.
+
+For ordinary and paired product questions, the winning case needs at least one passing citation marked
+supporting that is neither a recorded persona nor a repository persona in the nearest project's current index.
+Aliases of the same file count as the persona. `check` and `provisional` compare paths from the checkout root
+without adding new personas to `persona_docs`. An ordinary ledger needs no project or complete index:
+the check uses the persona entries it can read. A pair requires a valid index.
 
 For [two personas](personas.md#comparing-two-personas), the title is followed by `## Personas`, one JSON
 array of two normalized repository-relative paths in selection order, then `## Context`. Text in Context
 is not metadata. `check` requires this header and the paired fields together. Before reuse, even with an answer,
 it checks `plan_hash` with `git hash-object --stdin` on the full question and rechecks the selected personas.
 Use that same raw byte hash for the question filename's seven-character suffix, the ledger filename and lookup.
-`check` reads the nearest project's index and compares paths relative to the checkout root.
 `witness` and `second_witness` name distinct regular files inside the checkout and come first in
 `persona_docs`, once each in header order. `check` saves repeated paths for other personas only once,
-even when several buckets index the same doc. Adding an unrelated persona neither changes that list nor invalidates an answer. Neither recorded
-nor currently indexed personas can independently support a winner, even through aliases. Each interview repeats
+even when several buckets index the same doc. Adding an unrelated persona neither changes that list nor invalidates an answer. Each interview repeats
 `interview_questions` in order with one nonblank answer per question. Completion requires both walkthroughs
 and a nonblank `draft.walkthrough`. Every pair needs `sizing`; at completion each flipping fact needs
 `count` unless `settles_from_data` is false. Only ordinary ledgers can predate these fields.

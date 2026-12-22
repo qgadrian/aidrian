@@ -11,6 +11,10 @@
       "summary": "npm run build and check, the CI jobs, deadlines, the test clock, hooks in the test's process (hookCall), trying a branch, skill evals, versions.",
       "tags": ["harness_engineering", "docs"]
     },
+    "test-practice.md": {
+      "summary": "Writing and reviewing tests: failing and corrected results, isolated fixtures, cliCall, hookCall, and process-proof for new Git and child calls.",
+      "tags": ["testing", "review", "harness_engineering"]
+    },
     "test-processes.md": {
       "summary": "The child-process budget of each test file and its rule, and commands in the test's process (cliCall, runCli).",
       "tags": []

@@ -1058,6 +1058,21 @@ per turn for the original missing file across compaction, despite a different ma
 `node scripts/opencode-marker-proof.mjs` verified one correction for a
 missing handoff and one for an invalid marker, with a clean control and no handoff writes.
 
+`nice -n 19 node scripts/opencode-interrupted-correction-proof.mjs` runs a disposable embedded
+SDK 2.6.6 host on macOS with a loopback provider and a test-only child stop route. The provider
+withholds the architect's first correction reply. The last observed child execution event must
+be `started` when the host records interrupt intent, and the provider must observe response
+close only after that intent. These observations are not atomic: event delivery can lag and the
+socket can close between intent and the SDK call. The public session interrupt must acknowledge
+the verified child, emit its interruption event and deliver a cancelled result to the parent.
+Silence or a timeout is inconclusive. The proof checks completed parent compaction at resume,
+a new user turn on the same child and one correction per turn naming only the original marker,
+despite a changed brief. The child must replay the earlier correction in place between the first
+draft and the new brief. Two corrections after the second draft fail even if the total count is
+right. Only the fresh corrected reply may reach the parent as completed.
+The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
+neither when to retire the original assignment nor how to give a fresh assignment its own marker.
+
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
 tool batch with different replacement markers. The loopback provider held both requests

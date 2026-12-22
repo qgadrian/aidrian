@@ -1175,7 +1175,12 @@ test('missing usage marks only absent, unreadable and empty transcripts, not rea
   assert.equal(Object.hasOwn(zero, 'usage_missing'), false);
   assert.deepEqual([old.cost_usd, old.requests, old.tool_calls, old.tokens.input], [0, 0, 0, 0]);
   assert.deepEqual([absent, zero, old].map((row) => rowCostUsd(row).exact), [false, true, true]);
-  for (const row of [zero, old]) assert.equal(summarize([row]).agents[0].cost_per_run_usd, 0);
+  for (const row of [zero, old]) {
+    const [agent] = summarize([row]).agents;
+    assert.deepEqual([agent.cost_usd, agent.cost_logged_usd, agent.cost_per_run_usd], [0, 0, 0]);
+  }
+  const [dispatched] = summarize([{ ...old, event: 'dispatch' }]).agents;
+  assert.deepEqual([dispatched.cost_usd, dispatched.cost_logged_usd, dispatched.cost_per_run_usd], [0, 0, null]);
 });
 
 test('child totals measure only tokens, once at the latest stop even after compaction', t => {
@@ -1191,6 +1196,7 @@ test('child totals measure only tokens, once at the latest stop even after compa
   writeFileSync(path.join(state(), 'dispatch-log.jsonl'), JSON.stringify(first) + '\n');
   const report = JSON.parse(spawnSync(CLI, ['report', '--json'], { cwd: dir, env, encoding: 'utf8' }).stdout);
   assert.deepEqual([report.agents[0].median_tokens, report.coverage.runs_without_tokens, report.coverage.runs_without_usage], [96, 0, 1]);
+  assert.deepEqual([report.agents[0].cost_usd, report.agents[0].cost_logged_usd], [null, null]);
   for (const invalid of [undefined, null, -1, 0.1, '96', Number.MAX_SAFE_INTEGER + 1]) {
     assert.ok(!Object.hasOwn(stop(invalid), 'child_token_total'));
     assert.equal(summarize([{ ...first, child_token_total: invalid }]).agents[0].median_tokens, null);
@@ -1227,11 +1233,13 @@ test('missing usage counts latest in-window runs and delivery, not costs, docs o
   const mixed = summarize(rows, options);
   const [agent] = mixed.agents;
   assert.deepEqual([agent.runs, agent.runs_without_usage, agent.delivered.chat, agent.cost_per_run_usd, agent.median_tokens], [2, 1, 1, 2, 5000]);
+  assert.deepEqual([agent.cost_usd, agent.cost_logged_usd], [2, 2]);
   assert.deepEqual([agent.avg_docs_read, agent.avg_doc_bytes, agent.tool_calls_per_request, mixed.runs_without_tool_counts], [1, 42, 1.5, 0]);
   assert.equal(summarizeDocs(rows, options).totals.rows, 1);
   assert.match(formatReport(mixed, {}), /\$2.00 \(partial/);
   const only = summarize([missing]);
   const [unknown] = only.agents;
+  assert.deepEqual([unknown.cost_usd, unknown.cost_logged_usd], [null, null]);
   assert.deepEqual([unknown.cost_per_run_usd, unknown.median_tokens, unknown.avg_docs_read, unknown.tool_calls_per_request], [null, null, null, null]);
   assert.equal(only.kept_logged.rows, 0);
   assert.match(formatReport(only, {}), /unknown tokens, cost unknown/);

@@ -42,6 +42,7 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
     const sent = dispatches.filter((row) => row.agent_type === type);
     const done = stops.filter((row) => row.agent_type === type);
     const measured = done.filter((row) => costs.has(row));
+    const unknownCost = done.length > 0 && measured.length === 0;
     const tokens = done.map(stopTokens).filter(Number.isFinite);
     const tasks = new Set(sent.map((row) => `${row.session_id} ${row.description}`));
     const docs = new Map();
@@ -62,8 +63,8 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
       median_duration_ms: median(sent.map((row) => row.duration_ms)),
       median_tokens: median(tokens),
       runs_without_tokens: done.length - tokens.length,
-      cost_usd: round(cost),
-      cost_logged_usd: round(sum(measured, (row) => costs.get(row).logged)),
+      cost_usd: unknownCost ? null : round(cost),
+      cost_logged_usd: unknownCost ? null : round(sum(measured, (row) => costs.get(row).logged)),
       delivered: Object.fromEntries(['file', 'chat', 'missing', 'pending'].map((kind) => [kind, done.filter((row) => row.delivered === kind).length])),
       top_docs: [...docs].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5),
       runs: done.length,

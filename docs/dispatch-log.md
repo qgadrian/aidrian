@@ -375,6 +375,12 @@ tool counts or doc samples in the agent, docs and health views. Numeric subtotal
 The text labels mixed costs partial and shows unknown when none are measured. Rates and averages without
 a sample are `null`. Session costs and review counts are independent.
 
+**JSON compatibility:** In `aidrian report --json`, per-agent `cost_usd` and `cost_logged_usd` now
+return `null` instead of `0` when the agent has stopped runs but every latest stop has `usage_missing: true`.
+This includes older marked stops and runs with a token total alone. Treat `null` as unknown, not free.
+Measured zero, older unmarked zero and dispatches with no stops still return numeric zero.
+Mixed groups still report the measured subtotal.
+
 `coverage.runs_without_tokens` and each agent's `runs_without_tokens` count runs omitted from the
 token median. For example, a single child with `child_token_total: 96` shows `96 tokens, cost unknown`:
 one run without usage, none without tokens.

@@ -48,7 +48,7 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   // A configured command gets them after the touched ones, and its status is the run's.
   config(RULES, { changedCommand: 'test 3 = 4 #' });
   const ran = await changed();
-  assert.equal(ran.status, 1);
+  assert.deepEqual([ran.status, ran.stderr], [1, 'aidrian test changed: exit 1\n'], 'the last line is the real exit status');
   assert.match(ran.stdout, /: test 3 = 4 # test\/new\.test\.mjs test\/setup\.test\.mjs test\/text\.test\.mjs$/mu);
 
   config([{ paths: ['**'], tests: ['test/setup.test.mjs', 'test/gone.test.mjs'] }]);

@@ -3111,7 +3111,8 @@ A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
 extension, `index.*` by its folder and name, any other file by its path. A test file in a nested package, a folder with
 its own package.json, is left out for that package's runner. It runs `testing.changedCommand` with the files after it,
-else `npm test --` when package.json has a test script, and exits with that command's status. With `npm test --`, a test
+else `npm test --` when package.json has a test script, and exits with that command's status, which its last line on stderr
+states too: `aidrian test changed: exit 1`. With `npm test --`, a test
 file must also be a module `node --test` loads with no flag, `.js`, `.mjs`, or `.cjs`, and no Go test is given. Any other
 file in a test folder, such as a fixture or a `.jsx` file named like a test, counts as a changed file named by its path or
 its file name, so the tests that name it run instead of the fixture itself. A configured command gets every changed file

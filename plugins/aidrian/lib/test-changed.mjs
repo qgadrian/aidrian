@@ -275,7 +275,10 @@ export const commands = {
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}: ${line}`);
       const ran = spawnSync(line, { cwd: root, shell: true, stdio: 'inherit' });
-      return ran.status ?? 1;
+      const status = ran.status ?? 1;
+      // Last, so a run read through `tail` still tells how it ended, whatever its runner's counts say.
+      console.error(`aidrian test changed: exit ${status}${ran.signal ? `, ${ran.signal} ended the command` : ''}`);
+      return status;
     },
   },
 };

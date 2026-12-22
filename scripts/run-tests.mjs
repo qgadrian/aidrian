@@ -149,7 +149,7 @@ const args = process.argv.slice(2);
 if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg === '--test-concurrency' || arg.startsWith('--test-concurrency='))) {
   args.unshift('--test-concurrency=2');
 }
-const reporters = reporterArgs(args, report, { tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
+const reporters = reporterArgs(args, report, { env: process.env.NODE_OPTIONS, tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
 const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...reporters, ...args], {
   stdio: 'inherit',
   env: { ...process.env, AIDRIAN_TEST_LOG: log },

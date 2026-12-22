@@ -118,14 +118,28 @@ export default async function* failures(events) {
   }
 }
 
-// The arguments that add this reporter, writing to `file`, beside the ones in `args`, which keep their own output: node
-// takes its default reporter away once any is named, and pairs each reporter with a destination in order.
-export function reporterArgs(args, file, { tty, major } = {}) {
-  const count = (flag) => args.filter((arg) => arg === flag || arg.startsWith(`${flag}=`)).length;
-  const [reporters, destinations] = [count('--test-reporter'), count('--test-reporter-destination')];
-  const own = [`--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`];
-  if (reporters === 0) return [...own, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout'];
-  return reporters === 1 && destinations === 0 ? [...own, '--test-reporter-destination=stdout'] : own;
+// The runner's options that take the next word as their value.
+const VALUE_OPTIONS = new Set(['--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency',
+  '--test-shard', '--test-timeout', '--import', '--require', '-r', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file']);
+
+// The words of `args` node reads as its own options: the ones before the first file, or before `--`.
+function optionsOf(args) {
+  const end = args.findIndex((arg, i) => arg === '--' || (!arg.startsWith('-') && !VALUE_OPTIONS.has(args[i - 1])));
+  return end === -1 ? args : args.slice(0, end);
+}
+
+// The arguments that add this reporter, writing to `file`, beside the ones in `args` and in `env`, the NODE_OPTIONS text,
+// which keep their own output: node takes its default reporter away once any is named, reads NODE_OPTIONS first, and pairs
+// each reporter with a destination in order.
+export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
+  const count = (text, flag) => [...text.matchAll(new RegExp(`(?<![^\\s"])${flag}(?=[=\\s"]|$)`, 'gu'))].length;
+  const lone = (text) => count(text, '--test-reporter') === 1 && count(text, '--test-reporter-destination') === 0;
+  const named = optionsOf(args).join('\n');
+  const stdout = '--test-reporter-destination=stdout';
+  const own = [...(lone(env) ? [stdout] : []), `--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`];
+  if (count(env, '--test-reporter')) return own;
+  if (!count(named, '--test-reporter')) return [...own, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, stdout];
+  return lone(named) ? [...own, stdout] : own;
 }
 
 const clip = (text, max = MAX_LINE) => {

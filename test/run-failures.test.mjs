@@ -104,4 +104,11 @@ test('the reporter joins the ones the run names, each with its own destination',
   assert.deepEqual([added([], { major: 22 }), added([], { major: 22, tty: true }), added([], { major: 24 })], ['tap', 'spec', 'spec'].map((name) => [`--test-reporter=${name}`, '--test-reporter-destination=stdout']));
   assert.deepEqual(added(['--test-reporter', 'dot'], { major: 24 }), ['--test-reporter-destination=stdout']);
   assert.deepEqual(added(['--test-reporter=dot', '--test-reporter-destination=out'], { major: 24 }), []);
+  // After a file, or `--`, a flag is the test's own argument and names no reporter.
+  for (const args of [['a.test.mjs', '--test-reporter=dot'], ['--', '--test-reporter=dot'], ['--test-only', '--test-timeout', '9', 'a.test.mjs', '--test-reporter', 'dot']]) {
+    assert.deepEqual(added(args, { major: 24 }), ['--test-reporter=spec', '--test-reporter-destination=stdout'], args.join(' '));
+  }
+  // Node reads NODE_OPTIONS first, so a reporter there takes the first destination.
+  assert.deepEqual(reporterArgs([], '/t/f', { major: 24, env: '--no-warnings --test-reporter=dot' }), ['--test-reporter-destination=stdout', ...own]);
+  assert.deepEqual(reporterArgs([], '/t/f', { major: 24, env: '--test-reporter dot --test-reporter-destination=out' }), own);
 });

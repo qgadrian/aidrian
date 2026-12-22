@@ -3,7 +3,7 @@ import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
-import { localTarget, readSnapshot } from "./snapshot.mjs"
+import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextUsage, meter, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -222,37 +222,15 @@ export default Plugin.define({
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
       const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
+      const start = snapshotRefresh((value: ReturnType<typeof data>, message: string) => {
+        setData(value)
+        setNotice(message)
+      })
       createEffect(() => {
         revision()
-        const id = root()
-        const config = prefs()
-        const target = localTarget(context.options.binary, directory(), id)
-        setData(undefined)
-        if (!target) {
-          setNotice("Local snapshot unavailable")
-          return
-        }
-        const controller = new AbortController()
-        const { signal } = controller
-        let timer: ReturnType<typeof setTimeout>
-        async function update() {
-          try {
-            const value = await readSnapshot(target, signal, config.ticketPrefixes, config)
-            if (signal.aborted) return
-            setData(value)
-            setNotice("")
-          } catch {
-            if (signal.aborted) return
-            setNotice(data() ? "Snapshot stale" : "Snapshot unavailable")
-          }
-          timer = setTimeout(update, config.seconds * 1000)
-        }
-        setNotice("Loading…")
-        void update()
-        onCleanup(() => {
-          controller.abort()
-          clearTimeout(timer)
-        })
+        const target = localTarget(context.options.binary, directory(), root())
+        const stop = start(target, prefs())
+        if (stop) onCleanup(stop)
       })
       return (
         <box flexDirection="column">

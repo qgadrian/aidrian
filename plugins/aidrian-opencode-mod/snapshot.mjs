@@ -5,6 +5,44 @@ import { rows } from './rows.mjs';
 
 const run = promisify(execFile);
 
+// One per mounted view. Effect cleanup stops polling but a manual refresh keeps compatible rows.
+export function snapshotRefresh(publish, read = readSnapshot) {
+  let key;
+  let data;
+  return (target, config) => {
+    const { ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits } = config;
+    const next = target && JSON.stringify([target.binary, target.directory, target.session,
+      ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits]);
+    if (key !== next) data = undefined;
+    key = next;
+    if (!target) {
+      publish(undefined, 'Local snapshot unavailable');
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer;
+    async function update() {
+      try {
+        const value = await read(target, signal, ticketPrefixes, config);
+        if (signal.aborted) return;
+        data = value;
+        publish(data, '');
+      } catch {
+        if (signal.aborted) return;
+        publish(data, data ? 'Snapshot stale' : 'Snapshot unavailable');
+      }
+      timer = setTimeout(update, config.seconds * 1000);
+    }
+    publish(data, 'Loading…');
+    void update();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  };
+}
+
 export function localTarget(binary, directory, session) {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return;
   if (!directory || resolve(directory) !== process.cwd() || !/^ses_[a-zA-Z0-9]+$/u.test(session)) return;

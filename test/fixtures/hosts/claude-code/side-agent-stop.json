@@ -1,8 +1,8 @@
 {
   "live": true,
-  "provenance": "Claude Code 2.1.355, 2026-12-22. A SubagentStop hook in a disposable project wrote its stdin while a session started with --agent answered a prompt with prompt suggestions on, then ran /compact. Neither stop had a SubagentStart, and neither agent_transcript_path nor its .meta.json was ever on disk, while the transcript and .meta.json of the dispatched agent in the same session were. An automatic compaction in a session without --agent sent the same shape with agent_type \"\". Replaced the session, agent and prompt ids, the paths, the agent type and the summary's text.",
+  "provenance": "Claude Code 2.1.355, 2026-12-22. `pre` is the stop of a prompt suggestion, `post` the one of a compaction. A SubagentStop hook in a disposable project wrote its stdin while a session started with --agent answered a prompt with prompt suggestions on, then ran /compact. Neither stop had a SubagentStart, and neither agent_transcript_path nor its .meta.json was ever on disk, while the transcript and .meta.json of the dispatched agent in the same session were. An automatic compaction in a session without --agent sent the same shape with agent_type \"\". Replaced the session, agent and prompt ids, the paths, the agent type and the summary's text.",
   "env": { "CLAUDECODE": "1", "CLAUDE_PLUGIN_ROOT": "/plugins/cache/aidrian-harness/aidrian/0.0.0" },
-  "suggestion": {
+  "pre": {
     "session_id": "<session>",
     "transcript_path": "<sessions>/<session>.jsonl",
     "cwd": "<cwd>",
@@ -17,7 +17,7 @@
     "background_tasks": [],
     "session_crons": []
   },
-  "compaction": {
+  "post": {
     "session_id": "<session>",
     "transcript_path": "<sessions>/<session>.jsonl",
     "cwd": "<cwd>",

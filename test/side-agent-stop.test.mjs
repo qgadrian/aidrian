@@ -45,7 +45,7 @@ function project(t) {
 
 test('Claude Code: the stop of an agent the host runs for itself is logged apart, never sent back, and files no lesson', async (t) => {
   const { rows, recorded, stop, filed } = project(t);
-  for (const input of [recorded.compaction, recorded.suggestion, { ...recorded.compaction, agent_type: '' }]) {
+  for (const input of [recorded.post, recorded.pre, { ...recorded.post, agent_type: '' }]) {
     assert.deepEqual(await stop(input, recorded.env), { status: 0, stdout: '', stderr: '' });
   }
   assert.deepEqual(rows().map((row) => [row.event, row.session_id, row.agent_id, row.agent_type]), [
@@ -58,7 +58,7 @@ test('Claude Code: the stop of an agent the host runs for itself is logged apart
 
 test('Claude Code: a dispatched agent keeps the delivery check, whichever of its files is there, and so does a host that keeps no transcripts', async (t) => {
   const { base, subagents, rows, recorded, stop, filed } = project(t);
-  const input = recorded.compaction;
+  const input = recorded.post;
   for (const name of [`agent-${input.agent_id}.jsonl`, `agent-${input.agent_id}.meta.json`]) {
     const file = path.join(subagents, name);
     writeFileSync(file, '{}\n');

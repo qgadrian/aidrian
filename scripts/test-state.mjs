@@ -18,6 +18,9 @@
 // The list lives in plugins/aidrian/lib/review/env.mjs, which local reviewers run under too. With GIT_DIR set, as a git
 // hook sets it, the tests' own `git init` calls would act on the developer's repository.
 //
+// Git calls: a test's plain fixture calls, such as an init, an add, or a commit, are answered in this process
+// (scripts/quick-git.mjs), unless AIDRIAN_TEST_GIT=real.
+//
 // Timing: with AIDRIAN_TEST_LOG set, as scripts/run-tests.mjs sets it, and a test file as the main script, the setup
 // counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true }
 // to that file as it loads, and the file fails there when it cannot, then { file, ms, git, other } when the process exits,
@@ -32,6 +35,7 @@ import { promisify } from 'node:util';
 
 import { DETECT_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { isolate } from '../plugins/aidrian/lib/review/env.mjs';
+import { installQuickGit } from './quick-git.mjs';
 
 export { isolate };
 
@@ -73,6 +77,8 @@ if (!process.env.AIDRIAN_TEST_STATE) {
 const testLog = process.env.AIDRIAN_TEST_LOG;
 delete process.env.AIDRIAN_TEST_LOG;
 if (testLog && process.argv[1]?.endsWith('.test.mjs')) countChildProcesses(testLog, process.argv[1]);
+// After the counter, so a call answered in process counts as no child process.
+installQuickGit(process.env.GIT_CONFIG_GLOBAL);
 
 // The program a node:child_process call starts: its file, the first word of an exec command, and node for fork.
 function programOf(name, first) {

@@ -1,0 +1,172 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
+
+const OFF = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
+// A variable the quick calls do not know, so git itself runs.
+const REAL = { GIT_OPTIONAL_LOCKS: '1' };
+
+function start(args, cwd, more = {}, options = {}) {
+  // process-proof: the pid of the answer says whether a real git ran, which is what these tests are about
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...more }, ...options });
+  return { quick: result.pid === process.pid, status: result.status, out: result.stdout, err: result.stderr };
+}
+const git = (cwd, ...args) => {
+  const { status, out, err } = start(args, cwd, REAL);
+  assert.equal(status, 0, `git ${args.join(' ')}: ${err}`);
+  return out;
+};
+
+function folder(t) {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-quick-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  return base;
+}
+
+const write = (dir, files) => {
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), text);
+  }
+};
+
+// What a repository is, as git reads it and as its files hold it.
+const facts = (dir) => ({
+  status: git(dir, 'status', '--porcelain', '--branch', '--ignored'),
+  staged: git(dir, 'ls-files', '--stage'),
+  refs: git(dir, 'for-each-ref', '--format=%(refname) %(objectname)'),
+  log: git(dir, 'log', '--all', '--format=raw'),
+  fsck: git(dir, 'fsck', '--strict', '--no-dangling'),
+  ...Object.fromEntries(['HEAD', 'config', 'COMMIT_EDITMSG', 'logs/HEAD', 'logs/refs/heads/main', 'logs/refs/remotes/origin/main', 'info/exclude']
+    .map((name) => [name, existsSync(path.join(dir, '.git', name)) ? readFileSync(path.join(dir, '.git', name), 'utf8') : null])),
+});
+
+test('each call answered in process leaves what git itself leaves: the same ids, index, refs, logs, and config', OFF, (t) => {
+  const base = folder(t);
+  const twins = [path.join(base, 'quick'), path.join(base, 'real')];
+  for (const dir of twins) mkdirSync(dir);
+  const both = (...args) => {
+    const quick = start(args, twins[0]);
+    assert.deepEqual([quick.quick, quick.status, quick.err], [true, 0, ''], args.join(' '));
+    // git takes the second the quick call wrote, so the ids can be the same.
+    const held = args.includes('commit') || args[0] === 'update-ref' ? readFileSync(path.join(twins[0], '.git/logs', args[0] === 'update-ref' ? args[1] : 'HEAD'), 'utf8').trimEnd().split('\n').at(-1) : null;
+    const [, at] = /> (\d+ [+-]\d{4})(?:\t|$)/u.exec(held ?? '') ?? [];
+    const real = start(args, twins[1], { ...REAL, ...(at ? { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } : {}) });
+    assert.deepEqual([real.quick, real.status, real.out], [false, 0, quick.out], `${args.join(' ')}: ${real.err}`);
+  };
+  const change = (step) => twins.forEach(step);
+  const same = (what) => assert.deepEqual(facts(twins[0]), facts(twins[1]), what);
+
+  both('init', '-q', '-b', 'main');
+  both('config', 'user.email', 't@example.com');
+  both('config', 'user.name', 'Test');
+  both('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  same('a new repository');
+  change((dir) => {
+    // Names that sort differently as files and as folders, a link, a program, and an empty file.
+    write(dir, { 'a.txt': 'a\n', 'a/b/c.txt': 'c\n', 'a-b': 'dash\n', 'a0': 'zero', 'lib/x y.mjs': 'x\n', 'lib/empty': '' });
+    symlinkSync('a.txt', path.join(dir, 'link'));
+    writeFileSync(path.join(dir, 'run.sh'), '#!/bin/sh\n');
+    chmodSync(path.join(dir, 'run.sh'), 0o755);
+  });
+  both('add', '.');
+  same('files added');
+  both('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'first');
+  same('the first commit');
+  both('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  for (const name of ['HEAD', 'main', 'refs/heads/main', 'refs/remotes/origin/main', 'origin/main', 'HEAD^{tree}']) both('rev-parse', name);
+  change((dir) => {
+    // A file becomes a folder, a folder a file, and one goes.
+    rmSync(path.join(dir, 'a-b'));
+    write(dir, { 'a-b/in.txt': 'in\n', 'a.txt': 'b\n' });
+    rmSync(path.join(dir, 'a'), { recursive: true });
+    writeFileSync(path.join(dir, 'a'), 'file\n');
+    rmSync(path.join(dir, 'a0'));
+  });
+  both('add', 'a.txt');
+  same('one file added, the rest changed');
+  both('commit', '-qm', 'only a.txt', '-m', 'A body\nof two lines');
+  both('add', '-A');
+  both('commit', '-q', '-m', 'the rest\nin two lines');
+  both('commit', '-q', '--allow-empty', '-m', 'nothing');
+  both('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  same('more commits');
+  change((dir) => write(dir, { 'lib/deep/one.txt': '1\n', 'lib/deep/two.txt': '2\n', 'other.txt': 'o\n' }));
+  both('add', 'lib/deep', 'other.txt');
+  same('a folder and a file added by name');
+  // git goes on in the repository the quick calls made.
+  for (const dir of twins) git(dir, 'mv', 'other.txt', 'moved.txt');
+  both('commit', '-q', '-m', 'moved');
+  same('after a change git staged');
+});
+
+test('a file changed in the same moment it was added is still seen as changed', OFF, (t) => {
+  const dir = folder(t);
+  assert.equal(start(['init', '-q'], dir).quick, true);
+  write(dir, { one: 'aaa\n', two: 'x\n' });
+  assert.equal(start(['add', 'one'], dir).quick, true);
+  // The same size and the same times, set after the index was written, so only the content tells.
+  const soon = new Date(Date.now() + 5000);
+  utimesSync(path.join(dir, 'one'), soon, soon);
+  assert.equal(start(['add', 'one'], dir).quick, true);
+  writeFileSync(path.join(dir, 'one'), 'bbb\n');
+  utimesSync(path.join(dir, 'one'), soon, soon);
+  assert.equal(start(['add', 'two'], dir).quick, true);
+  assert.equal(git(dir, 'status', '--porcelain'), 'AM one\nA  two\n');
+});
+
+test('git itself answers whatever is not a plain call in a plain repository', OFF, (t) => {
+  const base = folder(t);
+  let made = 0;
+  const plain = () => {
+    const dir = path.join(base, `r${made += 1}`);
+    assert.equal(start(['init', '-q', '-b', 'main', dir], base).quick, true);
+    write(dir, { file: 'text\n' });
+    assert.equal(start(['add', '.'], dir).quick, true);
+    return dir;
+  };
+  const hook = (dir) => (write(dir, { '.git/hooks/pre-commit': '#!/bin/sh\nexit 1\n' }), chmodSync(path.join(dir, '.git/hooks/pre-commit'), 0o755));
+  const COMMIT = ['commit', '-q', '-m', 'x'];
+  const fake = path.join(base, 'bin');
+  write(fake, { git: '#!/bin/sh\necho fake\n' });
+  chmodSync(path.join(fake, 'git'), 0o755);
+  // [what, args, before, env, options, exit status]
+  const cases = [
+    ['a hook', COMMIT, hook, {}, {}, 1],
+    ['nothing to commit', COMMIT, (dir) => start(COMMIT, dir), {}, {}, 1],
+    ['an ignore file', ['add', '.'], (dir) => write(dir, { '.gitignore': 'file\n' })],
+    ['an ignore file further down', ['add', 'a/b'], (dir) => write(dir, { 'a/b': 'x', 'c/.gitignore': 'x' })],
+    ['an attributes file', ['add', '-A'], (dir) => write(dir, { '.gitattributes': '* text\n' })],
+    ['an exclude rule', ['add', '-A'], (dir) => write(dir, { '.git/info/exclude': 'file\n' })],
+    ['a repository inside', ['add', '-A'], (dir) => (start(['init', '-q', 'in'], dir), git(dir, '-C', 'in', 'commit', '-q', '--allow-empty', '-m', 'in'))],
+    ['a missing file', ['add', 'gone'], null, {}, {}, 128],
+    ['a pattern', ['add', '*'], null],
+    ['a name past ASCII', ['add', '-A'], (dir) => write(dir, { 'café': 'x' })],
+    ['a setting this does not know', ['add', '-A'], (dir) => git(dir, 'config', 'core.autocrlf', 'input')],
+    ['a merge under way', COMMIT, (dir) => (start(COMMIT, dir), write(dir, { '.git/MERGE_HEAD': `${start(['rev-parse', 'HEAD'], dir).out}`, file: 'more\n' }), git(dir, 'add', 'file'))],
+    ['a ref that is not there', ['rev-parse', 'HEAD'], null, {}, {}, 128],
+    ['two refs of one name', ['rev-parse', 'main'], (dir) => (start(COMMIT, dir), git(dir, 'tag', 'main'))],
+    ['a folder inside the repository', ['rev-parse', 'HEAD'], (dir) => (start(COMMIT, dir), mkdirSync(path.join(dir, 'in'))), {}, { sub: 'in' }],
+    ['a message git cleans up', ['commit', '-q', '-m', 'x  \n'], null],
+    ['a commit that prints', ['commit', '-m', 'x'], null],
+    ['a repository that is there', ['init', '-q'], null],
+    ['a setting there already', ['config', 'user.name', 'b'], (dir) => start(['config', 'user.name', 'a'], dir)],
+    ['a date', COMMIT, null, { GIT_AUTHOR_DATE: '1700000000 +0000' }],
+    ['another index', ['add', '.'], null, { GIT_INDEX_FILE: path.join(base, 'index') }],
+    ['a fake git', ['rev-parse', 'HEAD'], (dir) => start(COMMIT, dir), { PATH: `${fake}${path.delimiter}${process.env.PATH}` }],
+    ['input', ['rev-parse', 'HEAD'], (dir) => start(COMMIT, dir), {}, { input: '' }],
+    ['the plugin`s own call', [...GATE_CONFIG, 'rev-parse', 'HEAD'], (dir) => start(COMMIT, dir)],
+  ];
+  for (const [what, args, before, env = {}, { sub = '.', ...options } = {}, status = 0] of cases) {
+    const dir = plain();
+    before?.(dir);
+    const answer = start(args, path.join(dir, sub), env, options);
+    assert.deepEqual([answer.quick, answer.status], [false, status], `${what}: ${answer.err}`);
+  }
+});

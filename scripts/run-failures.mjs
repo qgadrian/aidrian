@@ -119,9 +119,10 @@ export default async function* failures(events) {
 }
 
 // The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
-// none when a word of `args` or of `env`, the NODE_OPTIONS text, is a reporter option, in either spelling node takes. An
-// option's value never is: node refuses one that starts with a dash as a word of its own. Node pairs reporters with destinations in order
-// across both, so the run then keeps exactly what it asked for, and its summary names no failing file.
+// none when a word of `args` or of `env`, the NODE_OPTIONS text, is a reporter option, in either spelling node takes.
+// Node pairs reporters with destinations in order across both, so the run then keeps exactly what it asked for, and its
+// summary names no failing file. No word that starts this way is another option's value: node refuses the run with
+// `--test-name-pattern requires an argument`. After a file it is the test's own word, and the run only loses those lines.
 export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
   // NODE_OPTIONS splits at spaces outside double quotes.
   const words = [...args, ...(env.match(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/gu) ?? []).map((word) => word.replaceAll('"', ''))];

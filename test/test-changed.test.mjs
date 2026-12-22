@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { alsoTests } from '../plugins/aidrian/lib/test-changed.mjs';
+import { alsoTests, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const RULES = [
@@ -62,5 +62,63 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
     const bad = await changed('--list');
     assert.notEqual(bad.status, 0, JSON.stringify(rules));
     assert.match(bad.stderr, /"testing\.changedAlso" must be a list of \{ "paths": \[globs\], "tests": \[test files\] \}/u, JSON.stringify(rules));
+  }
+});
+
+// A checkout of `files` with no git: the two calls touchedTests makes, answered from the texts.
+function checkout(t, files) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-touched-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  }
+  const calls = [];
+  const git = (args) => {
+    calls.push(args[0]);
+    if (args[0] === 'ls-files') return { status: 0, stdout: Object.keys(files).join('\n') };
+    const needles = args.filter((_, i) => args[i - 1] === '-e');
+    const found = Object.keys(files).filter((file) => needles.some((needle) => files[file].includes(needle)));
+    return { status: found.length ? 0 : 1, stdout: found.join('\n') };
+  };
+  return { calls, touched: (changed, options) => touchedTests(dir, changed, git, options) };
+}
+
+test('a changed file with a short common name selects the tests that name it as a file, not those that hold the word', (t) => {
+  const { calls, touched } = checkout(t, {
+    'lib/call.mjs': '',
+    'test/hook-call.mjs': 'export const hookCall = 1;\n',
+    'test/word.test.mjs': "import { hookCall } from './hook-call.mjs';\n// a call of call\nconst call = hookCall; call('a call');\n",
+    'test/import.test.mjs': "import { call } from '../lib/call.mjs';\n",
+    'test/bare.test.mjs': "import { call } from '../lib/call';\n",
+    'test/joined.test.mjs': "path.join(LIB, 'call.mjs');\n",
+    'test/template.test.mjs': 'import(`${LIB}call.${kind}`);\n',
+    'test/fixture.mjs': "import '../lib/call.mjs';\n",
+    'test/through.test.mjs': "import './fixture.mjs';\n",
+  });
+  assert.deepEqual(touched(['lib/call.mjs'], { nodeOnly: true }),
+    ['bare', 'fixture', 'import', 'joined', 'template', 'through'].map((name) => `test/${name}${name === 'fixture' ? '' : '.test'}.mjs`), 'a test reaches the file through its fixture too');
+  assert.deepEqual(calls, ['ls-files', 'grep'], 'one search, whatever it finds');
+});
+
+test('a name is matched as each language writes it', () => {
+  const names = (file, text) => patternsOf(file).some((pattern) => new RegExp(pattern, 'u').test(text));
+  for (const [file, text] of [
+    ['app/models.py', 'from app.models import User'], ['app/models.py', 'import models'], ['src/parser.rs', 'use crate::parser::parse;'],
+    ['src/Order.java', 'new Order(1)'], ['lib/order.rb', "require_relative '../lib/order'"], ['src/useAuth.ts', "import { useAuth } from '../src'"],
+    ['src/Button.tsx', "jest.mock('../src/Button')"], ['src/page.ts', "import page from './page.js'"], ['src/hosts/index.ts', "from '../src/hosts/index'"],
+    ['scripts/sync.sh', 'sh scripts/sync.sh --all'], ['test/fixtures/a.json', "read('a.json')"], ['test/fixtures/notes.md', 'node run.mjs notes.md'],
+  ]) assert.ok(names(file, text), `${file} in ${text}`);
+  for (const [file, text] of [
+    ['app/models.py', 'supermodels = 1'], ['src/Order.java', 'new OrderLine(1)'], ['src/useAuth.ts', 'reuseAuthor()'], ['src/page.ts', 'the page; homepage.js'],
+    ['src/page.ts', "from './page-title'"], ['lib/call.mjs', "from './hook-call.mjs'"],
+  ]) assert.ok(!names(file, text), `${file} not in ${text}`);
+});
+
+test('a search git could not finish stops the command, and never reads as no test', (t) => {
+  const { touched } = checkout(t, { 'lib/call.mjs': '' });
+  assert.deepEqual(touched(['lib/call.mjs']), []);
+  for (const failing of ['ls-files', 'grep']) {
+    assert.throws(() => touchedTests('/', ['lib/call.mjs'], (args) => (args[0] === failing ? { status: null, stdout: '' } : { status: 0, stdout: '' })), /git could not/u);
   }
 });

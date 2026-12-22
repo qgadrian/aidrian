@@ -62,7 +62,7 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: under the default runner their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
-// The words a test names a changed file by: a code file by its name, and by its name with no extension, as an import often
+// The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
 // test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
 export function needlesOf(file) {
@@ -74,11 +74,42 @@ export function needlesOf(file) {
   return [...new Set([named, ...(short.length >= 4 ? [short] : [])])];
 }
 
+// A file whose tests import it by path: the ones of any other language name it as a word, such as Python's `app.models`.
+const PATH_IMPORTS = /\.(?:[cm]?[jt]sx?|json)$/u;
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+// The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
+// another word, such as `hookCall` or `hook-call.mjs`:
+// - A path is itself, wherever it stands. A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
+// - A name with no extension stands as an import or a path writes it: after a quote, a `/`, or a template's `}`, and
+//   before a quote, a `.`, a `/`, or a template's `$`. Where imports are words, or the name is distinct on its own by a
+//   capital letter, such as `useAuth` imported from a folder's index, it is any whole word.
+export function patternsOf(file) {
+  const extension = path.posix.extname(file);
+  return needlesOf(file).map((needle) => {
+    const text = literal(needle);
+    if (needle === file && file.includes('/')) return text;
+    if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;
+    if (!PATH_IMPORTS.test(file) || /[A-Z]/u.test(needle)) return `(?<!\\w)${text}(?!\\w)`;
+    return `(?<=["'\`/}])${text}(?=["'\`./$])`;
+  });
+}
+
+// The files of `candidates` on disk that name one of `files` (patternsOf).
+function naming(root, candidates, files) {
+  const patterns = [...new Set(files.flatMap(patternsOf))];
+  if (!patterns.length) return [];
+  const names = new RegExp(patterns.join('|'), 'u');
+  return candidates.filter((file) => isFile(path.join(root, file)) && names.test(readFileSync(path.join(root, file), 'utf8')));
+}
+
 // The test files the change touches: the changed ones that still exist, then the ones that name a changed file. A test
 // file in a nested package, a folder below the top with a package.json of its own, is left out: its own runner runs it.
 // `nodeOnly`, for the default `npm test --` command, keeps only NODE_MODULE test files, and leaves Go to a configured command.
+// It throws when git cannot list or search the files: a failed search is not a change that no test touches.
 export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
-  const listed = lines(git(['ls-files', '--cached', '--others', '--exclude-standard'], root)) ?? [];
+  const listed = lines(git(['ls-files', '--cached', '--others', '--exclude-standard'], root));
+  if (!listed) throw new Error('git could not list the files');
   const exists = new Set(listed);
   const packages = listed.filter((file) => file.includes('/') && path.posix.basename(file) === 'package.json').map((file) => `${path.posix.dirname(file)}/`);
   const isTest = (file) => TEST_FILE.test(file) && (!nodeOnly || NODE_MODULE.test(file));
@@ -88,15 +119,28 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   // No search for the users of a file the active runner gets as a test: under a configured command any file of `own`, as it
   // is; under `nodeOnly`, one of them named as a test. A helper `nodeOnly` runs, or a file left out of `own`, is searched for.
   const runs = new Set(own.filter((file) => !nodeOnly || NAMED_TEST.test(file)));
-  const needles = [...new Set(files.filter((file) => !runs.has(file)).flatMap(needlesOf))];
+  const searched = files.filter((file) => !runs.has(file));
+  const needles = [...new Set(searched.flatMap(needlesOf))];
   // Go tests a package from the same folder, and names no file: every `_test.go` beside a changed `.go` file.
   const goFolders = new Set(files.filter((file) => file.endsWith('.go') && !file.endsWith('_test.go')).map((file) => path.posix.dirname(file)));
   const beside = nodeOnly ? [] : listed.filter((file) => file.endsWith('_test.go') && goFolders.has(path.posix.dirname(file)));
-  const named = needles.length
-    ? lines(git(['grep', '--no-recurse-submodules', '--untracked', '-l', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root)) ?? []
-    : [];
+  // One fixed-string search finds the files that hold a needle, which git does in a fraction of a pattern's time; then the
+  // test files among them are read for the needle as a name.
+  const held = needles.length
+    ? git(['grep', '--no-recurse-submodules', '--untracked', '-l', '-F', ...needles.flatMap((needle) => ['-e', needle]), '--'], root)
+    : { status: 1 };
+  if (![0, 1].includes(held.status)) throw new Error('git could not search the tests for the changed files');
+  const named = naming(root, (lines(held) ?? []).filter(ours), searched);
+  // A test helper that names a changed file, such as a fixture that imports it, brings the tests that name the helper, and so on.
+  // Under a configured command it goes as it is, like any other file.
+  const helpers = (found) => (nodeOnly ? found.filter((file) => !NAMED_TEST.test(file)) : []);
+  for (let next = helpers(named); next.length;) {
+    const users = naming(root, listed.filter((file) => ours(file) && !named.includes(file)), next);
+    named.push(...users);
+    next = helpers(users);
+  }
   // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
-  return [...new Set([...own, ...beside, ...named.filter(ours)])].filter((file) => isFile(path.join(root, file))).sort();
+  return [...new Set([...own, ...beside, ...named])].filter((file) => isFile(path.join(root, file))).sort();
 }
 
 // The tests `testing.changedAlso` adds for the changed `files`: a rule's `tests` when one of its `paths` matches a changed
@@ -257,7 +301,13 @@ export const commands = {
         console.error(`aidrian test changed: config.json testing.changedAlso names ${missing.join(', ')}, which is no file here: fix the rule`);
         return 2;
       }
-      const touched = touchedTests(root, files, runGit, { nodeOnly: !config?.testing?.changedCommand });
+      let touched;
+      try {
+        touched = touchedTests(root, files, runGit, { nodeOnly: !config?.testing?.changedCommand });
+      } catch (error) {
+        console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
+        return 2;
+      }
       const tests = [...new Set([...touched, ...also])].sort();
       const command = testCommand(root, config?.testing);
       if (values.list) {

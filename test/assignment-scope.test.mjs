@@ -28,7 +28,8 @@ test('replacement briefs reconcile prior work before transferring handoff owners
   const section = title => briefs.split(`## ${title}\n`)[1].split('\n## ')[0].replace(/\s+/g, ' ');
   const correction = section('Retracting or replacing a brief');
   assert.match(correction, /Reconcile prior actions.*verified state.*retired.*outstanding, with their owners/);
-  assert.match(correction, /Leave missing evidence unresolved.*never repeat a correction already made/);
+  assert.match(correction, /evidence is missing or stale, leave the obligation unresolved until independently verified against the current dispatch/);
+  assert.match(correction, /Verify before retrying; never repeat a correction already made/);
   const resume = section('Resume or fresh dispatch');
   assert.match(resume, /binds handoff markers at launch.*changed markers, wait for prior work to settle.*fresh child/);
   assert.match(resume, /With unchanged markers, resume the same child only when the work needs history/);

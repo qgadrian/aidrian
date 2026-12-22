@@ -49,7 +49,8 @@ A running agent may act on a brief before a retraction reaches it.
    and `git ls-remote --heads origin <branch>` for a push.
 3. Reconcile prior actions against the original brief, the handback and the verified state. Record in the
    replacement brief or handoff which obligations are retired and which remain outstanding, with their owners.
-   Leave missing evidence unresolved. Verify before retrying; never repeat a correction already made.
+   When evidence is missing or stale, leave the obligation unresolved until independently verified against
+   the current dispatch. Verify before retrying; never repeat a correction already made.
 4. Brief one owner on the remaining correction, naming each change to undo or keep.
 
 Never send a retraction and go on as if it landed.

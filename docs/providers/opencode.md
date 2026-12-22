@@ -896,13 +896,6 @@ compaction nor permission to write handoff files. `node scripts/opencode-brief-c
 verified that the original dispatch vanished from the parent's active context after automatic
 compaction, both before resume and at child idle. It remained available in the uncompacted control.
 
-`node scripts/opencode-launch-proof.mjs --fresh` tests a new assignment, not a resume.
-After the first child completes in chat, the fixture places a late `done` file at the old path.
-The scripted parent explicitly retires that assignment. After parent compaction, the same role
-launches under a different child ID with a new marker. Each child gets one correction for its
-own marker and delivers one exact chat result. Neither delivers a file: the old file does not
-satisfy the new request. The script chooses retirement; this does not test model judgment.
-
 `node scripts/opencode-launch-proof.mjs` observed `execute.after` before child idle and retained
 the original marker through parent compaction. The bridge parses the original prompt
 at launch, keeping only marker paths and session details in memory for up to 256 launches.
@@ -936,6 +929,13 @@ under the original ID: the initial answer and the second resume's answer. Both f
 stayed empty at every snapshot. This does not guarantee a separate result per resume or establish
 an internal queue policy. One repeat hit the 45 s standalone run limit. A timeout
 is inconclusive, not evidence of rejection or queuing.
+
+`node scripts/opencode-launch-proof.mjs --fresh` tests a new assignment, not a resume.
+After the first child completes in chat, the fixture places a late `done` file at the old path.
+The scripted parent explicitly retires that assignment. After parent compaction, the same role
+launches under a different child ID with a new marker. Each child gets one correction for its
+own marker and delivers one exact chat result. Neither delivers a file: the old file does not
+satisfy the new request. The script chooses retirement; this does not test model judgment.
 
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the

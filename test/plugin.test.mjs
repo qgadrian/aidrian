@@ -937,6 +937,8 @@ test('paired product: two isolated interviews, moderated relay and one owner rul
   ]) assert.match(product, rule);
 });
 
+const productBrief = (product, heading) => product.split(`\n## ${heading}\n\n\`\`\`text\n`)[1].split('\n```')[0];
+
 test('paired product: both witnesses answer one shared list of questions in order', () => {
   const product = skillTexts()['modes/product.md'];
   assert.match(product, /Omit paragraphs starting `Paired only:` on ordinary runs/u);
@@ -952,11 +954,18 @@ test('paired product: both witnesses answer one shared list of questions in orde
       /state what is unknown instead of skipping the question/u,
     ]],
   ]) {
-    const brief = product.split(`\n## ${heading}\n\n\`\`\`text\n`)[1].split('\n```')[0];
+    const brief = productBrief(product, heading);
     const paired = brief.split('\n\n').find((paragraph) => paragraph.startsWith('Paired only:'));
     assert.ok(paired, `${heading} needs a paired-only paragraph in the participant brief`);
     for (const rule of rules) assert.match(paired.replace(/\s+/gu, ' '), rule, heading);
   }
+});
+
+test('the shared product Draft brief leaves the choice to the persona', () => {
+  const product = skillTexts()['modes/product.md'];
+  const shared = productBrief(product, 'Draft').split('\n\n').filter((paragraph) => !paragraph.startsWith('Paired only:'));
+  assert.match(shared.join(' ').replace(/\s+/gu, ' '), /In walkthrough, give the situation and what the person can see or do\. Stop before their choice\. Leave out the expected action, interpretation and outcome\. Keep the rationale in reason only\./u);
+  assert.match(productBrief(product, 'Walkthrough'), /It now proposes: <the draft's walkthrough>\./u);
 });
 
 test('product owner and report connect observed design feedback to the draft without implying agreement', () => {

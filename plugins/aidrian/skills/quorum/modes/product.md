@@ -324,6 +324,7 @@ Role: product owner drafting a recommendation, for the end user to try. Question
 The cases and the grillers' points: <each>. Simulated interviews: <each persona's questions and answers, or none>.
 The docs not settling the point does not block you here: the Human approves.
 Pick one option, and describe it as what this person would meet, in their words, with no product rule.
+In walkthrough, give the situation and what the person can see or do. Stop before their choice. Leave out the expected action, interpretation and outcome. Keep the rationale in reason only.
 Return one JSON object, in the handoff's artifacts: {"winner", "reason", "walkthrough": "<the description>"}. Change no file.
 ```
 

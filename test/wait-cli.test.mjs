@@ -4,7 +4,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -91,6 +91,23 @@ test('a task of a resumed session is found where the session`s own transcript sa
   // The session's own folder comes first.
   const own = put('bresumed', 'own\n');
   assert.equal(findTask({ id: 'bresumed', env }), own);
+});
+
+test('a subagent`s transcript that cannot be read hides no other one', (t) => {
+  const { base, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const file = put('bseen', 'x\n', OTHER);
+  const agents = path.join(base, 'config/projects/-work-app', SESSION, 'subagents');
+  transcript(base, []);
+  transcript(base, [started('bseen', file)], 'a1');
+  transcript(base, [], 'a2');
+  chmodSync(path.join(agents, 'agent-a2.jsonl'), 0);
+  assert.equal(findTask({ id: 'bseen', env }), file, 'the newest cannot be opened');
+  transcript(base, [started('bseen', file)]);
+  chmodSync(agents, 0o400);
+  const found = findTask({ id: 'bseen', env });
+  chmodSync(agents, 0o700);
+  assert.equal(found, file, 'none can be looked up, and the session`s own names it');
 });
 
 test('a path the transcript names is read only in the host`s temp folder, at a task`s own place, through no link', (t) => {

@@ -49,7 +49,7 @@ function transcripts(main) {
     // A session with no subagent has no such folder.
   }
   // The config folder may be reached through a link, as transcriptFile allows; a transcript itself may not be one.
-  const own = names.map((name) => ({ file: path.join(folder, name), stat: lstatSync(path.join(folder, name), { throwIfNoEntry: false }) }));
+  const own = names.map((name) => ({ file: path.join(folder, name), stat: orNull(() => lstatSync(path.join(folder, name))) }));
   return [main, ...own.filter(({ stat }) => stat?.isFile()).sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs).map(({ file }) => file)];
 }
 
@@ -59,10 +59,10 @@ function recordedOutput(id, session, env) {
   const main = transcriptFile({ session, env });
   const mark = `"backgroundTaskId":"${id}"`;
   for (const file of main ? transcripts(main) : []) {
-    const text = readFileSync(file);
+    const text = orNull(() => readFileSync(file)) ?? Buffer.alloc(0);
     for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1)) {
       const end = text.indexOf('\n', at);
-      const row = parsed(text.toString('utf8', text.lastIndexOf('\n', at) + 1, end < 0 ? text.length : end));
+      const row = orNull(() => JSON.parse(text.subarray(text.lastIndexOf('\n', at) + 1, end < 0 ? text.length : end).toString('utf8')));
       const { backgroundTaskId, backgroundOutputPath } = row?.toolUseResult ?? {};
       if (row?.type === 'user' && row.sessionId === session && backgroundTaskId === id && typeof backgroundOutputPath === 'string') return backgroundOutputPath;
     }
@@ -70,9 +70,10 @@ function recordedOutput(id, session, env) {
   return null;
 }
 
-function parsed(line) {
+// What `read` gives, or null when it throws: one entry that cannot be read hides no other.
+function orNull(read) {
   try {
-    return JSON.parse(line);
+    return read();
   } catch {
     return null;
   }

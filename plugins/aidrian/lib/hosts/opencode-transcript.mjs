@@ -7,6 +7,14 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const name = (value) => typeof value === 'string' && value.length > 0 && value.length <= 512;
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 
+// Session.Info is cumulative, unlike context after compaction. Reasoning is separate from output.
+export function sessionTokenTotal(tokens) {
+  const parts = [tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache?.read, tokens?.cache?.write];
+  if (!parts.every(count)) return null;
+  const total = parts.reduce((sum, n) => sum + n, 0);
+  return count(total) ? total : null;
+}
+
 // Supplied V2 message client only. The caller owns the session selection.
 export function readClientUsage(client, sessionID) {
   return readTranscript({ sessionID, readPage: (query, signal) =>

@@ -997,7 +997,7 @@ test('summarize: per agent type dispatches, re-dispatch rate, medians, cost, del
   assert.deepEqual(summary.agents[0], {
     agent_type: 'Explore', dispatches: 3, redispatched: 1, redispatch_rate: 0.33, median_duration_ms: 2000, median_tokens: 2000, cost_usd: 0.75,
     cost_logged_usd: 0.75, delivered: { file: 1, chat: 1, missing: 0, pending: 0 }, top_docs: [['a.md', 2], ['b.md', 1]],
-    runs: 2, runs_without_usage: 0, cost_per_run_usd: 0.38, sent_back: 1, sent_back_rate: 1, sent_back_causes: [['unrecorded', 1]], runs_without_send_back: 1,
+    runs: 2, runs_without_tokens: 0, runs_without_usage: 0, cost_per_run_usd: 0.38, sent_back: 1, sent_back_rate: 1, sent_back_causes: [['unrecorded', 1]], runs_without_send_back: 1,
     avg_docs_read: 1.5, avg_doc_bytes: 3072, requests: 10, tool_requests: 4, tool_calls: 6, tool_calls_per_request: 1.5, runs_without_tool_counts: 1,
   });
   assert.deepEqual([summary.agents[1].dispatches, summary.agents[1].runs, summary.agents[1].avg_docs_read, summary.agents[1].tool_calls_per_request], [0, 1, null, null]);
@@ -1023,7 +1023,7 @@ test('summarize: per agent type dispatches, re-dispatch rate, medians, cost, del
     'Explore: 3 dispatches, 33% re-dispatched, median 2s and 2k tokens, $0.75, delivered 1 file / 1 chat / 0 missing',
     '  2 runs, $0.38 a run, 1.50 tool calls per request that made one; 100% sent back: 1 cause not recorded',
     '  docs read: 1.5 docs and 3.0 KB a run; a.md (2), b.md (1)',
-    'planner: 0 dispatches, - re-dispatched, median - and 0k tokens, $0.00, delivered 0 file / 1 chat / 0 missing',
+    'planner: 0 dispatches, - re-dispatched, median - and 2 tokens, $0.00, delivered 0 file / 1 chat / 0 missing',
     '  1 runs, $0.00 a run, - tool calls per request that made one; 0% sent back',
     'Sessions: 1, $4.50 estimated, main conversation and subagents together',
     '1 stop rows have no dispatch row (a background dispatch, or a host change)',
@@ -1128,7 +1128,7 @@ test('aidrian report docs prints the doc view, --json all of it; a stray word or
   writeFileSync(path.join(state(), 'dispatch-log.jsonl'), `${recent.map((row) => JSON.stringify(row)).join('\n')}\nnot json\n`);
   const text = report(['docs', '--since', '1d']);
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /since 1d \(1 unreadable rows skipped\)\nAlways docs: 479 of 16384 bytes, .*\n11 reads of 7 docs, .* by 4 readers/);
+  assert.match(text.stdout, /since 1d \(1 unreadable rows skipped\)\nPartial: tokens unknown for 5 agent runs\.\nAlways docs: 479 of 16384 bytes, .*\n11 reads of 7 docs, .* by 4 readers/);
   assert.match(text.stdout, /\nIndexed docs never read since 1d, 1:\n {5}0\.\d KB {2}docs\/knowledge\/engineering\/docs-ownership\.md\n$/);
   const json = JSON.parse(report(['docs', '--json']).stdout);
   assert.deepEqual(Object.keys(json), ['file', 'rotated', 'since', 'skipped', 'coverage', 'always', 'docs', 'totals', 'never_read']);
@@ -1151,7 +1151,8 @@ test('report docs distinguishes missing usage, partial observations and measured
   const zero = { event: 'stop', ts: new Date().toISOString(), agent_id: 'a', docs_read: [] };
   const missing = { ...zero, agent_id: 'b', usage_missing: true };
   const unknown = render(missing);
-  assert.match(unknown, /Partial: .*tokens, cost, requests, tool calls and doc reads\./);
+  assert.match(unknown, /Partial: .*cost, requests, tool calls and doc reads\./);
+  assert.match(unknown, /tokens unknown for 1 agent run/);
   assert.match(unknown, /Knowledge doc reads unknown\.\n$/);
   assert.doesNotMatch(unknown, /No knowledge|never read/);
   assert.match(render(missing, zero), /No knowledge doc reads recorded in measured rows\.\nIndexed docs never read in measured rows since/);
@@ -1175,6 +1176,41 @@ test('missing usage marks only absent, unreadable and empty transcripts, not rea
   assert.deepEqual([old.cost_usd, old.requests, old.tool_calls, old.tokens.input], [0, 0, 0, 0]);
   assert.deepEqual([absent, zero, old].map((row) => rowCostUsd(row).exact), [false, true, true]);
   for (const row of [zero, old]) assert.equal(summarize([row]).agents[0].cost_per_run_usd, 0);
+});
+
+test('child totals measure only tokens, once at the latest stop even after compaction', t => {
+  const { base, dir, env, state } = project(t);
+  const repo = findProject(dir);
+  const stop = (child_token_total, agent_transcript_path) => stopRow({ agent_id: 'a', agent_type: 'reader',
+    child_token_total, agent_transcript_path }, repo, { delivery: { claims: [], missing: [] } });
+  const first = stop(96);
+  assert.equal(first.child_token_total, 96);
+  assert.equal(first.usage_missing, true);
+  assert.match(formatReport(summarize([first]), {}), /96 tokens, cost unknown/);
+  mkdirSync(state(), { recursive: true });
+  writeFileSync(path.join(state(), 'dispatch-log.jsonl'), JSON.stringify(first) + '\n');
+  const report = JSON.parse(spawnSync(CLI, ['report', '--json'], { cwd: dir, env, encoding: 'utf8' }).stdout);
+  assert.deepEqual([report.agents[0].median_tokens, report.coverage.runs_without_tokens, report.coverage.runs_without_usage], [96, 0, 1]);
+  for (const invalid of [undefined, null, -1, 0.1, '96', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.ok(!Object.hasOwn(stop(invalid), 'child_token_total'));
+    assert.equal(summarize([{ ...first, child_token_total: invalid }]).agents[0].median_tokens, null);
+  }
+  const dispatch = { ...first, event: 'dispatch' };
+  for (const [before, after] of [[96, 166], [63157, 63227], [166, 0], [96, null]]) {
+    const rows = [dispatch, stop(before), dispatch, stop(after)];
+    const [agent] = summarize(rows).agents;
+    assert.deepEqual([agent.dispatches, agent.runs, agent.median_tokens, agent.cost_per_run_usd, agent.runs_without_usage],
+      [2, 1, after, null, 1]);
+    assert.equal(agent.runs_without_tokens, Number(after === null));
+    assert.equal(coverage(rows, DEFAULTS).runs_without_tokens, agent.runs_without_tokens);
+  }
+  const file = path.join(base, 'zero.jsonl');
+  writeFileSync(file, '{}\n');
+  const zero = stop(96, file);
+  assert.ok(!Object.hasOwn(zero, 'child_token_total'));
+  const mixed = [first, { ...zero, agent_id: 'b', child_token_total: 999 }, { ...stop(), agent_id: 'c' }];
+  const [agent] = summarize(mixed).agents;
+  assert.deepEqual([agent.median_tokens, agent.runs_without_tokens, agent.runs_without_usage], [48, 1, 2]);
 });
 
 test('missing usage counts latest in-window runs and delivery, not costs, docs or tool samples', () => {
@@ -1218,12 +1254,13 @@ test('coverage: telemetry off, doc reads off, rows written without doc reads or 
   const cover = coverage(rows, off, { sinceMs });
   assert.deepEqual(
     cover,
-    { enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 2, runs_without_usage: 0, runs_without_send_back: 1, rotated_out_before: null },
+    { enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 2, runs_without_tokens: 3, runs_without_usage: 0, runs_without_send_back: 1, rotated_out_before: null },
     'a1 counts its last row; a2 named a missing file before sent_back, a3 after; the old row is out of the window, and older than it',
   );
   assert.equal(coverage(rows.slice(0, 5), DEFAULTS, { sinceMs }).rotated_out_before, day(3));
   assert.equal(coverage(rows.slice(1, 5), DEFAULTS, { sinceMs }).rotated_out_before, null, 'no rotate row that dropped rows: nothing is lost');
   assert.deepEqual(coverageLines(coverage(rows.slice(0, 5), { telemetry: { ...DEFAULTS.telemetry, docReads: false } }, { sinceMs })), [
+    'Partial: tokens unknown for 2 agent runs.',
     'Doc reads are off (telemetry.docReads is false): new rows do not record them.',
     'Partial: 2 agent and session rows in the window were written with doc reads off.',
     `Partial: the log starts at ${day(3)}; older rows were rotated out at telemetry.maxMb.`,
@@ -1247,7 +1284,7 @@ test('aidrian report and report docs say when telemetry is off, and --json carri
   assert.match(report([]).stdout, /^Dispatch log .*, since 7d; costs at today's list prices\nTelemetry is off \(telemetry\.enabled is false\): .*\nNo rows yet\.\n$/);
   assert.match(report(['docs']).stdout, /^Knowledge docs read, .*\nTelemetry is off .*\nAlways docs: .*\nNo knowledge doc reads yet\.\n$/);
   assert.deepEqual(JSON.parse(report(['--json']).stdout).coverage, {
-    enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 0, runs_without_usage: 0, runs_without_send_back: 0, rotated_out_before: null,
+    enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 0, runs_without_tokens: 0, runs_without_usage: 0, runs_without_send_back: 0, rotated_out_before: null,
   });
 });
 

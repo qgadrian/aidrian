@@ -2,11 +2,18 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { profileOutcomes } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
+import { profileOutcomes, usage } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
 import { launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const model = { providerID: 'local', id: 'probe', variant: 'low' };
 const tokens = { input: 10, output: 5, reasoning: 2, cache: { read: 3, write: 1 } };
+test('session totals require all five safe counters and a safe sum', () => {
+  assert.equal(usage({ tokens }).tokens, 21);
+  for (const bad of [undefined, null, -1, 0.1, '1', Infinity, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(usage({ tokens: { ...tokens, reasoning: bad } }).tokens, null);
+    assert.equal(usage({ tokens: { ...tokens, cache: { read: 1, write: bad } } }).tokens, null);
+  }
+});
 const agent = 'aidrian-explorer';
 const metadata = { coordinatorProfile: 'example', aidrianModels: { [agent]: { model: 'local/probe', effort: 'low' } } };
 const session = { id: 'ses_root', agent: 'aidrian-coordinator', metadata, model, tokens, cost: 0, outcome: 'succeeded' };

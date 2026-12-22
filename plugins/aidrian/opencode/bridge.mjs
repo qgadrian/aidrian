@@ -53,7 +53,7 @@ import { fileURLToPath } from 'node:url';
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
-import { contextSample, readClientUsage } from '../lib/hosts/opencode-transcript.mjs';
+import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
@@ -308,7 +308,7 @@ function idleSteps(runner, hook) {
       // Root and unscoped corrections apply once. A verified child turn survives
       // repeated idle notifications, including a failed ancestry read.
       if (previous === true) runner.stops.delete(sessionID);
-      const who = await sessionCall(runner, sessionID);
+      const who = await sessionCall(runner, sessionID, sessionTokenTotal);
       await started(runner, sessionID, who);
       if (who.skip) return skipped(runner, idle, { skip: who.skip === 'read' ? 'subagent' : who.skip });
       const name = who.agent === null ? 'Stop' : 'SubagentStop';
@@ -328,7 +328,7 @@ function idleSteps(runner, hook) {
       const message = lastAssistantText(messages);
       const sample = measure && !runner.historyClient && contextSample(messages);
       if (!Array.isArray(background)) background = [];
-      const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher };
+      const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher, childTokens: who.childTokens };
       const brief = who.agent ? briefFor(runner, who) : {};
       return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }), ...brief }) };
     },
@@ -408,10 +408,11 @@ function toolPayload(context, route, { cwd, event, root, agent, dispatcher, info
 // The standard envelope of a session's stop: `stop_hook_active` the bridge's own state, the last assistant
 // message when the read gave one, and the idle hook's `background` under the mark, as OpenCode gives it, for the
 // adapter to map to `background_tasks`.
-function stopPayload(context, route, { cwd, root, agent, dispatcher }, { active, message, background, usage, sample, turn }) {
+function stopPayload(context, route, { cwd, root, agent, dispatcher, childTokens }, { active, message, background, usage, sample, turn }) {
   return {
     hook_event_name: route.event, opencode: markOf(context, { background }), session_id: root, cwd, stop_hook_active: active,
     ...(agent === null ? {} : { agent_id: agent, agent_type: dispatcher, evidence_turn_id: turn }),
+    ...(agent && childTokens != null && { child_token_total: childTokens }),
     ...(message === null ? {} : { last_assistant_message: message }),
     ...(usage ? { usage_lines: usage } : {}),
     ...(sample ? { context_sample: sample } : {}),

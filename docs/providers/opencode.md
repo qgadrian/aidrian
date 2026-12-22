@@ -962,8 +962,15 @@ direct one.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
-Only root sessions contribute usage samples. The child route can report missing handoff files
+Only root sessions contribute context samples. The child route can report missing handoff files
 from the original dispatch. It never writes those files.
+
+The verified child session read also supplies `child_token_total` for the [dispatch log](../dispatch-log.md).
+Input, output, reasoning, cache reads and cache writes must all be nonnegative safe integers, as must
+their sum. Missing counters stay unknown. Neither ancestors nor active context supply a fallback.
+On OpenCode 2.6.6 a resumed child went from 96 to 166 tokens. With automatic compaction another
+went from 63,157 to 63,227 while its active context showed only 48 then 118. Each pair of dispatches
+and stops counts as one run at the latest total. Forks and reverts remain unverified.
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.

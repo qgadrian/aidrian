@@ -1,4 +1,5 @@
 import { coordinator, reference } from '../aidrian/opencode/orchestration.mjs';
+import { sessionTokenTotal } from '../aidrian/lib/hosts/opencode-transcript.mjs';
 
 const label = value => typeof value === 'string' && /^[\w.@:/-]{1,256}$/u.test(value) ? value : null;
 
@@ -51,13 +52,7 @@ function compare(expected, observed, metadata, agent) {
 
 // Use Session.Info counters once, independently of how many messages the caller loaded.
 export function usage({ tokens, cost }) {
-  const counts = [tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache?.read, tokens?.cache?.write];
-  let total = null;
-  if (counts.every(n => Number.isSafeInteger(n) && n >= 0)) {
-    const count = counts.reduce((sum, n) => sum + n, 0);
-    if (Number.isSafeInteger(count)) total = count;
-  }
-  return { tokens: total, cost: Number.isFinite(cost) && cost >= 0 ? cost : null };
+  return { tokens: sessionTokenTotal(tokens), cost: Number.isFinite(cost) && cost >= 0 ? cost : null };
 }
 
 function describe(root, { session, messages }) {

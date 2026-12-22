@@ -111,8 +111,9 @@ export function folderOf(workdir, dir, home) {
 // finished walk keeps its root's for its end (endCall). A walk is resolved by the links held with its own, and only then,
 // past ROOTS_MAX, do the least recently stored or followed go. Nothing is awaited between the last read and the last store, so two calls
 // in flight cannot undo each other's.
-async function sessionOf(runner, get, sessionID, blocking = false) {
-  const own = await readOf(get, sessionID);
+async function sessionOf(runner, get, sessionID, blocking = false, tokenTotal) {
+  // Only idle supplies the counter reader. Never pass it to the ancestor walk or cache its result.
+  const own = await readOf(get, sessionID, tokenTotal);
   const links = [];
   let id = sessionID;
   let last = own;
@@ -141,7 +142,7 @@ async function sessionOf(runner, get, sessionID, blocking = false) {
   const guardedChild = blocking && (links.length || root !== sessionID);
   remember(runner, root, finished ? last.dir : null, guardedChild ? [null] : []);
   if (!finished) return { root, agent: sessionID, dir, rootDir: null, failed: true };
-  return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir,
+  return { root, agent: links.length === 0 ? null : sessionID, dir, rootDir: last.dir, childTokens: own.childTokens,
     dispatcher: links.length ? own?.role : undefined, parent: own?.parent, created: own?.created, rootCreated: last.created };
 }
 
@@ -159,7 +160,7 @@ function observeLink(runner, child, parent, blocking) {
 
 // What one read gave of the session `id`, { parent, dir }, `parent` null when it names none or itself, or null when the
 // read failed, came late, or gave no such session.
-async function readOf(get, id) {
+async function readOf(get, id, tokenTotal) {
   try {
     const session = await get(id);
     if (!isSession(session, id)) return null;
@@ -167,7 +168,8 @@ async function readOf(get, id) {
     const names = typeof parentID === 'string' && parentID !== '' && parentID !== id;
     const role = typeof session.agent === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(session.agent)
       ? session.agent : undefined;
-    return { parent: names ? parentID : null, dir: session.location?.directory ?? null, role, created: session.time?.created };
+    const childTokens = names ? tokenTotal?.(session.tokens) : undefined;
+    return { parent: names ? parentID : null, dir: session.location?.directory ?? null, role, created: session.time?.created, childTokens };
   } catch {
     return null;
   }
@@ -273,14 +275,15 @@ export function forgetSession(runner, sessionID) {
 // session's own folder, which a child's `--subagent` start runs in, and `rootDir` its root's, which every other such
 // hook runs in, from the one walk. `skip` is `session` for no id, and `read` for a walk that did not finish
 // (sessionOf). A missing folder is never replaced by the plugin's or the service's, which may be another checkout.
-export async function sessionCall(runner, sessionID) {
+export async function sessionCall(runner, sessionID, tokenTotal) {
   if (typeof sessionID !== 'string' || sessionID === '') return { skip: 'session' };
   const reads = readsOf(runner.context, READ_MS);
   try {
-    const session = await sessionOf(runner, reads.get, sessionID);
+    const session = await sessionOf(runner, reads.get, sessionID, false, tokenTotal);
     if (session.failed) return { skip: 'read' };
     const folder = (dir) => (isFolder(dir) ? dir : null);
     return { root: session.root, agent: session.agent, dispatcher: session.dispatcher, dir: folder(session.dir),
+      ...(session.childTokens != null && { childTokens: session.childTokens }),
       rootDir: folder(session.rootDir), parent: session.parent, created: session.created, rootCreated: session.rootCreated };
   } catch {
     return { skip: 'read' };

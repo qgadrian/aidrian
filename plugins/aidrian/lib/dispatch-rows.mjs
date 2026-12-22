@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { CHILD_SEND_BACKS } from './child-send-backs.mjs';
 import { checkDelivery, finalReport } from './delivery-check.mjs';
-import { stamp } from './dispatch-log.mjs';
+import { stamp, validTokenCount } from './dispatch-log.mjs';
 import { fileBytes } from './fs.mjs';
 import { detectHost, sessionIdentity, TASK_ID, wakesOnEnd, wakesOnReport } from './hosts/index.mjs';
 import { loadKnowledge } from './knowledge.mjs';
@@ -186,6 +186,7 @@ export function stopRow(input, project, {
     ts: stamp(now),
     ...stopAgent(input),
     ...(!transcript && { usage_missing: true }),
+    ...(!transcript && validTokenCount(input.child_token_total) && { child_token_total: input.child_token_total }),
     tokens: sumTokens(usage),
     tokens_by_model: tokensByModel(usage),
     models: Object.keys(usage),

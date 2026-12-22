@@ -2610,8 +2610,9 @@ test('opt-in SubagentStop routes a verified child idle, with correction state pe
   assert.equal(admits(guard, GUARDS), false);
   assert.equal(admits(guard, SESSION_GUARDS), true);
   const sessions = {
-    ses_mid: { parentID: 'ses_main' },
-    ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR } },
+    ses_mid: { parentID: 'ses_main', tokens: { input: 900, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } },
+    ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR },
+      tokens: { input: 72, output: 14, reasoning: 0, cache: { read: 10, write: 0 } } },
     ses_peer: { parentID: 'ses_mid', location: { directory: CHILD_DIR } },
     ses_gone: { parentID: 'ses_mid', location: { directory: path.join(CHILD_DIR, 'gone') } },
     ses_lost: { parentID: 'ses_bad' }, ses_bad: new Error('unreadable'),
@@ -2649,7 +2650,8 @@ test('opt-in SubagentStop routes a verified child idle, with correction state pe
     assert.equal(stops[0].options.cwd, CHILD_DIR);
     assert.equal(existsSync(path.join(sent(stops[0]).cwd, claim)), false);
     assert.deepEqual(sent(stops[0]), { hook_event_name: 'SubagentStop', session_id: 'ses_main', agent_id: 'ses_leaf',
-      agent_type: 'worker', evidence_turn_id: 'msg_user', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+      agent_type: 'worker', child_token_total: 96, evidence_turn_id: 'msg_user', cwd: CHILD_DIR, opencode: { background }, stop_hook_active: false, last_assistant_message: 'Child reply' });
+    assert.deepEqual(stops.map(call => sent(call).child_token_total), [96, undefined, 96, undefined]);
     if (transcript) assert.ok(reads.length);
     else assert.equal(sent(stops.at(-1)).context_sample.tokens, 30);
   }

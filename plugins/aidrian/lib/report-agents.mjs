@@ -2,7 +2,7 @@
 // dispatch log, then the blocks by the plugin's own rules. docs/dispatch-log.md describes the view.
 
 import { BUDGET_CAUSES } from './deadline.mjs';
-import { docsRead, loggedNote, money, rankCauses, SEND_BACK_CAUSES, sendBackCauses, sendBackStates, usageMissing } from './dispatch-log.mjs';
+import { docsRead, loggedNote, money, rankCauses, SEND_BACK_CAUSES, sendBackCauses, sendBackStates, stopTokens, usageMissing } from './dispatch-log.mjs';
 import { endedSessions, latestRows as latest } from './jsonl.mjs';
 import { REPEATED_DENIALS } from './lesson-signals.mjs';
 import { rowCostUsd } from './model-prices.mjs';
@@ -42,6 +42,7 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
     const sent = dispatches.filter((row) => row.agent_type === type);
     const done = stops.filter((row) => row.agent_type === type);
     const measured = done.filter((row) => costs.has(row));
+    const tokens = done.map(stopTokens).filter(Number.isFinite);
     const tasks = new Set(sent.map((row) => `${row.session_id} ${row.description}`));
     const docs = new Map();
     for (const { path: doc } of measured.flatMap(docsRead)) docs.set(doc, (docs.get(doc) ?? 0) + 1);
@@ -59,7 +60,8 @@ export function summarize(rows, { sinceMs = 0 } = {}) {
       redispatched: sent.length - tasks.size,
       redispatch_rate: sent.length ? round(1 - tasks.size / sent.length) : null,
       median_duration_ms: median(sent.map((row) => row.duration_ms)),
-      median_tokens: median(measured.map((row) => (row.tokens ? row.tokens.input + row.tokens.output + row.tokens.cache_read + row.tokens.cache_write : NaN))),
+      median_tokens: median(tokens),
+      runs_without_tokens: done.length - tokens.length,
       cost_usd: round(cost),
       cost_logged_usd: round(sum(measured, (row) => costs.get(row).logged)),
       delivered: Object.fromEntries(['file', 'chat', 'missing', 'pending'].map((kind) => [kind, done.filter((row) => row.delivered === kind).length])),
@@ -143,20 +145,22 @@ export function formatReport(summary, { file, since, skipped, notes = [] }) {
       `and keep their logged cost, ${money(summary.kept_logged.cost_usd)}.`);
   }
   const seconds = (msValue) => (msValue === null ? '-' : `${Math.round(msValue / 1000)}s`);
-  const thousands = (value) => (value === null ? '-' : `${Math.round(value / 1000)}k`);
+  const tokenCount = value => value < 1000 ? String(value) : `${Math.round(value / 1000)}k`;
   const percent = (rate) => (rate === null ? '-' : `${Math.round(rate * 100)}%`);
   for (const agent of summary.agents) {
     const { file: written, chat, missing, pending = 0 } = agent.delivered;
     const unknown = agent.runs > 0 && agent.runs_without_usage === agent.runs;
     const partial = agent.runs_without_usage ? ` (partial; ${agent.runs_without_usage} runs without usage)` : '';
     const cost = unknown ? 'cost unknown' : `${money(agent.cost_usd)}${loggedNote(agent.cost_usd, agent.cost_logged_usd)}${partial}`;
-    const tokens = unknown ? 'unknown' : thousands(agent.median_tokens);
+    const tokens = agent.median_tokens === null ? (agent.runs ? 'unknown' : '-') : tokenCount(agent.median_tokens);
     lines.push(
       `${agent.agent_type}: ${agent.dispatches} dispatches, ${percent(agent.redispatch_rate)} re-dispatched, ` +
         `median ${seconds(agent.median_duration_ms)} and ${tokens} tokens, ${cost}, ` +
         `delivered ${written} file / ${chat} chat / ${missing} missing${pending ? ` / ${pending} pending` : ''}`,
     );
     if (agent.runs) {
+      const missingTokens = agent.runs_without_tokens;
+      if (missingTokens) lines.push(`  ${missingTokens} run${missingTokens === 1 ? '' : 's'} without token counts`);
       const causes = (agent.sent_back_causes ?? []).map(([cause, runs]) => `${runs} ${SEND_BACK_CAUSES[cause].words}`).join(', ');
       lines.push(
         `  ${agent.runs} runs, ${unknown ? 'unknown' : money(agent.cost_per_run_usd)} a run, ` +

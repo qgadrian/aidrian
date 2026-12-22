@@ -52,6 +52,7 @@ verified the child IDs and both background fields on all three launches: fresh, 
 | --- | --- |
 | `ts`, `session_id`, `agent_id`, `agent_type` | Which subagent. `agent_id` joins it to its `dispatch` row. |
 | `tokens` | `input`, `output`, `cache_read`, and `cache_write` over the subagent's API requests, each request counted once. |
+| `child_token_total` | Optional cumulative token count on a stop without a transcript. A nonnegative safe integer, including zero. No model or price is implied. |
 | `tokens_by_model` | The same per model, with `cache_write_5m` and `cache_write_1h` apart, and `over`: the part of them sent by requests whose prompt was over the model's price row's `over.prompt`, all zero when none was, with `over_prompt`, that cutoff, or `null` when the row had no tier. It is what the report [prices again](#prices-at-report-time). A row written before the field has none. |
 | `models`, `cost_usd` | The models it used, and the cost estimated from list prices as they were when the row was written (the host adapter's `modelPrices`, [Model prices](#model-prices)). |
 | `requests`, `tool_requests`, `tool_calls` | Its API requests, the requests that made a tool call, and its tool calls, as on a `session` row's sides. |
@@ -67,7 +68,8 @@ verified the child IDs and both background fields on all three launches: fresh, 
 `cache_write` is `cache_write_5m` plus `cache_write_1h`: the cache writes kept 5 minutes and 1 hour, which cost 1.25x and 2x the input price.
 
 When the transcript is absent, unreadable or empty, the stop carries `usage_missing: true`.
-Its numeric zeros and empty doc list are placeholders. A readable transcript with no requests still measures zero.
+Its `tokens` zeros and empty doc list are placeholders. Only an explicit `child_token_total` measures
+tokens on such a row. A readable transcript takes precedence and with no requests still measures zero.
 Reports never infer missing usage from the host or from zeros in older rows.
 
 A forked subagent's transcript starts with a copy of its parent's requests, and those stay the parent's:
@@ -269,7 +271,8 @@ Hook denies: 6 in 2 sessions
 
 - **re-dispatched**: the share of dispatches that repeat a task already dispatched in the same session,
   `1 - distinct (session, description) / dispatches`. A high rate means agents are sent back to redo work.
-- **median time and tokens**: per dispatch, from the `dispatch` and `stop` rows.
+- **median time and tokens**: time per dispatch, tokens per run from its last `stop` in the window.
+  A resume replaces the earlier token count, even with a lower or unknown count. Never add snapshots.
 - **cost**: the sum of the agent type's `stop` rows, [priced at today's list prices](#prices-at-report-time), as the
   title line says. Where that moves the agent type's cost by a cent or more, `(logged $X)` follows with the sum the rows logged.
   The session total already includes it; do not add them.
@@ -367,10 +370,14 @@ Partial: the log starts at 2026-10-27T09:12:44.000Z; older rows were rotated out
 | Partial: the log starts at | `rotated_out_before` | Rotation dropped rows, and the window starts before the oldest row left. |
 
 `coverage.runs_without_usage` and each agent's `runs_without_usage` count marked stops, using the last stop per run
-in the window. They count toward runs, delivery and send-backs, but not `kept_logged`, costs, token medians,
+in the window. They count toward runs, delivery and send-backs, but not `kept_logged`, costs,
 tool counts or doc samples in the agent, docs and health views. Numeric subtotals sum measured runs only.
 The text labels mixed costs partial and shows unknown when none are measured. Rates and averages without
 a sample are `null`. Session costs and review counts are independent.
+
+`coverage.runs_without_tokens` and each agent's `runs_without_tokens` count runs omitted from the
+token median. For example, a single child with `child_token_total: 96` shows `96 tokens, cost unknown`:
+one run without usage, none without tokens.
 
 The default view also says `Partial: N agent runs were logged before tool counts` when some `stop` rows have no tool counts:
 its tool calls per request leave those runs out. It says `Partial: N agent and session rows were logged without the
@@ -471,7 +478,7 @@ Indexed docs never read since 30d, 2:
   A doc that every reader opens costs as much as an `always` doc, so keep it as short as one.
 - `?` marks a doc whose reads were all logged before sizes were.
 - **Indexed docs never read**: the docs the knowledge index lists that no agent or main conversation read in the window,
-  in index order, at most 20. When usage is missing, the warning names tokens, cost, requests, tool calls and doc reads.
+  in index order, at most 20. The warning separates missing tokens from missing cost, requests, tool calls and doc reads.
   Unread claims then apply only to measured rows. With no measured rows and missing usage, doc reads are unknown.
   The text leaves out the list whenever no row in the window recorded doc reads.
 

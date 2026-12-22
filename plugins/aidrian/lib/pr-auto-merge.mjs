@@ -162,7 +162,15 @@ import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/m
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
 // the one its driver mark stands for.
-const holdOf = (session, options = {}) => readUnattendedMark(session, options) ?? driverHold(session, options);
+export const holdOf = (session, options = {}) => readUnattendedMark(session, options) ?? driverHold(session, options);
+
+export const scopedReview = (records, pr) => scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
+
+// Both the merge gate and the read-only sign-off check judge the same files, branch policies and scoped record.
+export const signoffInputs = (pr, listed, policies, prefix, state, { strict = false } = {}) => ({
+  head: pr.head, files: listed.files, complete: true, configs: [policies.policy, policies.basePolicy], prefix,
+  policyFiles: policies.policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number, strict }),
+});
 
 export const VIEW_FIELDS = 'number,headRefOid,baseRefName,baseRefOid,author,url,files,changedFiles,reviewDecision,latestReviews';
 const SHA = /^[0-9a-f]{40}$/iu;
@@ -1115,15 +1123,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let closings = [];
   // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
   // and the body, and what its sign-offs are judged by.
-  const recordOf = () => {
-    const records = from?.records ?? project;
-    return scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
-  };
+  const recordOf = () => scopedReview(from?.records ?? project, pr);
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
   const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
-  const signoffArgs = (state = recordOf()) => ({
-    head: pr.head, files: listed.files, complete: true, configs: [policy, policies.basePolicy], prefix, policyFiles, state, signoffs: readHumanSignoffs({ repo: pr.repo, pr: pr.number }),
-  });
+  const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
   if (reason !== 'team') {
     const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
     if (problem) [effective, reason, why] = [false, 'checks', problem];

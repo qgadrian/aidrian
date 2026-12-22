@@ -98,7 +98,7 @@ const isEntry = (entry) => isObject(entry) && typeof entry.head === 'string' && 
 // The Human's sign-offs of pull request `pr` of `repo` on this machine: { flows: { <flow>: { head, by, at } } }, or
 // { problem }. No file is no sign-off. The file is read without following a link, only when it and every folder above it
 // to the store's are this user's alone, and only entries of the shape the store writes count.
-export function readHumanSignoffs({ repo, pr, env = process.env }) {
+export function readHumanSignoffs({ repo, pr, env = process.env, strict = false }) {
   const file = signoffFile(repo, pr, { env });
   if (!file) return { problem: `${JSON.stringify(String(repo))}#${pr} names no repository and pull request the sign-off store keeps` };
   const above = storePathProblem(file, stateRoot(env));
@@ -110,6 +110,8 @@ export function readHumanSignoffs({ repo, pr, env = process.env }) {
   if (!isObject(value) || value.version !== 1 || value.pr !== pr || String(value.repo).toLowerCase() !== String(repo).toLowerCase() || !isObject(value.flows)) {
     return { problem: `${file} is not a sign-off store file of ${repo}#${pr}` };
   }
+  // A status report must not describe a malformed entry as a confirmed missing sign-off.
+  if (strict && !Object.values(value.flows).every(isEntry)) return { problem: 'invalid sign-off store entry' };
   return { flows: Object.fromEntries(Object.entries(value.flows).filter(([, entry]) => isEntry(entry))) };
 }
 
@@ -150,14 +152,14 @@ export function readStoreJson(file, kind) {
 // sign-off store, and returns the entry. Each folder is made this user's alone, and the file is written whole and
 // moved into place. Throws, writing nothing, when the store cannot be read or written: a sign-off the store does not
 // hold would count for no merge no Human asks for.
-export function recordHumanSignoff({ repo, pr, flow, head, by, env = process.env, now = Date.now() }) {
+export function recordHumanSignoff({ repo, pr, flow, head, by, host = null, env = process.env, now = Date.now() }) {
   if (typeof head !== 'string' || !FULL_SHA.test(head)) throw new Error(`the sign-off store takes a full commit SHA, not ${JSON.stringify(head)}`);
   const file = signoffFile(repo, pr, { env });
   if (!file) throw new Error(`${repo}#${pr} names no repository and pull request the sign-off store keeps`);
   makeStoreFolder(file, stateRoot(env), 'the sign-off store');
   const current = readHumanSignoffs({ repo, pr, env });
   if (current.problem) throw new Error(current.problem);
-  const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString() };
+  const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString(), ...(host ? { host } : {}) };
   writeStoreFile(file, `${JSON.stringify({ version: 1, repo: String(repo).toLowerCase(), pr, flows: { ...current.flows, [flow]: entry } }, null, 2)}\n`);
   return entry;
 }

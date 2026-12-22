@@ -126,7 +126,34 @@ Then:
    In a project run's issue session, run no re-check: on exit 2, the draft stays, and the result and the body line are
    that file's § Before `gh pr ready`.
    After `gh pr ready`, push nothing more: a later finding belongs in a new pull request.
-2. Once step 1 marked it ready in this run, run the `pr-auto-merge` skill.
+2. Once step 1 marked it ready in this run, keep every outstanding decision and sign-off on its own route.
+   If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry:
+   - Take `<reviewed>` from the final signed-off review record for this pull request: the full `head` of the
+     review round (`head_sha` for a specialist manifest). Never substitute the checkout or a later forge read.
+   - Verify the Human's required sign-offs with `aidrian pr signoff-status <n> --head <reviewed> --json`.
+     This read-only check grants no merge authority. Never sign off. A clean review alone proves no sign-off.
+   - Before acting on either clear or pending, read `gh pr view <n> --json url,number,baseRefName,headRefOid` afresh.
+     Match the reviewed pull request URL and its `host`, `repo`, number `pr`, target `base` and full `head`
+     against the status and the review, including `head` equal to `<reviewed>`. If any identity changed or is
+     unavailable, discard the status: neither recommend merge nor park a stale sign-off. Keep unrelated decisions.
+   - Require a fresh match and exit 0 with `signoffs: "clear"` before recommending manual merge.
+     Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation. Only on a fresh match
+     and exit 1 with `signoffs: "pending"`, report `unsigned`; in a project run park
+     the Human's decision for the named `flow` and `signoffClass`.
+     If verification is inconclusive and no other decision or blocker applies, use
+     `sign-offs unverified; reviewed head <reviewed>` as `stop` on a matching head.
+   - Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding,
+     report the pull request URL and reviewed head for manual merge. In a project run, use
+     `manual merge required; reviewed head <reviewed>` as `stop` only then.
+   - Otherwise report every unmet prerequisite without recommending merge, even on a matching head.
+     Keep each blocker, decision, and required sign-off on its existing route.
+   - If the head moved or either SHA is unavailable, report outstanding review, never recommend merge.
+     Use `review outstanding; head moved or unavailable` as `stop`, appending `; reviewed head <reviewed>` only
+     when the signed-off SHA is known.
+   - Go to step 3. In a project run, absent an earlier blocker or decision, record `pr_open` with the pull request
+     number and that `stop`; omit `stopCause`. Keep the URL in the report alone.
+
+   Otherwise run the `pr-auto-merge` skill.
    Keep the line it stops on for the report. Merge only through that step, never otherwise.
    In a session no Human attends, the merge also needs merge trust: the review bot's pass on the head, requested with
    `aidrian pr await-review <n> --request`, and the Human's sign-off of each flow that asks for one, from a session they attend.

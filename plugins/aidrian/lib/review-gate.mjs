@@ -361,22 +361,22 @@ export function lastSignoff(state, { pr, repo, head }) {
 }
 
 // The flows a merge no Human asks for needs the Human's sign-off of on `head` of `repo`#`pr`, by what the forge alone
-// gives (review/merge-trust.mjs flowsFloor), read in one review trail; [] when the forge's head is another or a read
-// fails, so a sign-off then takes only a flow the last review named.
+// gives (review/merge-trust.mjs flowsFloor), and the URL from that same head. An incomplete policy adds no
+// eligible flows but does not invalidate the URL. A missing or stale trail gives neither.
 async function forgeFloor(project, { pr, repo, head, forge }) {
   // Loaded here: pr-auto-merge.mjs imports this file.
   const { trailPaths, trailPolicies } = await import('./pr-auto-merge.mjs');
   const { flowsFloor } = await import('./review/merge-trust.mjs');
+  const result = { floor: [] };
   try {
     const prefix = knownPrefix(project.root) ?? '';
     const trail = forge.reviewTrail(repo, pr, { paths: trailPaths(prefix) });
-    if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return [];
+    if (typeof trail?.head !== 'string' || trail.head.toLowerCase() !== head.toLowerCase()) return result;
+    result.storeUrl = trail.url;
     const policies = trailPolicies(trail, { repo, base: trail.base ?? null }, prefix);
-    if (!policies) return [];
-    return [...flowsFloor({ files: trail.files ?? [], complete: trail.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles }).flows];
-  } catch {
-    return [];
-  }
+    if (policies) result.floor = [...flowsFloor({ files: trail.files ?? [], complete: trail.filesComplete === true, configs: [policies.policy, policies.basePolicy], prefix, policyFiles: policies.policyFiles }).flows];
+  } catch {}
+  return result;
 }
 
 // `aidrian pr signoff <PR> --flow <id> --head <sha>`: the Human's sign-off of a critical flow on one head. It is an audit
@@ -452,13 +452,13 @@ export async function runSignoff(args, project, config = null, { forge, by: rule
     const where = forge ?? forgeFor(project.root);
     let view = null;
     try {
-      view = where.change(pr, 'headRefOid,baseRefName', { repo });
+      view = where.change(pr, 'headRefOid,baseRefName,url', { repo });
     } catch {}
     const current = view?.headRefOid ?? null;
     if (typeof current !== 'string' || !SHA.test(current)) throw new Error(`could not read the head of ${repo}#${pr} from the forge: give the long form, aidrian pr signoff ${pr} --flow <id> --head <sha>`);
     const remote = remoteState(repo, pr, forge, await holdToNamedBase(project, config, repo, view.baseRefName));
     const reading = remoteReading(repo, pr, forge);
-    const { flow, head } = recordSignoff(project, { pr, repo, storeHead: current, by, remote, reading, dryRun, select: (state) => lastSignoff(state, { pr, repo, head: current }) });
+    const { flow, head } = recordSignoff(project, { pr, repo, storeHead: current, storeUrl: view.url, by, remote, reading, dryRun, select: (state) => lastSignoff(state, { pr, repo, head: current }) });
     return done(`${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}`, `recorded ${by}'s sign-off of flow ${flow} on ${head.slice(0, 7)}. Run \`aidrian pr review\` again.`);
   }
   const held = await holdToNamedBase(project, config, repo, namedBase(project, pr, repo, forge));
@@ -492,8 +492,8 @@ export async function runSignoff(args, project, config = null, { forge, by: rule
     recordStageSignoff(project, { pr, repo, stage: flags.stage, head: flags.head, by, remote: remoteState(repo, pr, undefined, held), reading: remoteReading(repo, pr), dryRun });
     return done(`${by}'s sign-off of the ${flags.stage} stage on ${flags.head.slice(0, 7)}`, `recorded ${by}'s sign-off of the ${flags.stage} stage on ${flags.head.slice(0, 7)}, in place of the reviewer that ran out of quota. Run \`aidrian pr review\` again.`);
   }
-  const floor = await forgeFloor(project, { pr, repo, head: flags.full, forge: forge ?? forgeFor(project.root) });
-  recordSignoff(project, { pr, repo, flow: flags.flow, head: flags.head, storeHead: flags.full, floor, by, remote: remoteState(repo, pr, undefined, held), reading: remoteReading(repo, pr), dryRun });
+  const { floor, storeUrl } = await forgeFloor(project, { pr, repo, head: flags.full, forge: forge ?? forgeFor(project.root) });
+  recordSignoff(project, { pr, repo, flow: flags.flow, head: flags.head, storeHead: flags.full, floor, storeUrl, by, remote: remoteState(repo, pr, undefined, held), reading: remoteReading(repo, pr), dryRun });
   return done(`${by}'s sign-off of flow ${flags.flow} on ${flags.head.slice(0, 7)}`, `recorded ${by}'s sign-off of flow ${flags.flow} on ${flags.head.slice(0, 7)}. Run \`aidrian pr review\` again.`);
 }
 

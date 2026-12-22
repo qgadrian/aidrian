@@ -2022,6 +2022,36 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   second run writes it before it acts on the answer, so a refusal is final for the head whatever the dispatch log later
   holds, and no other judge's report stands there. It stays on this machine: no posted copy holds it.
 
+### Checking Human sign-offs
+
+`aidrian pr signoff-status <n> --head <full-sha> --json` reads only the flow sign-off part of
+[merge trust](#merge-trust). Run it in the reviewed project's checkout with the full 40-character lowercase
+commit from the review. Unlike the auto-merge gate it checks sign-offs regardless of host, attendance and
+merge switches. It neither records approval nor authorizes a merge. It does not check CI or review completion.
+
+The command checks the checkout's origin and any session hold, not cross-project delegation. It combines the
+review record's flows for that head with those required by the changed files under both branch policies,
+including both paths of a rename. Only the Human's sign-off store supplies approvals.
+For each new flow approval, the store keeps the forge host when the same forge read supplies the signed
+head and a pull request URL matching the repository and number. If the review trail lacks the policy in an
+alternate config folder, that URL still binds the host but only flows the review named can be signed off.
+No host is inferred from a remote or added to old entries. For a required flow, an approval on the requested
+commit (regardless of hex case) without a host or from another host gives `unverified`. A valid approval on a
+different commit leaves the flow `pending`, regardless of host. Malformed evidence remains `unverified`.
+This additional check applies only to `signoff-status`, not the merge gate.
+
+| Exit | JSON `signoffs` | Meaning |
+| --- | --- | --- |
+| 0 | `clear` | No required flow lacks an approval on that exact head. |
+| 1 | `pending` | `unsigned` lists the missing flows, `flow` names the first, and `signoffClass` classifies the decision. |
+| 3 | `unverified` | `why` describes the uncertainty, such as a moved head, missing review flow list, incomplete policy or unreadable store. |
+
+If either the default or target branch treats any unsigned flow as a security decision, `signoffClass` is `security`.
+Both verified answers include `host`, `repo`, `pr`, `head` and `base`. The command rechecks the URL, number,
+base branch and commit, and full head before returning either answer. Match all five fields against a fresh
+forge view before recommending merge or parking a decision. Discard a stale answer, not unrelated decisions.
+Neither a missing answer nor a clean review stands in for `clear`.
+
 ### Merge trust
 
 The record is this machine's word, and a project run's confined session can write it: the state work folders it may

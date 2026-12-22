@@ -366,6 +366,20 @@ registration is removed; and a `push` workflow filtered to branches a pull reque
 
 ### When the host blocks the merge
 
+If the host requires manual merge or lacks `pr-auto-merge`, the issue session compares the final signed-off
+review's full SHA with a fresh forge head. A manual handoff with the URL and SHA requires both an exact match
+and no outstanding blocker, decision, or required sign-off. The issue session runs
+[`aidrian pr signoff-status <n> --head <reviewed> --json`](review.md#checking-human-sign-offs)
+and requires `clear` for that forge host, repository, pull request, base and reviewed head. This read-only check works
+even when auto-merge is off. Before acting on `clear` or `pending`, the session checks the pull request URL,
+number, base and full head afresh. A missing sign-off parks a decision for the Human only on a match.
+A stale or unavailable identity discards that result but keeps unrelated decisions. An inconclusive check leaves
+sign-offs unverified. Neither permits a merge recommendation, even after a clean review.
+A changed or unavailable head leaves review outstanding. The session attempts no merge. With no other blocker
+the session records `pr_open`, not a permission denial. The result file's stop text preserves the reported
+review SHA when known, not proof of the head the driver later reads. The summary lists the recorded pull request as
+unchecked. Dependent issues wait, independent work continues, and a later run's `init` checks for the merge.
+
 On Claude Code in `auto` permission mode, the host blocks "Merging a pull request no human has approved" by default
 ([permission modes](https://code.claude.com/docs/en/permission-modes)).
 No person approves a pull request of a run, so each issue may end with its pull request ready, green, and unmerged.

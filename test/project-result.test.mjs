@@ -10,7 +10,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -50,13 +50,15 @@ function started(t, options, make = runFixture) {
   // A result handed over, then the driver's wait that takes it in: the wait's lines but `idle`, and but the `lingering`
   // line of the session the fixture's host still lists working after it handed its result over (project-linger.mjs).
   // `wait` is the wait's --max-wait, 0 s by default.
-  const recorded = (value, session = CHILD, wait = '0') => {
-    const handed = result(value, session);
-    if (handed.exitCode !== 0) return handed;
+  const waitForResult = (wait = '0') => {
     const waited = fx.cmd(['wait', 'launch', '--max-wait', wait]);
     return { ...waited, out: waited.out.filter((line) => line !== 'idle' && !line.startsWith('lingering ')) };
   };
-  return { ...fx, file, result, recorded };
+  const recorded = (value, session = CHILD, wait) => {
+    const handed = result(value, session);
+    return handed.exitCode === 0 ? waitForResult(wait) : handed;
+  };
+  return { ...fx, file, result, recorded, waitForResult };
 }
 
 // Writes a drop of the running ENG-1 of `fx` as its session could by hand, its stopCause the JSON text `stopCause`.
@@ -122,7 +124,19 @@ test('a result that parks the issue records the head the forge shows its branch 
       reads += 1;
       return reads === 1 ? head : later();
     };
-    assert.deepEqual(open.recorded({ status: 'pr_open', pr: 12, stop: 'review', ...cause }).out, ['result ENG-1 pr_open -> parked pr-open']);
+    const stop = cause.stopCause ? 'review' : manualStop.replace('<reviewed>', head);
+    assert.equal(open.result({ status: 'pr_open', pr: 12, stop, ...cause }).exitCode, 0);
+    if (!cause.stopCause) {
+      // Take the same drop into a copy of the running ledger with a later forge head, before the real wait.
+      const state = path.join(open.root, 'moved');
+      cpSync(runFolder(open.state, 'launch'), runFolder(state, 'launch'), { recursive: true });
+      const moved = 'c'.repeat(40);
+      const forge = { ...open.forge, branchHead: () => moved, change: (...args) => ({ ...open.forge.change(...args), headRefOid: moved }) };
+      assert.deepEqual(ingestDrops({ state, run: 'launch', found: readRun(state, 'launch'), forge, now: Date.now() }), ['result ENG-1 pr_open -> parked pr-open']);
+      checkManualHandoff(state, moved, stop);
+    }
+    assert.deepEqual(open.waitForResult().out, ['result ENG-1 pr_open -> parked pr-open']);
+    if (!cause.stopCause) checkManualHandoff(open.state, head, stop);
     const row = open.rows().find((each) => each.event === 'result');
     assert.equal(row.head, head);
     assert.deepEqual([row.status, row.verified, row.stopCause], ['pr_open', false, cause.stopCause]);
@@ -328,6 +342,39 @@ test('an environment result names its cause from the closed list, and no other s
   const named = { decisions: [{ question: 'Which?', options: ['a', 'b'], recommended: 0, class: 'other' }], stop: 'x', pr: 12 };
   for (const status of ['merged', 'pr_open', 'parked', 'blocked', 'failed']) assert.deepEqual(validateResult({ ...named, status, cause: 'network' }), { result: null, problems: ['"cause" is for an environment result alone'] }, status);
 });
+
+const manualStop = 'manual merge required; reviewed head <reviewed>';
+
+test('ready for manual merge goes straight to reporting, not merge recovery or a host denial', () => {
+  const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot');
+  const read = (file) => readFileSync(path.join(skill, file), 'utf8').replace(/\s+/gu, ' ');
+  const ready = read('references/phases.md').match(/2\. Once step 1 marked it ready.*?(?=3\. Write the last checkpoint)/u)?.[0];
+  assert.match(ready, /If the host forbids merging or lacks `pr-auto-merge`, run no merge, `stop-action`, or retry/u);
+  assert.match(ready, /final signed-off review record .*full `head` .*`head_sha` .*Verify the Human's required sign-offs with `aidrian pr signoff-status <n> --head <reviewed> --json`/u);
+  assert.match(ready, /signoff-status .*Before acting on either clear or pending, read `gh pr view <n> --json url,number,baseRefName,headRefOid` afresh.*`host`, `repo`, number `pr`, target `base` and full `head` .*`head` equal to `<reviewed>`/u);
+  assert.match(ready, /If any identity changed or is unavailable, discard the status: neither recommend merge nor park a stale sign-off\. Keep unrelated decisions\..*Require a fresh match and exit 0 with `signoffs: "clear"`/u);
+  assert.doesNotMatch(ready, /aidrian pr auto-merge|effective: true/u);
+  assert.match(ready, /Never sign off\..*Pending, unknown, or unavailable sign-off evidence blocks any merge recommendation/u);
+  assert.match(ready, /Only on a fresh match and exit 1 with `signoffs: "pending"`, report `unsigned`; in a project run park the Human's decision .*`sign-offs unverified; reviewed head <reviewed>`.*Only when both full SHAs match/u);
+  assert.match(ready, /Only when both full SHAs match exactly and no blocker, decision, or required sign-off remains outstanding, report the pull request URL and reviewed head for manual merge/u);
+  assert.match(ready, /Otherwise report every unmet prerequisite without recommending merge, even on a matching head/u);
+  assert.ok(ready.includes(`\`${manualStop}\``));
+  assert.match(ready, /If the head moved or either SHA is unavailable, report outstanding review, never recommend merge/u);
+  assert.match(ready, /Go to step 3\. .*record `pr_open` .*that `stop`; omit `stopCause`.* Otherwise run the `pr-auto-merge` skill/u);
+  assert.doesNotMatch(ready, /this run, run the `pr-auto-merge`|host_denied_merge/u);
+  assert.match(read('references/entry-task.md'), /Neither manual merge nor an actual host permission denial runs `stop-action`/u);
+  assert.match(read('SKILL.md'), /manual merge only per § 4 step 2 with the reviewed head, or unmet prerequisites without recommending merge/u);
+});
+
+function checkManualHandoff(state, head, stop) {
+  const found = readRun(state, 'launch');
+  const row = found.rows.find((each) => each.event === 'result');
+  assert.deepEqual([row.head, row.verified, row.stopCause], [head, false, undefined]);
+  assert.deepEqual(rereadResult(state, 'launch', 'ENG-1', row), { result: { status: 'pr_open', pr: 12, decisions: [], stop } });
+  const summary = summaryText('launch', found);
+  assert.match(summary, /not checked:/u);
+  assert.ok(!summary.includes(stop.slice(-40)));
+}
 
 test('the issue session\'s instructions name the cause for the host\'s own denial alone, and ask for no second attempt', () => {
   const skill = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/references');

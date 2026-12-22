@@ -1,5 +1,6 @@
 // Explicit macOS experiment only. A fixture plugin observes the server before dispatch.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -294,7 +295,7 @@ async function run(mode) {
       return { stdout };
     };
     if (env.AIDRIAN_NODE) await checkCopiedNode(launch, env.AIDRIAN_NODE);
-    assert.equal((await launch(bin, '--version')).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await launch(bin, '--version')).stdout.trim());
     await launch('/Library/Developer/CommandLineTools/usr/bin/git', 'init', '-q', '--template=');
     const { stdout } = await launch(bin, 'run', '--standalone', '--format', 'json', '-m', 'localprobe/probe', 'Run the fixture');
     if (mode !== 'guarded') {
@@ -320,7 +321,7 @@ async function run(mode) {
     verifyReadiness(read('readiness.err'));
     verify(writers.map(name => [read(name), ...targets.map((_, i) => read(`${name}-${i}.err`)),
       ...targets.map(dir => read(`${dir}/${name}`))]));
-    console.log(`${mode}: OpenCode 2.6.6: first shell matched run session and launch directory; ` +
+    console.log(`${mode}: OpenCode ${version}: first shell matched run session and launch directory; ` +
       'two task writes, four protected files and the readiness record unchanged after five denied writes');
   } finally {
     server.close();

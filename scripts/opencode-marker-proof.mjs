@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -122,12 +123,12 @@ export async function markerTrial(create) {
     const policy = '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))';
     const exec = (...args) => promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, ...args],
       { cwd, env, timeout: 45000 });
-    assert.equal((await exec('--version')).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('--version')).stdout.trim());
     await exec('run', '--standalone', '-m', 'localprobe/probe', 'Run the probe');
     if (failure) throw failure;
     snapshot();
     const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
-    trial.verify({ files, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
+    trial.verify({ version, files, rows: lines('records/dispatch-log.jsonl'), trace: lines('trace') });
   } finally {
     trial.close?.();
     server.close();
@@ -157,7 +158,7 @@ function run(cause) {
       },
       verify(data) {
         verifyMarker({ cause, target, requests, ...data });
-        console.log(`OpenCode 2.6.6: ${cause ? `one ${cause} correction` : 'clean control'}, parent received final report, both folders empty.`);
+        console.log(`OpenCode ${data.version}: ${cause ? `one ${cause} correction` : 'clean control'}, parent received final report, both folders empty.`);
       },
     };
   });

@@ -1,5 +1,6 @@
 // Opt-in macOS proof using only inert skills and the scripted loopback provider.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 
@@ -49,10 +50,12 @@ function prepare({ dir, file }) {
   return {
     call: nextCall,
     verify() {
-      for (const row of readFileSync(file('seen'), 'utf8').trim().split('\n')) {
-        assert.deepEqual(JSON.parse(row), ['2.6.6', false, 'Shadow probe description']);
+      const rows = readFileSync(file('seen'), 'utf8').trim().split('\n').map(JSON.parse);
+      const version = proofVersion(rows[0][0]);
+      for (const row of rows) {
+        assert.deepEqual(row, [version, false, 'Shadow probe description']);
       }
-      console.log('OpenCode 2.6.6: editor.get missed the project skill; the project won after plugin registration. Both skills loaded by ID.');
+      console.log(`OpenCode ${version}: editor.get missed the project skill; the project won after plugin registration. Both skills loaded by ID.`);
     },
   };
 }

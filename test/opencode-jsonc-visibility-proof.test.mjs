@@ -21,6 +21,13 @@ function fixture() {
 
 test('project JSONC preserves inherited roles but advertises only visible ones', () => fixture().check());
 
+test('role evidence reports the observed patch and rejects unverified versions', () => {
+  const { agents, offer } = fixture();
+  const check = version => verify([{ version, agents }], offer);
+  for (const version of ['2.6.6', '2.6.7']) assert.equal(check(version), version);
+  for (const version of ['2.6.4', '2.6.8', undefined]) assert.throws(() => check(version), assert.AssertionError);
+});
+
 for (const source of ['json', 'md']) {
   test(`${source}: reject restored disabled roles and advertised hidden roles`, () => {
     const { agents, offer, check } = fixture();

@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { run } from './opencode-identity-proof.mjs';
+import { roleProofVersion } from './opencode-proof-version.mjs';
 import { agentSnippet } from '../plugins/aidrian/opencode/agent-export.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { probe as dialogue } from './opencode-agent-defaults-proof.mjs';
@@ -67,7 +68,7 @@ ${source} instructions.
 export function verify(events, offers) {
   assert.equal(events.length, 1);
   const [{ version, agents }] = events;
-  assert.equal(version, '2.6.6');
+  roleProofVersion(version);
   const expected = {
     'proof-enabled': 'Global enabled',
     'proof-markdown': 'Project markdown',
@@ -93,7 +94,7 @@ export function verifyCatalog(actual) {
     assert.equal(model, undefined, `${id} must inherit the model`);
     const { permissions: declared, ...definition } = expected[id];
     assert.deepEqual({ mode, description, system }, definition);
-    // Pin the isolated 2.6.6 rule sequence, without interpreting resource patterns.
+    // Pin the isolated rule sequence, without interpreting resource patterns.
     const rules = permissions.filter(p => ['*', 'edit', 'shell', 'subagent'].includes(p.action));
     assert.deepEqual(rules, [{ action: '*', resource: '*', effect: 'allow' }, ...declared],
       `${id} must retain the fixture baseline followed by its packaged restrictions`);
@@ -118,6 +119,7 @@ export function probe(managed = false) {
       verify(events, offers);
       verifyCatalog(events[0].catalog);
       assert.deepEqual(advertised.sort(), events[0].catalog.map(a => `- ${a.id}: ${a.description}`).sort());
+      return events[0].version;
     },
   };
 }
@@ -184,8 +186,8 @@ function dispatchProbe(project = false, explicit = false, override = false) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-  await run(probe());
-  await run(probe(true));
+  const version = await run(probe());
+  assert.equal(await run(probe(true)), version);
   console.log('JSON and managed Markdown exposed the full packaged catalog on the first primary request.');
   await run(dispatchProbe());
   if (process.argv.includes('--project')) {
@@ -193,5 +195,5 @@ if (process.argv[1] === import.meta.filename) {
     console.log('Team defaults, dispatch overrides and resume overrides reached the local provider.');
   }
   console.log('The exported explorer received its instructions on dispatch and resume.');
-  console.log('OpenCode 2.6.6: explicit JSON respected project overrides and disables; global Markdown revived a global disable.');
+  console.log(`OpenCode ${version}: explicit JSON respected project overrides and disables; global Markdown revived a global disable.`);
 }

@@ -19,7 +19,7 @@ Keep existing entries, including disabled ones. The command reads the packaged c
 only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
-On OpenCode 2.6.6, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents
+On OpenCode 2.6.6 and 2.6.7, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents
 twice, in separate private configurations: once from exported JSON and once from Markdown installed
 by the setup command. Both runs checked the discovered IDs, modes, descriptions, instructions
 and absence of fixed models. For each role, the native rules for `*`, `edit`, `shell` and
@@ -245,7 +245,7 @@ Without a configured model the role inherits the parent model. Selected defaults
 with the intended provider. `node scripts/opencode-agent-opt-in-proof.mjs --project` verified the
 exported default and explicit dispatch and resume overrides on a loopback provider on 2.6.6.
 
-On macOS, repeat the OpenCode 2.6.6 functional check in six serial, disposable standalone sessions:
+On macOS, repeat the OpenCode 2.6.6 and 2.6.7 functional check in six serial, disposable standalone sessions:
 
 ```sh
 nice -n 19 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))' node scripts/opencode-role-permissions-proof.mjs
@@ -2828,7 +2828,7 @@ The probe does not follow skill instructions or test model selection.
   agents, including exact permission order. Both probes explicitly exclude the fixture's project agent
   from registration. Without that exclusion, neither `editor.get` nor `ctx.agent.list` during setup
   prevented generated denials from surviving on a project agent with partial permission overrides.
-  `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6.
+  `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6 and 2.6.7.
   It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
   advertised a disabled agent. The installed plugin leaves registration off.
 
@@ -2847,7 +2847,7 @@ The probe does not follow skill instructions or test model selection.
   JSON definitions. Partial overrides inherit omitted fields and restrictions. Global Markdown could
   recreate an agent disabled in the same global layer. Check project disables before installing global Markdown roles.
 
-  On 2.6.6 `node scripts/opencode-jsonc-visibility-proof.mjs` checked project `opencode.jsonc` over
+  On 2.6.6 and 2.6.7 `node scripts/opencode-jsonc-visibility-proof.mjs` checked project `opencode.jsonc` over
   global JSON and Markdown without registration or reload. For both sources, changing only the description
   preserved subagent mode and instructions. Disabled roles appeared in neither the prompt-time
   `ctx.agent.list` result nor the first primary subagent catalog. [Hidden roles](https://opencode.ai/docs/agents#hidden)

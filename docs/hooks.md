@@ -520,6 +520,7 @@ What each rule matches:
   It also refuses a command it did not judge whose own words or heredoc name a call, such as `find -exec`, `npx`, an interpreter, a
   variable's assignment, or a git global option, unless that command only handles text. So a commit message, `grep`, `rg`, `cat`, `tee`,
   `echo`, `printf`, `git log`, or `gh pr comment` may name a call, as long as a pipe out of it ends in another such command.
+  The one word `product-feedback-answer`, as in the name of the rule's own file, names no call, whatever command holds it.
   It runs no gh, so it finds a record by the pull request's number.
   A command that also runs `aidrian pr product-feedback record`, or an aidrian call whose subcommand it cannot read, can write the
   record a call is judged against only after the hook ran, a first record included. There every `audits record` or `answer` that
@@ -537,7 +538,8 @@ What each rule matches:
   as a `sed -i`, `cp`, `tee`, or `>` on the comment, is refused, and the deny says to run `post` as its own command. A pull
   request, body file, or subcommand it cannot read is refused while a record holds a post; so is text fed to a shell, `xargs`,
   `parallel`, or a command it did not judge, such as `npx`, whose words name `product-feedback` and `post`, and a post in the same
-  command as `record` or an aidrian call it cannot read. The deny says the Human can run `post` in their own shell.
+  command as `record` or an aidrian call it cannot read. The one word `product-feedback-post`, as in the name of the rule's own
+  file, names no post. The deny says the Human can run `post` in their own shell.
 - Ready hold: `gh pr ready` with a number, a URL, a branch, or none, with `-R`, `--repo`, or `GH_REPO`, and with quotes,
   backslashes, or a line continuation the shell takes out anywhere in its words (`r""eady`, a backslash and a line break
   inside `ready`), but a last `--undo` with no value or a true one, read only when every word is written out, as the merge

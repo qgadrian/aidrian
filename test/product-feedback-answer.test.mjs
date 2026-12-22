@@ -276,6 +276,17 @@ test('a command the rule did not judge is refused when its words name a call, un
   }
 });
 
+test('a command that only names the rule\'s own file beside --by human is no answer, and a call beside that name is refused', (t) => {
+  const g = guarded(t);
+  const file = 'plugins/aidrian/lib/rules/product-feedback-answer.mjs';
+  for (const command of [
+    `git show origin/main:${file} | sed -n '/--by human/p'`,
+    `python3 edit.py ${file} --by human`,
+    `printf '{"evidence":"${file} holds --by human"}' | aidrian lesson update 83fd2b06 --triage -`,
+  ]) assert.equal(g.run(command), null, command);
+  for (const command of [`python3 edit.py ${file} '${NAMED}'`, `cat ${file}; npx ${NAMED}`, `cat ${file}; echo '${NAMED}' | bash`]) assert.ok(g.run(command), command);
+});
+
 test('a command that only handles text may name a call: its words are data', (t) => {
   const g = guarded(t);
   for (const command of [

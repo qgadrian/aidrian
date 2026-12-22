@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { load } from './load.mjs';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { adaptiveEfforts, alternative, assignment, available, coordinator, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { profileName } from './rows.mjs';
@@ -448,7 +448,8 @@ export function settings(context) {
       try {
         await action();
       } catch (error) {
-        await dialog.alert({ title: 'Aidrian settings', message: `${error.message}\nCheck the local bridge and orchestration profile.` });
+        const message = error instanceof CoordinatorError ? error.message : `${error.message}\nCheck the local bridge and orchestration profile.`;
+        await dialog.alert({ title: 'Aidrian settings', message });
       }
     },
   });

@@ -4,6 +4,7 @@ import { closeSync, linkSync, lstatSync, readFileSync, readdirSync, mkdirSync, o
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentSnippet, setupRoot } from '../opencode/agent-export.mjs';
+import { readCatalog } from '../opencode/agents.mjs';
 import { coordinator } from '../opencode/orchestration.mjs';
 import { DEFAULTS } from '../lib/config-defaults.mjs';
 import { quorumRoles } from '../lib/quorum.mjs';
@@ -55,7 +56,7 @@ function snapshot(path, id) {
 
 // An explicit Markdown name can override the filename. Only generated files
 // have a known ID. A foreign file makes discovery ambiguous.
-function reserved(root, folder) {
+function reserved(root, folder, installed) {
   for (const name of ['opencode.jsonc', 'agent']) {
     if (stat(join(root, name))) throw new Error(`Review ${name} manually before setup.`);
   }
@@ -63,9 +64,11 @@ function reserved(root, folder) {
     for (const name of readdirSync(folder)) {
       if (staging.test(name) && stat(join(folder, name))?.isFile()) continue;
       const id = name.slice(0, -3);
-      if (!/^aidrian-[a-z0-9-]+\.md$/u.test(name) || !snapshot(join(folder, name), id)) {
+      const before = /^aidrian-[a-z0-9-]+\.md$/u.test(name) && snapshot(join(folder, name), id);
+      if (!before) {
         throw new Error('Unmanaged or edited global agent files; use manual export.');
       }
+      installed?.set(id, before);
     }
   }
   const path = join(root, 'opencode.json');
@@ -111,7 +114,7 @@ function recover(folder, ids) {
   }
 }
 
-function change(folder, { path, id, before, after }) {
+function change(folder, { path, id, before, after }, managed) {
   if (!directory(folder)) mkdirSync(folder, { mode: 0o700 });
   if (snapshot(path, id) !== before) throw new Error(`Agent changed during setup: ${id}`);
   if (!after) return unlinkSync(path);
@@ -125,18 +128,20 @@ function change(folder, { path, id, before, after }) {
       closeSync(fd);
     }
     if (!before) return linkSync(temp, path);
-    if (snapshot(path, id) !== before) throw new Error(`Agent changed during sync: ${id}`);
+    if ((managed && reserved(dirname(folder), folder).has(id)) || snapshot(path, id) !== before) {
+      throw new Error(`Agent changed during sync: ${id}`);
+    }
     renameSync(temp, path);
   } finally {
     if (stat(temp)) unlinkSync(temp);
   }
 }
 
-function definitions(ids) {
+function definitions(ids, managed) {
   const orchestrator = 'aidrian-orchestrator';
   const sources = new Set(ids);
   if (sources.delete(coordinator)) sources.add(orchestrator);
-  const { agents } = agentSnippet([...sources]);
+  const agents = managed ? readCatalog() : agentSnippet([...sources]).agents;
   if (ids.includes(coordinator)) agents[coordinator] = { ...agents[orchestrator], mode: 'primary' };
   return agents;
 }
@@ -148,22 +153,41 @@ function reviewTeam() {
   return [...ids];
 }
 
-export function setup(root, operation, selection, apply = false) {
-  const ids = selection.length === 1 && selection[0] === '--review-team' ? reviewTeam() : selection;
-  if (!['install', 'sync', 'remove'].includes(operation) || !ids.length ||
-      ids.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) || new Set(ids).size !== ids.length) {
-    throw new Error('Usage: [--apply] install|sync|remove (--review-team | aidrian-<role> ...)');
+function frontMatter(text) {
+  const end = text.indexOf('\n---\n\n');
+  return end < 0 ? null : text.slice(text.indexOf('\n', 4), end);
+}
+
+function selectionIds(selection) {
+  if (selection.length === 1 && selection[0] === '--review-team') return reviewTeam();
+  if (!selection.length || selection.some(id => !/^aidrian-[a-z0-9-]+$/u.test(id)) ||
+      new Set(selection).size !== selection.length) {
+    throw new Error('Usage: [--apply] install|sync|remove (--review-team | aidrian-<role> ...) or [--apply] sync --managed');
   }
+  return selection;
+}
+
+export function setup(root, operation, selection, apply = false) {
+  if (!['install', 'sync', 'remove'].includes(operation)) throw new Error('Usage: install, sync or remove');
+  const managed = operation === 'sync' && selection.length === 1 && selection[0] === '--managed';
+  const installed = managed ? new Map() : undefined;
+  const selected = managed ? [] : selectionIds(selection);
   if (!directory(root)) throw new Error('Expected an existing global OpenCode directory.');
   const folder = join(root, 'agents');
   directory(folder);
   const removing = operation === 'remove';
-  const agents = removing ? {} : definitions(ids);
-  const taken = removing ? new Set() : reserved(root, folder);
+  const taken = removing ? new Set() : reserved(root, folder, installed);
+  const ids = managed ? [...installed.keys()].sort() : selected;
+  const agents = removing ? {} : definitions(ids, managed);
   const plan = ids.map(id => {
     const path = join(folder, `${id}.md`);
-    const before = snapshot(path, id);
+    const before = managed ? installed.get(id) : snapshot(path, id);
+    if (managed && (taken.has(id) || !Object.hasOwn(agents, id))) return { id, action: 'preserve' };
     const after = removing ? null : render(id, agents[id]);
+    // Only the checksum and prompt may change. Compare the entire generated front matter byte for byte.
+    if (managed && frontMatter(before) !== frontMatter(after)) {
+      return { id, action: 'preserve' };
+    }
     let action = operation;
     if (taken.has(id) || before === false) action = 'preserve';
     else if (before === after) action = 'unchanged';
@@ -172,10 +196,9 @@ export function setup(root, operation, selection, apply = false) {
     return { id, path, before, after, action };
   });
   if (apply) {
-    recover(folder, ids);
-    for (const item of plan) {
-      if (item.action === operation) change(folder, item);
-    }
+    const updates = plan.filter(item => item.action === operation);
+    recover(folder, managed ? updates.map(item => item.id) : ids);
+    for (const item of updates) change(folder, item, managed);
   }
   return plan.map(({ id, action }) => ({ id, action }));
 }

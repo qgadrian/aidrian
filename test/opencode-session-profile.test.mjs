@@ -129,6 +129,23 @@ test('only a root session of the terminal project on screen qualifies', () => {
   assert.equal(openRoot(home.context, directory), undefined);
 });
 
+test('coordinator instruction drift stops before native selection with a managed sync preview', async () => {
+  const catalog = readCatalog();
+  const primary = { ...catalog['aidrian-orchestrator'], id: coordinator, mode: 'primary' };
+  const state = fixture();
+  const picker = menu(state, { projects: {}, cockpit: {} }, ['start']);
+  const profile = inspectRoles([{ ...primary, system: `${primary.system}\nOlder revision` }, { ...catalog[worker], id: worker }], catalog);
+  state.context.client.rpc = () => ({ inspect: () => ({ directory, ...profile }) });
+  await picker.run();
+  const { message } = state.alerts[0];
+  assert.match(message, /aidrian-coordinator.*instructions/iu);
+  assert.match(message, /opencode-agent-setup\.mjs sync --managed/u);
+  assert.doesNotMatch(message, /--review-team/u);
+  assert.doesNotMatch(message, /bridge|--apply|Older revision/u);
+  assert.equal(picker.menus.length, 1);
+  assert.deepEqual(state.calls, []);
+});
+
 function menu(state, saved, keys, candidates, agents = [], version = profileVersion) {
   const menus = [];
   Object.assign(state.context, {

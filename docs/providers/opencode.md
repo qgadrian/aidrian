@@ -100,6 +100,24 @@ JSON export for roles already installed globally.
 A comment records the role and checksum; changing the file ends automatic
 management. Removal checks that comment even for roles dropped from the catalog.
 
+If Settings reports that `aidrian-coordinator` instructions differ, launch stops before
+**Optional native specialists**. The effective prompt alone cannot distinguish an old
+export from a local edit. From the installed `aidrian` package matching the running
+server plugin, preview all installed managed roles, including custom selections:
+
+```sh
+node scripts/opencode-agent-setup.mjs sync --managed
+```
+
+`--managed` works only with `sync`, without other selectors. It never installs missing
+roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
+front matter qualify for instruction updates. `preserve` means review manually: the role
+is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
+Edited or unmanaged files stop discovery because they could override another role.
+Review the preview before deciding whether to repeat with `--apply` before `sync`.
+Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
+and primary mode; for permission differences, inspect effective deny rules instead.
+
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents

@@ -3433,11 +3433,17 @@ for (const [count, protectedRoots] of [[255, false], [255, true], [256, false], 
       assert.deepEqual(ends(calls), []);
       assert.deepEqual(present('ses_root0'), [true, true, true]);
       if (protectedRoots) return;
-      // Only the oldest empty record was evicted. Rediscovery permits cleanup.
+      // The second-oldest record still permits cleanup without rediscovery.
+      writeEndFiles('ses_root1');
+      await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root1' } }]);
+      assert.deepEqual(ends(calls).map((call) => sent(call).session_id), ['ses_root1']);
+      assert.deepEqual(present('ses_root1'), [false, false, false]);
+      assert.deepEqual(present('ses_root0'), [true, true, true]);
       await fire(shellEvent({ sessionID: 'ses_root0' }));
       await stream.send([{ type: 'session.deleted', data: { sessionID: 'ses_root0' } }]);
     }
-    assert.equal(ends(calls).length, 1);
+    const expected = count === 256 ? ['ses_root1', 'ses_root0'] : ['ses_root0'];
+    assert.deepEqual(ends(calls).map((call) => sent(call).session_id), expected);
     assert.deepEqual(present('ses_root0'), [false, false, false]);
   });
 }

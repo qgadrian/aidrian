@@ -34,6 +34,8 @@ import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
+import { keptParse } from './git-answers.mjs';
+
 // A path inside an attempt's folder: the state folder, the run, the issue, the attempt, and the part after it.
 const ATTEMPT = /^(.+)\/runs\/([a-z0-9][a-z0-9-]{0,63})\/attempts\/((?:[A-Z][A-Z0-9]{0,15}-)?[1-9][0-9]{0,8})\.([1-9][0-9]{0,2})(\/.*)?$/u;
 // The folders of an attempt a confined session writes beside its clone, its drop and cache folders, and the empty
@@ -431,7 +433,8 @@ export function cloneConfigProblem(cwd) {
   } catch (error) {
     return error.code === 'ENOENT' ? null : `the attempt clone's git config, ${file}, cannot be read`;
   }
-  const read = spawnSync('git', ['config', '--file', file, '--list', '-z'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  const parse = () => spawnSync('git', ['config', '--file', file, '--list', '-z'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  const read = keptParse(file, process.env, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {
     const at2 = pair.indexOf('\n');

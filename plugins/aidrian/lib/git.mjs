@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { attemptClone, cloneGitProblem, systemReal } from './attempt-clone.mjs';
 import { isDirectory, isEntry, isFile } from './fs.mjs';
+import { keptAnswer } from './git-answers.mjs';
 
 // The clone check every git call of the plugin asks first, for the modules that spawn git themselves.
 export { cloneGitProblem };
@@ -80,6 +81,8 @@ export function hardenedEnv(env = process.env) {
 // runs hardened (hardenedArgs), with GIT_NO_REPLACE_OBJECTS=1. A call in a project run's attempt clone whose git folder
 // holds a `commondir`, or whose own config sets a key that runs a program (attempt-clone.mjs cloneGitProblem), runs no
 // git: it answers `status` null with the reason on stderr and an `error` whose code is EREFUSED, as git not answering.
+// A question asked before in this process is answered without git while every file its answer came from is unchanged
+// (git-answers.mjs), after the refusals above. A call with a `spawnSync` option KEPT_OPTIONS does not name always runs git.
 // The -c settings override core.fsmonitor and core.hooksPath, but not a config a commondir leads git to.
 // A test's stand-in for spawnSync (stubGitSpawn), or null for node's own, read at each call, so a test that patches
 // node's own still sees every call.
@@ -94,7 +97,27 @@ export function stubGitSpawn(fake = null) {
 export function runGit(args, cwd, options = {}) {
   const held = heldBack(cwd, options);
   if (held) return held;
-  const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env: { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' } });
+  const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
+  const plain = !spawnGit && spawnSync === nodeSpawn && Object.keys(options).every((name) => KEPT_OPTIONS.includes(name));
+  const form = plain && (options.encoding ?? 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
+  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, options, env), () => systemConfig(env));
+}
+
+// The options of a call whose answer may be kept: none of them changes what git answers, only how long it may take and
+// how much of it is read.
+const KEPT_OPTIONS = ['timeout', 'env', 'encoding', 'maxBuffer', 'killSignal'];
+// Node's own spawnSync, as this module loaded it: a test that replaces it sees every call.
+const nodeSpawn = spawnSync;
+
+// The system's config files as the git on `env`'s PATH names them, or null when it does not say.
+function systemConfig(env) {
+  const { status, stdout } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, {}, env);
+  return status === 0 ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : null;
+}
+
+// runGit's spawn, with no refusal and no kept answer.
+function startGit(args, cwd, options, env) {
+  const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env });
   if (result.error?.code === 'ETIMEDOUT' && options.timeout === undefined) stalled = { status: null, stdout: '', stderr: '', error: result.error };
   // A call that gives its own maxBuffer reads a whole list: an error on the result, as output cut at that buffer
   // (ENOBUFS), whatever status git exited with, is no answer, never a list.

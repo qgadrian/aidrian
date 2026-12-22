@@ -1,12 +1,12 @@
 // Logs the git calls a test's code makes: a `git` first on PATH that appends each call to a log and runs the real git.
 // factReads gives the four reads lib/git.mjs withGitFacts remembers, by name, for a call in the test's own process;
 // gitLog gives a PATH value to hand a call that reads its own environment, and every line it logged.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
+import { GATE_CONFIG, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 
 // The four reads lib/git.mjs withGitFacts remembers, by name, with their arguments as a plugin call gives them.
 export const FACT_READS = {
@@ -45,9 +45,12 @@ export function factReads(t, act) {
   const { log, path: value, calls } = logFolder(t);
   const before = process.env.PATH;
   process.env.PATH = value;
+  // Each read that reaches git counts: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
+  stubGitSpawn(spawnSync);
   try {
     act(() => writeFileSync(log, `${READING_MARK}\n`, { flag: 'a' }));
   } finally {
+    stubGitSpawn();
     process.env.PATH = before;
   }
   return calls().flatMap((line) => {

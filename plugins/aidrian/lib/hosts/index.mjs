@@ -66,6 +66,17 @@ export function sessionIdentity(env = process.env) {
 // so a rule that needs one refuses there.
 export const humanAnswer = (entry, hosts = HOSTS) => hosts.some((host) => host.humanAnswer?.(entry) === true);
 
+// Whether a SubagentStop payload comes from an agent its host runs for itself, such as the one that writes a compaction
+// summary, and not from one a session dispatched (an adapter's `capabilities.sideAgentStop`). Only `true` counts, so a
+// host that declares none, or a check that throws, has every stop read as a dispatched agent's.
+export function isSideAgentStop(input, { env = process.env, hosts = HOSTS } = {}) {
+  try {
+    return detectHost({ env, input }, hosts).capabilities?.sideAgentStop?.(input) === true;
+  } catch {
+    return false;
+  }
+}
+
 // An inherited marker for another host must not suppress a restriction on this shell.
 export const feedbackOwnShell = (env = process.env) => HOSTS.some(host => host.capabilities.feedbackOwnShell?.(env));
 

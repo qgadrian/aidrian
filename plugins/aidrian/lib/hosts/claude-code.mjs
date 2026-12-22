@@ -23,6 +23,12 @@ import { trustProblem } from './claude-code-trust.mjs';
 import { responseObjects } from './response.mjs';
 
 const agentName = (env) => env.CLAUDE_CODE_AGENT || null;
+const onDisk = (file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+function sideAgentStop({ agent_id: id, agent_transcript_path: own, transcript_path: main }) {
+  if (typeof id !== 'string' || typeof own !== 'string' || typeof main !== 'string') return false;
+  if (path.basename(own) !== `agent-${id}.jsonl` || !onDisk(main)) return false;
+  return !onDisk(own) && !onDisk(own.replace(/\.jsonl$/u, '.meta.json'));
+}
 const effort = (env) => env.CLAUDE_EFFORT || null;
 // What a session in a linked worktree reads from the main checkout (the adapter's `mainCheckoutPaths`, below).
 const MAIN_CHECKOUT_PATHS = Object.freeze({
@@ -473,6 +479,12 @@ export default {
     // leaves such a child out (lib/dispatch-rows.mjs blockingChildren). `taskTypes` are its `background_tasks` types of an
     // agent; a shell task is none. docs/providers/claude-code.md#background-agents.
     wakesOnChildReport: { taskTypes: ['subagent', 'local_agent', 'remote_agent'] },
+    // Whether a SubagentStop comes from an agent the host runs for itself: a prompt suggestion after a turn, or a
+    // compaction's summary. It fires no SubagentStart, carries the main session's agent type, and names a transcript the
+    // host never writes, nor its `.meta.json`, while a dispatched agent has both when it stops (seen on 2.1.355). The
+    // session's own transcript must exist, so a host that keeps no transcripts at all has no stop left unchecked.
+    // docs/providers/claude-code.md#side-agents.
+    sideAgentStop,
     // A background shell's end reaches the subagent that started it as a task notification, and starts it again after it
     // ended its turn: 280 such wakes in subagent transcripts of 2.1.316 and later, each right after an end_turn. The stop
     // hook lets a handoff file wait for the stop after such a wake (hooks.md#delivery-check); a shell that never ends, such

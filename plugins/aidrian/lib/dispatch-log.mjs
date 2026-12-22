@@ -1,5 +1,5 @@
 // The dispatch log: `dispatch-log.jsonl` in the state folder, one row per subagent dispatch, per subagent stop, per
-// session end, per block by one of the plugin's own hooks, per answer of `aidrian decisions`, and per residual judge's
+// stop of an agent the host ran for itself, per session end, per block by one of the plugin's own hooks, per answer of `aidrian decisions`, and per residual judge's
 // brief issued (review/residual-filed.mjs, review/judge-row.mjs), appended unless config.json `telemetry` turns them off;
 // `aidrian report` reads it. A row holds names, counts, durations, costs, and file paths; never a prompt, a command, or
 // tool output. docs/dispatch-log.md describes every field. Row keys are snake_case and config.json keys camelCase:

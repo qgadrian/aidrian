@@ -115,6 +115,13 @@ test('claimedPaths finds .md and .json paths with a slash, and skips URLs, templ
   assert.deepEqual(claimedPaths(undefined), []);
 });
 
+// A report once quoted the glob `.claude/[!{}]kills/x.md` on a delivery line, and was sent back for kills/x.md.
+test('claimedPaths reads no path out of the tail of a glob', () => {
+  const tails = ['.claude/[!{}]kills/x.md', 'docs/[ab]/x.md', '.claude/?kills/x.md', 'docs/{a,b}/x.md', 'docs/*/x.md'];
+  for (const glob of tails) assert.deepEqual(claimedPaths(`Wrote the rule for \`${glob}\` and docs/real.md.`), ['docs/real.md'], glob);
+  assert.deepEqual(claimedPaths('Wrote [the plan](docs/plan.md) and [x] docs/done.md.'), ['docs/plan.md', 'docs/done.md'], 'a link and a checkbox hold no glob');
+});
+
 test('claimedPaths reads only the lines that present a file as delivered', () => {
   const message = [
     'Wrote docs/new.md.',

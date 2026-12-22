@@ -1,0 +1,36 @@
+{
+  "live": true,
+  "provenance": "Claude Code 2.1.355, 2026-12-22. A SubagentStop hook in a disposable project wrote its stdin while a session started with --agent answered a prompt with prompt suggestions on, then ran /compact. Neither stop had a SubagentStart, and neither agent_transcript_path nor its .meta.json was ever on disk, while the transcript and .meta.json of the dispatched agent in the same session were. An automatic compaction in a session without --agent sent the same shape with agent_type \"\". Replaced the session, agent and prompt ids, the paths, the agent type and the summary's text.",
+  "env": { "CLAUDECODE": "1", "CLAUDE_PLUGIN_ROOT": "/plugins/cache/aidrian-harness/aidrian/0.0.0" },
+  "suggestion": {
+    "session_id": "<session>",
+    "transcript_path": "<sessions>/<session>.jsonl",
+    "cwd": "<cwd>",
+    "prompt_id": "566cf118-caa2-4895-a5d8-ec0b8cb06953",
+    "permission_mode": "default",
+    "agent_id": "a83d155ff4e14fffc",
+    "agent_type": "aidrian:orchestrator",
+    "effort": { "level": "medium" },
+    "hook_event_name": "SubagentStop",
+    "stop_hook_active": false,
+    "agent_transcript_path": "<sessions>/<session>/subagents/agent-a83d155ff4e14fffc.jsonl",
+    "background_tasks": [],
+    "session_crons": []
+  },
+  "compaction": {
+    "session_id": "<session>",
+    "transcript_path": "<sessions>/<session>.jsonl",
+    "cwd": "<cwd>",
+    "prompt_id": "60c9f26b-6761-4911-aec5-f39ec1226f77",
+    "permission_mode": "default",
+    "agent_id": "a8a80d93277de48f0",
+    "agent_type": "aidrian:orchestrator",
+    "effort": { "level": "medium" },
+    "hook_event_name": "SubagentStop",
+    "stop_hook_active": false,
+    "agent_transcript_path": "<sessions>/<session>/subagents/agent-a8a80d93277de48f0.jsonl",
+    "last_assistant_message": "<summary>\n1. Primary Request and Intent:\n   - The designer wrote its handoff to out/handoff.json.\n</summary>",
+    "background_tasks": [],
+    "session_crons": []
+  }
+}

@@ -158,6 +158,24 @@ shell, since one that never ends, such as a dev server, never wakes it.
 Checked by reading the transcripts of four such subagents and Claude Code 2.1.328's launch code. Not verified: a
 session with the fork-subagent mode turned off.
 
+## Side agents
+
+Claude Code runs agents of its own beside a session, and their ends fire `SubagentStop` too. On 2.1.355 a hook that kept
+its input saw one after a turn, with no `last_assistant_message`, for the prompt suggestion, and one after each compaction,
+manual or automatic, whose message is the whole summary. Such a stop:
+
+- has no `SubagentStart` and no Agent call before it;
+- carries the main session's `agent_type`, empty in a session with no `--agent`;
+- names an `agent_transcript_path` whose file, and the `.meta.json` beside it, Claude Code never writes, while an agent a
+  session dispatched had both on disk when it stopped.
+
+The adapter reads that last mark as `capabilities.sideAgentStop`, and only while the session's own transcript is on disk, so
+a session that keeps no transcripts has every stop checked. The stop hook then checks nothing and logs a
+[`side_stop`](../dispatch-log.md#side_stop-when-an-agent-the-host-runs-for-itself-ends) row. A summary names the files and
+test runs of the whole session, so the delivery check once sent such stops back and filed each as the main agent's
+lesson. In one month's logs none of them stopped a second time, so the send-back changed nothing.
+Not seen live: another side agent, such as the recap after the user was away.
+
 ## Quorum participation
 
 The `quorum` skill uses ordinary subagents. Match each Agent receipt to its own completed return;

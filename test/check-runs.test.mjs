@@ -797,7 +797,7 @@ test('a run in another project\'s checkout backs that project\'s pull request bo
     assert.equal(claim(session), null, `${host}: the run is found`);
     assert.match(claim(`${session}-later`) ?? '', /^Blocked/u, `${host}: another session's run backs nothing`);
     const [[, rows], ...rest] = holdersOf(session);
-    assert.deepEqual([rest.length, rows.map(({ command, status, pass, tree }) => [command, status, pass, tree])], [0, [['make smoke', 'passed', 7, git('rev-parse', 'HEAD^{tree}')]]], host);
+    assert.deepEqual([rest.length, rows.map(({ command, status, pass }) => [command, status, pass])], [0, [['make smoke', 'passed', 7]]], host);
     // A run both configs read is filed in both: a subagent's report is checked in the project its session opened in.
     await call(`env -C ${other} node --test && env -C "$W" node --test`);
     const filed = holdersOf(session).map(([, each]) => each.filter(({ command }) => command === 'node --test').map(({ folder, pass }) => [folder ?? 'known', pass]));
@@ -805,6 +805,7 @@ test('a run in another project\'s checkout backs that project\'s pull request bo
   }
   // The tree still counts: the other checkout moved on, so the run is no longer of its files.
   writeFileSync(path.join(other, 'README.md'), 'changed\n');
+  // process-proof: the rule reads HEAD's tree from git, so only a second commit makes the recorded run another tree's.
   git('commit', '-qam', 'second');
   assert.match(prBody(post, { cwd: other, env: ENV, input: { session_id: 'foreign-codex' }, listOpenPrs: () => [] }) ?? '', /^Blocked/u);
 });
@@ -812,6 +813,7 @@ test('a run in another project\'s checkout backs that project\'s pull request bo
 test('a run in another worktree of the session\'s own repository is filed once', async () => {
   const { dir, git } = repo();
   const tree = path.join(ROOT, `linked-${made}`);
+  // process-proof: two checkouts share one state folder only when git itself links the worktree to its repository.
   git('worktree', 'add', '-q', '-b', 'feat/linked', tree);
   await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && npm run check`, { cwd: dir, session: 'linked-1', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
   assert.deepEqual(recorded('linked-1').map(({ command, pass }) => [command, pass]), [['npm run check', 7]]);

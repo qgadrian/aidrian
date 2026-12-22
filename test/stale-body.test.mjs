@@ -8,6 +8,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpa
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 
 import { headObjects } from '../plugins/aidrian/lib/fs.mjs';
 import { HOSTS, sessionStartedAt } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -24,6 +25,8 @@ mkdirSync(path.join(DIR, '.aidrian'), { recursive: true });
 writeFileSync(path.join(DIR, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredSections: [] } }));
 writeFileSync(path.join(DIR, 'body.md'), 'An earlier text.\n');
 const CHANGED = Math.max(statSync(path.join(DIR, 'body.md')).mtimeMs, statSync(path.join(DIR, 'body.md')).ctimeMs);
+// A session that began after the file changed, and before now: the clock passes the file's time first.
+while (Date.now() <= CHANGED + 2) await setTimeout(1);
 const HOUR = 60 * 60 * 1000;
 const ENV = { PATH: process.env.PATH, HOME: ROOT, XDG_STATE_HOME: STATE, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
@@ -53,8 +56,6 @@ test('a post of a body file older than the session is refused on each host, and 
   for (const [host, { env, payload }] of Object.entries(SHAPES)) {
     const run = (ms, fields = {}) => hookCall(HOOK, { env: { ...ENV, ...env }, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: DIR, ...payload(ms), ...fields }) });
     const now = Date.now();
-    // The session begins after the file changed, by a time the clock has passed.
-    assert.ok(now > CHANGED + 2, 'the file is older than now');
     const refused = await run(now - 1);
     assert.equal(refused.status, 2, `${host}: ${refused.stderr}`);
     assert.match(refused.stderr, /^Blocked: the body file was last changed before this session began.*`body\.md` changed at /u, host);

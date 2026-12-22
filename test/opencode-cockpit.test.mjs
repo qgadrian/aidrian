@@ -72,7 +72,8 @@ function mountedSnapshot(t) {
     return view.pending.promise;
   });
   let stop;
-  t.after(() => stop?.());
+  view.dispose = () => stop?.();
+  t.after(view.dispose);
   view.refresh = (id = session, directory = process.cwd(), settings = {}) => {
     stop?.();
     stop = start(localTarget(binary, directory, id), { seconds: 60, ...settings });
@@ -80,6 +81,32 @@ function mountedSnapshot(t) {
   };
   return view;
 }
+
+test('scheduled refresh retains stale rows, recovers and stops polling on disposal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedSnapshot(t);
+  const first = { summary: [], details: [] };
+  view.refresh().resolve(first);
+  await Promise.resolve();
+  t.mock.timers.tick(60000);
+  view.pending.reject(new Error('offline'));
+  await Promise.resolve();
+  assert.equal(view.data, first);
+  assert.equal(view.notice, 'Snapshot stale');
+
+  t.mock.timers.tick(60000);
+  const recovery = view.pending;
+  const latest = { summary: rows({ tickets: [{ key: '#12' }] }), details: [] };
+  recovery.resolve(latest);
+  await Promise.resolve();
+  assert.equal(view.data, latest);
+  assert.equal(view.notice, '');
+
+  view.dispose();
+  assert.ok(recovery.signal.aborted);
+  t.mock.timers.tick(60000);
+  assert.equal(view.pending, recovery, 'no new read after disposal');
+});
 
 test('a failed manual refresh mutes retained results until recovery in both views', async t => {
   const snapshot = { prs: [{ number: 7, title: 'Example', repo: 'org/repo', state: 'open',

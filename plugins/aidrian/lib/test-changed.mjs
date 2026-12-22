@@ -3,7 +3,8 @@
 // The change is the checkout's files against `--base`, else the branch's remote copy while it is not at HEAD, else the
 // merge base with the default branch on `origin`: committed, uncommitted, and untracked files that git does not ignore. A test file it touches
 // is one the change itself adds or edits, one that names a changed file (needlesOf), or a Go `_test.go` beside a changed
-// `.go` file. Config.json `testing.changedAlso` adds the ones no name leads to (alsoTests). A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
+// `.go` file. Config.json `testing.changedAlso` adds the ones no name leads to (alsoTests).
+// A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
 // files go to `node --test`, so a test file must also be a module node loads with no flag (NODE_MODULE); any other file
 // in a test folder, such as a fixture, is an input, and its tests are the ones that name it. A configured command gets
 // every changed file in a test folder that is a file on disk, outside a nested package, as it is, with no search for its users. With nothing to run it prints the

@@ -1,13 +1,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import childProcess, { execFileSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtempSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { commitReviewed, pushReviewed, reviewTree } from '../scripts/supervised-locales/publication.mjs';
 
-test('only the reviewed locale commit reaches the attended branch through normal hooks', () => {
+test('only the reviewed locale commit reaches the attended branch through normal hooks', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'publication-')));
   const cwd = join(root, 'work');
   const remote = join(root, 'remote');
@@ -42,6 +43,14 @@ test('only the reviewed locale commit reaches the attended branch through normal
   git('push', '-q', 'origin', branch);
   const remoteHead = base;
   assert.throws(() => reviewTree({ ...input, branch: 'other' }));
+  const calls = t.mock.method(childProcess, 'execFileSync');
+  syncBuiltinESMExports();
+  t.after(() => {
+    calls.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const inspections = () => calls.mock.calls.filter(({ arguments: [program, args] }) =>
+    program === 'git' && args.includes('ls-remote') && !args.includes('--get-url'));
   assert.throws(() => reviewTree({ ...input, remote: cwd }));
   for (const destination of [`file://${remote}`, '../remote']) {
     assert.throws(() => reviewTree({ ...input, remote: destination }), /absolute local receiver/);
@@ -53,6 +62,7 @@ test('only the reviewed locale commit reaches the attended branch through normal
   // process-proof: discovery from a subdirectory can report a bare parent.
   git('config', 'remote.origin.pushurl', join(remote, 'objects'));
   assert.throws(() => reviewTree({ ...input, remote: join(remote, 'objects') }), /local bare receiver root/);
+  assert.equal(inspections().length, 0);
   // process-proof: restore the sole fixture destination for the attended publication.
   git('config', '--unset', 'remote.origin.pushurl');
   writeFileSync(join(cwd, 'extra'), 'unrelated');
@@ -60,6 +70,7 @@ test('only the reviewed locale commit reaches the attended branch through normal
   unlinkSync(join(cwd, 'extra'));
   process.env.GIT_INDEX_FILE = join(root, 'redirect');
   const approval = { ...input, ...reviewTree(input), message: 'Locales\n\nAgent-Tool: test' };
+  assert.equal(inspections().length, 1);
   delete process.env.GIT_INDEX_FILE;
   assert.equal(approval.remoteHead, remoteHead);
   writeFileSync(file, 'drift');

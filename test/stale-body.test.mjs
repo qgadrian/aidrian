@@ -76,6 +76,9 @@ test('every post that takes a body file is read, and one that posts no file of t
   for (const command of ["gh pr comment 3 --body 'text'", "gh pr comment 3 -F - <<'EOF'\ntext\nEOF", "cat > body.md <<'EOF' && gh pr comment 3 -F body.md\nnew text\nEOF",
     'cp body.md copy.md && gh pr comment 3 -F copy.md', 'gh pr comment 3 -F gone.md', 'gh pr create --help --body-file body.md', 'cat body.md']) assert.equal(run(command), null, command);
   assert.equal(run('gh pr comment 3 -F app/body.md', { cwd: ROOT }), null, 'outside a project');
+  for (const command of [`cd ${DIR} && gh pr comment 3 -F body.md`, `env -C ${DIR} gh pr comment 3 -F body.md`]) {
+    assert.match(run(command, { cwd: ROOT }) ?? '', /^Blocked: the body file/u, `from outside a project: ${command}`);
+  }
   // The deny names what to do, and the copy it names is this command's own.
   assert.match(run('gh pr comment 3 -F body.md'), /`cat > body\.md <<'EOF'`.*`cp body\.md <new file> && gh pr comment … --body-file <new file>`/u);
 });

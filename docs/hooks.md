@@ -2977,7 +2977,7 @@ can name it. A run in a folder of another project, as `cd <worktree> && node --t
 from a session opened elsewhere, goes to that project too, under the same session, read with that project's `testing`
 config, since its pull request body rule reads the record there: another project's command on the line takes no run, and
 one project's test command is no run in another. Two worktrees of one repository share a state folder, so a run in the
-other one is filed once. When the call's folder holds no project, as when another session removed the worktree a session
+other one is filed once, read with that worktree's own config. When the call's folder holds no project, as when another session removed the worktree a session
 started in and the host sends the home folder as its cwd, the run goes only to the project of the folder it runs in.
 There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any

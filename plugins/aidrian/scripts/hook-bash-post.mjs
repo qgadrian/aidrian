@@ -72,7 +72,7 @@ if (isMain(import.meta.url)) await runHook(handle);
 // folder, one whose folder is unknown too, so a refusal can name it, though it supports no claim held to a tree; and
 // each run in the project of the folder it runs in, as that project's config reads the line, when that is another one: its
 // pull request body rule reads the record there. A run whose folder is unknown is in no such project. Two worktrees of
-// one repository share a state folder, so a run in the other one is filed once.
+// one repository share a state folder but may differ in config, so a run in the other one is filed once, as that one reads it.
 async function recordCheckRuns(input, command) {
   const run = detectHost({ input }).shellRun?.(input.tool_response);
   if (!run?.finished) return;
@@ -108,7 +108,7 @@ async function recordCheckRuns(input, command) {
   const projects = new Map();
   for (const folder of new Set(folders)) {
     const project = findProject(folder);
-    if (project && !projects.has(project.root) && stateDir(project) !== homeState) projects.set(project.root, project);
+    if (project && !projects.has(project.root) && project.root !== home?.root) projects.set(project.root, project);
   }
   if (home && projects.size === 0) {
     record(home);
@@ -128,7 +128,8 @@ async function recordCheckRuns(input, command) {
     for (const [id, count] of seen) most.set(id, Math.max(most.get(id) ?? 0, count));
   }
   const lineRuns = [...most.values()].reduce((sum, count) => sum + count, 0);
-  if (home) record(home, undefined, lineRuns);
+  const shared = new Set([...projects.values()].filter((project) => stateDir(project) === homeState).map(({ root }) => root));
+  if (home) record(home, shared.size ? (folder) => folder === null || !shared.has(findProject(folder)?.root) : undefined, lineRuns);
   for (const [project, keep] of keeps) record(project, keep, lineRuns);
 }
 

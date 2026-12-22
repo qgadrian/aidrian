@@ -22,12 +22,14 @@ export function check(command, { cwd = process.cwd(), env = process.env, input =
     // Read now: `written` changes as the walk goes on. A person posts from the browser of `--web`.
     if (!call.bodyFile || call.help || call.web || call.dryRun || call.deleteLast) continue;
     const { changedAt } = bodyRead(call, entry.folder, written);
-    if (changedAt !== undefined) files.push({ call, changedAt });
+    if (changedAt !== undefined) files.push({ call, changedAt, folder: entry.folder });
   }
   if (!files.length) return null;
   const began = sessionStartedAt(input, { env });
-  const stale = began === null ? undefined : files.find(({ changedAt }) => changedAt < began);
-  return stale && findProject(cwd) ? deny(stale, began) : null;
+  if (began === null) return null;
+  // The post's own folder counts too: a session opened outside a project posts from one after a `cd`, or with `env -C`.
+  const stale = files.find(({ changedAt, folder }) => changedAt < began && (findProject(folder) || findProject(cwd)));
+  return stale ? deny(stale, began) : null;
 }
 
 const at = (ms) => new Date(ms).toISOString();

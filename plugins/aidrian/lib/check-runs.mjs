@@ -73,6 +73,7 @@ export function mayRunTests(command, cwd = null) {
 
 // The folders of the line's commands that may be a test run, each as walkCommands gives it. A `gh` call, which a line
 // often holds beside a move into another checkout, is taken for none, though a project may name any program its suite.
+// Accepted residual: another project's suite run through a `gh` extension is not filed there.
 export const testFolders = (command, cwd) => walkCommands(command, cwd)
   .filter(({ invocation }) => mayBeTestRun(invocation) && invocation.program !== 'gh').map((entry) => entry.folder);
 

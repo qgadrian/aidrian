@@ -10,6 +10,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { verifyPolls, withLockClock } from './jsonl-lock-clock.mjs';
 
 import { slugOf } from '../plugins/aidrian/lib/audits.mjs';
 import { cleanText, textProblem } from '../plugins/aidrian/lib/clean-text.mjs';
@@ -1208,7 +1209,11 @@ test('a command whose ledger another process holds locked exits 75 with a retry 
   // No issue started, so `end` meets the held lock once, at its own row.
   const fx = runFixture(t);
   holdLedger(fx);
-  const answer = fx.cmd(['end', 'launch']);
+  const methods = [Date.now, Atomics.wait, process.kill];
+  const trace = {};
+  const answer = withLockClock(trace, () => fx.cmd(['end', 'launch']));
+  assert.deepEqual([Date.now, Atomics.wait, process.kill], methods);
+  verifyPolls(trace);
   assert.equal(answer.exitCode, 75);
   assert.match(answer.out[0], /^retry: .*is locked by another process/u);
 });

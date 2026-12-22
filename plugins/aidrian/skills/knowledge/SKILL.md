@@ -20,13 +20,14 @@ Before planning, dispatching, implementing or reviewing a change, follow [Apply 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.
 When the command is not on your PATH, run it by the full path the start hook prints.
 
-Without a shell, or without the command, read the indexes `.aidrian/knowledge/*.json` with your file tools
-(Read and Grep in Claude Code), in file-name order. Each index has:
+Without the CLI ask a dispatcher with routing access for this assignment's `route` path column
+including local sources and defaults. Use only allowed tools. If sources or guidance are uncertain,
+coverage is unknown. Block affected work on inaccessible required guidance.
+For project docs read `.aidrian/knowledge/*.json` in file-name order:
 
-- `dir`: its docs' folder, from the project root (the folder holding `.aidrian/` or `.aidrian.json`); doc paths are relative to it.
-- `always`: the docs of step 1. Read them when the hook did not name them.
-- `docs`: each doc with its `summary` and `tags`. Step 2 reads the docs whose `tags` hold the tag;
-  step 3 searches the `summary` lines for your words.
+- `dir`: docs folder relative to the project root. Resolve doc paths from it.
+- `always`: step 1 docs, even if the hook missed them.
+- `docs`: match `tags` for step 2 and search `summary` for step 3.
 
 A tag from the Tags list below that no bucket defines loads nothing; one on neither is a typo, and `route` fails on it.
 

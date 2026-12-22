@@ -64,6 +64,14 @@ for (const [host, file, owner] of [
   });
 }
 
+test('manual coverage cannot infer a complete route from checkout indexes alone', () => {
+  const skill = read('skills/knowledge/SKILL.md');
+  const contract = read('skills/knowledge/references/application.md');
+  assert.match(skill, /dispatcher.*path column.*local sources.*defaults/isu);
+  assert.match(skill, /unknown.*block affected work/isu);
+  assert.match(contract, /same assignment.*allowed tools.*unknown/isu);
+});
+
 test('planning, briefs and precommit checks use the knowledge application contract', () => {
   for (const file of ['knowledge/SKILL.md', 'planning-agent/references/plan-file.md',
     'orchestration/references/briefs.md', 'issue-implement/steps/phases-1-4-implement.md']) {

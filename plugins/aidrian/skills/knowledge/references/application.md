@@ -42,8 +42,11 @@ In that checkout run `aidrian-knowledge coverage backend code_style < handoff.js
 For an inline list pipe only `{"loaded_docs":[...]}`. Use the same executable for `route` and both comparisons:
 plugin defaults have absolute paths that differ between installations and branches. Take only the path
 column, without source labels. Tags, grouped paths, commands, summaries and deferred links do not count.
-Without the CLI use the skill's index fallback and compare the same paths and enabled defaults manually;
-label the comparison manual and unavailable evidence unknown. Respect tool restrictions.
+Without the CLI ask a dispatcher with routing access for only the path column for the same assignment
+(checkout, tags and executable), including absolute local source paths and enabled defaults, never private settings.
+Use allowed tools only to read guidance and compare declarations manually. Label the check manual.
+If the full source list or applicable guidance cannot be established, coverage is unknown, never complete.
+Block affected work when required guidance is inaccessible.
 For missing coverage request one targeted correction (read omissions, revisit choices and recheck), then
 block that slice if still missing. A declaration is not evidence of access, understanding or compliance.
 

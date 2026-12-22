@@ -157,7 +157,13 @@ The [application contract](../plugins/aidrian/skills/knowledge/references/applic
 which rules apply, which paths the owner reports reading, and whether the change follows the rules.
 The owner checks before editing. The dispatcher checks the current return before review against the brief's
 expected tags plus reviewed additions. Missing paths get one correction, then block the affected slice.
-Without a CLI compare the index and defaults manually. Without project setup coverage is unavailable.
+Without project setup coverage is unavailable. Without CLI access ask a dispatcher with routing access
+for only the `route` path column for the same checkout, tags and executable, including absolute paths
+from [local sources](project-folder.md#local-knowledge-sources) and enabled defaults. Worktrees use local
+settings from the main checkout, so project indexes alone cannot establish coverage. Do not share private
+settings or reconstruct the source list. Read and compare with allowed tools only. Mark the comparison
+manual and coverage unknown if the full source list or applicable guidance cannot be established.
+Inaccessible required guidance blocks affected work.
 
 Run `aidrian-knowledge coverage testing code_style < handoff.json` in the assigned checkout with the expected tags.
 With no tags it checks only `always` docs. Standard input must be one JSON object with a `loaded_docs` array of strings.

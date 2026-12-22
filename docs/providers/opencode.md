@@ -899,8 +899,9 @@ compaction, both before resume and at child idle. It remained available in the u
 `node scripts/opencode-assignment-proof.mjs` ran one isolated OpenCode 2.6.6 root each for Build
 and `aidrian-coordinator`. Both requested explorer then code reviewer in parallel. Each parent
 received the reviewer's marker first and the explorer's after a summary request. Both result IDs
-matched the corresponding dispatch and child request. The loopback provider copied the first
-marker into the summary and combined both markers into a filename on the next parent request.
+matched the corresponding dispatch and child request. The loopback provider tagged the first
+marker with its child ID in the generated summary. On the parent request carrying the second
+receipt, it read that tag from the delivered summary and combined both markers into a filename.
 Each root completed the authorized read with one completed compaction in context, and the provider
 received the synthetic file contents. This verifies delivery and tool execution under a scripted
 sequence, not whether a model preserves results, judges them correctly or chooses to continue.

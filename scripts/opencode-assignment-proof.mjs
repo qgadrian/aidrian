@@ -42,6 +42,13 @@ export function verify(mode, root, events, children, receipts, steps) {
   assert.deepEqual(steps, [mode, 'receipt', 'summary', 'receipt', file, 'read-ok']);
 }
 
+export function summaryMarker(content, [child, marker]) {
+  const delivered = content.match(/<summary>(.*?)<\/summary>/su)?.[1];
+  const tag = delivered?.match(/assignment-result:(ses_\w+):(\w+)/u);
+  assert.deepEqual(tag?.slice(1), [child, marker], 'Missing first receipt in delivered summary');
+  return tag[2];
+}
+
 function trial(mode) {
   const agents = agentSnippet(roles).agents;
   if (mode === coordinator) {
@@ -61,9 +68,10 @@ function trial(mode) {
       const answer = (content, tokens) => reply(res, streaming, content, tokens);
       if (kind === 'compaction') {
         assert.equal(id, root);
-        const retained = JSON.stringify(messages).match(/BLUE\d+/u)[0];
+        const [child, marker] = receipts[0];
+        assert.ok(JSON.stringify(messages).includes(marker));
         if (steps.at(-1) !== 'summary') steps.push('summary');
-        answer(summary(last.content).replaceAll('Loopback probe marker', retained));
+        answer(summary(last.content).replace('Loopback probe marker', `assignment-result:${child}:${marker}`));
         gate.resolve();
         return;
       }
@@ -90,7 +98,7 @@ function trial(mode) {
       steps.push('receipt');
       receipts.push(match.slice(1));
       if (receipts.length === 1) return answer('READY', 63_000);
-      const retained = JSON.stringify(messages).match(/BLUE\d+/u)[0];
+      const retained = summaryMarker(last.content, receipts[0]);
       const path = `${match[2]}-${retained}.txt`;
       assert.equal(path, file);
       steps.push(path);

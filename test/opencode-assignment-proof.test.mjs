@@ -1,7 +1,20 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-assignment-proof.mjs';
+import { summaryMarker, verify } from '../scripts/opencode-assignment-proof.mjs';
+
+test('the original receipt cannot substitute for the tagged result in the delivered summary', () => {
+  const receipt = ['ses_b', 'BLUE42'];
+  const tag = 'assignment-result:ses_b:BLUE42';
+  const checkpoint = text => `<conversation-checkpoint><summary>${text}</summary>
+<recent-context><background-result kind="subagent" sessionID="ses_b" state="completed">
+BLUE42
+</background-result></recent-context></conversation-checkpoint>`;
+  assert.equal(summaryMarker(checkpoint(tag), receipt), 'BLUE42');
+  for (const content of [checkpoint(''), checkpoint('BLUE42'), checkpoint('') + tag, checkpoint('assignment-result:ses_a:BLUE42')]) {
+    assert.throws(() => summaryMarker(content, receipt), /Missing first receipt/u);
+  }
+});
 
 function sample(mode) {
   const children = { 'aidrian-explorer': 'ses_a', 'aidrian-code-reviewer': 'ses_b' };

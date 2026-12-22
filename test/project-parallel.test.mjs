@@ -437,7 +437,7 @@ function handOff(fx, session, name, text = DRIVER_BRIEF) {
   mkdirSync(path.dirname(brief), { recursive: true });
   const chain = readFrom(fx.store, session)?.chain ?? 0;
   writeFileSync(brief, text.replace('Chain: 0', `Chain: ${chain}`));
-  assert.equal(checkBrief(brief, undefined, chain, { store: fx.store }).exitCode, 0);
+  assert.equal(checkBrief(brief, undefined, 0, { floor: chain, store: fx.store }).exitCode, 0);
   assert.equal(fx.cmd(['handoff', 'launch', brief], { session }).exitCode, 0);
   return continueBrief(brief, { chainOf, cwd: fx.dir, env: fx.as(session), home: fx.home, wait: () => {}, run: fx.claude.run });
 }
@@ -454,11 +454,15 @@ test('a successor takes custody once and keeps the running issue when the next h
   const { session } = STARTED[1];
   const wait = ['wait', 'launch', '--max-wait', '0'];
   const transfers = () => fx.rows().filter((row) => row.event === 'driver').map((row) => [row.from, row.session]);
-  for (let n = 0; n < 2; n += 1) {
-    assert.deepEqual(fx.cmd(wait, { session }).out, ['running ENG-1']);
+  const assertDriverWait = () => {
+    const result = fx.cmd(wait, { session });
+    assert.equal(result.exitCode, 0, result.err.join('\n'));
+    assert.deepEqual(result.out, ['running ENG-1']);
     assert.deepEqual(transfers(), [[DRIVER, session]]);
     assert.equal(counts(), before);
-  }
+  };
+  assertDriverWait();
+  assertDriverWait();
   const refused = fx.cmd(wait);
   assert.equal(refused.exitCode, 1);
   assert.match(refused.err[0], /not the driver/u);
@@ -470,6 +474,7 @@ test('a successor takes custody once and keeps the running issue when the next h
   assert.equal(limited.out[0], 'continue: none');
   assert.match(limited.out[1], /Chain 1.*session\.handoff\.maxChain.*allows 1 /u);
   assert.deepEqual(transfers(), [[DRIVER, session]]);
+  assertDriverWait();
   assert.deepEqual(fx.cmd(['next', 'launch'], { session }).out.slice(0, 2), ['wait 1 running', 'running ENG-1']);
   assert.deepEqual(started(fx).map(({ key, child, attempt }) => [key, child, attempt]), [['ENG-1', STARTED[0].session, 1]]);
   assert.equal(fx.claude.starts().length, 2);

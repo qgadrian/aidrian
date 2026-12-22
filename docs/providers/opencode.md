@@ -2634,6 +2634,11 @@ or enforcement. Verify the installed source first: a project override can supply
   project root, resolved config path, file contents and effective triage settings. Repeat with the original
   fingerprint as the sole argument immediately before each consequential operation, including after pauses,
   before import writes, tracker calls, dispatch, uploads and local records. The check is read-only, not a lock.
+  The shared workflow delegates: the issue writer creates the issue and a fix owner edits, both after the
+  session's last check. So a dispatch carries the limits with it. Pass each owner the fingerprint and the
+  approved scope for that item alone, require the same check immediately before its own tracker write, upload
+  or edit, and take its result back for the record, which needs its own check. An owner that cannot re-check,
+  or whose work grew past the approved scope, publishes nothing: the item stays pending without a record.
   Stop on missing or untrusted tools, missing, invalid or incompatible config, drift, changed evidence,
   disagreement with `pending --json` or uncertainty. Resolve the tracker first before deciding findings.
   Stop dependent work without the required product manager, issue writer or fix owner.
@@ -2641,12 +2646,12 @@ or enforcement. Verify the installed source first: a project override can supply
   batch, labels, comments and uploads. Never upload for duplicates. Keep local paths, file names and audit
   keys private, even in searches. Declined or failed routes stay pending without a record.
   A project `persona-audit-triage` wins over the plugin's, so it ships without these limits and without
-  `autoinvoke: false`: read the loaded body and apply the limits yourself, or stop.
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 - `skill-writer`: only report a read-only audit without saved cases, or rename or retire with the required
   worktree, reference updates, docs, lint, generation, project and shipping checks. Stop before edits for
   create, update, audit fixes, missing checks or required comparisons. No substitute runner or case claims.
   A project `skill-writer` wins over the plugin's, so it ships without these limits and without
-  `autoinvoke: false`: read the loaded body and apply the limits yourself, or stop.
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
 #### Installed skill catalog
 

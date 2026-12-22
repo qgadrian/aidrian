@@ -49,15 +49,16 @@ const skills = {
 // Prose the host prepends to the skill body. Keep it clear of the loader tokens
 // test/auto-merge-guard.test.mjs scans this file for: its walk fails closed on one it cannot follow.
 export const limits = {
-  'persona-audit-triage': `OpenCode: explicit Human request only. Limits override shared steps. Guidance, not authorization.
+  'persona-audit-triage': `OpenCode: explicit Human request only. They override shared steps. Guidance, not authorization.
 At start, before any import, even a draft, run node "<skill base>/../../opencode/triage-confirm.mjs"
-in the target project. Stop if installed base is untrusted. Require only confirm and a private fingerprint.
-Repeat with original fingerprint as sole argument immediately before each consequential operation,
-including after pauses (import write, tracker calls, dispatch, uploads, edits, publication and every record).
-Stop on auto, failure, uncertainty, changed evidence, fingerprint drift or pending mode mismatch.
-Stop if missing required tracker, product manager, issue writer or fix owner.
-Require separate Human approvals for sidecar write, each item and route, exact draft/batch, labels,
-uploads and comments. Keep rule verdicts and holds. No duplicate uploads.
+in that project. Stop if installed base is untrusted. Take only confirm and a private fingerprint.
+Repeat with original fingerprint as sole argument immediately before each consequential operation
+and after pauses: tracker calls, dispatch, uploads, edits, publication, record.
+Dispatch passes fingerprint and approved scope on; each owner re-checks before its own write and widens nothing.
+Stop on auto, failure, uncertainty, changed evidence, drift, pending mode mismatch, or without
+required tracker, product manager, issue writer or fix owner.
+Need separate Human approvals for sidecar write, each item and route, exact draft/batch, labels,
+uploads and comments. No duplicate uploads.
 Keep audit_key, filenames and paths local. Use only tracker_key for exact duplicate searches and issue footers.
 Decline or failed route: leave pending, no record. Never delegate consent or run unattended.`,
   'skill-writer': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.

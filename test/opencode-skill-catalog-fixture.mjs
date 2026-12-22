@@ -12,6 +12,8 @@ export function checkNotice(id, notice) {
       'behavior comparisons', 'Do not run evaluations or claim comparisons', 'worktree', 'lint', 'generator']
     : ['before any import, even a draft', 'after pauses', 'each consequential', '../../opencode/triage-confirm.mjs',
       'base is untrusted', 'confirm and a private fingerprint', 'original fingerprint', 'Stop on auto', 'pending mode mismatch', 'changed evidence',
+      // A dispatched owner publishes after the parent's last check, so the notice must hand the check on with the scope.
+      'Dispatch passes fingerprint and approved scope on', 'each owner re-checks before its own write', 'widens nothing',
       'separate Human approvals', 'exact draft/batch', 'labels', 'uploads and comments', 'No duplicate uploads',
       'tracker, product manager, issue writer or fix owner', 'Keep audit_key, filenames and paths local',
       'Use only tracker_key for exact duplicate searches and issue footers', 'no record'];

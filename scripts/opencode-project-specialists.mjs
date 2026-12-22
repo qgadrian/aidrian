@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
-import { reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
 
 const actions = new Map([
@@ -68,7 +68,7 @@ function declaredSkills(skills, id, warnings) {
 }
 
 function specialist({ directory, files }, id) {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(id) || reservedSpecialist(id)) {
+  if (!projectSpecialistId(id) || reservedSpecialist(id)) {
     throw new Error(`Invalid or reserved project agent ID: ${id}`);
   }
   const filename = `${id}.md`;

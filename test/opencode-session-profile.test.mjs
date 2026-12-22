@@ -185,6 +185,28 @@ test('unavailable session authorization stops only readable fresh coordinator ca
   }
 });
 
+test('the picker preserves digit-leading and long native choices only in session consent', async () => {
+  const ids = ['2nd-reader', 'reader-'.padEnd(81, 'a'), 'local_role'];
+  const agents = ids.map(id => ({ id, mode: 'subagent', hidden: false, permissions: [], system: 'Read.' }));
+  const state = fixture();
+  const saved = { projects: {}, cockpit: {} };
+  const picker = menu(state, saved, ['profiles', 'openai', 'session', ...ids, ':review'], [], agents);
+  await picker.run();
+  assert.deepEqual(state.alerts, []);
+  assert.deepEqual(saved, { projects: {}, cockpit: {} });
+  const stored = JSON.parse(JSON.stringify(state.stored));
+  assert.deepEqual(Object.keys(stored.metadata.aidrianNativeModels), ids);
+  const ctx = { location: { directory }, session: { get: async () => stored }, agent: { list: async () => ({ data: agents }) } };
+  const catalog = readCatalog();
+  for (const agent of ids) {
+    const event = { agent: coordinator, tool: 'subagent', sessionID: stored.id, input: { agent } };
+    await applyChoices(ctx, event, catalog);
+    assert.deepEqual(event.input, { agent, model: 'openai/gpt-6.3-astra#medium' });
+    delete stored.metadata.aidrianNativeModels[agent];
+    await assert.rejects(applyChoices(ctx, event, catalog), /missing role/u);
+  }
+});
+
 test('only selected native definitions get fixed direct calls in the confirmed directory', async () => {
   const permissions = [{ action: '*', resource: '*', effect: 'allow' }, { action: 'edit', resource: 'private-path', effect: 'deny' }];
   const role = { id: 'translator', mode: 'subagent', hidden: false, permissions, system: 'private-system',

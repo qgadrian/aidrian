@@ -50,9 +50,15 @@ export function reservedSpecialist(id) {
   return reserved.has(id) || id.startsWith('aidrian-');
 }
 
+// Project filename syntax only. Reserved names and catalog collisions are separate checks.
+export function projectSpecialistId(id) {
+  return typeof id === 'string' && /^[a-z0-9][a-z0-9-]*$/u.test(id);
+}
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function customId(id, catalog = {}) {
-  return typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id) && !reservedSpecialist(id) &&
+  const nativeOnly = typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id);
+  return (projectSpecialistId(id) || nativeOnly) && !reservedSpecialist(id) &&
     !Object.hasOwn(catalog, id) && !Object.hasOwn(catalog, `aidrian-${id}`);
 }
 

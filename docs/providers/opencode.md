@@ -38,6 +38,9 @@ node scripts/opencode-project-specialists.mjs /path/to/project local-reviewer lo
 
 Each ID must start with a lowercase ASCII letter or digit and contain only lowercase ASCII
 letters, digits and hyphens. The filename stem and frontmatter `name` must match it exactly.
+The named-profile picker accepts this syntax even for digit-leading IDs and IDs longer than
+80 characters. Native-only names with underscores must start with a lowercase ASCII letter
+and fit in 80 characters. Neither a packaged name nor its unprefixed alias is a custom choice.
 Project export and the native specialist picker reserve OpenCode built-ins (including hidden agents),
 the `main` session, `aidrian`, `coordinator`, `orchestrator`, `constructor` and the `aidrian-` prefix.
 Use a trusted, stable project root. Both directories below it must be real directories, and

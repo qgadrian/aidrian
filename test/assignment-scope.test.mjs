@@ -45,6 +45,16 @@ test('separate answers require handbacks without delaying urgent corrections', (
   assert.match(section, /urgent retractions or corrections.*#retracting-or-replacing-a-brief\) immediately/);
 });
 
+test('coordinators get the independent session protocol without a startup hook', () => {
+  assert.match(skill('orchestration'), /references\/briefs.md` before independent session exchanges/);
+  const section = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8')
+    .split('## Independent sessions\n')[1].split('\n## ')[0].replace(/\s+/g, ' ');
+  assert.match(section, /explicitly authorized.*original session ID.*unique request ID.*blocker and evidence requested.*Delivery leaves the blocker pending/);
+  assert.match(section, /resolution or definitive block, reply once to that authorized session.*request ID.*blocker.*evidence.*Never acknowledge a return/);
+  assert.match(section, /match the sender.*request ID.*blocker.*pending request.*Ignore stale or duplicate.*assignment, approval, role availability, latest state and ownership once/);
+  assert.match(section, /unfinished authorized work under supervision.*live work.*pause, cancellation, pending approval or missing owner/);
+});
+
 test('only a standalone quorum ends at the report', () => {
   const report = skill('quorum').split('## Report\n')[1];
   assert.ok(report.includes('Standalone, end here.'));

@@ -47,10 +47,14 @@ Use a trusted, stable project root. Both directories below it must be real direc
 each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
 Duplicate IDs or any failed selection leave stdout empty.
 
-Only stdout contains definitions. Review stderr for omitted tools, model settings, MCP servers
+Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
+without printing parser excerpts. Only exporter stdout contains definitions.
+Review stderr for omitted tools, model settings, MCP servers
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
-registers nothing and writes no files. Compare with existing definitions before manually copying
-missing entries into project `opencode.jsonc`. Avoid built-in or configured name collisions.
+registers nothing and writes no files. For the comparison below, manually add reviewed entries
+to `agents` in the project root's `opencode.json` (strict JSON). Check existing definitions
+first to avoid built-in or configured name collisions. OpenCode also accepts `opencode.jsonc`,
+but the comparison cannot verify entries there. Do not duplicate them across files.
 
 V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, then ask for
 mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
@@ -65,6 +69,35 @@ explicitly excluded. Plain IDs keep their names. Only skills in the plugin's Ope
 lose the `aidrian:` prefix (`aidrian:knowledge` becomes `knowledge`). Check the installed
 skill behind each ID before use. Every exported prompt requires reporting unavailable skills
 and unsupported checks as unresolved, even when no skill can load. No skill is installed or preloaded.
+
+For a **structural comparison only**, run this read-only checkout command against a trusted,
+stable project before each supervised dispatch or correction:
+
+```sh
+node scripts/opencode-project-compare.mjs /path/to/project local-reviewer translation-editor
+```
+
+Only root `opencode.json` is read for native definitions (strict JSON, unique keys, unlinked
+regular file up to 64 KiB). No config search, JSONC, Markdown overrides or layer merging.
+Use the original export IDs, including digit-leading names and names longer than 80 characters.
+Packaged names and their unprefixed aliases fail comparison. Declare tools explicitly.
+Unsupported mappings, ignored settings, conflicting
+declarations and unresolved skill IDs fail the check. Each `agents` entry selected must have
+the exported description, `mode: "subagent"`, exact exported `system` (CRLF accepted) and
+nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
+`disabled: false` are optional; other fields, including model overrides, are unsupported.
+The comparison rejects `{env:...}` and `{file:...}` anywhere in a selected native entry,
+including instructions and rule resources, without resolving them. A digest of a placeholder
+cannot attest the value OpenCode would load.
+
+Stop on failure or any change to the reviewed SHA-256 digests (source text and serialized
+native entry), even when both definitions still match. The report lists tool and skill IDs
+and ordered native actions and effects, not scoped resources. It neither compares rules
+to the exporter's `ask` defaults nor proves effective permissions, skill availability or
+profile consent. Review actual inherited and role rules including scopes, skill resolution
+and model in the running host. Reload stale state and preview and reapply the profile while
+idle after review. Do not dispatch an unverifiable role or resume across a definition change.
+Nothing is installed, registered, launched or written.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
@@ -2179,6 +2212,15 @@ the affected row, not its priced siblings. This does not change costs reported d
 
 A successful idle means the turn ended, not that the original assignment is complete.
 The [root startup reminder](../hooks.md#start-lines) is guidance, not a Stop check.
+With session guards off, coordinators can follow the same rule in the
+[orchestration briefs](../../plugins/aidrian/skills/orchestration/references/briefs.md#independent-sessions).
+Only an explicitly authorized exchange between independent sessions uses this route. Include the
+original session ID, a fresh request ID even for a recurring blocker, the blocker and evidence needed.
+Ask for one reply with that request ID, blocker, outcome and evidence on resolution or definitive block.
+Delivery alone leaves work pending. The owner matches sender, request ID and blocker to a pending request,
+ignores stale or duplicate replies and checks current scope, approvals,
+roles, ownership and live work before continuing under supervision. No acknowledgment, automatic idle
+prompt, extra permission or change to child dispatch follows.
 
 Work only in an attended task worktree. Never merge from OpenCode. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
@@ -2354,6 +2396,18 @@ one consistent host version throughout each run.
   transport, not model judgment, real confirmation or GitHub uploads.
 - A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
   `skill-writer` out of the installed catalog because its case runner uses Claude.
+  On macOS, `node scripts/opencode-skill-cases-proof.mjs` compares a disposable project copy with
+  the skill absent (tested on 2.6.6). Each arm starts with a fresh home and the same empty Git fixture.
+  Only the create and near-miss prompt bodies come from the shared evals, not their repository
+  scaffolds, permissions or graders. A scripted loopback provider requests the skill and checklist
+  only for create with the draft present. The proof checks catalog visibility, tool calls and returned
+  content, and no calls in the other three runs. It tests transport, not independent model selection,
+  false-positive rates, answer quality or improvement over baseline.
+  Separate probes on installed OpenCode 2.6.6 checked permission order and paths. After a blanket
+  deny, an exact project-relative read rule for `.opencode/skills/skill-writer/references/checklist.md`
+  allowed both relative and absolute read requests for that file and rejected a sibling `SKILL.md`.
+  An absolute rule rejected both forms. Appending a final `read` deny for `*` removed the read tool
+  from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
 - On 2.6.6 `node scripts/opencode-manual-skill-proof.mjs` showed that `autoinvoke: false` hides
@@ -2383,8 +2437,12 @@ The probe does not follow skill instructions or test model selection.
   Add `--duplicate` to search an inert local GitHub stand-in by title words, surface and update date,
   then by the clean source and tracker key from `pending`. The probe checks the exact searches exclude
   local keys, filenames and paths, records the matching issue against the original local audit key and
-  defers the access gap. This tests scripted transport, not human confirmation, model judgment, real
-  tracker operations, uploads or `auto` mode.
+  defers the access gap. Use `--decline` instead to decline issue and fix routing without recording
+  even a deferral. Both items stay pending, the checkout and audit files stay unchanged and the
+  recorder sees no calls. `--drop` records a local reason for dropping the finding and separately
+  defers the access gap, also without tracker calls. These scripted loopback trials cannot verify
+  human confirmation or model judgment. Live tracker operations, owner dispatch and uploads remain
+  manual checks outside the probe. It never exercises `auto` mode.
   The installed plugin does not offer this skill.
 - `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
   Registration neither installs the named writer nor grants tracker access or enforces draft mode.

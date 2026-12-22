@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -46,6 +46,46 @@ test('routing returns "always" docs first, then tagged docs, in bucket order and
 });
 
 const CODE_STYLE_DEFAULT = path.join(ROOT, 'plugins/aidrian/skills/knowledge/references/code-style.md');
+
+function coverage(cwd, tags, input, exit, expected) {
+  // process-proof: invalid stdin must exit 2 with fixed JSON on stdout and no input echoed to stderr.
+  const result = spawnSync(CLI, ['coverage', ...tags], { cwd, input, encoding: 'utf8' });
+  assert.equal(result.stderr, '');
+  assert.equal(result.status, exit, result.stdout);
+  assert.deepEqual(JSON.parse(result.stdout), expected);
+}
+
+test('coverage compares literal declarations with the current checkout’s route, without source labels', (t) => {
+  const first = validProject(t);
+  const { source, label } = localSource(t, first);
+  const personal = path.join(realpathSync(source), 'notes/habits.md');
+  const tags = ['testing', 'testing', 'code_style'];
+  const required = ['kb/rules.md', 'kb/sub/testing.md', personal, CODE_STYLE_DEFAULT];
+  const grouped = ['kb/{rules,sub/testing}.md', 'testing', 'read kb/rules.md', `${personal}\t${label}`, './kb/sub/testing.md'];
+  coverage(first, tags, JSON.stringify({ loaded_docs: grouped, deferred_refs: required }), 1, { status: 'missing', missing: required });
+  const covered = { status: 'covered', missing: [] };
+  coverage(first, tags, JSON.stringify({ loaded_docs: [...required, personal, 'extra.md'] }), 0, covered);
+  coverage(first, [], '{"loaded_docs":[]}', 1, { status: 'missing', missing: ['kb/rules.md', personal] });
+
+  const second = validProject(t);
+  writeConfig(second, { version: 1, knowledge: { defaults: { codeStyle: false } } });
+  bucket(second, { always: [], ...docs({ 'sub/testing.md': { summary: 'Dashboard.', tags: ['dashboard'] } }) });
+  coverage(second, tags, '{"loaded_docs":[]}', 0, covered);
+  coverage(second, ['dashboard'], '{"loaded_docs":[]}', 1, { status: 'missing', missing: ['kb/sub/testing.md'] });
+});
+
+test('coverage rejects malformed declarations, unknown tags and unresolved routes without echoing details', (t) => {
+  const project = validProject(t);
+  const error = { status: 'error', reason: 'invalid input or unresolved project' };
+  for (const input of ['private{', 'null', '[]', '{}', '{"loaded_docs":"private"}', '{"loaded_docs":["private",1]}']) {
+    coverage(project, [], input, 2, error);
+  }
+  const valid = '{"loaded_docs":[]}';
+  for (const tag of ['private_tag', '--private']) coverage(project, [tag], valid, 2, error);
+  coverage(tmpdir(), [], valid, 2, error);
+  rmSync(path.join(project, 'kb/rules.md'));
+  coverage(project, [], valid, 2, error);
+});
 
 test('a code_style route ends with the plugin default code-style doc, after the project docs of the tag', () => {
   const { buckets } = loadKnowledge(EXAMPLE);

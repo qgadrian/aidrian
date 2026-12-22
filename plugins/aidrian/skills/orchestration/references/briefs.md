@@ -4,6 +4,21 @@ What a brief from the `orchestrator` holds beyond its slice, and how to correct 
 Read it before the first brief, before you retract or replace a brief, before you send new work to an agent that
 handed back, and before several pull requests land on the default branch.
 
+For implementation follow the `knowledge` skill's `references/application.md` before dispatch and again
+on return: keep the expected tags with the brief and check current coverage before review.
+
+## Independent sessions
+
+Only for explicitly authorized exchanges, send the original session ID, a unique request ID, blocker and evidence requested.
+Delivery leaves the blocker pending. Include this instruction for the recipient:
+on resolution or definitive block, reply once to that authorized session with the request ID, blocker, outcome and evidence.
+Never acknowledge a return.
+
+Owner: match the sender, request ID and blocker to a pending request. Ignore stale or duplicate returns.
+Recheck current assignment, approval, role availability, latest state and ownership once.
+Resume only unfinished authorized work under supervision. Never duplicate live work or bypass a
+pause, cancellation, pending approval or missing owner. A still-blocked item stays blocked.
+
 ## The handoff file
 
 Every brief to an agent with a file tool or a shell names its machine handoff file on its own line:

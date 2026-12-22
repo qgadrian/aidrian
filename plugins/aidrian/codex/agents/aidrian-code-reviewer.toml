@@ -56,6 +56,8 @@ List every contract you consulted in `loaded_external_refs`, empty when none.
 
 ## Evidence standard for convention findings
 
+Independently check implementation and guidance by the `knowledge` skill's `references/application.md`.
+
 Every convention finding cites a project rule (doc and section) or a counter-example ratio measured in the codebase,
 such as 40 conforming call sites against 2 that differ. A finding with neither is taste: drop it before you report.
 

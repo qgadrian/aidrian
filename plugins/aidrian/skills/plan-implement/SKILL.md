@@ -34,6 +34,9 @@ except its base branch and re-entry sections, which it cites.
    which goes back to `planning-agent`; or on a status other than `ready` or `in-progress`,
    with a recommendation to review it first with the `plan-review` skill.
    An "implement anyway" from the Human goes in the report.
+   `ready` is the author's own verdict. With two or more implementation slices, none started, and no `plan-review` report of this
+   plan's current text in this session or its handoff brief, run that skill with `--findings-only` first:
+   a blocking finding stops the run, and the others go to the slice reviews.
    Apply the authority contract's **Named agents** check to the plan and its slices.
 4. **Gates.** A critical flow in the project's `product_sensitive` knowledge: a `product-manager` return where every `critical_flow[].sign_off` is `approved`,
    unless the plan records one; any other `sign_off` stops the run.

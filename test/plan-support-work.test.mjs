@@ -12,7 +12,14 @@ test('a plan is ready only when its checks can run and its owners can be dispatc
   assert.match(ready, /every required check can run as the plan stands/u);
   assert.match(ready, /both requires and forbids, or marks blocked, is an `Open questions` entry/u);
   assert.match(ready, /every `primary_owner` is an agent the running session can dispatch/u);
+  assert.match(ready, /Check every condition again on each revision/u);
   assert.match(ready, /every support slice.*names in `closure_criteria` the slice that calls it/u);
+});
+
+test('implementation does not start on a plan only its author called ready', () => {
+  const start = flat(text('skills/plan-implement/SKILL.md').split('## Phase 0: resolve the plan')[1].split('## Substitutions')[0]);
+  assert.match(start, /two or more implementation slices, none started, and no `plan-review` report/u);
+  assert.match(start, /`--findings-only` first: a blocking finding stops the run/u);
 });
 
 test('plan review blocks a check that cannot run and questions support work', () => {

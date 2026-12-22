@@ -117,7 +117,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | Build | What it does |
 | --- | --- |
 | `issue-implement` | Builds one issue to a draft pull request. A closure criterion proven by other tests changes without the Human. |
-| `plan-implement` | Builds a reviewed local plan to a draft pull request. A closure criterion proven by other tests changes without the Human. |
+| `plan-implement` | Builds a reviewed local plan to a draft pull request. A plan with several slices and no plan review to show gets one first, and a blocking finding stops the run. A closure criterion proven by other tests changes without the Human. |
 | `design-import` | Turns a Claude Design export into a design import and plan. |
 | `worktree-new` | Shows the plan first. Creation and any branch reuse need approval for that exact plan. Creation runs the project's configured bootstrap. |
 | `worktree-integrate` | Lands slice branches in order onto one task branch. |

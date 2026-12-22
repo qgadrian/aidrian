@@ -124,6 +124,9 @@ A plan is `status: ready` (decision-complete) only when ALL of:
   (`plan_kind: technical-design`), every `screens_covered` entry maps to a real screen ID in `docs/design-imports/<slug>/inventory.md`
 - `upstream_dependency` references resolve to slices in the same plan or are `null`
 
+Check every condition again on each revision, before you call the plan or a slice ready: a revision that lists a blocker for remaining
+work is not ready, whatever its earlier status.
+
 If any condition fails, return `status: open-questions` or `status: blocked` and stop.
 
 ## Re-entry contract

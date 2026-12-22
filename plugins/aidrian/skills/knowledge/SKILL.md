@@ -5,10 +5,8 @@ description: Load the project's rules from its .aidrian/ knowledge before planni
 
 # Project knowledge
 
-The aidrian plugin ships generic agents and skills.
-Each project brings its own rules as knowledge buckets: folders of Markdown docs, indexed in the project folder,
-`.aidrian/` at the repository root or the folder `.aidrian.json` names (`.aidrian/` below means that folder; `aidrian check` validates it).
-This skill says how to find and read them, and the defaults when a project says nothing.
+Knowledge buckets index Markdown docs in `.aidrian/` (the project folder at the root or set by `.aidrian.json`).
+Before planning, dispatching, implementing or reviewing a change, follow [Apply knowledge](references/application.md).
 
 ## Load before you work
 
@@ -17,7 +15,7 @@ This skill says how to find and read them, and the defaults when a project says 
    Your tags are your agent's knowledge tags, plus any tag your dispatcher or the task names.
    Add `product_sensitive` when the task touches what users see, money, data, or lifecycle rules.
 3. For anything else, search the docs' one-line summaries, and read the ones that fit the task.
-4. Read each doc once. Never read a whole bucket "to be safe".
+4. Read each doc once unless it changes. Never read a whole bucket "to be safe".
 
 With a shell, step 2 is `aidrian-knowledge route <tag>` and step 3 is `aidrian-knowledge search <words>`.
 When the command is not on your PATH, run it by the full path the start hook prints.

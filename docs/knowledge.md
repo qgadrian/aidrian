@@ -150,6 +150,15 @@ Use `route` for details: `coverage` gives only a fixed error.
 
 ### Compare declared reads
 
+Use the **same executable** for routing and both comparisons. An installed plugin and a branch checkout
+print different absolute paths for the same default. Pass the executable path in the implementation brief.
+
+The [application contract](../plugins/aidrian/skills/knowledge/references/application.md) separates three questions:
+which rules apply, which paths the owner reports reading, and whether the change follows the rules.
+The owner checks before editing. The dispatcher checks the current return before review against the brief's
+expected tags plus reviewed additions. Missing paths get one correction, then block the affected slice.
+Without a CLI compare the index and defaults manually. Without project setup coverage is unavailable.
+
 Run `aidrian-knowledge coverage testing code_style < handoff.json` in the assigned checkout with the expected tags.
 With no tags it checks only `always` docs. Standard input must be one JSON object with a `loaded_docs` array of strings.
 Only exact paths from the first column of `route` count, including absolute paths for local sources and plugin defaults.

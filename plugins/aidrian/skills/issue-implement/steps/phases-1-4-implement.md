@@ -54,6 +54,8 @@ For each slice:
    so it is the slice's required reviewer in step 6. No owner fits: stop and ask.
    When the slice may add a helper, run `helper-scout` first; its result is advisory.
 4. **Dispatch a fresh agent** with the brief from the authority contract, plus:
+   - the `knowledge` skill's `references/application.md` contract: establish expected tags before dispatch,
+     name the surface and checkout, and require the owner's pre-edit comparison and application evidence;
    - the closure gate: the commands the project's `testing` knowledge names for the changed files pass, and the docs it makes stale are updated;
    - when to escalate: scope grows past a small gap phase 4 lets it fix, product truth or a type is missing,
      a trust boundary or shared wrapper changes, or a hook would need bypassing;
@@ -61,6 +63,7 @@ For each slice:
    - implement and verify only, no commit yet; list each changed file in `pending_commit`.
 5. **Check what landed.** Before the slice's first dispatch, keep `git -C <worktree> rev-parse HEAD` as the slice base.
    After each dispatch:
+   - Before review check the current implementation handoff and repeat the coverage comparison by that contract.
    - `git -C <worktree> status --porcelain` matches the return's `pending_commit`. A file missing from either side:
      one retry with the same owner, then stop.
    - The commit-count guard: `git -C <worktree> rev-list --count <slice base>..HEAD` equals what the dispatch allowed, 0 or 1.
@@ -68,6 +71,8 @@ For each slice:
 6. **Review, before the commit.** The slice's diff is `git -C <worktree> diff <slice base>`, the index and the working tree,
    plus the untracked files `git -C <worktree> ls-files --others --exclude-standard` lists.
    Each reviewer's brief says that this work is uncommitted, so it reads and tests the working tree, not a commit.
+   Include the owner's evidence for independent review of conventions and guidance under `references/application.md`
+   in the `knowledge` skill. Require findings or a conformity explanation before commit.
    `code-reviewer` reviews it, running the full suite on the plan's last slice and the changed files' tests on the others,
    and in parallel `security-engineer` when the slice crosses a trust boundary or touches auth,
    sessions, tokens, tenancy, payments, webhooks, uploads, redirects, untrusted content, or privileged access.

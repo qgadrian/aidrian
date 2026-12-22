@@ -4,6 +4,9 @@ What a brief from the `orchestrator` holds beyond its slice, and how to correct 
 Read it before the first brief, before you retract or replace a brief, before you send new work to an agent that
 handed back, and before several pull requests land on the default branch.
 
+For implementation follow the `knowledge` skill's `references/application.md` before dispatch and again
+on return: keep the expected tags with the brief and check current coverage before review.
+
 ## The handoff file
 
 Every brief to an agent with a file tool or a shell names its machine handoff file on its own line:

@@ -24,6 +24,12 @@ A person starts the fresh session to resume a brief.
 
 ## Agents
 
+For issue and local-plan work, plan guidance and index changes with the code that needs them.
+Direct and dispatched implementers give reviewers `knowledge_application` (rule, example and decision per
+surface) and `docs_impact` (paths and reason, even when none). Reviewers check behavior and guidance against
+the working tree before commit; [declared reads](knowledge.md#compare-declared-reads) alone cannot earn approval.
+These are shared instructions for Claude Code, Codex and OpenCode, not host-enforced reads.
+
 Claude Code names each agent `aidrian:<agent>`, and Codex `aidrian-<agent>`.
 OpenCode uses `aidrian-<agent>` for [manually exported roles](providers/opencode.md#optional-agent-definitions).
 A project's own agent wins over the plugin's for the work it covers: [Project agents](knowledge.md#project-agents).

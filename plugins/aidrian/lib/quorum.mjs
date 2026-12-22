@@ -16,8 +16,8 @@
 //           answer, or, with `--ledger`, what happens after a product ruling, as one JSON line; docs/config.md has the table
 //   provisional records that work continues on a product ruling, only on a ledger that passes `check` with no exemption
 // The schemas in quorum/*-schema.mjs are the one source of truth for these files. For its callers, this file re-exports
-// every name it exported before the split; the modules' other exports are shared only among themselves. `check` runs no
-// command but `git ls-files`, and never executes what a citation names.
+// every name it exported before the split; the modules' other exports are shared only among themselves.
+// `check` never executes what a citation names.
 
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,7 +33,7 @@ import { POSITION_IDS } from './quorum/decide-schema.mjs';
 import { carriesMode, modeOf, sameModelProblems, schemaOf, schemaProblems } from './quorum/ledger.mjs';
 import { answerProblems, checkLedger, completeProblems, idProblems, mergeProblems, modeProblems } from './quorum/plan-check.mjs';
 import { MAX_MODE_OBJECTIONS } from './quorum/plan-schema.mjs';
-import { checkProductLedger, productStops } from './quorum/product-check.mjs';
+import { checkProductLedger, checkProductQuestion, productStops } from './quorum/product-check.mjs';
 import { PRODUCT_DISPATCHES, PRODUCT_LEDGER_SCHEMA, PRODUCT_LOOP_DISPATCHES } from './quorum/product-schema.mjs';
 import { fail, PROVISIONAL_USAGE, provisionalCommand, ROUTE_USAGE, routeCommand } from './quorum/route-cli.mjs';
 import { markerOnRecord } from './quorum/route.mjs';
@@ -52,7 +52,7 @@ export { isClearCall, ROUTED_DOMAINS, routeAfterRuling, routeFor } from './quoru
 export { inferenceProblems } from './quorum/verdicts.mjs';
 
 // The top folder of the checkout `cwd` is in: the nearest folder above it that holds `.git`, a folder in a main
-// checkout and a file in a linked worktree. Found without running git, so `check` runs no command but `git ls-files`.
+// checkout and a file in a linked worktree. Found without running git.
 export function checkoutTop(cwd) {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     if (existsSync(path.join(dir, '.git'))) return realpathSync(dir);
@@ -154,10 +154,10 @@ export const commands = {
         if (!root) return fail('run it inside a git repository');
         const [file] = positionals;
         let ledger;
-        let plan;
+        let bytes;
         try {
           ledger = JSON.parse(readFileSync(file, 'utf8'));
-          plan = readFileSync(values.plan, 'utf8');
+          bytes = readFileSync(values.plan);
         } catch (error) {
           return fail(error.message);
         }
@@ -165,9 +165,12 @@ export const commands = {
         // or with the runners, a Human answer that fits no objection, a merge that does not fit, a mode rule broken, or a
         // complete ledger left unfinished stops the check before it writes anything. The ids are checked before any line
         // that prints one. A decide ledger is held to the decide rules only.
+        const plan = bytes.toString('utf8');
         const product = modeOf(ledger) === 'product';
         const decide = modeOf(ledger) === 'decide';
         const invalid = product ? productStops(ledger, () => (ledger.status === 'open' ? quorum().product.maxLoops : undefined)) : schemaProblems(ledger, schemaOf(ledger));
+        const question = !invalid.length && product ? checkProductQuestion(ledger, { root, plan, bytes, env }) : null;
+        if (question) invalid.push(...question.problems);
         if (!invalid.length && !product) invalid.push(...(decide ? decideIdProblems(ledger) : idProblems(ledger)));
         if (!invalid.length && !product) {
           // An open plan ledger that carries `mode` is held to the configured objection cap, so only it reads config.json.
@@ -181,7 +184,9 @@ export const commands = {
           return 1;
         }
         const markerStatus = product && ledger.provisional !== undefined ? markerOnRecord(projectAt(cwd), ledger.provisional.marker) : null;
-        const { problems, escapes, stale } = (product ? checkProductLedger : decide ? checkDecideLedger : checkLedger)(ledger, { root, plan, env, read: reader(root), markerStatus });
+        const { problems, escapes, stale } = (product ? checkProductLedger : decide ? checkDecideLedger : checkLedger)(ledger, {
+          root, plan, env, read: reader(root), markerStatus, currentPersonas: question?.currentPersonas,
+        });
         for (const escape of escapes) console.error(`${file}: warning: ${escape}`);
         // A complete ledger whose rulings lost their evidence is not settled any more: exit 1, unwritten, so it is not reused.
         if (stale.length) {

@@ -5,8 +5,26 @@ developer. The project writes each one as a knowledge doc, and the `persona-audi
 person and reports what they would hit: friction, confusing copy, missing or wrong translations, dead ends, and
 whether each of their tasks can be done. Personas are synthetic: a run is a lead for the Human, not a substitute for real users.
 The `quorum` skill's product mode also interviews one before a decision's options exist, and walks it through the recommendation, as a hypothesis no ruling may rest on alone.
-A team that sets [review later](config.md#automatic-product-quorums) lets work continue on such a recommendation until the Human reviews it,
+A team that sets [review later](config.md#automatic-product-quorums) can let work continue on an automatically started recommendation until the Human reviews it,
 so the report says the end user was simulated.
+
+## Comparing two personas
+
+Ask the `quorum` skill, for example: `quorum product --personas buyer,seller Who should see a receipt?`
+This is a skill input, not a shell command. Use exactly two distinct ids and question text, not a file.
+Both must uniquely identify valid, indexed persona docs in the repository. The run stops before dispatch
+if either is unavailable. It never substitutes another persona.
+
+The two simulated users answer the same questions independently. Each then walks through the draft with the
+other's answers in view. Agreement and uncertainty are valid responses. The report connects any UX critique
+and simulated reactions to the owner's changes or reasons for keeping the draft. It separates judgment from
+evidence and names unresolved differences. Only the Human approves action. Reopen the generated question file without the selector
+to return to the same pair; a deferral waits even under review later.
+
+For an ordinary or paired discussion, add “Decide this question” to the current request for a clear choice
+instead of a recommendation and a question. The owner's checked choice comes first, with its reason,
+trade-off and what could change it. It grants no permission to act. On replay an earlier Human answer
+still governs; otherwise ask explicitly for a choice again to get one.
 
 ## The persona contract
 

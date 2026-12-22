@@ -1983,6 +1983,10 @@ to its completed result. Ignore identities in answers. Wait for delivery before 
 two launches need two returns, even if they finish in reverse order. A nested coordinator without dispatch
 or delivery returns the gap to the parent for root coordination, rather than waiting in a shell.
 
+For an attended [two-persona discussion](../personas.md#comparing-two-personas), export the product roles
+and use separate children for the two witnesses. Neither the shared ledger fixtures nor the plan probe
+verifies live interview isolation, relay or the missing-persona stop.
+
 The scripted transport trial covers standalone agent-only plan quorum, not the embedded triggers.
 On macOS with OpenCode 2.6.6, run `nice -n 19 node scripts/opencode-quorum-proof.mjs` from a committed checkout.
 The probe installs `HEAD` from a disposable local Git source and uses a loopback provider. It compares

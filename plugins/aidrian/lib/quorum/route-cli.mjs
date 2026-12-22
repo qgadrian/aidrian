@@ -11,7 +11,8 @@ import { projectAt } from '../project.mjs';
 import { issueHeld, readUnattendedMark } from '../unattended-mark.mjs';
 import { reader, shown } from './citations.mjs';
 import { modeOf } from './ledger.mjs';
-import { checkProductLedger, productStops } from './product-check.mjs';
+import { checkProductLedger, hasPersonaHeader, productStops } from './product-check.mjs';
+import { paired } from './product-schema.mjs';
 import { isClearCall, ledgerRoute, productInForce, routeFor, secondLookGap } from './route.mjs';
 
 const ROUTE_EXIT_BAD = 3;
@@ -117,6 +118,7 @@ function provisionalCommand(args, { cwd, root, env, print }) {
     return 1;
   };
   if (modeOf(ledger) !== 'product') return refuse(['only a product ledger takes provisional']);
+  if (paired(ledger) || hasPersonaHeader(plan)) return refuse(['paired personas never continue provisionally']);
   const { provisional: held, ...bare } = ledger;
   if (held !== undefined && held?.marker !== values.marker) return refuse([`the ledger already records ${shown(String(held?.marker))}`]);
   const marked = { ...bare, provisional: { marker: values.marker } };

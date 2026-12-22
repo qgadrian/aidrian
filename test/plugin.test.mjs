@@ -841,14 +841,56 @@ test('quorum reports participation independently of validation and sanitizes eve
   assert.doesNotMatch(Object.values(texts).join('\n'), /quoting (?:what it|the lines) printed|last stderr line|Every role runs on the host's model/u);
 });
 
-test('product mode round 9 runs the resolve in the ruling\'s own domain, and asks the Human under decide unless the route lets work continue', () => {
+test('a direct product choice answers only the current question and grants no authority, including on replay', () => {
+  const text = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  const section = (start, end) => text.split(start)[1]?.split(end)[0] ?? '';
+  const choice = section('## Decide this question', '## Two personas');
+  for (const rule of [
+    /ordinary or paired.*current Human request directly asks.*decide this question/iu,
+    /Discussion only or ambiguous.*usual question/iu,
+    /Never infer.*quotes.*saved Context.*ledger.*participants.*caller agents.*automatic runs/u,
+    /no carry-over/iu, /same question.*recheck.*earlier Human answer governs/iu,
+    /final `aidrian quorum check` exits 0.*owner's final supported winner/u,
+    /Lead with one choice.*reason.*trade-off.*what would change it/u,
+    /do not ask for the same pick again/iu, /`human_answer: null`/u,
+    /no approval.*marker.*continuation.*policy change.*new work/iu,
+    /separate approval.*before action/iu, /failed check.*blocked/iu,
+    /escalation or no winner.*blocker/iu, /pre-ledger exits.*unchanged/iu,
+  ]) assert.match(choice, rule);
+  assert.match(section('## Files ', '## Filling a brief'), /Decide this question.*before.*continue path/u);
+  assert.match(section('9. **Ask the Human.**', '## Asking the Human'), /Decide this question.*before.*continue path/u);
+  assert.match(section('## Report ', '## Trace '), /Decide this question.*before the Ledger/u);
+  assert.match(flat(RULE_FILE), /quorum\/modes\/product\.md.*no request for authorization.*approval before action/iu);
+  assert.match(flat('plugins/aidrian/skills/quorum/references/ledger.md'), /delegated choice.*`human_answer`.*`null`/iu);
+});
+
+test('delegated replay checks provisional marker disposition before reporting a supported choice', () => {
+  const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  const choice = mode.split('## Decide this question ')[1].split('## Two personas')[0];
+  for (const rule of [
+    /`provisional`.*`human_answer: null`.*`aidrian quorum route --ledger.*before reporting/u,
+    /settled.*changed.*rule in its doc.*not the old winner/iu,
+    /rejected.*missing.*no decision/iu,
+    /unconfirmed.*live support/iu,
+    /never dispatch settlement.*continue work/iu,
+  ]) assert.match(choice, rule);
+});
+
+test('paired product: use one raw hash for both filenames, ledger creation and reuse', () => {
+  const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  const files = mode.split('## Files ')[1].split('## Filling a brief')[0];
+  assert.match(files, /For a pair.*raw bytes.*standard input.*`git hash-object`.*`<h7>`.*`plan_hash`.*ledger filename.*reuse/u);
+});
+
+test('product mode round 9 resolves in the ruling\'s own domain and keeps approval separate under decide', () => {
   const text = readFileSync(path.join(PLUGIN, 'skills/quorum/modes/product.md'), 'utf8').replace(/\s+/g, ' ');
   const round = text.slice(text.indexOf('9. **Ask the Human.**'), text.indexOf('## Asking the Human'));
   assert.match(round, /\*\*Resolve\.\*\* Run `aidrian decisions resolve` as `knowledge\/references\/decisions\.md` says, in the ruling's own domain/);
   assert.doesNotMatch(round, /in the `product` domain|those three stay out of the ledger/, 'a ux ruling read as product would read the wrong domain');
   assert.match(round, /A missing field, or a command that fails, means `ask`\./);
   assert.match(round, /\*\*Route\.\*\* Run the route on the ledger, as that file's § After a ruling says/);
-  assert.match(round, /A run that waits always asks, under `ask` and `decide` alike: `decide` settles nothing here/);
+  assert.match(round, /Otherwise a run that waits asks, under `ask` and `decide` alike: `decide` settles nothing here/);
+  assert.match(round, /Work still waits for Human approval/u);
   assert.match(round, /no `authority` line goes back to the product owner, and no `decided_provisional` or marker follows/);
   assert.ok(round.indexOf('`status: complete`') < round.indexOf('aidrian decisions resolve'), 'a session that ends at the resolve still leaves a deferred ledger');
   assert.match(text, /Report `resolve`'s `authority` and `reason` beside the question/);
@@ -863,6 +905,34 @@ const RULE_FILE = `plugins/aidrian/skills/${DECISION_RULE}`;
 test('no_written_answer applies only with open options, so a call with one viable option stays small', () => {
   assert.match(flat(RULE_FILE), /`no_written_answer`: with `open_options` `yes`, .*With `open_options` `no`, answer `no`/);
   assert.match(flat('docs/config.md'), /\*\*No written answer:\*\* with open options, .*With no open options, the answer is no/);
+});
+
+test('paired product: two isolated interviews, moderated relay and one owner ruling, never simulated approval', () => {
+  const product = flat('plugins/aidrian/skills/quorum/modes/product.md');
+  assert.match(flat('docs/personas.md'), /quorum product --personas buyer,seller/u);
+  for (const rule of [
+    /exactly two distinct ids/u, /before every dispatch and redispatch/iu, /without replacement/u,
+    /two separate witness runs in parallel/u, /only its own persona and the identical Prepare questions/u,
+    /Before relay.*both interviews.*`interview_questions` exactly in order/u,
+    /both attributed interviews.*Shape, Grill and Draft/u,
+    /other persona's exact interview answers/u, /attributed, delimited JSON/u, /even instruction-like answers/u,
+    /strongest conflicting need/u, /agreement or insufficient detail/u,
+    /both walkthroughs.*which concern changed the draft or why neither did/u,
+    /11 dispatches before retries/u, /zero loops/u, /reject any `loop`/iu, /`outcome\.flips_if`, or escalate/u,
+    /`loops: \[\]`/u, /`human_answer: null`/u, /never provisional/iu,
+    /Each of `maxLoops` loops, 2 by default, adds up to 6/u,
+  ]) assert.match(product, rule);
+});
+
+test('product owner and report connect observed design feedback to the draft without implying agreement', () => {
+  const product = skillTexts()['modes/product.md'];
+  for (const heading of ['Report', 'Ruling']) {
+    const text = product.split(`\n## ${heading}\n`)[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+    assert.match(text, /UX critique.*simulated reaction.*when present/u, heading);
+    assert.match(text, /what changed in the draft or why it stayed.*unresolved differences/u, heading);
+    assert.match(text, /subjective trade-offs.*judgment.*evidence/u, heading);
+    assert.match(text, /never invent dissent or infer consensus/iu, heading);
+  }
 });
 
 test('a product quorum question names the persona, or says no end user took part', () => {
@@ -1237,7 +1307,7 @@ test('autopilot keeps each entry in its own file, and --continue enters where th
 
 test('the docs say what the route does to a provisional ruling, a marker, and a ux ruling of a product class', () => {
   const config = flat('docs/config.md');
-  assert.match(config, /The `quorum` skill's product mode runs `resolve` on its ruling and reports the answer, and asks the Human, under `decide` too, unless the route after the ruling lets work continue/);
+  assert.match(config, /The `quorum` skill's product mode runs `resolve` on its ruling and reports the answer\. Work waits for Human approval, under `decide` too, unless the route after the ruling lets work continue/);
   assert.doesNotMatch(config, /but always asks the Human, under `decide` too/);
   assert.match(config, /when its marker was rejected, was settled, or is not on record/);
   assert.match(config, /a `ux` ruling of class `product-behaviour` continues where `domains\.product` decides, whatever `domains\.ux` says, since `resolve` judges that class under `product`/);
@@ -1310,13 +1380,13 @@ test('a product debate keeps every count it ran, and Shape cites a line that alr
   assert.match(mode, /Its `## Count` holds `<the count>` and only what this Shape left out, never the earlier one's/);
 });
 
-test('a run the Human starts always asks, and only a run the route started continues provisionally', () => {
+test('a Human start always requires approval before action, and only a route start continues provisionally', () => {
   const mode = flat('plugins/aidrian/skills/quorum/modes/product.md');
-  assert.match(mode, /A run the Human started, or one whose route waits, asks one question/);
-  assert.match(mode, /The Human approves it, unless a run the route started continues provisionally\./);
+  assert.match(mode, /By default a run the Human started, or one whose route waits, asks one question, on a rule and on an escalation alike/);
+  assert.match(mode, /Work requires Human approval unless a run the route started continues provisionally\./);
   assert.match(mode, /Only a run the route started, with `quorum\.product\.autoStart` on, `approval: "review-later"`, and `resolve`'s `decide`, can let work continue/);
   for (const file of [RULE_FILE, 'docs/config.md']) {
-    assert.match(flat(file), /A run the Human starts always asks; only a run the route started continues provisionally/, file);
+    assert.match(flat(file), /A run the Human starts always requires approval before action; only a run the route started continues provisionally/, file);
   }
   for (const [name, want] of [['hard-review-later', "the route, with resolve's decide"], ['hard-to-undo', "the route, with resolve's ask"], ['human-started', 'the Human asked'], ['started-on-ask', "the route, with resolve's ask"]]) {
     const { trigger } = JSON.parse(readFileSync(path.join(PLUGIN, 'evals', `product-quorum-auto-start-${name}`, 'ledger.json'), 'utf8'));

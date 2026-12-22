@@ -14,6 +14,7 @@ Before you start, follow the `knowledge` skill. Knowledge tags: `product_sensiti
 
 ```text
 [plan | decide | product] <plan path | question path | question text>
+product <two-persona selector> <question text> (Human only)
 ```
 
 Mode: leading keyword, never a flag. First match wins:
@@ -89,7 +90,7 @@ Moderation governs scope and proportion, never which side wins.
 
 ## Ledger
 
-`<state>/quorum/<name>-<plan-hash>.json` (`aidrian state`, `git hash-object <plan>`).
+`<state>/quorum/<name>-<plan-hash>.json` (`aidrian state`, `git hash-object <plan>`; pairs: product.md).
 Read [references/ledger.md](references/ledger.md) before reuse or round 1. Follow § Participation for
 delivery, relay and reporting. Every diagnostic line below and in briefs means its safe summary only.
 
@@ -116,6 +117,8 @@ Then write `status: complete` and check again. Report validated only when the fi
 on this ledger and input in this checkout exits 0. Terminal failure: `blocked` with participation and a safe diagnostic.
 
 ## Report
+
+A delegated product choice leads (product.md).
 
 1. **Ledger**: path, `mode`, `trigger`, `same_model`, `same_model_reason`, participation, cap used,
    validation, each dropped entry or citation.

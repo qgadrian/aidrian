@@ -9,6 +9,7 @@ import { isObject } from '../fs.mjs';
 import { committedConfigFile } from '../project.mjs';
 import { shown } from './citations.mjs';
 import { saysText } from './ledger.mjs';
+import { paired } from './product-schema.mjs';
 
 // The deciding agent's five answers on how hard a call is, in the order docs/config.md gives them.
 const HARDNESS_QUESTIONS = 5;
@@ -131,6 +132,7 @@ export function routeAfterRuling({ autoStart, approval }, ledger, answer, domain
   const human = (reason) => waits('human', reason);
   if (!ROUTED_DOMAINS.includes(domain)) return waits('as-today', otherDomain(domain, answer !== null));
   if (!isObject(ledger) || ledger.mode !== 'product') return human('this is no product ledger');
+  if (paired(ledger)) return human('only the Human can settle a two-persona discussion');
   if (ledger.human_answer === undefined) return human('the ledger lacks human_answer');
   if (ledger.human_answer !== null) return human('the Human has answered, so the Human\'s answer governs, not the recommendation');
   const gap = rulingGap(ledger);

@@ -2132,7 +2132,7 @@ Three commands read the group, so the skill text never parses this file:
 - `aidrian quorum roles plan` and `aidrian quorum roles decide` read the whole group, `maxObjections` included,
   and print that mode's roles, judge, and caps as one JSON line, which the coordinator follows. The decide caps are `3N + 2 + C` for each position count N
   from 2 to 4, where C counts the first N positions whose runner is Codex: 9, 12, and 16 with the defaults.
-  `aidrian quorum roles product` reads it too; a product run makes at most 10 dispatches, plus 6 per loop: 22 with the defaults, and up to 2 counts of real data outside that cap.
+  `aidrian quorum roles product` reads it too; the budget is 10 dispatches plus 6 per allowed loop: 22 with the defaults, and up to 2 counts of real data outside that cap.
 - `aidrian quorum route` reads `quorum.product.autoStart`, `approval`, and `maxAutoRuns` from the base branch:
   [Automatic product quorums](#automatic-product-quorums).
 
@@ -2157,7 +2157,7 @@ on defaults the project did not choose.
 | `quorum.product.ux.agent` | `"ux-specialist"` | Grills the options for what a user would hit. |
 | `quorum.product.engineer.agent` | `"architect"` | Grills the options for cost and risk. |
 | `quorum.product.maxLoops` | `2` | How many times a product run may go back after a walkthrough, a whole number from 1 to 5. |
-| `quorum.product.autoStart` | `false` | Whether a hard product call runs the quorum with no Human asking for it. A run the Human starts always asks; only a run the route started continues provisionally. |
+| `quorum.product.autoStart` | `false` | Whether a hard product call runs the quorum with no Human asking for it. A run the Human starts always requires approval before action; only a run the route started continues provisionally. |
 | `quorum.product.approval` | `"first"` | `"first"`: the Human approves, and work on that decision waits. `"review-later"`: work continues on the recommendation, recorded as provisional and reviewed in a batch. |
 | `quorum.product.maxAutoRuns` | `3` | The most automatic runs in one session, a whole number from 1 to 10. Beyond it, a hard call waits for the Human with no quorum. |
 
@@ -2173,13 +2173,17 @@ on defaults the project did not choose.
 
 ### Who plays the end user
 
-No key turns a persona on, and none names one. In a product run a persona takes part whenever the project has a usable one:
+No key turns a persona on, and none names one. By default a persona takes part whenever the project has a usable one:
 each doc the knowledge index tags `personas`, other than `product-access` and any with an `aidrian lint personas` problem, is a candidate,
 and the run picks the one the decision changes most.
 With no candidate, no end user takes part, and the report warns about it.
 The question to the Human names the persona, or says no end user took part.
 To add a persona, add its doc: see [Personas](personas.md).
 `aidrian-knowledge route personas` lists the docs tagged `personas` before a run starts.
+
+Only the Human can [select two personas](personas.md#comparing-two-personas). Both use the configured witness
+agent in separate runs. A full pass takes 11 dispatches before retries, under the same budget with the same
+retry limit and separate counts. Paired rulings have zero loops regardless of `maxLoops` and never continue provisionally.
 
 ### Automatic product quorums
 
@@ -2272,8 +2276,10 @@ Case does not count, on any disk: two docs that differ only by case both ask, wh
 A symlink counts as both its own path and its target's, in `--doc` and in `escalateDocs`; a link whose target is outside the project asks.
 `aidrian decisions resolve --vocab` prints every class and reversibility question with its definition;
 `lib/decisions.json` is the one place the built-in ones live, and the base branch's [`decisions.classes`](#project-classes) adds the project's.
-The `quorum` skill's product mode runs `resolve` on its ruling and reports the answer, and asks the Human, under `decide` too,
+The `quorum` skill's product mode runs `resolve` on its ruling and reports the answer. Work waits for Human approval, under `decide` too,
 unless the route after the ruling lets work continue: [Automatic product quorums](#automatic-product-quorums).
+The Human can directly ask for a [choice for this discussion](../plugins/aidrian/skills/quorum/modes/product.md#decide-this-question).
+That skips repeating the pick, not approval before action. No setting or route changes.
 The `persona-audit-triage` skill runs `resolve` on a held finding's product decision, reports the answer, and always asks.
 
 The first rule that matches wins:

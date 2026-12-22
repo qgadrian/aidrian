@@ -521,7 +521,7 @@ Two commands keep a ledger honest, `roles` tells the skill who runs each role, `
   `rejected` objection with no rebuttal or concession, or an invalid ruling or rebuttal, as after cited code changed.
   An unflagged valid partial accept's first ruling counts even on an escalated or answered objection, since its
   accepted part stands. A flagged one does not count: the flag escalated its accepted part too, so it is the Human's.
-  Such a ledger is not written back, so it is not reused. It runs no command but `git ls-files`. PLAN and the ledger
+  Such a ledger is not written back, so it is not reused. Citation checks run no command but `git ls-files`. PLAN and the ledger
   may live anywhere, such as this folder.
   On every ledger, it exits 1 on a `merged` objection with a ruling or a rebuttal, or whose `merged_into` names no
   objection, one of its own adversary, or one that is merged or an opinion, or one whose citations are not all among
@@ -554,14 +554,38 @@ and on a `complete` ledger whose fact has `settles_from_data` true, or left out 
 so the Human is never asked over a count nobody ran. A `complete` ledger written before these fields stays valid.
 An optional `provisional: { marker }` records work continuing on the recommendation under the decision marker `marker` names.
 An optional `second_look: { agent, sign_off, reason }` records the second look on the ruling, which the writer reads.
-`provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings, so it exits 1 on it only in these cases, where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,
-a missing Ruling field or `flips_if` boolean, a `trigger` other than `the route, with resolve's decide`, or a fact with `could_harden_undo` true. With no `provisional`, any `trigger` stays valid. `settles_from_repo` true stays allowed. It also exits 1 on a `marker` no decision marker can hold.
+For an ordinary run `provisional` is valid on a `rule` and never on an `escalate`. `check` reads no settings to grant continuation. It exits 1 where no setting could let `route --ledger` continue: a ledger not `complete`, a ruling that does not rule,
+a missing Ruling field or `flips_if` boolean, a `trigger` other than `the route, with resolve's decide`, or a fact with `could_harden_undo` true. With no `provisional`, any ordinary `trigger` stays valid. `settles_from_repo` true stays allowed. It also exits 1 on a `marker` no decision marker can hold.
 Product files live under `quorum/product/`. `check` exits 1 when a `complete` ledger misses a case, the ruling, or a rule's outcome.
 On an unanswered `complete` ledger, it also exits 1 on an invalid premise, a winner resting only on the persona doc, or a winner whose case lost its evidence; on an open one it prints each as a line.
 A `provisional` ledger whose marker is `unconfirmed` or `confirmed` is exempt from those exits, as an answered one is, since implementing the recommendation can change the code its cases quote, and it prints each as a line.
 `check` looks the marker up in the indexed docs: once it is rejected or not on record, as after `aidrian decisions undo` or before the marker is written, the exemption ends, and dead citations exit 1 as on any unanswered ledger, so the next run starts over. A ledger whose citations hold still passes.
 What no code change can cause still exits 1 on a `provisional` ledger: a ruling whose `tested` or `inferences` miss what it rules on, or a rule with no supporting verdict on its winner's case.
 A ledger holding both passes with the full exemption, and `human_answer` governs.
+
+For [two personas](personas.md#comparing-two-personas), the title is followed by `## Personas`, one JSON
+array of two normalized repository-relative paths in selection order, then `## Context`. Text in Context
+is not metadata. `check` requires this header and the paired fields together. Before reuse, even with an answer,
+it checks `plan_hash` with `git hash-object --stdin` on the full question and rechecks the selected personas.
+Use that same raw byte hash for the question filename's seven-character suffix, the ledger filename and lookup.
+`witness` and `second_witness` name distinct regular files inside the checkout, in header order and in
+`persona_docs`. Adding an unrelated persona neither changes that list nor invalidates an answer. Neither recorded
+nor currently indexed personas can independently support a winner, even through aliases. Each interview repeats
+`interview_questions` in order with one nonblank answer per question. Completion requires both walkthroughs
+and a nonblank `draft.walkthrough`. Every pair needs `sizing`; at completion each flipping fact needs
+`count` unless `settles_from_data` is false. Only ordinary ledgers can predate these fields.
+
+`loops` stays empty, `trigger` is `the Human asked`, and only a nonblank Human answer settles the pair.
+`check` rejects a provisional pair. Even on unchecked JSON either paired field makes `route --ledger` wait
+without a settlement dispatch. `provisional` refuses either field or the question header, leaving the ledger unchanged.
+
+A [direct request to decide this product question](../plugins/aidrian/skills/quorum/modes/product.md#decide-this-question)
+changes the reply, not the record. For an ordinary or paired discussion the owner's checked choice leaves
+`human_answer` at `null` and grants no approval or continuation. Reuse rechecks the same question, honors any
+earlier Human answer and never assumes the previous request to decide still applies.
+For an unanswered provisional record, check the route and marker first. A settled marker points to the
+current rule, which may differ from the recommendation. A rejected, missing or unreadable marker blocks
+the choice. An unconfirmed marker still requires live evidence. Delegation never starts settlement or work.
 
 A decide-mode ledger carries `mode: decide`. Advocates argue 2 to 4 positions on a question, and the architect rules
 which one the evidence supports. The question is a file, `quorum/questions/<slug>-<h7>.md`.

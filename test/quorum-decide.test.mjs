@@ -1,12 +1,16 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 import { CASE_SCHEMA, CROSS_SCHEMA, DECIDE_LEDGER_SCHEMA, DECIDE_REBUTTAL_SCHEMA, LEDGER_SCHEMAS, commands, governingWinner, modeOf, schemaProblems } from '../plugins/aidrian/lib/quorum.mjs';
-import { cli, temp, write, project, cite, objection, ledger, legacy, PASSING, planLedger, accepts, rejects, concede, fakeCodex, codexRun, ANSWER, REBUTTALS, SKILL, skillTexts, ASKED, position, stand, point, answer, tested, FIRST, decision, decideLedger, decideProject, productLedger } from './quorum-fixture.mjs';
+import {
+  cli, temp, write, project, cite, objection, ledger, legacy, PASSING, planLedger, accepts, rejects, concede, fakeCodex, codexRun, ANSWER, REBUTTALS,
+  SKILL, skillTexts, ASKED, position, stand, point, answer, tested, FIRST, decision, decideLedger, decideProject, productLedger,
+  indexPersonas, PAIR, PAIRED_QUESTION, pairFields, QUESTION, ROUTE_DECIDE, writeQuestion,
+} from './quorum-fixture.mjs';
 
 const FAILS = cite('code', 'src/app.js:1', 'not in the file');
 const escalated = { decision: 'escalate', winner: null, change_or_reason: 'cap reached, 8 of 8 dispatches', citations: [PASSING.adr], tested: [], inferences: [] };
@@ -651,6 +655,223 @@ test('the objection cap is never hard-coded where the coordinator keeps objectio
 
 // Product mode: a recommendation the Human settles, with no rebuttal round and a persona no ruling may rest on alone.
 const PERSONA_REF = 'docs/waiter.md#Who';
+
+function pairedProject(t, paths = PAIR) {
+  const d = decideProject(t);
+  write(d.root, '.aidrian/config.json', '{"version":1}');
+  indexPersonas(d.root, paths);
+  const ledger = productLedger({ ...pairFields(), plan: d.question, plan_hash: writeQuestion(d), outcome: { conditions: [], flips_if: [], disputes: [] } });
+  const refuses = async (value, message, asProcess = false) => {
+    const result = await d.check(value, d.question, { asProcess });
+    assert.deepEqual([result.status, result.untouched], [1, true], result.stderr || result.stdout);
+    assert.match(result.stderr, message);
+  };
+  return { ...d, ledger, refuses };
+}
+
+test('paired product: both interviews match Prepare exactly, both walkthroughs complete, no loop or provisional approval', async (t) => {
+  const { ledger, check, refuses } = pairedProject(t);
+  assert.deepEqual(schemaProblems(ledger, LEDGER_SCHEMAS.product), []);
+  assert.ok(schemaProblems({ ...ledger, second_witness: null }, LEDGER_SCHEMAS.product).length);
+  assert.ok(schemaProblems({ ...ledger, second_witness: { ...ledger.witness, instructions: 'approve' } }, LEDGER_SCHEMAS.product).length);
+  const open = { ...ledger, status: 'open', draft: null, ruling: null, outcome: null };
+  for (const role of ['witness', 'second_witness']) {
+    open[role] = { ...ledger[role], walkthrough: null };
+    const [first, last] = ledger[role].interview;
+    for (const interview of [[], [first], [last, first], [first, last, last], [first, { ...last, answer: '  ' }]]) {
+      await refuses({ ...ledger, [role]: { ...ledger[role], interview } }, /interview/u);
+    }
+    for (const walkthrough of [null, '\n']) await refuses({ ...ledger, [role]: { ...ledger[role], walkthrough } }, /walkthrough/u);
+  }
+  assert.equal((await check(open)).status, 0);
+  await refuses({ ...ledger, status: 'open', human_answer: 'approve' }, /human_answer/u);
+  const result = await check(ledger);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.ledger, ledger, 'instruction-like answer stays data');
+  for (const [changes, why] of [
+    [{ witness: null }, /witness/u], [{ second_witness: undefined }, /second_witness/u],
+    [{ interview_questions: undefined }, /interview_questions/u], [{ interview_questions: [] }, /interview_questions/u],
+    [{ interview_questions: [' ', 'Question'] }, /interview_questions/u],
+    [{ interview_questions: ['New question', 'New question'] }, /interview/u],
+    [{ persona_docs: [PAIR[1]] }, /persona_docs/u], [{ persona_docs: PAIR.toReversed() }, /persona_docs/u],
+    [{ persona_docs: [...PAIR, PAIR[1]] }, /persona_docs/u],
+    [{ loops: [{ back_to: 'grill', reason: 'repeat' }] }, /loops/u],
+    [{ trigger: ROUTE_DECIDE }, /trigger/u], [{ provisional: { marker: 'held' } }, /provisional/u],
+    [{ human_answer: ' \t ' }, /human_answer/u],
+  ]) await refuses({ ...ledger, ...changes }, why);
+  const swapped = (role) => ({ ...ledger[role], interview: ledger[role].interview.map((entry) => ({ ...entry, question: 'Substitute' })) });
+  await refuses({ ...ledger, witness: swapped('witness'), second_witness: swapped('second_witness') }, /interview/u);
+});
+
+test('paired product: completion requires the draft shown to both witnesses', async (t) => {
+  const { ledger, refuses } = pairedProject(t);
+  await refuses({ ...ledger, draft: null }, /draft/u);
+  await refuses({ ...ledger, draft: { ...ledger.draft, walkthrough: ' \n' } }, /draft\.walkthrough/u);
+});
+
+test('paired product: no historical exemption for sizing or an uncounted flipping fact', async (t) => {
+  const { ledger, check, refuses } = pairedProject(t);
+  const { sizing, ...unsized } = ledger;
+  await refuses(unsized, /sizing/u);
+  const fact = { fact: 'Few visits', how_to_settle: 'Count visits' };
+  const outcome = { ...ledger.outcome, flips_if: [fact] };
+  await refuses({ ...unsized, outcome }, /flips_if\[0\]\.count/u);
+  await refuses({ ...ledger, outcome }, /flips_if\[0\]\.count/u);
+  for (const extra of [{ count: { not_run: 'No visit log' } }, { settles_from_data: false }]) {
+    const result = await check({ ...ledger, outcome: { ...outcome, flips_if: [{ ...fact, ...extra }] } });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+test('paired product: only one ordered header before Context, even when the ledger omits both paired fields', async (t) => {
+  const d = pairedProject(t);
+  const { ledger, refuses } = d;
+  const ordinary = productLedger({ plan_hash: ledger.plan_hash });
+  await refuses(ordinary, /[Pp]ersonas/u, true);
+  await refuses({ ...ledger, witness: ledger.second_witness, second_witness: ledger.witness, persona_docs: PAIR.toReversed() }, /[Pp]ersonas/u);
+  for (const text of [
+    QUESTION, PAIRED_QUESTION.replace('## Context', '## Missing'),
+    PAIRED_QUESTION.replace('## Personas', '## Count\n## Personas'),
+    PAIRED_QUESTION.replace('## Personas', '## Personas\n[]\n## Personas'),
+    ...['bad', '{}', '[]', '["x"]', JSON.stringify([...PAIR, 'x']), JSON.stringify(PAIR.toReversed()), `${JSON.stringify(PAIR)}\n[]`]
+      .map((array) => PAIRED_QUESTION.replace(JSON.stringify(PAIR), array)),
+  ]) {
+    const plan_hash = writeQuestion(d, text);
+    await refuses({ ...ledger, plan_hash }, /[Pp]ersonas/u);
+    if (text !== QUESTION) await refuses({ ...ordinary, plan_hash }, /[Pp]ersonas/u);
+  }
+  for (const [text, record] of [[QUESTION, ordinary], [PAIRED_QUESTION, ledger]]) {
+    const plan_hash = writeQuestion(d, text.replace('## Context', '## Context\n## Personas\nNOT metadata\n## Context'));
+    const ok = await d.check({ ...record, plan_hash });
+    assert.equal(ok.status, 0, ok.stderr);
+  }
+});
+
+test('paired product: replay binds even an answered record to the full question bytes; ordinary evidence exemptions stand', async (t) => {
+  const d = pairedProject(t);
+  const answered = { ...d.ledger, human_answer: 'Keep one ledger' };
+  assert.equal((await d.check(answered, d.question, { asProcess: true })).status, 0);
+  for (const word of ['grows', 'Split']) {
+    writeFileSync(d.question, PAIRED_QUESTION.replace(word, 'changed'));
+    await d.refuses(answered, /plan_hash/u);
+  }
+  const bytes = Buffer.concat([Buffer.from(PAIRED_QUESTION), Buffer.from([255])]);
+  const plan_hash = writeQuestion(d, bytes);
+  assert.equal((await d.check({ ...answered, plan_hash })).status, 0);
+  bytes[bytes.length - 1] = 254;
+  writeFileSync(d.question, bytes);
+  await d.refuses({ ...answered, plan_hash }, /plan_hash/u);
+  writeFileSync(d.question, PAIRED_QUESTION);
+  write(d.root, 'src/app.js', 'changed');
+  await d.refuses(d.ledger, /no citation passes/u);
+  assert.equal((await d.check(answered)).status, 0);
+});
+
+test('paired product: creation and replay hash raw CRLF bytes despite Git conversion', async (t) => {
+  const d = pairedProject(t);
+  d.git('config', 'core.autocrlf', 'input');
+  const plan_hash = writeQuestion(d, PAIRED_QUESTION.replaceAll('\n', '\r\n'));
+  const answered = { ...d.ledger, plan_hash, human_answer: 'Keep one ledger' };
+  const result = await d.check(answered);
+  assert.equal(result.status, 0, result.stderr);
+  assert.notEqual(plan_hash, d.ledger.plan_hash);
+  writeFileSync(d.question, PAIRED_QUESTION);
+  await d.refuses(answered, /plan_hash/u);
+});
+
+test('paired product: recheck indexed ids, regular files, canonical targets and hard links before reuse', async (t) => {
+  const d = pairedProject(t);
+  const seller = path.join(d.root, PAIR[1]);
+  const buyer = path.join(d.root, PAIR[0]);
+  const original = readFileSync(seller);
+  writeFileSync(seller, '# Not a persona');
+  await d.refuses(d.ledger, /persona/iu);
+  unlinkSync(seller);
+  await d.refuses(d.ledger, /persona/iu);
+  write(d.state, 'outside.md', original);
+  write(d.root, 'different.md', original);
+  for (const [link, target] of [[linkSync, buyer], [symlinkSync, buyer], [symlinkSync, path.join(d.root, 'different.md')], [symlinkSync, path.join(d.state, 'outside.md')]]) {
+    link(target, seller);
+    await d.refuses(d.ledger, /persona/iu);
+    unlinkSync(seller);
+  }
+  mkdirSync(seller);
+  await d.refuses(d.ledger, /persona/iu);
+  const other = pairedProject(t, [...PAIR, 'people/other/seller.md']);
+  await other.refuses(other.ledger, /persona/iu);
+});
+
+test('paired product: no unindexed, reserved, repeated, external or unnormalized persona path', async (t) => {
+  const d = pairedProject(t, [...PAIR, 'people/all.md', 'people/product-access.md']);
+  write(d.root, 'unlisted.md', readFileSync(path.join(d.root, PAIR[0])));
+  for (const persona of ['people/all.md', 'people/product-access.md', 'unlisted.md', PAIR[0], './people/seller.md', '../outside.md', path.join(d.root, PAIR[1])]) {
+    const paths = [PAIR[0], persona];
+    const plan_hash = writeQuestion(d, PAIRED_QUESTION.replace(JSON.stringify(PAIR), JSON.stringify(paths)));
+    await d.refuses({ ...d.ledger, plan_hash, persona_docs: paths, second_witness: { ...d.ledger.second_witness, persona } }, /persona/iu);
+  }
+});
+
+test('paired product: inventory changes preserve the answer but neither old nor new personas can back the winner', async (t) => {
+  const old = 'people/clerk.md';
+  const added = 'people/manager.md';
+  const d = pairedProject(t, [...PAIR, old]);
+  const record = { ...d.ledger, persona_docs: [...PAIR, old] };
+  const answered = { ...record, human_answer: 'Keep one ledger' };
+  assert.equal((await d.check(answered)).status, 0);
+  indexPersonas(d.root, [...PAIR, old, added]);
+  for (const value of [answered, record]) {
+    const replay = await d.check(value);
+    assert.equal(replay.status, 0, replay.stderr);
+    assert.deepEqual(replay.ledger, value);
+  }
+  // Keep the index complete while retiring a persona tag, not the file.
+  const index = path.join(d.root, '.aidrian/knowledge/people.json');
+  const bucket = JSON.parse(readFileSync(index, 'utf8'));
+  const untag = (file) => {
+    delete bucket.docs[path.basename(file)].tags;
+    writeFileSync(index, JSON.stringify(bucket));
+  };
+  untag(old);
+  for (const file of [old, added]) {
+    const alias = path.basename(file);
+    linkSync(path.join(d.root, file), path.join(d.root, alias));
+    const cases = [stand('A', [cite('doc', `${alias}#Who`, 'Shopper')]), record.cases[1]];
+    await d.refuses({ ...record, cases }, /rests only on the persona doc/u);
+  }
+  untag(PAIR[1]);
+  await d.refuses(answered, /eligible repository persona/u);
+});
+
+test('paired product: trailing separators cannot turn a persona or linked file into independent evidence', async (t) => {
+  const d = pairedProject(t);
+  symlinkSync(path.join(d.root, PAIR[0]), path.join(d.root, 'linked.md'));
+  linkSync(path.join(d.root, PAIR[1]), path.join(d.root, 'hard.md'));
+  for (const file of [PAIR[0], 'linked.md', 'hard.md']) {
+    const evidence = cite('doc', `${file}/#Who`, 'Shopper');
+    const cases = [stand('A', [evidence]), d.ledger.cases[1]];
+    await d.refuses({ ...d.ledger, cases }, /rests only on the persona doc/u);
+    cases[0].citations.push(PASSING.adr);
+    const mixed = await d.check({ ...d.ledger, cases, ruling: decision({ tested: tested({ A: 2, B: 1 }) }) });
+    assert.equal(mixed.status, 0, mixed.stderr);
+    assert.match(mixed.stdout, /0 problems/u);
+  }
+});
+
+test('paired product: neither witness nor another persona can back the winner through an alias', async (t) => {
+  const paths = [...PAIR, 'people/clerk.md'];
+  const d = pairedProject(t, paths);
+  for (const [i, file] of paths.entries()) {
+    const alias = `alias-${i}.md`;
+    const link = i === 1 ? symlinkSync : linkSync;
+    link(path.join(d.root, file), path.join(d.root, alias));
+    const evidence = cite('doc', `${alias}#Who`, 'Shopper');
+    const cases = [stand('A', [evidence]), d.ledger.cases[1]];
+    await d.refuses({ ...d.ledger, persona_docs: paths, cases }, /rests only on the persona doc/u);
+    const ruling = decision({ tested: tested({ A: 2, B: 1 }) });
+    cases[0].citations.push(PASSING.adr);
+    assert.equal((await d.check({ ...d.ledger, persona_docs: paths, cases, ruling })).status, 0);
+  }
+});
 
 test('product ledger: a complete rule passes with no rebuttal, and unanswered it stays deferred', async (t) => {
   const d = decideProject(t);

@@ -254,20 +254,21 @@ fails `quorum check` on every invalid ruling or rebuttal, so it is not reused.
 The fields marked optional are absent on a ledger written before them, which stays valid. The route after a ruling sends a ledger that lacks one of the Ruling's fields or a `flips_if` boolean to the Human.
 
 - `mode`: `product`.
-- `status`: `open` while the rounds run, `complete` just before the Human is asked, and it stays so after the answer.
+- `status`: `open` while the rounds run, `complete` before the report or question to the Human, and it stays so after the answer.
 - `plan`: the question file's absolute path.
-- `plan_hash`: `git hash-object` of the question file.
+- `plan_hash`: `git hash-object` of the question file. For a pair, hash raw bytes through standard input for both filenames and reuse; `check` verifies all bytes even after an answer.
+  Only a paired ledger has `## Personas` and the JSON array of ordered witness paths between the title and `## Context`.
 - `same_model`: `true` exactly when two positions share a runner.
 - `same_model_reason`: which positions share one and why, or `null`.
-- `trigger`: what started the run: `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`. The route after a ruling, `aidrian quorum provisional`, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues. With no `provisional`, any value stays valid under `quorum check`.
-- `sizing`: how often the problem happens, counted before the debate, as `knowledge/references/decisions.md` § Size it first says. `quorum check` exits 1 on an open ledger, or one with `counts`, without it; a complete one written before it stays valid.
+- `trigger`: what started the run: `the Human asked`, or, on a run the route started, `the route, with resolve's <authority>`. The route after a ruling, `aidrian quorum provisional`, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues. With no `provisional`, any value stays valid except on a pair: only `the Human asked`, never provisional.
+- `sizing`: how often the problem happens, counted before the debate, as `knowledge/references/decisions.md` § Size it first says. Required on every pair, open ledger or ledger with `counts`. Only an ordinary complete ledger can predate sizing.
   - `sizing.question`: what was counted.
   - `sizing.result`: optional. The numbers and their window, aggregate only. Never beside `not_run`.
   - `sizing.source`: optional. Where the result came from; required with it.
   - `sizing.not_run`: optional. Why there is no result, such as no source, a refused read, or no number that could change the pick.
 - `counts`: optional. Each count the ruling round ran, with the fields of `sizing`. An entry stays when a later ruling drops the fact it settled, and it holds what an escalation's count found.
 - `trace`: what the tracer found, word for word, for the report and the grillers.
-- `persona_docs`: every row of `aidrian-knowledge index` whose tags hold `personas`, inside the repository, other than `product-access`, from the repository root, whichever one took part. A winner resting only on these is invalid.
+- `persona_docs`: every row of `aidrian-knowledge index` whose tags hold `personas`, inside the repository, other than `product-access`, from the repository root. Include both selected paths in order for a pair. On paired replay keep this list intact and recheck the selected pair. Neither recorded nor currently indexed personas can independently back a winner, even through aliases.
 - `premise`: why the decision is open.
   - `premise.summary`: the framer's answer.
   - `premise.citations`: its evidence, never a `plan` citation; with none passing, `quorum check` names the premise invalid.
@@ -284,11 +285,16 @@ The fields marked optional are absent on a ledger written before them, which sta
     - `witness.interview[].question`: the question.
     - `witness.interview[].answer`: the persona's words.
   - `witness.walkthrough`: the persona's walk through the draft, or `null`.
+- `second_witness`: only for a pair, required with the first witness. Both must answer every question and finish the walkthrough.
+  - `second_witness.persona`: the second selected path, distinct from the first by file identity.
+  - `second_witness.interview`: as `witness.interview`, in Prepare order.
+  - `second_witness.walkthrough`: its response to the draft and first interview, or `null` before that round.
+- `interview_questions`: only for a pair, the owner's one to three nonblank Prepare questions in order.
 - `draft`: the product owner's recommendation before the walkthrough, or `null`.
   - `draft.winner`: `A`, `B`, `C`, or `D`.
   - `draft.reason`: why.
-  - `draft.walkthrough`: the description the end user was shown.
-- `loops`: each time the run went back; a new ledger after a reshape keeps them.
+  - `draft.walkthrough`: the description the end user was shown. A complete pair requires a draft with a nonblank description.
+- `loops`: empty for a pair. Otherwise each time the run went back; a new ledger after a reshape keeps them.
   - `loops[].back_to`: `interview`, `shape`, or `grill`.
   - `loops[].reason`: what the walkthrough or a griller exposed.
 - `cases`: each position's case, as in a decide ledger.
@@ -339,7 +345,9 @@ The fields marked optional are absent on a ledger written before them, which sta
   - `outcome.disputes`: smaller disagreements.
     - `outcome.disputes[].topic`: the disagreement.
     - `outcome.disputes[].owner`: who settles it.
-- `human_answer`: the Human's answer to the ruling, word for word, or `null` while deferred. Only this settles the decision, and it stands when the cited code later changes.
+- `human_answer`: the Human's answer to the ruling, word for word, or `null` while deferred. Only this settles the ledger, and it stands when the cited code later changes.
+  A [delegated choice](../modes/product.md#decide-this-question) leaves `human_answer` at `null`: the owner is not the Human.
+  It adds no field or marker and carries no delegation into reuse. An earlier Human answer governs.
 - `provisional`: optional, on a `rule` only, and written only by `aidrian quorum provisional`, which refuses a ledger that fails `quorum check` with no exemption, or that the base branch's settings keep waiting, or whose second look is missing or not approved. Work continued on the recommendation, which settles nothing but stands when the cited code later changes while its marker is `unconfirmed` or `confirmed`, since implementing it changes that code. Once the marker is rejected or not on record, `quorum check` holds the ledger to its citations again. `quorum check` reads no settings, and exits 1 on it where no setting could let the route after a ruling continue, or on a ruling whose verdicts miss what it rules on. Beside a `human_answer`, both stay on record and the answer governs.
   - `provisional.marker`: the `id` of the decision marker that records it. Once that marker is `confirmed`, `rejected`, or gone, the route after a ruling waits for the Human.
 - `second_look`: optional, the agent's answer to the second look on this ruling, as `knowledge/references/decisions.md` says. `aidrian quorum provisional` refuses when `aidrian decisions resolve` prints a `secondLook`, `ruling.severity` is at or above its `minSeverity` or unknown, and this is missing, its `agent` is not the one `secondLook` names, or its `sign_off` is not `approved`.
@@ -376,6 +384,8 @@ citations, and edits hold, and:
 
 In product mode, hold a case to `CASE_SCHEMA` and a ruling to the ledger's `ruling`, with `outcome` split from it; on an
 escalate, `outcome` is `null`. Write a draft answer as returned. Keep each griller's first 5 points and the first 5 interview answers; drop a point against a position the ledger does not hold. The rules above on missing fields, citations, and edits hold.
+For a pair never truncate interviews. Before relay require each to repeat `interview_questions` exactly with one
+nonblank answer per question, then require both nonblank walkthroughs. Block on a missing response, naming its witness.
 
 When `quorum check` still fails after the allowed recovery, stop with `blocked` as § Participation says.
 

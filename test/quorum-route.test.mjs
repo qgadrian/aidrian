@@ -4,7 +4,28 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { isClearCall, routeAfterRuling, routeFor } from '../plugins/aidrian/lib/quorum.mjs';
-import { cli, temp, write, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, flip, ruled, routeLedger, ledgerRoute } from './quorum-fixture.mjs';
+import { cli, temp, write, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, flip, ruled, routeLedger, ledgerRoute, pairFields } from './quorum-fixture.mjs';
+
+test('paired product: either field on unchecked JSON prevents continuation and settlement even under decide', async (t) => {
+  const repo = routeRepo(t, productConfig({ autoStart: true, approval: 'review-later' }));
+  const fields = pairFields();
+  const state = temp(t, 'aidrian-paired-route-');
+  write(state, 'ledger.json', JSON.stringify({ ...routeLedger([flip('check the repository', true, false)]), second_witness: null }));
+  const run = await cli(['quorum', 'route', '--ledger', path.join(state, 'ledger.json'), '--domain', 'product'], { cwd: repo.root, asProcess: true });
+  assert.equal(run.status, 0, run.stderr);
+  const routed = JSON.parse(run.stdout);
+  assert.deepEqual([...pickRoute(routed), routed.settle], ['human', true, []]);
+  for (const flips of [[], [flip('check the repository', true, false)]]) {
+    const ordinary = routeLedger(flips);
+    const control = await ledgerRoute(t, repo, ordinary);
+    assert.deepEqual([control.wait, control.settle.length], [!!flips.length, flips.length]);
+    for (const over of [fields, { ...fields, trigger: ordinary.trigger }, { second_witness: null }, { interview_questions: [] }]) {
+      const out = await ledgerRoute(t, repo, { ...ordinary, ...over });
+      assert.deepEqual([out.resolve.authority, out.route, out.wait, out.settle], ['decide', 'human', true, []]);
+      assert.equal(out.listed.length, flips.length);
+    }
+  }
+});
 
 const CLEAR = 'no,no,no,no,no';
 const HARD = 'no,yes,no,no,no';

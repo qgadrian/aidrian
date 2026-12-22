@@ -137,7 +137,7 @@ A missing or unknown `severity` counts as at or above `minSeverity`.
 A team may let a session start the `quorum` skill's product mode on a hard call,
 with `quorum.product.autoStart`, `approval`, and `maxAutoRuns` at the base branch.
 The route reads them, so a branch cannot raise them. With `autoStart` off it prints `as-today`, and nothing else changes.
-A run the Human starts always asks; only a run the route started continues provisionally.
+A run the Human starts always requires approval before action; only a run the route started continues provisionally.
 
 ### The five answers
 
@@ -209,7 +209,9 @@ A class `--vocab` gives a `domain` resolves in that domain, whatever the ruling'
   Give the Ruling that route's class, answers, and docs, and write the authority in the ledger's `trigger`.
   `route --ledger`, the writer, and `quorum check` on a provisional ledger read it, and only `the route, with resolve's decide` continues:
   a run the Human started, or one whose route asked, prints `human` or waits, whatever the settings.
-- **It waits**, on `wait` true with an empty `settle`. With the Human present, round 9 of the mode asks as usual.
+- **It waits**, on `wait` true with an empty `settle`. With the Human present, round 9 normally asks.
+  A [directly delegated conversational choice](../../quorum/modes/product.md#decide-this-question)
+  makes no request for authorization and never replaces required approval before action.
   With the Human absent, the ledger stays deferred, the question goes in the report with the recommendation and the simulated-user caveat,
   or that no end user took part,
   and independent work continues.

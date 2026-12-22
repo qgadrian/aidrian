@@ -30,6 +30,24 @@ const PRODUCT_RULING = Object.freeze({
 const COUNT_FIELDS = Object.freeze({ result: { type: 'string' }, source: { type: 'string' }, not_run: { type: 'string' } });
 const ASKED_COUNT = Object.freeze({ type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string' }, ...COUNT_FIELDS } });
 
+// Routing also reads unchecked JSON: even a partial pair belongs to the Human.
+export const paired = (ledger) => Object.hasOwn(ledger, 'second_witness') || Object.hasOwn(ledger, 'interview_questions');
+
+const WITNESS = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['persona', 'interview', 'walkthrough'],
+  properties: {
+    persona: { type: 'string' },
+    interview: {
+      type: 'array',
+      maxItems: 5,
+      items: { type: 'object', additionalProperties: false, required: ['question', 'answer'], properties: { question: { type: 'string' }, answer: { type: 'string' } } },
+    },
+    walkthrough: { type: ['string', 'null'] },
+  },
+};
+
 // The product ledger: a decide ledger with no rebuttal round, plus the premise check, the end user's interview and walkthrough, and what
 // the ruling leaves behind. Its ruling is a recommendation: only `human_answer` settles it, and `provisional` records work
 // continuing on it until then. See modes/product.md.
@@ -56,20 +74,9 @@ export const PRODUCT_LEDGER_SCHEMA = Object.freeze({
     trace: { type: 'string' },
     persona_docs: { type: 'array', items: { type: 'string' } },
     positions: DECIDE_LEDGER_SCHEMA.properties.positions,
-    witness: {
-      type: ['object', 'null'],
-      additionalProperties: false,
-      required: ['persona', 'interview', 'walkthrough'],
-      properties: {
-        persona: { type: 'string' },
-        interview: {
-          type: 'array',
-          maxItems: 5,
-          items: { type: 'object', additionalProperties: false, required: ['question', 'answer'], properties: { question: { type: 'string' }, answer: { type: 'string' } } },
-        },
-        walkthrough: { type: ['string', 'null'] },
-      },
-    },
+    witness: { ...WITNESS, type: ['object', 'null'] },
+    second_witness: WITNESS,
+    interview_questions: { type: 'array', maxItems: 3, items: { type: 'string' } },
     draft: {
       type: ['object', 'null'],
       additionalProperties: false,

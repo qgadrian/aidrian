@@ -169,6 +169,8 @@ separates observed participation from the final check and names reuse without cl
 `test/hosts.test.mjs` checks Claude Code plugin inventory when the CLI is available. The shared tests
 check coordinator instructions and scripted records against the CLI. Neither exercises an attended
 Claude Code debate, verifies what a model relayed or proves that a live report omitted private data.
+For an attended [two-persona discussion](../personas.md#comparing-two-personas), use two independent
+witness subagents. The shared fixtures check the record, not live isolation or the missing-persona stop.
 
 ## Long commands
 

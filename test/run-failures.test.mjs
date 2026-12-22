@@ -97,18 +97,13 @@ test('the summary counts each file`s failures, keeps the first, and ends on the 
   assert.match(text, /\nℹ fail 1\nResult: exit 1, the tests passed and the child-process budget check failed\n$/u, 'the result outlives the cut');
 });
 
-test('the reporter joins the ones the run names, each with its own destination', () => {
+test('the reporter joins the default one, and stays out of a run that may name its own', () => {
   const own = [`--test-reporter=${new URL('../scripts/run-failures.mjs', import.meta.url)}`, '--test-reporter-destination=/t/f'];
-  const added = (args, options) => reporterArgs(args, '/t/f', options).slice(own.length);
-  assert.deepEqual(reporterArgs([], '/t/f', { major: 22 }).slice(0, own.length), own);
-  assert.deepEqual([added([], { major: 22 }), added([], { major: 22, tty: true }), added([], { major: 24 })], ['tap', 'spec', 'spec'].map((name) => [`--test-reporter=${name}`, '--test-reporter-destination=stdout']));
-  assert.deepEqual(added(['--test-reporter', 'dot'], { major: 24 }), ['--test-reporter-destination=stdout']);
-  assert.deepEqual(added(['--test-reporter=dot', '--test-reporter-destination=out'], { major: 24 }), []);
-  // After a file, or `--`, a flag is the test's own argument and names no reporter.
-  for (const args of [['a.test.mjs', '--test-reporter=dot'], ['--', '--test-reporter=dot'], ['--test-only', '--test-timeout', '9', 'a.test.mjs', '--test-reporter', 'dot']]) {
-    assert.deepEqual(added(args, { major: 24 }), ['--test-reporter=spec', '--test-reporter-destination=stdout'], args.join(' '));
+  for (const [options, name] of [[{ major: 22 }, 'tap'], [{ major: 22, tty: true }, 'spec'], [{ major: 24, env: '--no-warnings' }, 'spec']]) {
+    assert.deepEqual(reporterArgs(['--test-only', 'a.test.mjs'], '/t/f', options), [...own, `--test-reporter=${name}`, '--test-reporter-destination=stdout']);
   }
-  // Node reads NODE_OPTIONS first, so a reporter there takes the first destination.
-  assert.deepEqual(reporterArgs([], '/t/f', { major: 24, env: '--no-warnings --test-reporter=dot' }), ['--test-reporter-destination=stdout', ...own]);
-  assert.deepEqual(reporterArgs([], '/t/f', { major: 24, env: '--test-reporter dot --test-reporter-destination=out' }), own);
+  for (const [args, env] of [[['--test-reporter', 'dot']], [['--test-reporter=dot', '--test-reporter-destination=out']], [['a.test.mjs', '--test-reporter=dot']], [[], '--test-reporter=dot'],
+    [['--test-reporter-destination=out'], '--test-reporter=dot'], [['--test-name-pattern', '--test-reporter']]]) {
+    assert.deepEqual(reporterArgs(args, '/t/f', { major: 24, env }), [], `${args.join(' ')} ${env}`);
+  }
 });

@@ -180,9 +180,9 @@ test('only local runs with parallelism above three and no explicit concurrency d
     [4, undefined, ['--test-concurrency'], false],
   ]) {
     const ciStatement = ci === undefined ? 'delete process.env.CI' : `process.env.CI = ${JSON.stringify(ci)}`;
-    // The reporter the summary reads, then the runner's own, whose output stays on stdout.
-    const own = args.some((arg) => arg.startsWith('--test-reporter=')) ? [] : ['--test-reporter=<default>'];
-    const reporters = [`--test-reporter=${pathToFileURL(path.join(ROOT, 'scripts/run-failures.mjs')).href}`, '--test-reporter-destination=<file>', ...own, '--test-reporter-destination=stdout'];
+    // The reporter the summary reads, then the runner's default; neither when the run names its own.
+    const reporters = args.some((arg) => arg.startsWith('--test-reporter')) ? []
+      : [`--test-reporter=${pathToFileURL(path.join(ROOT, 'scripts/run-failures.mjs')).href}`, '--test-reporter-destination=<file>', '--test-reporter=<default>', '--test-reporter-destination=stdout'];
     const expectedFlags = [...reporters, ...(capped ? ['--test-concurrency=2'] : [])];
     const preload = `
       import childProcess from 'node:child_process';
@@ -201,7 +201,7 @@ test('only local runs with parallelism above three and no explicit concurrency d
     `;
     const run = runTests(where, args, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
     assert.equal(run.status, 0, run.stderr);
-    const argv = JSON.parse(run.stdout).map((arg) => (own.length ? arg.replace(/^--test-reporter=(?:spec|tap)$/u, '--test-reporter=<default>') : arg)
+    const argv = JSON.parse(run.stdout).map((arg) => (reporters.length ? arg.replace(/^--test-reporter=(?:spec|tap)$/u, '--test-reporter=<default>') : arg)
       .replace(/^(--test-reporter-destination=).*failures\.jsonl$/u, '$1<file>'));
     assert.deepEqual(argv, ['--test', '--import', setup, ...expectedFlags, ...args],
       `parallelism=${parallelism} CI=${ci} ${args.join(' ')}`);
@@ -221,7 +221,7 @@ test('the run exits with the runner`s status, and 1 when a signal ended the runn
   ].join('\n'), 'the last lines name the file, its first failure, and the exit status');
   const killed = runTests(where, ['kills.test.mjs']);
   assert.equal(killed.status, 1, killed.stderr);
-  assert.match(killed.stderr, /\nThe test runner named no failing test: read its output above\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
+  assert.match(killed.stderr, /\nNo failing test file is named here: read the output above\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
   assert.deepEqual(readdirSync(where.temp), []);
 });
 

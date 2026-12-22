@@ -118,28 +118,12 @@ export default async function* failures(events) {
   }
 }
 
-// The runner's options that take the next word as their value.
-const VALUE_OPTIONS = new Set(['--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern', '--test-concurrency',
-  '--test-shard', '--test-timeout', '--import', '--require', '-r', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file']);
-
-// The words of `args` node reads as its own options: the ones before the first file, or before `--`.
-function optionsOf(args) {
-  const end = args.findIndex((arg, i) => arg === '--' || (!arg.startsWith('-') && !VALUE_OPTIONS.has(args[i - 1])));
-  return end === -1 ? args : args.slice(0, end);
-}
-
-// The arguments that add this reporter, writing to `file`, beside the ones in `args` and in `env`, the NODE_OPTIONS text,
-// which keep their own output: node takes its default reporter away once any is named, reads NODE_OPTIONS first, and pairs
-// each reporter with a destination in order.
+// The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
+// none when `args` or `env`, the NODE_OPTIONS text, may name a reporter. Node pairs reporters with destinations in order
+// across both, so the run then keeps exactly what it asked for, and its summary names no failing file.
 export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
-  const count = (text, flag) => [...text.matchAll(new RegExp(`(?<![^\\s"])${flag}(?=[=\\s"]|$)`, 'gu'))].length;
-  const lone = (text) => count(text, '--test-reporter') === 1 && count(text, '--test-reporter-destination') === 0;
-  const named = optionsOf(args).join('\n');
-  const stdout = '--test-reporter-destination=stdout';
-  const own = [...(lone(env) ? [stdout] : []), `--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`];
-  if (count(env, '--test-reporter')) return own;
-  if (!count(named, '--test-reporter')) return [...own, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, stdout];
-  return lone(named) ? [...own, stdout] : own;
+  if ([...args, env].some((text) => text.includes('--test-reporter'))) return [];
+  return [`--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout'];
 }
 
 const clip = (text, max = MAX_LINE) => {
@@ -168,7 +152,7 @@ export function formatSummary({ status, code, signal = null, ran = 0, failed = [
     ? (status === 0 ? (ran ? 'the tests and the child-process budget passed' : 'no test file ran') : 'the tests passed and the child-process budget check failed')
     : signal ? `${signal} ended the test runner` : 'the test runner failed';
   const lines = [...failureLines(failed), ...some(problems.map((line) => clip(line, 240)), MAX_PROBLEMS, (more) => `and ${more} more`)];
-  if (!passed && !failed.length) lines.push('The test runner named no failing test: read its output above.');
+  if (!passed && !failed.length) lines.push('No failing test file is named here: read the output above.');
   while (Buffer.byteLength(lines.join('\n')) > MAX_BYTES - 300) lines.splice(-1, 1);
   if (passed && status !== 0) lines.push('ℹ fail 1');
   return ['', 'Run summary:', ...lines, `Result: exit ${status}, ${reason}`, ''].join('\n');

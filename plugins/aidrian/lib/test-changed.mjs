@@ -141,7 +141,7 @@ export function touchedTests(root, files, git = runGit, { nodeOnly = false } = {
   const named = found.filter(isTest);
   // A file in a test folder that names a changed file and is no test itself, such as a helper that imports it, brings the
   // files that name it in turn, and so on, through data files too. Only code files reached that way go to the runner.
-  const inputs = (files) => files.filter((file) => !NAMED_TEST.test(file));
+  const inputs = (files) => files.filter((file) => !(isTest(file) && NAMED_TEST.test(file)));
   const reached = new Set(found);
   for (let next = inputs(found); next.length;) {
     const users = naming(next).filter((file) => !reached.has(file));

@@ -7,8 +7,8 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-// Both ends must replace consent for native and later-installed packaged specialists.
-export const profileVersion = 3;
+// Both ends must replace consent for native and later-installed packaged specialists, and refuse an empty prompt.
+export const profileVersion = 4;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 

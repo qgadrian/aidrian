@@ -111,7 +111,7 @@ async function trial(agent) {
         assert.equal(JSON.parse(stdout).reports[0].prompt, 'source file');
         assert.equal(agents.find(a => a.id === reference).system.trim(), read(`.claude/agents/${reference}.md`).trim());
         assert.ok(offered.text.includes(`Role-${reference}`));
-        console.log(version, agent, 'referenced prompt reached the model whole; the missing file left an empty prompt, refused by name');
+        console.log(version, agent, 'referenced prompt reached the model whole; the role with a missing prompt file is empty and not offered');
         return;
       }
       verifyOffer(version, agent, offered, result);

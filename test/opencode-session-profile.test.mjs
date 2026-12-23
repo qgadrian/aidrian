@@ -185,7 +185,7 @@ test('named profiles reject mismatched servers and replace earlier consent on a 
   const saved = { projects: {}, cockpit: {} };
   const previous = { coordinatorProfile: 'openai-low', aidrianFutureModels: { 'aidrian-explorer': { model: 'local/old' } },
     aidrianNativeModels: { translator: { model: 'local/old' } } };
-  for (const version of [1, 2, 4]) {
+  for (const version of [1, 2, 3, 5]) {
     const state = fixture({ metadata: structuredClone(previous) });
     await menu(state, saved, ['profiles', 'openai', 'session'], [], [], version).run();
     assert.match(state.alerts[0].message, /Update the Aidrian server plugin/u);

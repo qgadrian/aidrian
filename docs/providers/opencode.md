@@ -243,7 +243,8 @@ Nothing is installed, registered, launched or written.
 OpenCode loads a role whose referenced prompt file is missing with an empty prompt and no error. A named profile
 never offers a native role with an empty `system`, names it in the preview, and refuses to dispatch one that
 empties after its confirmation. A role with no `system` field keeps the host's own prompt. On OpenCode 2.6.7
-the probe below dispatched a role by reference, whose whole file reached the model, and saw the missing file's role refused.
+the probe below dispatched a role by reference, whose whole file reached the model, and saw the role with the
+missing file left out of the native roles. Unit tests cover the dispatch refusal; no live dispatch did.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
@@ -428,7 +429,7 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require protocol 3 on both
+Update the cockpit and server plugin together. Named profiles require protocol 4 on both
 ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
 remains available across versions.
 

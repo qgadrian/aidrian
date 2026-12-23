@@ -35,8 +35,8 @@ import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { canonical } from './rules/main-checkout.mjs';
 import { shellPlain } from './shell-lex.mjs';
 import { issueHeld } from './unattended-mark.mjs';
-import { shellWrites } from './unattended-shell.mjs';
-import { spellHome, spellVariables } from './unattended-spelling.mjs';
+import { builtWords, shellWrites } from './unattended-shell.mjs';
+import { mayClimb, spellHome, spellVariables } from './unattended-spelling.mjs';
 
 // The state folders a confined host is granted besides its attempt's (lib/project-start.mjs): the plans, reviews, and
 // dispatch records an issue's work leaves, and its temporary files. Its programs, such as the review engine, write the
@@ -890,7 +890,8 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
   const forge = issueForgeDenial(given, { names: { human } }, { mark, cwd, fold: real, issue: () => places()?.issue ?? null, roots: () => pushRoots(places()) });
   if (forge) return forge;
   const shell = command === null ? null : shellWrites(command, cwd, env);
-  const any = [files, names, globs, modes, shell?.dynamic ?? [], shell?.links ?? [], shell?.programs ?? [], shell?.removed ?? []].some((list) => list.length > 0);
+  const built = unread !== null && command !== null ? builtWords(command, cwd) : [];
+  const any = [files, names, globs, modes, built, shell?.dynamic ?? [], shell?.links ?? [], shell?.programs ?? [], shell?.removed ?? []].some((list) => list.length > 0);
   if (!any) return null;
   const say = sayer(input, human, opaqueShellCommand(input) !== null, mark);
   // Every target text the readers keep as spelled, the file tools' and the shell's alike.
@@ -899,9 +900,12 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
   // A target joined to the call's own folder climbs from that folder, which the host names as the system resolves it, and
   // one joined to a home folder the command changed to climbs from that, which lies past no link (spellHome).
   const own = [cwd, ...folders].map((dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`)).sort((a, b) => b.length - a.length);
-  const climb = spelledTargets.map((each) => climbIn(each.slice(own.find((dir) => each.startsWith(dir))?.length ?? 0))).find(Boolean)
+  const below = spelledTargets.map((each) => each.slice(own.find((dir) => each.startsWith(dir))?.length ?? 0));
+  const climb = below.map((each) => climbIn(each)).find(Boolean)
     ?? names.filter((_, i) => code[i] === true).map((each) => climbIn(each, true)).find(Boolean);
   if (climb) return say.deny('unattended write through a climbing path', `it ${say.verb} a file and names \`${climb.slice(-CLIMB_SHOWN)}\`, a path that climbs with \`..\` from a folder it names, which a link there would lead elsewhere than the text says, and no Human attends this session`, CLIMB_REMEDY);
+  const hidden = below.find((each) => mayClimb(each)) ?? shell?.manifests.find((each) => !leavesParent(each) && mayClimb(each.text, true))?.text;
+  if (hidden) return say.deny('unattended write through a climbing path', `it ${say.verb} a file and names \`${hidden.slice(-CLIMB_SHOWN)}\`, where a brace or a glob may make a \`..\` that climbs out of a folder it names, and no Human attends this session`, CLIMB_REMEDY);
   const found = places();
   if (!found) return say.unknown();
   say.hold(found);
@@ -909,7 +913,7 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
   const placedModes = modes.filter((each) => !unplaced.includes(each)).map(({ text, folder }) => joinSpelled(folder ?? '/', text));
   const removed = (shell?.removed ?? []).filter(({ text, folder }) => folder !== null || path.isAbsolute(text));
   const texts = [...names, ...unplaced.map(({ text }) => text), ...globs.filter((each) => each.unsure || each.opaque).map(({ text }) => text),
-    ...(shell?.removed ?? []).filter((each) => !removed.includes(each)).map(({ text }) => text)];
+    ...(shell?.removed ?? []).filter((each) => !removed.includes(each)).map(({ text }) => text), ...built];
   const made = madeFolders(files, shell);
   return pathDenial([...files.filter((each) => !madeOnly(each, made, found)), ...placedModes, ...removed.map(({ text, folder }) => joinSpelled(folder ?? '/', text))], found, say)
     ?? shellDenial(shell, found, say, texts)
@@ -1022,6 +1026,10 @@ function pathDenial(spelled, found, say) {
 // without its `..` is another file; in an interpreter's code the text may be what a file is to hold.
 const CLIMB_SHOWN = 120;
 const CLIMB_REMEDY = 'only where this session may write, make the same call with each path it names spelled as the plain path it really has, with no `..`, or, where a script only writes the quoted text as a file\'s content, write that file through the host\'s file tool';
+
+// Whether a target whose last part is a glob that may match `..` leaves that folder as it is: rm refuses to remove it,
+// and so does mv to move it, as in `mv a/.* b`. Accepted residual: `mv x a/.*`, whose glob is where it moves to.
+const leavesParent = ({ text, how }) => how === 'rm' || (how === 'mv' && text.endsWith('/.*'));
 
 // A path in `text`, a target as a reader spells it, that climbs with `..` from a folder it names, as `a/link/../x`,
 // `a/./../x`, `a//../x`, or `$d/..`, as the text from the start to that `..`, or null: the system takes the `..` from

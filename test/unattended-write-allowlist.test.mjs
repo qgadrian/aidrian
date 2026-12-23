@@ -2175,6 +2175,8 @@ test('the host\'s variable for the job folder is judged as the folder it holds: 
   const other = jobFolder(fx, 'beef00aa', { sessionId: 'beef00aa-0000-4000-8000-0000000000aa' });
   // The hook's own environment says another folder, which nothing may read.
   fx.env[JOB_DIR] = other.job;
+  process.env[JOB_DIR] = other.job;
+  t.after(() => { delete process.env[JOB_DIR]; });
   const ask = jobAsk(fx);
   const own = `$${JOB_DIR}`;
   const cut = (by) => `\${${JOB_DIR}${by}}`;
@@ -2188,6 +2190,7 @@ test('the host\'s variable for the job folder is judged as the folder it holds: 
     `bash -c "echo x > \\${own}/state.json"`, `chmod 600 ${own}/state.json`, `git worktree add ${own}/x`, `python3 -c "open('${own}/state.json', 'w')"`, `x=${own}; cp a "$x/state.json"`, `cd ${own}/tmp && echo x > ../state.json`,
     // The value cut to another folder: another job's, the jobs folder, or the settings above it.
     `echo x > "${cut('%/*')}/beef00aa/state.json"`, `cd "${cut('%/*')}" && echo x > pins.json`, `cd "${cut('%/jobs/*')}"; echo x > settings.json`, `d=${cut('%/*')}; rm -rf $d`, `d=$(printenv ${JOB_DIR}); echo x > "$d/state.json"`,
+    `chmod 600 "${cut('%/*')}/pins.json"`, `d=${cut('%/*')}; chmod $m $d`, `git clone -q ${fx.dir} "${cut('%/*')}/c"`, `git worktree add "${cut('%/*')}/c"`,
     // The variable set by the command, so it holds another folder than the host gave.
     `${JOB_DIR}=${other.job}; echo x > ${own}/tmp/x`, `export ${JOB_DIR.slice(0, 4)}""${JOB_DIR.slice(4)}=$X; echo x > ${own}/tmp/x`, `for ${JOB_DIR} in $X; do echo x > ${own}/tmp/x; done`, `echo "${cut(':=/x')}"; echo x > ${own}/tmp/x`,
   ]) assert.ok(ask(bash(command)), command);
@@ -2231,11 +2234,33 @@ test('a relative write after a folder change to the home folder, by its shorthan
       `cd ${home}/code/wt/link && echo x > ../settings.json`,
     ]) assert.ok(ask(command), command);
     for (const command of [
-      `cd ${home}/code/wt && echo x > a.txt`, `cd ${home}/code/wt/pkg; echo x > ../a.txt`, `cd ${home}/code/wt && mkdir -p src && touch src/{a,b}.ts && rm -f *.log`, `cd ${home}/code/wt && chmod +x run.sh && git add -A`,
+      `cd ${home}/code/wt && echo x > a.txt`, `cd ${home}/code/wt/pkg; echo x > ../a.txt`, `cd ${home}/code/wt/pkg/a && echo x > ../b.txt`, `cd ${home}/code/wt && mkdir -p src && touch src/{a,b}.ts && rm -f *.log`, `cd ${home}/code/wt && chmod +x run.sh && git add -A`,
       `cd ${home}/code/wt && for f in a b; do echo x > $f.txt; done`, `git -C ${home}/code/wt rm a.txt`, `cd ${home}/.claude && cat settings.json > ${fx.temp}/x`, `echo "run cd ${home}/.claude" > ${fx.temp}/x`,
     ]) assert.equal(ask(command), null, command);
   }
   for (const command of ['cd && echo x > .ssh/config', 'cd; echo x > .aws/credentials', 'sh -c \'cd $HOME/.ssh && echo x > config\'', 'bash -c "cd \\$HOME/.ssh && echo x > config"']) assert.ok(ask(command), command);
+});
+
+// A shell makes a `..` from a brace, and an older bash from a glob that starts with a dot, that the text shows as no part.
+test('a target that climbs out of its folder by a brace or a dot glob is refused, in the job scratch, the temporary folder, and the worktree', (t) => {
+  const fx = fixture(t);
+  const { tmp } = jobFolder(fx, OWN_JOB);
+  const ask = jobAsk(fx);
+  const climbs = ['{x,../state.json}', '{../state.json,x}', '.{.,}/state.json', '{..,.}/state.json', '{.,x}{.,y}/s', '{a,{b,..}}/s', '{a,{y},..}/s', '{x,..}', '{-..0}{-..0}/s', '.{?,x}/s', '.?/state.json', '.*/state.json', '.[.]/state.json', 'a/.?/s'];
+  const plain = ['{a,b}.md', 'a/{b,c}/d', 'a.{test,spec}.{js,ts}', '.next/{a,b}', '{1..3}', '{a,b..c}', '{.a,.b}/x', './{a,b}', '..x', 'x{,.bak}'];
+  for (const dir of [tmp, fx.temp, fx.worktree]) {
+    for (const each of climbs) for (const command of [`tee ${dir}/${each} < /dev/null`, `cd ${dir} && tee ${each} < /dev/null`, `rm -f ${dir}/${each}`]) assert.ok(ask(bash(command)), command);
+    for (const each of plain) for (const command of [`touch ${dir}/${each}`, `cd ${dir} && rm -rf ${each}`]) assert.equal(ask(bash(command)), null, command);
+    assert.ok(ask(bash(`tee ${dir}{,/..} < /dev/null`)), dir);
+  }
+  for (const dir of [tmp, fx.temp]) {
+    // A last part that may match `..`: rm and mv leave that folder as it is, and any other write lands in it.
+    for (const command of [`rm -rf ${dir}/.*`, `rm -rf ${dir}/.??*`, `mv ${dir}/.* ${fx.temp}/x/`, `cp -R ${dir}/. ${fx.temp}/x/`, `rm -f ${dir}/*.json`]) assert.equal(ask(bash(command)), null, command);
+    for (const command of [`cp state.json ${dir}/.?`, `cp state.json ${dir}/.*`, `mv state.json ${dir}/.?`]) assert.ok(ask(bash(command)), command);
+  }
+  // More words than the guard expands, one of which may climb.
+  assert.ok(ask(bash(`touch ${tmp}/${'{a,b}'.repeat(11)}.x`)));
+  assert.equal(ask(bash(`touch ../${path.basename(fx.worktree)}/{a,b}.js`)), null);
 });
 
 // OpenCode and Codex declare no scratch folder (hosts/index.mjs sessionScratch), so their sessions, by their own ids and

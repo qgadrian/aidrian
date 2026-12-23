@@ -4,7 +4,9 @@
 
 import path from 'node:path';
 
-import { expandKnown, foldCase, systemPath } from './fs.mjs';
+import { checkDeadline } from './deadline.mjs';
+import { expandKnown, foldCase, globParts, systemPath } from './fs.mjs';
+import { GLOB_WORD } from './glob-links.mjs';
 import { shellPlain } from './shell-lex.mjs';
 
 // A folder every shell reads as one word, quoted or not, wherever it stands in a command. Any other is never written out.
@@ -28,7 +30,7 @@ export function spellVariables(command, variables) {
 
 // The home folder as a folder change names it, where a word starts: after `cd` or `pushd` and its options, or after a
 // `-C` or `--chdir` option, as git's and env's. Group 1 is what stands before it, and group 2 the rest of a plain path.
-const HOME_CHANGE = /(?<![\w$./=-])((?:(?:cd|pushd)(?:[ \t]+-\S*)*[ \t]+|-C[ \t]+|--chdir[= \t])["']?)(?:~|\\?\$(?:HOME(?!\w)|\{HOME\}))(?=(\/[\p{L}\p{N}_./@+-]*)?(?:["'`/\s;&|<>)]|$))/gu;
+const HOME_CHANGE = /(?<![\w$./=-])((?:(?:cd|pushd)(?:[ \t]+-\S*)*[ \t]+|-C[ \t]+|--chdir[= \t])["']?)(?:~|\\?\$(?:HOME(?!\w)|\{HOME\}))(?=["']?(\/[\p{L}\p{N}_./@+-]*)?(?:["'`/\s;&|<>)]|$))/gu;
 // The longest path a folder is looked up by, as the system takes none longer.
 const PATH_CAP = 4096;
 // A `cd` with no word, which goes to the home folder.
@@ -48,4 +50,40 @@ export function spellHome(command, env) {
     return `${before}${home}`;
   });
   return { command: spelled, folders };
+}
+
+// The most words one target's braces are expanded to, and a brace with no brace in it: a list, or, as zsh takes it, a
+// range between two characters, which holds a dot and a slash when either end is punctuation.
+const BRACE_WORDS = 1024;
+const BRACE = /\{([^{}]*)\}/u;
+const PUNCTUATION_RANGE = /^(?:[^\p{L}\p{N}]\.\..|.\.\.[^\p{L}\p{N}])$/u;
+
+// Whether a brace or a glob in the target `text` may make a parent step, `..`, that the text does not show as a part of its
+// own, as `a/{x,../y}`, `a/.{.,}/y`, and `a/.?/y` do: a shell expands the braces first, and an older bash matches `..`
+// by a part that starts with a dot. With `last` false, a last part that only a glob makes one does not count, as rm refuses
+// to remove it. The steps the text starts with are plain ones. A text with more words than BRACE_WORDS may.
+export function mayClimb(text, last = false) {
+  const words = [text.replace(/^(?:\.{1,2}\/+)+/u, '')];
+  if (!/[*?[{]/u.test(words[0]) || !/\./u.test(words[0])) return false;
+  for (let count = 1; words.length > 0;) {
+    checkDeadline();
+    const word = words.pop();
+    const brace = BRACE.exec(word);
+    if (!brace) {
+      if (climbs(word, last)) return true;
+      continue;
+    }
+    const items = PUNCTUATION_RANGE.test(brace[1]) ? ['.', '/'] : brace[1].split(',');
+    count += items.length - 1;
+    if (count > BRACE_WORDS) return true;
+    words.push(...items.map((item) => `${word.slice(0, brace.index)}${item}${word.slice(brace.index + brace[0].length)}`));
+  }
+  return false;
+}
+
+// Whether a part of `word`, a target with its braces expanded, is a parent step, or a glob that may be one, the last part's
+// only with `last`.
+function climbs(word, last) {
+  const parts = word.split('/');
+  return parts.some((part, i) => part === '..' || ((last || i < parts.length - 1) && part.startsWith('.') && GLOB_WORD.test(part) && globParts(part).pattern.test('..')));
 }

@@ -1781,7 +1781,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `..` climbs from the call's own folder, which the host names as the system resolves it, and is placed as usual. In an
   interpreter's code, where a quote or an escape may end a path anywhere, any `/..` counts, `../../x` and `a/..draft`
   included, in text the code only puts in a file too, such as an import; the refusal quotes the run of characters around
-  the first one. It writes only:
+  the first one. A target whose text shows no such `..` is refused too when a brace makes one (`a/{x,../y}`, `a/.{.,}/y`),
+  or a glob part that starts with a dot may match it (`a/.?/y`, `a/.*/y`), as an older bash, macOS's own among them, lets
+  it. As the last part such a glob passes for `rm`, as in `rm -rf a/.*`, and `.*` for `mv`, which leave that folder as it
+  is. Braces that make more than 1,024 words are refused in a target that holds a dot. Accepted residual: `mv x a/.*`,
+  whose glob is the place it moves to. It writes only:
   - its own worktree: the checkout of the folder its mark says the gate started it in, when that checkout shares its git
     folder with the main checkout the mark names: a linked worktree from any folder inside it, such as a package of a
     monorepo, and the main checkout only from its own top, so a removed worktree's folder left as a plain one inside the

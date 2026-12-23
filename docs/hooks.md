@@ -1950,6 +1950,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   own parts and no links. The configured worktrees folder is read from `config.json` on each call, and a session in the
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
+  - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
+    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
     expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it

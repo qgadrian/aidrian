@@ -2211,6 +2211,33 @@ test('a write by the host\'s variable for the job folder is refused in a pending
   }
 });
 
+// The lexer follows a `cd` to a plain path alone, so a relative write after `cd ~/.ssh` was judged in the folder before it.
+test('a relative write after a folder change to the home folder, by its shorthand or its variable, is judged there', (t) => {
+  const fx = fixture(t);
+  const worktree = path.join(fx.home, 'code', 'wt');
+  // process-proof: git must list this checkout below the home folder, so a write there is one the session may make.
+  gitIn(fx.dir)('worktree', 'add', '-q', '-b', 'feat/home', worktree);
+  mkdirSync(path.join(worktree, 'pkg'));
+  mkdirSync(path.join(fx.home, '.claude', 'skills'), { recursive: true });
+  symlinkSync(path.join(fx.home, '.claude', 'skills'), path.join(worktree, 'link'));
+  const mark = { ...fx.mark, cwd: worktree };
+  const found = unattendedPlaces({ cwd: worktree, mark, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session: SESSION });
+  const ask = (command, cwd = path.join(worktree, 'pkg')) => fx.ask(bash(command), { held: mark, cwd, places: () => found });
+  for (const home of ['~', '$HOME', '${HOME}', '"$HOME"', '\'~\'']) {
+    for (const command of [
+      `cd ${home}/.claude && cp /dev/null settings.json`, `cd ${home} && echo x > .zshrc`, `cd ${home}/.ssh; echo x > config`, `cd -P ${home}/.ssh && echo x > config`, `pushd ${home}/.ssh && echo x > config`,
+      `(cd ${home}/.ssh && echo x > config)`, `cd ${home}/.claude && chmod 600 settings.json`, `git -C ${home}/.dotfiles rm a`, `env -C ${home}/.ssh touch config`, `cd ${home} && echo x > notes.md`,
+      // A `..` from a folder past a link lands beside the link's target.
+      `cd ${home}/code/wt/link && echo x > ../settings.json`,
+    ]) assert.ok(ask(command), command);
+    for (const command of [
+      `cd ${home}/code/wt && echo x > a.txt`, `cd ${home}/code/wt/pkg; echo x > ../a.txt`, `cd ${home}/code/wt && mkdir -p src && touch src/{a,b}.ts && rm -f *.log`, `cd ${home}/code/wt && chmod +x run.sh && git add -A`,
+      `cd ${home}/code/wt && for f in a b; do echo x > $f.txt; done`, `git -C ${home}/code/wt rm a.txt`, `cd ${home}/.claude && cat settings.json > ${fx.temp}/x`, `echo "run cd ${home}/.claude" > ${fx.temp}/x`,
+    ]) assert.equal(ask(command), null, command);
+  }
+  for (const command of ['cd && echo x > .ssh/config', 'cd; echo x > .aws/credentials', 'sh -c \'cd $HOME/.ssh && echo x > config\'', 'bash -c "cd \\$HOME/.ssh && echo x > config"']) assert.ok(ask(command), command);
+});
+
 // OpenCode and Codex declare no scratch folder (hosts/index.mjs sessionScratch), so their sessions, by their own ids and
 // tool calls, get none: neither beside their saved output nor in another host's jobs folder.
 test('an OpenCode or Codex session gets no job scratch folder, and still writes the temporary folder', (t) => {

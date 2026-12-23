@@ -36,7 +36,7 @@ import { canonical } from './rules/main-checkout.mjs';
 import { shellPlain } from './shell-lex.mjs';
 import { issueHeld } from './unattended-mark.mjs';
 import { shellWrites } from './unattended-shell.mjs';
-import { spellVariables } from './unattended-spelling.mjs';
+import { spellHome, spellVariables } from './unattended-spelling.mjs';
 
 // The state folders a confined host is granted besides its attempt's (lib/project-start.mjs): the plans, reviews, and
 // dispatch records an issue's work leaves, and its temporary files. Its programs, such as the review engine, write the
@@ -878,7 +878,7 @@ function renameProblem(write, file, files) {
 // sees, plus what shellWrites reads, in the command as spelledOut writes it.
 export function unattendedWriteDenial(given, { names: { human } }, { mark = null, places = () => null, env = process.env } = {}) {
   if (!mark) return null;
-  const { input, unread } = spelledOut(given, places);
+  const { input, unread, folders } = spelledOut(given, places, env);
   const { files, names, globs, code = [] } = writeTargets(input);
   // Each text the guard judges by name, with whether an interpreter reads it (config-guard.mjs writeTargets).
   const named = names.map((text, i) => ({ text, code: code[i] === true }));
@@ -896,9 +896,10 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
   // Every target text the readers keep as spelled, the file tools' and the shell's alike.
   const spelledTargets = [...files, ...names.filter((_, i) => code[i] !== true), ...globs.map(({ text }) => text), ...modes.map(({ text }) => text),
     ...['dynamic', 'links', 'programs', 'manifests', 'removed'].flatMap((key) => (shell?.[key] ?? []).flatMap((each) => [each.text, each.to, each.from, each.file]))].filter((each) => typeof each === 'string');
-  // A target joined to the call's own folder climbs from that folder, which the host names as the system resolves it.
-  const own = `${cwd.endsWith(path.sep) ? cwd.slice(0, -1) : cwd}${path.sep}`;
-  const climb = spelledTargets.map((each) => climbIn(each.startsWith(own) ? each.slice(own.length) : each)).find(Boolean)
+  // A target joined to the call's own folder climbs from that folder, which the host names as the system resolves it, and
+  // one joined to a home folder the command changed to climbs from that, which lies past no link (spellHome).
+  const own = [cwd, ...folders].map((dir) => (dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`)).sort((a, b) => b.length - a.length);
+  const climb = spelledTargets.map((each) => climbIn(each.slice(own.find((dir) => each.startsWith(dir))?.length ?? 0))).find(Boolean)
     ?? names.filter((_, i) => code[i] === true).map((each) => climbIn(each, true)).find(Boolean);
   if (climb) return say.deny('unattended write through a climbing path', `it ${say.verb} a file and names \`${climb.slice(-CLIMB_SHOWN)}\`, a path that climbs with \`..\` from a folder it names, which a link there would lead elsewhere than the text says, and no Human attends this session`, CLIMB_REMEDY);
   const found = places();
@@ -917,18 +918,20 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
     ?? nameDenial([...named, ...texts.slice(names.length).map((text) => ({ text, code: false }))], found, say, unread);
 }
 
-// The call `input` with its shell command written out for the guard's readers, as { input, unread }: each plain use of a
-// host's variable for the session's own folder, as `places()` tells it from the session's id, and `unread` the variable
-// the command still names, or null (unattended-spelling.mjs spellVariables). A shell the lexer cannot read spells a
-// variable its own way, so its command is never written out, only looked at. The places are read only for a command that names one.
-function spelledOut(input, places) {
+// The call `input` with its shell command written out for the guard's readers, as { input, unread, folders }: the home
+// folder of each folder change, `folders` those it names past no link (unattended-spelling.mjs spellHome); and each plain
+// use of a host's variable for the session's own folder, as `places()` tells it from the session's id, `unread` the
+// variable the command still names, or null (spellVariables). A shell the lexer cannot read spells both its own way, so
+// its command is never written out, only looked at. The places are read only for a command that names such a variable.
+function spelledOut(input, places, env) {
   const command = bashCall(input) ? input.tool_input?.command : opaqueShellCommand(input);
-  if (typeof command !== 'string') return { input, unread: null };
+  if (typeof command !== 'string') return { input, unread: null, folders: [] };
   const names = scratchVariables().filter((name) => shellPlain(command).includes(name));
-  if (names.length === 0) return { input, unread: null };
-  const known = bashCall(input) ? places()?.variables ?? [] : [];
-  const { command: written, unread } = spellVariables(command, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
-  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread };
+  const known = names.length > 0 && bashCall(input) ? places()?.variables ?? [] : [];
+  const { command: named, unread } = spellVariables(command, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
+  if (!bashCall(input)) return { input, unread, folders: [] };
+  const { command: written, folders } = spellHome(named, env);
+  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders };
 }
 
 // The folders a project run's issue session pushes from, as `places` (unattendedPlaces) give them, each { root, common },

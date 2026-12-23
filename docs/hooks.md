@@ -1920,6 +1920,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   refused write elsewhere in the jobs folder names it first. The job's records beside it, every other session's job
   folder, a scratch folder that is a link or lies past one, and a file in it with another hard link stay refused, and a
   pending or unreadable hold passes none of it. Accepted residual: a glob there is not judged for a hard link.
+  A command that names that folder by the host's own variable, as `$CLAUDE_JOB_DIR/state.json` does, is read with each
+  plain `$NAME` or `${NAME}` written out as the folder the adapter gives for the payload's session id, never the
+  environment's value. A command that may set the variable, by any use of its bare name, is not written out. One that still names it, as
+  `${CLAUDE_JOB_DIR%/*}` does, is refused when it writes a target only running it places, by a variable or after a `cd`
+  no path names; the refusal says to write to a literal path. In a shell the lexer cannot read, any write in a command
+  that names it is refused. A home path with a space or a quote is never written out, so such a write is refused there.
+  Accepted residuals: in the scratch folder, as in the temporary folder, three kinds of write are judged only by what the text shows,
+  so each can reach the records beside it: a target built at run time from plain words or a command, as `d=<scratch>; echo x > "${d%/*}/state.json"`,
+  interpreter code that computes its path, and a relative link moved into the folder from elsewhere.
   A write through a hard link to a refused file counts as one to it, and a link a command makes (`ln`, `ln -s`,
   `cp -s`, `cp -l`) is judged by the path it points at: it is refused when that path is refused or outside the places.
   A refused entry, host file, instruction file, or `.git` part is compared by its fold (`foldPath` in `lib/fs.mjs`), case and Unicode form folded.

@@ -1303,8 +1303,11 @@ The adapter's `sessionScratch` (`lib/hosts/claude-code-jobs.mjs`) names that `tm
   `state.json` names exactly that session in `sessionId`. That record must be a plain file of this user's, with one link and at
   most 256 KB. No other job folder is read, so another job that names the session grants nothing.
 - Only `~/.claude/jobs` under the account's home folder counts, reached through no link, as for a
-  [transcript](#prompts-the-human-typed). `CLAUDE_JOB_DIR` is never read, and with `CLAUDE_CONFIG_DIR` set elsewhere a session
+  [transcript](#prompts-the-human-typed). The value of `CLAUDE_JOB_DIR` is never read, and with `CLAUDE_CONFIG_DIR` set elsewhere a session
   gets no scratch folder: a config folder the session can write would hold a job of its own making.
+- The adapter names `CLAUDE_JOB_DIR` (`sessionScratch.variable`), so the guard reads `$CLAUDE_JOB_DIR/tmp/x` in a command as
+  the path in the job folder of the payload's session id. It passes only when that job's record names the session, and
+  `$CLAUDE_JOB_DIR/state.json` is refused as its literal path is. A session that goes on under a new id is refused both.
 
 Seen on 2.1.356 on 2026-12-23, by reading the 397 job folders of one machine, comparing fields for equality alone:
 

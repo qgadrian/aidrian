@@ -20,7 +20,7 @@ import { canBlock } from '../plugins/aidrian/lib/hook-result.mjs';
 import { mergePermission as claudeMergePermission } from '../plugins/aidrian/lib/hosts/claude-code-merge.mjs';
 import { pushPermission as claudePushPermission } from '../plugins/aidrian/lib/hosts/claude-code-push.mjs';
 import { heldSessions, listBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
-import { agentAliases, backgroundHeld, backgroundList, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, sessionScratch, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { agentAliases, backgroundHeld, backgroundList, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, scratchVariables, sessionScratch, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { trackerWarnings, unwatchedLine } from '../plugins/aidrian/lib/tracker-check.mjs';
 import { judgeTrackerWrite, readTrackerValue, serverPrefix, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from '../plugins/aidrian/lib/trackers/index.mjs';
@@ -368,14 +368,17 @@ test('a bridge route that blocks a call, or whose script is gone, is told apart'
 test('only Claude Code declares a session`s scratch folder, and no id that is not a session of its own finds one', () => {
   assert.deepEqual(HOSTS.filter((host) => host.sessionScratch).map((host) => host.id), ['claude-code']);
   const home = path.join(tmpdir(), 'no-such-home');
-  const [{ under, read }, ...rest] = sessionScratch({ session: '../../x', home });
-  assert.deepEqual([under, read(), rest], [path.join(home, '.claude', 'jobs'), [], []]);
+  const [{ under, read, variable }, ...rest] = sessionScratch({ session: '../../x', home });
+  assert.deepEqual([under, read(), variable, rest], [path.join(home, '.claude', 'jobs'), [], { name: 'CLAUDE_JOB_DIR', folder: null }, []]);
+  // The variable's folder is told by the id alone, whether or not a record there names the session.
+  assert.equal(sessionScratch({ session: 'feed00aa-0000-4000-8000-0000000000aa', home })[0].variable.folder, path.join(home, '.claude', 'jobs', 'feed00aa'));
+  assert.deepEqual([scratchVariables(), scratchVariables([{}, { sessionScratch: {} }])], [['CLAUDE_JOB_DIR'], []]);
   // A new host's folder needs nothing in shared code, and its records are read only when asked.
   let reads = 0;
   const host = { sessionScratch: { under: (at) => path.join(at, '.new'), folders: ({ session, home: at }) => { reads += 1; return [path.join(at, '.new', session)]; } } };
   const [own] = sessionScratch({ session: 's1', home }, [{}, host]);
   assert.equal(reads, 0);
-  assert.deepEqual([own.under, own.read(), reads], [path.join(home, '.new'), [path.join(home, '.new', 's1')], 1]);
+  assert.deepEqual([own.under, own.read(), own.variable, reads], [path.join(home, '.new'), [path.join(home, '.new', 's1')], null, 1]);
 });
 
 test('every host says the effort a subagent starts at, or null, so the start hook never throws on one', () => {

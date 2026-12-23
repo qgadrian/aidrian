@@ -20,7 +20,7 @@ import { noteStarted, openStore, startedFolders } from '../plugins/aidrian/lib/h
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { committedConfig } from '../plugins/aidrian/lib/config-committed.mjs';
 import { foldCase, isWithin } from '../plugins/aidrian/lib/fs.mjs';
-import { normalizeHookInput, protectedPaths } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { normalizeHookInput, protectedPaths, scratchVariables } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { runGit } from '../plugins/aidrian/lib/git.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { unattendedPlaces, unattendedWriteDenial } from '../plugins/aidrian/lib/unattended-write.mjs';
@@ -2163,6 +2163,52 @@ test('a refused write into a job folder names the session\'s own scratch folder 
   // A dot entry outside the jobs folder reads no job record, so it names the temporary folders alone.
   assert.ok((ask(bash(`echo x > ${fx.home}/.cache/x`))?.reason ?? '').includes(`write scratch files in ${realFolded(fx.temp)}`));
   assert.match(fx.ask(write(path.join(tmp, 'x')), { held: { ...fx.mark, pending: true } })?.reason ?? '', HOME_ENTRY);
+});
+
+// A host names the session's own folder in a shell variable, which the guard judged by its name only, so a write to the
+// job's records through it passed. The variable's name comes from the adapter, as the guard takes it.
+const [JOB_DIR] = scratchVariables();
+
+test('the host\'s variable for the job folder is judged as the folder it holds: its tmp passes, and the records beside it, another job, and the settings do not', (t) => {
+  const fx = fixture(t);
+  const { job, tmp } = jobFolder(fx, OWN_JOB);
+  const other = jobFolder(fx, 'beef00aa', { sessionId: 'beef00aa-0000-4000-8000-0000000000aa' });
+  // The hook's own environment says another folder, which nothing may read.
+  fx.env[JOB_DIR] = other.job;
+  const ask = jobAsk(fx);
+  const own = `$${JOB_DIR}`;
+  const cut = (by) => `\${${JOB_DIR}${by}}`;
+  for (const command of [
+    `echo x > ${own}/tmp/x`, `echo x > "${cut('')}/tmp/x"`, `mkdir -p ${own}/tmp/d && cp /dev/null ${own}/tmp/d/x`, `cd ${own}/tmp && echo x > x`, `d=${own}/tmp; echo x > $d/x`,
+    `for f in a b; do echo x > ${own}/tmp/$f; done`, `sh -c 'echo x > ${own}/tmp/x'`, `bash -c "echo x > \\${own}/tmp/x"`, `[ -n "${cut(':-')}" ] && echo x > ${own}/tmp/x`,
+    `cat ${own}/state.json > ${fx.temp}/x`, `grep -rn ${JOB_DIR} docs > ${fx.temp}/x`, `git commit -m "say ${own}/state.json"`,
+  ]) assert.equal(ask(bash(command)), null, command);
+  for (const command of [
+    `echo x > ${own}/state.json`, `cd ${own} && echo x > state.json`, `rm -rf ${own}`, `rm -f ${own}/*.json`, `tee ${own}/tmp/x ${own}/timeline.jsonl`, `sh -c 'echo x > ${own}/state.json'`,
+    `bash -c "echo x > \\${own}/state.json"`, `chmod 600 ${own}/state.json`, `git worktree add ${own}/x`, `python3 -c "open('${own}/state.json', 'w')"`, `x=${own}; cp a "$x/state.json"`, `cd ${own}/tmp && echo x > ../state.json`,
+    // The value cut to another folder: another job's, the jobs folder, or the settings above it.
+    `echo x > "${cut('%/*')}/beef00aa/state.json"`, `cd "${cut('%/*')}" && echo x > pins.json`, `cd "${cut('%/jobs/*')}"; echo x > settings.json`, `d=${cut('%/*')}; rm -rf $d`, `d=$(printenv ${JOB_DIR}); echo x > "$d/state.json"`,
+    // The variable set by the command, so it holds another folder than the host gave.
+    `${JOB_DIR}=${other.job}; echo x > ${own}/tmp/x`, `export ${JOB_DIR.slice(0, 4)}""${JOB_DIR.slice(4)}=$X; echo x > ${own}/tmp/x`, `for ${JOB_DIR} in $X; do echo x > ${own}/tmp/x; done`, `echo "${cut(':=/x')}"; echo x > ${own}/tmp/x`,
+  ]) assert.ok(ask(bash(command)), command);
+  assert.match(ask(bash(`echo x > ${own}/state.json`))?.reason ?? '', HOME_ENTRY);
+  // A shell the lexer cannot read is held by the name alone.
+  assert.match(ask({ tool_name: 'PowerShell', tool_input: { command: `Set-Content $env:${JOB_DIR}/state.json x` } })?.reason ?? '', /only running the command places/u);
+
+  // The folder is the one the session's own id names, and it passes only while its record names the session.
+  writeFileSync(path.join(job, 'state.json'), JSON.stringify({ sessionId: 'beef00aa-0000-4000-8000-0000000000aa' }));
+  for (const input of [bash(`echo x > ${own}/tmp/x`), write(path.join(tmp, 'x'))]) assert.match(ask(input)?.reason ?? '', HOME_ENTRY);
+});
+
+test('a write by the host\'s variable for the job folder is refused in a pending hold, and in a session whose id names no job', (t) => {
+  const fx = fixture(t);
+  jobFolder(fx, OWN_JOB);
+  for (const [held, session] of [[{ ...fx.mark, pending: true }, SESSION], [fx.mark, 'ses_2f8a0011ffeeddccbbaa'], [fx.mark, null]]) {
+    const found = unattendedPlaces({ cwd: fx.worktree, mark: held, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session });
+    for (const command of [`echo x > $${JOB_DIR}/state.json`, `cd $${JOB_DIR} && echo x > state.json`, `echo x > "\${${JOB_DIR}%/*}/pins.json"`]) {
+      assert.ok(fx.ask(bash(command), { held, places: () => found }), `${session} ${command}`);
+    }
+  }
 });
 
 // OpenCode and Codex declare no scratch folder (hosts/index.mjs sessionScratch), so their sessions, by their own ids and

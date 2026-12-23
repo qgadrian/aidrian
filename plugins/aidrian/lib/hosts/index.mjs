@@ -104,12 +104,17 @@ export const humanShellRuns = (text, hosts = HOSTS) => hosts.flatMap((host) => h
 // and the transcripts in them to every session while a project run is under way (lib/transcript-guard.mjs).
 export const transcriptFolders = (home, { env = process.env, hosts = HOSTS } = {}) => hosts.flatMap((host) => host.transcriptFolders?.(home, env) ?? []);
 
-// Where a host gives a session a scratch folder of its own, by an adapter's `sessionScratch`: [{ under, read }], `under`
-// the folder all of them lie in under the account's home folder `home`, and `read()` those of the session `session`
-// alone, by the host's own records. Apart, so the write guard (lib/unattended-write.mjs) reads those records only for a
-// write into `under`.
+// Where a host gives a session a scratch folder of its own, by an adapter's `sessionScratch`: [{ under, read, variable }],
+// `under` the folder all of them lie in under the account's home folder `home`, and `read()` those of the session
+// `session` alone, by the host's own records. Apart, so the write guard (lib/unattended-write.mjs) reads those records
+// only for a write into `under`. `variable`, { name, folder } or null, is the variable the host's shell holds the
+// session's own folder in, and that folder as the session's id tells it, or null when it cannot.
 export const sessionScratch = ({ session, home }, hosts = HOSTS) => hosts.map((host) => host.sessionScratch).filter(Boolean)
-  .map(({ under, folders }) => ({ under: under(home), read: () => folders({ session, home }) }));
+  .map(({ under, folders, variable }) => ({
+    under: under(home), read: () => folders({ session, home }), variable: variable ? { name: variable.name, folder: variable.folder({ session, home }) } : null,
+  }));
+// The names of those variables, for a quick look at a command before anything is read.
+export const scratchVariables = (hosts = HOSTS) => hosts.map((host) => host.sessionScratch?.variable?.name).filter(Boolean);
 
 // The prompt the Human typed into a session, as the adapter of the host the call runs under (`input`, a hook's
 // payload) reads its transcript: { file, isHuman, timeOf, shellRuns, still }, where `file` is the real path of the

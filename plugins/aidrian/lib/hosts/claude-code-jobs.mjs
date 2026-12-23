@@ -19,12 +19,25 @@ const STATE_CAP = 256 * 1024;
 // (claude-code.mjs) reads transcripts: a config folder an unattended session can write would hold a job of its own making.
 const under = (home) => path.join(home, '.claude', 'jobs');
 
+// The first part of a background session's id, which names its job folder, or null for any other.
+const jobId = (session) => (typeof session === 'string' ? SESSION.exec(session)?.[1] ?? null : null);
+
+// The variable the host names a session's job folder in, in its shell, and that folder by the id of `session` alone,
+// never by the environment, or null when the id names none. It grants nothing: the guard reads a command by it.
+const variable = Object.freeze({
+  name: 'CLAUDE_JOB_DIR',
+  folder({ session, home }) {
+    const id = jobId(session);
+    return id === null ? null : path.join(under(home), id);
+  },
+});
+
 // The scratch folder of `session`, whether or not it is there yet, or none: only when the job's own `state.json`, a plain
 // file of this user's, names exactly that session in `sessionId`. The host writes that record, and no unattended session
 // may. The guard drops a folder reached through a link, at any part of its path.
 function folders({ session, home }) {
-  const id = typeof session === 'string' ? SESSION.exec(session)?.[1] : undefined;
-  if (id === undefined) return [];
+  const id = jobId(session);
+  if (id === null) return [];
   try {
     const job = path.join(under(realpathSync(home)), id);
     const state = JSON.parse(readOwnText(path.join(job, 'state.json'), STATE_CAP));
@@ -34,4 +47,4 @@ function folders({ session, home }) {
   }
 }
 
-export const sessionScratch = Object.freeze({ under, folders });
+export const sessionScratch = Object.freeze({ under, folders, variable });

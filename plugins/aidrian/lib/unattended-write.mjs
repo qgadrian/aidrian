@@ -26,15 +26,17 @@ import { foldCase, foldPath, globParts, isWithin, joinSpelled } from './fs.mjs';
 import { gitConfigFiles, gitFolders, repositoryCheckouts, runGit, underGit, withGitFacts } from './git.mjs';
 import { GLOB_WORD, globStarts, sameFile } from './glob-links.mjs';
 import { globReaches, modeTargets, sessionWorktrees, startedFolder, stateFolders, storeMatch } from './handoff-guard.mjs';
-import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, sessionScratch, transcriptFolders } from './hosts/index.mjs';
+import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, scratchVariables, sessionScratch, transcriptFolders } from './hosts/index.mjs';
 import { issueForgeDenial } from './issue-forge-guard.mjs';
 import { worktreesDir } from './project.mjs';
 import { isDraftName } from './review/drafts.mjs';
 import { JUDGED_FOLDER } from './review/judged-store.mjs';
 import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { canonical } from './rules/main-checkout.mjs';
+import { shellPlain } from './shell-lex.mjs';
 import { issueHeld } from './unattended-mark.mjs';
 import { shellWrites } from './unattended-shell.mjs';
+import { spellVariables } from './unattended-spelling.mjs';
 
 // The state folders a confined host is granted besides its attempt's (lib/project-start.mjs): the plans, reviews, and
 // dispatch records an issue's work leaves, and its temporary files. Its programs, such as the review engine, write the
@@ -138,6 +140,7 @@ const refuser = (list) => (file, what, folder = false, allows = null, always = f
 //     with checkouts git cannot list, no temporary folder passes. A main checkout that is no git repository has none.
 //   - scratch: where a host gives a session a scratch folder (hosts/index.mjs sessionScratch), whose own one passes as a
 //     temporary folder does (ownScratch).
+//   - variables: each variable a host names the session's own folder in, { name, folder } (spelledOut), for every hold.
 //   - made: the task worktrees `aidrian worktree new` made in the session (madePlaces), each kept as `worktree` is.
 //   - refused, each refused wherever it lies, and `later()`, the user's and the system's git config as git names them
 //     (git.mjs gitConfigFiles), read only for a target that would pass.
@@ -155,7 +158,7 @@ function placesOf({ cwd, mark, project, config, base, own = null, env = process.
   if (!limited && !project) return null;
   try {
     const user = home ?? userInfo().homedir;
-    const places = { limited, pending: mark.pending === true, specific: [], reviews: [], worktree: null, worktreeCommon: null, made: [], temp: [], scratch: [], states: [], refused: [], nested: [], home: real(user), issue: null, issueHeld: issueHeld(mark) };
+    const places = { limited, pending: mark.pending === true, specific: [], reviews: [], worktree: null, worktreeCommon: null, made: [], temp: [], scratch: [], variables: sessionScratch({ session, home: user }).map(({ variable }) => variable).filter(Boolean), states: [], refused: [], nested: [], home: real(user), issue: null, issueHeld: issueHeld(mark) };
     const refuse = refuser(places.refused);
     userRefused(refuse, user, env);
     let named;
@@ -872,9 +875,10 @@ function renameProblem(write, file, files) {
 // (unattendedPlaces, which `places()` gives, or null when they cannot be told), or null: { match, reason }. It holds only
 // for such a session and its subagents; an attended session, and its subagents, are never asked. `env` is the hook's
 // environment, from which a target's variables are expanded. Like the other guards, it sees only what the shared lexer
-// sees, plus what shellWrites reads.
-export function unattendedWriteDenial(input, { names: { human } }, { mark = null, places = () => null, env = process.env } = {}) {
+// sees, plus what shellWrites reads, in the command as spelledOut writes it.
+export function unattendedWriteDenial(given, { names: { human } }, { mark = null, places = () => null, env = process.env } = {}) {
   if (!mark) return null;
+  const { input, unread } = spelledOut(given, places);
   const { files, names, globs, code = [] } = writeTargets(input);
   // Each text the guard judges by name, with whether an interpreter reads it (config-guard.mjs writeTargets).
   const named = names.map((text, i) => ({ text, code: code[i] === true }));
@@ -883,7 +887,7 @@ export function unattendedWriteDenial(input, { names: { human } }, { mark = null
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
   // A project run's issue session pushes only its own branch, and asks the forge for nothing else it never asks, a
   // call with no file write included (lib/issue-forge-guard.mjs).
-  const forge = issueForgeDenial(input, { names: { human } }, { mark, cwd, fold: real, issue: () => places()?.issue ?? null, roots: () => pushRoots(places()) });
+  const forge = issueForgeDenial(given, { names: { human } }, { mark, cwd, fold: real, issue: () => places()?.issue ?? null, roots: () => pushRoots(places()) });
   if (forge) return forge;
   const shell = command === null ? null : shellWrites(command, cwd, env);
   const any = [files, names, globs, modes, shell?.dynamic ?? [], shell?.links ?? [], shell?.programs ?? [], shell?.removed ?? []].some((list) => list.length > 0);
@@ -910,7 +914,21 @@ export function unattendedWriteDenial(input, { names: { human } }, { mark = null
     ?? shellDenial(shell, found, say, texts)
     ?? globDenial(globs.filter((each) => !each.unsure), found, say)
     ?? manifestDenial(input, shell, found, say)
-    ?? nameDenial([...named, ...texts.slice(names.length).map((text) => ({ text, code: false }))], found, say);
+    ?? nameDenial([...named, ...texts.slice(names.length).map((text) => ({ text, code: false }))], found, say, unread);
+}
+
+// The call `input` with its shell command written out for the guard's readers, as { input, unread }: each plain use of a
+// host's variable for the session's own folder, as `places()` tells it from the session's id, and `unread` the variable
+// the command still names, or null (unattended-spelling.mjs spellVariables). A shell the lexer cannot read spells a
+// variable its own way, so its command is never written out, only looked at. The places are read only for a command that names one.
+function spelledOut(input, places) {
+  const command = bashCall(input) ? input.tool_input?.command : opaqueShellCommand(input);
+  if (typeof command !== 'string') return { input, unread: null };
+  const names = scratchVariables().filter((name) => shellPlain(command).includes(name));
+  if (names.length === 0) return { input, unread: null };
+  const known = bashCall(input) ? places()?.variables ?? [] : [];
+  const { command: written, unread } = spellVariables(command, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
+  return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread };
 }
 
 // The folders a project run's issue session pushes from, as `places` (unattendedPlaces) give them, each { root, common },
@@ -1168,10 +1186,12 @@ function manifestDenial(input, shell, found, say) {
 // What no path places, judged by name: a startup file or a git config (REFUSED_NAME), a home dot entry (HOME_DOT), a
 // `.git` entry for a session its own mark holds (GIT_WORD), or a path in the text that meets a refused entry.
 // Each of `texts` is { text, code }: a path read from an interpreter's code, input, or words (`code`) gets the refusal
-// that says so (say.named).
-function nameDenial(texts, found, say) {
+// that says so (say.named). In a command that still names a host's variable for the session's own folder, `unread`
+// (spelledOut), a target no path places is refused whatever its name, since that folder holds the host's records.
+function nameDenial(texts, found, say, unread) {
   for (const { text, code } of texts) {
     checkDeadline();
+    if (unread !== null && !code) return say.deny('unattended write to a path built at run time', `it ${say.verb} a file named in \`${text.slice(0, 80)}\`, which only running the command places, and the command names \`${unread}\`, the host's variable for the session's own folder beside its records, in a form that may lead anywhere from there, and no Human attends this session; write to a literal path instead${say.scratch()}`);
     if (REFUSED_NAME.test(text) || HOME_DOT.test(text)) return say.deny('unattended write to a refused name', `it ${say.verb} a file named in \`${text.slice(0, 80)}\`, which names a shell startup file, a git config, or a dot entry of the home folder, and no Human attends this session`);
     if (!found.limited && GIT_WORD.test(text)) return say.deny('unattended write to a refused name', `it ${say.verb} a file named in \`${text.slice(0, 80)}\`, which names a \`.git\` entry, ${GIT_ENTRY}, and no Human attends this session`);
     for (const [word] of text.matchAll(PATH_IN_TEXT)) {

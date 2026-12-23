@@ -35,7 +35,7 @@ test('a findings-only plan review ends without asking for an approval', () => {
   const review = flat(text('skills/plan-review/SKILL.md'));
   assert.match(review, /`--findings-only`: no diff, no ask: step 4 ends the run/u);
   assert.match(review, /\*\*Ask\*\*, unless `--findings-only`/u);
-  assert.match(review, /Outside `--findings-only`, the Human answered step 4 and an applied plan passed step 5\.4/u);
+  assert.match(review, /outside `--findings-only` the Human answered step 4 and an applied plan passed step 5\.4/u);
 });
 
 test('support work is questioned before a slice is dispatched and before each fix pass on it', () => {

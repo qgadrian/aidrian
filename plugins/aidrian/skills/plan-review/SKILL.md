@@ -113,8 +113,8 @@ A consult that returns a dispute stops the run: escalate both positions and the 
 
 ## Close
 
-Done means: each gate is cleared or not applicable, the report names each carried finding, and no dispute or blocked consult was dropped.
-Outside `--findings-only`, the Human answered step 4 and an applied plan passed step 5.4.
+Done means: each gate is cleared or not applicable, outside `--findings-only` the Human answered step 4 and an applied plan passed step 5.4,
+the report names each carried finding, and no dispute or blocked consult was dropped.
 Otherwise report `blocked` or `needs_input` and the resume step.
 
 End with the next step: the `issue-implement` skill for an issue-anchored plan, `plan-implement` for any other,
@@ -122,7 +122,7 @@ design imports included. Report a changed design-import plan as a file change.
 
 ## Do not
 
-- Critique, rewrite, or restyle the plan yourself, in a report or brief, or prefer your structure to the author's valid one.
+- Critique, rewrite, or restyle the plan yourself, in a report or in any brief, or prefer your structure to a valid one.
 - Apply a change without the Human's approval in this session, or a scope-growing change without its own approval.
 - Skip a gate, or loop past the cap.
 - Hand work an agent can do to the Human as a follow-up.

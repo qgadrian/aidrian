@@ -1336,7 +1336,7 @@ test('one call of the places reads each checkout\'s roots once, though its state
 });
 
 // The git commands a guard reads with, as `<command> <first arguments>`: a logged call outside them writes.
-const GIT_READS = [/^rev-parse\b/u, /^config --get\b/u, /^config --get-regexp\b/u, /^config --file\b/u, /^worktree list\b/u, /^remote$/u, /^show\b/u, /^var\b/u, /^ls-files\b/u, /^cat-file\b/u];
+const GIT_READS = [/^rev-parse\b/u, /^config --get\b/u, /^config --get-regexp\b/u, /^config --file\b/u, /^worktree list\b/u, /^remote$/u, /^show\b/u, /^var\b/u, /^ls-files\b/u, /^ls-tree\b/u, /^cat-file\b/u];
 
 test('one agent gate hook call of a marked session\'s write in its worktree runs only git reads, and no more of them than it measured', async (t) => {
   const fx = fixture(t);

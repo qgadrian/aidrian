@@ -16,11 +16,14 @@ function git(root, args) {
 // The merge base of `base` and `head`: the review covers what the pull request adds, not what the base gained since.
 export const mergeBase = (root, base, head) => git(root, ['merge-base', base, head]).trim();
 
-// [{ file, added, removed, status }] between two commits. A binary file counts 0 lines; a rename is its new path.
+// [{ file, added, removed, status }] between two commits. A binary file counts 0 lines; a rename is its new path. Git prints
+// both lists in one run: first each file's raw record, `:<modes and ids> <status>` and then its path, then its numstat one.
 export function changedFiles(root, from, to) {
-  const numstat = git(root, ['diff', '--relative', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to]);
-  const names = git(root, ['diff', '--relative', '--name-status', '-z', '--no-renames', '--no-ext-diff', from, to]);
-  return fileList(numstat, names);
+  const words = git(root, ['diff', '--relative', '--raw', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, to]).split('\0');
+  const names = [];
+  let at = 0;
+  for (; words[at]?.startsWith(':'); at += 2) names.push(words[at].slice(words[at].lastIndexOf(' ') + 1), words[at + 1]);
+  return fileList(words.slice(at).join('\0'), [...names, ''].join('\0'));
 }
 
 // The file list of one `--numstat -z` and one `--name-status -z` output of the same diff. A record is

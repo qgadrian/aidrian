@@ -6,8 +6,13 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
-`pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, and `harness-setup`.
+`pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
+`persona-audit-triage`, and `skill-writer`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
+Of 40 skills, 29 appear initially, six load only by ID and five are absent. Loading grants no authority.
+[Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
+approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
+renames and retirements with all required checks. Stop before edits needing comparisons.
 For attended product feedback, export the read-only `aidrian-product-manager`.
 The Human handles limited posts and Human decisions in an independent shell.
 For attended pull requests, export the required reviewers first. Also export `aidrian-doc-updater`

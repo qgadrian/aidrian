@@ -357,6 +357,8 @@ know never counts. The adapter's `ownTranscript` vouches for the transcript: the
 `.claude/projects` under the account's home folder (the user's entry, not `$HOME`), which the write guard refuses an
 unattended session, reached through no link. One the host keeps elsewhere, as under another `HOME` or
 `CLAUDE_CONFIG_DIR`, never counts, since a session could write its own proof there.
+Saved tool output lies in the same folders, as `<project>/<session>/tool-results/`, so that rule holds it too: `cat`, Read, and
+[code that only reads](../hooks.md#agent-gates) pass, and the refusal of any other interpreter code names those first two.
 The agent gate hook reads the last 256 KB of it, from the regular file the checked path names when it is opened,
 on each main-session call while the session holds a plain unattended mark and is not yet recorded attended beside each one,
 and on such an entry records the session attended ([The background route](../handoff.md#the-background-route)). Claude Code

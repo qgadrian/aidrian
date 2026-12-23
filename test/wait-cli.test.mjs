@@ -308,15 +308,16 @@ test('aidrian wait allows one retry for missing output on a host with a reader',
 });
 
 test('what a subagent is told of a long command takes every number from its host\'s adapter', () => {
-  const host = { name: 'Fake Host', capabilities: { foregroundLimit: 90, waitCall: { seconds: 60, toolTimeout: 75 } } };
-  assert.equal(longCommandLine(host), 'Long commands: Fake Host may move a command still running after 90 seconds to the background, whatever timeout the call asks for; ' +
-    'expect it for a long push or test run. Then wait for it in calls of at most 60 seconds each, with a tool timeout of 75 seconds, until it ends.');
   // By its bare name or its path, as one shell word: test/hook-session-start.test.mjs holds which, and how it is quoted.
   const aidrian = binCommand('aidrian');
+  const recorded = `Start a long test run as \`${aidrian} test run -- <command>\`: a pull request body can then cite its result wherever it ends.`;
+  const host = { name: 'Fake Host', capabilities: { foregroundLimit: 90, waitCall: { seconds: 60, toolTimeout: 75 } } };
+  assert.equal(longCommandLine(host), 'Long commands: Fake Host may move a command still running after 90 seconds to the background, whatever timeout the call asks for; ' +
+    'expect it for a long push or test run. Then wait for it in calls of at most 60 seconds each, with a tool timeout of 75 seconds, until it ends. ' + recorded);
   const line = longCommandLine(claudeCode);
   assert.match(line, /after 180 seconds /u);
   assert.ok(line.endsWith(` Then wait with \`${aidrian} wait <task id>\` in calls of at most 150 seconds each, with a tool timeout of 170 seconds, until its first line starts with \`ended\`, or the host says the task ended. ` +
-    'Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and repeating the command is worth one more try at most, only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.'), line);
+    'Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and repeating the command is worth one more try at most, only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked. ' + recorded), line);
   assert.deepEqual([longCommandLine(codex), longCommandLine({ capabilities: {} })], [null, null]);
   const shell = { id: 'b1', type: 'shell' };
   const agent = { id: 'a1', type: 'subagent' };

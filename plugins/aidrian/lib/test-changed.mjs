@@ -10,9 +10,9 @@
 // every changed file in a test folder that is a file on disk, outside a nested package, as it is, and the tests that name it. With nothing to run it prints the
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
-// files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun). When that command ends in jest or `node --test` (testRunner), which
-// read a file as a pattern, each file goes with its pattern characters escaped as that runner reads them (literalPattern), so a path such as
-// `app/[org]/page.test.ts` runs its tests.
+// files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun).
+// When that command ends in jest or `node --test` (testRunner), which read a file as a pattern, each file goes with its
+// pattern characters escaped as that runner reads them (literalPattern), so a path such as `app/[org]/page.test.ts` runs its tests.
 
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';

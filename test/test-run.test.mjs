@@ -9,11 +9,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import test, { after } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
 import { checkRows, claimFacts, claimProblem, unsupportedClaims } from '../plugins/aidrian/lib/check-runs.mjs';
+import { DETECT_VARS, IDENTITY_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { runTest, runToEnd } from '../plugins/aidrian/lib/test-run.mjs';
+import { lexCommand, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { cliCall } from './cli-call.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -59,18 +62,19 @@ function sink() {
 }
 
 // A stand-in for spawn, which keeps no environment but the one variable a test asks for: a failed assertion prints what it
-// compares, and the machine's own environment holds credentials. Its child prints `stdout` and `stderr` and then ends as `status`, `signal`, or `error` say.
+// compares, and the machine's own environment holds credentials. Its child prints `stdout` and `stderr` and then ends as
+// `status`, `signal`, or `error` say.
 function child({ stdout = '', stderr = '', status = 0, signal = null, error = null, stays = false, during = () => {} } = {}) {
   const calls = [];
   const spawn = (file, args, options) => {
     calls.push({ file, args, shell: options.shell, cwd: options.cwd, gitDir: options.env.GIT_DIR });
     const made = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
-    setImmediate(() => {
+    setImmediate(async () => {
       if (error) {
         made.emit('error', error);
         return;
       }
-      during();
+      await during(made.stdout);
       made.stdout.write(stdout);
       made.stderr.write(stderr);
       made.emit('exit', status, signal);
@@ -85,7 +89,8 @@ function child({ stdout = '', stderr = '', status = 0, signal = null, error = nu
 }
 
 const TREE = { tree: 'a'.repeat(40), trackedTree: 'b'.repeat(40), untrackedCode: [] };
-// `aidrian test run <args>` in `cwd` under `env`, with a child as `ends` says, and git read for real when `tree` is null: { status, stdout, stderr, calls }.
+// `aidrian test run <args>` in `cwd` under `env`, with a child as `ends` says, and git read for real when `tree` is null:
+// { status, stdout, stderr, calls }.
 async function run(args, { session = 'none', env = claude(session), cwd = PROJECT, tree = () => TREE, execArgv = [], ...ends } = {}) {
   const { calls, spawn } = child(ends);
   const [out, err, from, held] = [sink(), sink(), process.cwd(), { ...process.env }];
@@ -197,7 +202,8 @@ test('a run whose files changed under it, or that git could not read, supports n
 
 test('variables that point git elsewhere reach the command and never the tree the row names', async () => {
   const other = path.join(ROOT, 'elsewhere');
-  const env = { ...claude('moved-git'), GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(other, 'index') };
+  mkdirSync(other);
+  const env = { ...claude('moved-git'), GIT_DIR: path.join(PROJECT, '.git'), GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(other, 'index') };
   const ran = await run(['--', 'npm', 'run', 'check'], { env, stdout: PASSED, tree: null });
   assert.equal(ran.calls[0].gitDir, env.GIT_DIR);
   // process-proof: git, asked in the project's own folder with none of those variables, names the tree the row must hold.
@@ -212,6 +218,15 @@ test('the counts keep the end of each stream, and a server the command leaves be
   const { spawn } = child({ stdout: PASSED, stays: true });
   const ended = await runToEnd({ file: 'x', cwd: PROJECT, env: {}, keep: true }, { spawn, drainMs: 5, out: sink(), err: sink() });
   assert.deepEqual([ended.status, ended.output], [0, `${PASSED}\n`]);
+
+  // A reader that closes early, as `| head -1` does: the command still runs to its end, and its last lines are kept.
+  const closed = new Writable({ write: (chunk, _, done) => done(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })) });
+  const during = async (stdout) => {
+    stdout.write('first\n');
+    await tick();
+  };
+  const cut = await runToEnd({ file: 'x', cwd: PROJECT, env: {}, keep: true }, { spawn: child({ stdout: PASSED, during }).spawn, out: closed, err: sink() });
+  assert.deepEqual([cut.status, cut.output.endsWith(`${PASSED}\n`)], [0, true]);
 });
 
 const HOOKS = path.join(PLUGIN, 'scripts');
@@ -237,10 +252,12 @@ test('no rule that refuses a command lets it run behind aidrian test run', async
       assert.deepEqual([wrapped.status, wrapped.stderr.slice(0, 40)], [2, plain.stderr.slice(0, 40)], `${wrapper} ${command}`);
     }
   }
+  // aidrian starts the command itself, so the shell looks up no alias of it.
+  assert.equal(readInvocation(lexCommand('aidrian test run -- rm x')[0]).aliasWord, null);
   // aidrian runs none of these, so what follows still runs in the main checkout, with the shell as it was.
   const beside = path.join(ROOT, 'beside');
-  // process-proof: a call moved to this second repository is let through, so only the main checkout's own is refused.
-  execFileSync('git', ['init', '-q', beside]);
+  // process-proof: the guard trusts a cd only into a folder git lists as a linked worktree of the same repository.
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', beside], { cwd: PROJECT });
   const move = `cd ${beside}`;
   assert.equal((await bash(`${move}; git switch -c other`, 'rules-shell')).status, 0, 'a plain cd does move the shell');
   for (const lead of [move, `pushd ${beside}`, `builtin ${move}`]) {
@@ -277,6 +294,24 @@ test('a foreground run the hook records a second time backs the same claims, and
   const piped = (stated) => checkRows({ command: 'aidrian test run -- npm test 2>&1 | tail', cwd: '/w', output: `${PASSED}aidrian test run: exit ${stated}, x\n`, exitZero: true, tree: () => TREE })[0].status;
   assert.deepEqual([piped(1), piped(0)], ['failed', 'passed']);
   assert.deepEqual(checkRows({ command: '$X/aidrian test run -- npm test', cwd: '/w', output: PASSED, exitZero: true, tree: () => TREE }), [], 'the shell may build another program there');
+});
+
+test('a run counts for the session its hooks file under, on each host, and an OpenCode child\'s does not count for its root', async () => {
+  const plain = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DETECT_VARS.includes(name) && !IDENTITY_VARS.includes(name)));
+  const body = "gh pr create --draft --title x --body-file - <<'EOF'\n## Summary\n\n- x\n\n## Tests run\n\n- `npm run check`: 7/7 pass\nEOF";
+  for (const [name, variables, root, counts] of [
+    ['a Claude Code session or subagent', { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'claude-root' }, 'claude-root', true],
+    ['a Codex root', { CODEX_SESSION_ID: 'codex-root', CODEX_THREAD_ID: 'codex-root' }, 'codex-root', true],
+    ['a Codex subagent', { CODEX_SESSION_ID: 'codex-parent', CODEX_THREAD_ID: 'codex-child' }, 'codex-parent', true],
+    ['an OpenCode root', { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_root' }, 'ses_root', true],
+    ['an OpenCode child', { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_child' }, 'ses_parent', false],
+  ]) {
+    const env = { ...plain, ...variables };
+    const ran = await run(['--', 'env', 'CI=1', 'npm', 'run', 'check'], { env, stdout: PASSED, tree: null });
+    assert.match(ran.stderr, /exit 0, recorded as passed for session /u, name);
+    const denied = prBody(body, { cwd: PROJECT, env, input: { session_id: root }, listOpenPrs: () => [] });
+    assert.equal(denied === null, counts, `${name}: ${denied}`);
+  }
 });
 
 test('the installed command runs a real test in its own process, and aidrian test changed records itself', async () => {

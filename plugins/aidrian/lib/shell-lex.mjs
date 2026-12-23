@@ -577,9 +577,8 @@ const isBareWord = (token) => token?.dynamic === false && sourceOf(token) !== nu
 // bare `time` or `nocorrect` comes before it. Behind any other wrapper, such as `command`, `env`, or `sudo`, the shell
 // looks up no alias of it, nor of the variable's name after `for`.
 // `aidrian test run --` is a wrapper too (testRunCommand), so every rule judges the command behind it. aidrian starts that
-// command itself, with no shell, so like zsh's `command` it runs no builtin (`viaCommand`), and one that would change the
-// shell, or none at all, leaves the invocation aidrian's own: nothing after it on the line sees a change. With a word of
-// aidrian's own that the shell builds, which may name another program, the command is `uncertain`.
+// command itself, with no shell, so like zsh's `command` it runs no builtin (`viaCommand`). With a word of aidrian's own
+// that the shell builds, which may name another program, the command is `uncertain`.
 export function readInvocation(segment, depth = 0) {
   const targets = new Set();
   for (let i = 0; i < segment.length; i += 1) {
@@ -591,7 +590,6 @@ export function readInvocation(segment, depth = 0) {
   let uncertain = false;
   let viaCommand = false;
   let aliased = true;
-  let testRunAt = null;
   let chdir = null;
   const environment = [];
   // The lexer leaves a subshell's parentheses glued to its words, as in `(git commit --amend)`. A word left empty goes.
@@ -658,7 +656,6 @@ export function readInvocation(segment, depth = 0) {
     }
     const recorded = testRunCommand({ program: wrapper, args: usable.slice(index + 1) });
     if (recorded) {
-      testRunAt ??= index;
       const next = usable.length - recorded.length;
       if (usable.slice(index, next).some((token) => token.dynamic)) uncertain = true;
       viaCommand = true;
@@ -734,7 +731,6 @@ export function readInvocation(segment, depth = 0) {
     }
     peelAssignments();
   }
-  if (testRunAt !== null && (!usable[index]?.text || CHANGES_SHELL.has(path.basename(usable[index].text)))) index = testRunAt;
   const program = usable[index]?.text ?? '';
   const aliasWord = aliased && isBareWord(usable[index]) ? program : null;
   return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, aliasWord, chdir, environment };
@@ -884,7 +880,7 @@ const TEST_RUN = ['test', 'run', '--'];
 export function testRunCommand({ program, args }) {
   const own = aidrianArgs({ program, args });
   if (!own || own.length < args.length - 1 || own.length <= TEST_RUN.length) return null;
-  return TEST_RUN.every((word, at) => own[at].text === word && !own[at].dynamic) ? own.slice(TEST_RUN.length) : null;
+  return TEST_RUN.every((word, at) => own[at].text === word) ? own.slice(TEST_RUN.length) : null;
 }
 
 // The programs that run their arguments, or a string among them, as a command: `xargs`, `find -exec`, `watch`, `script`,
@@ -995,8 +991,6 @@ export function isLongOption(text, option, shortest) {
 }
 
 const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
-// The builtins that change the shell they run in, which no program started apart from it can.
-const CHANGES_SHELL = new Set([...CHANGES_DIRECTORY, ...DECLARERS, 'builtin', 'unset', 'set', 'shopt', 'setopt', 'unsetopt', 'alias', 'unalias', 'source', '.', 'trap']);
 
 // Every command a command line runs, in the order it runs, nested ones included: the body of each command substitution
 // (before the command that owns it), each `sh -c "<string>"` and `eval` string, and each command line a heredoc or

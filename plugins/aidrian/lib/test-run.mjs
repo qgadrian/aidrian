@@ -59,6 +59,8 @@ export function runToEnd({ file, args = [], shell = false, cwd, env, keep }, { s
       tails.push(kept);
       from.on('data', kept.add);
       from.pipe(to, { end: false });
+      // A reader that closed early, as `| head` does: the pipe stops there, and the command still runs to its end.
+      to.on('error', () => from.resume());
     }
     let timer;
     child.once('error', (error) => end(null, null, error));

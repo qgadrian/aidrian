@@ -3627,7 +3627,8 @@ With `testing.pushFirstMinutes` above 0, the [push-first rule](hooks.md#push-fir
 `testing.fullSuite` while the branch's remote copy lacks a commit older than that many minutes, and names
 `aidrian test changed`, which runs `testing.changedCommand` with those files. The default, 0, leaves it off: a project
 whose CI runs its suite opts in. The [check-run record](hooks.md#check-runs) reads both lists as test runs, so a project's
-own suite script, such as `npm run check`, belongs in `fullSuite`.
+own suite script, such as `npm run check`, belongs in `fullSuite`; `aidrian test run -- <command>` takes only a command
+the record reads as a test run.
 An older plugin rejects the `testing` keys as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships them.
 
 ```json

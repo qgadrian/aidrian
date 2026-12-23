@@ -70,7 +70,8 @@ such as 40 conforming call sites against 2 that differ. A finding with neither i
    An unhandled inverted case is `fix_now`, High.
 7. A persisted value treated as authoritative: every attribute that must travel with it (such as a unit with a quantity) is persisted and read with it,
    and every read site uses the same source. A gap is `fix_now`, High, Critical on a flow the `product_sensitive` knowledge declares critical.
-8. Run the tests the project's `testing` knowledge names for the changed files, and its full suite when the dispatch asks for it.
+8. Run the tests the project's `testing` knowledge names for the changed files, and its full suite when the dispatch asks for it,
+   a long one as `aidrian test run -- <suite>`, which records its result wherever it ends.
    Report which you ran, and pass or fail with the failing tests. A failing test is `fix_now`.
    A test or mutation run leaves the reviewed worktree as it was. For a pull request from a fork, whose head is another repository's branch, run no test: its tests would run with your credentials; say so in `risks`. Otherwise run tests there with the dependencies it already has,
    and install nothing, in it or in a copy of it: the pull request controls its lockfile, its bootstrap, and its package

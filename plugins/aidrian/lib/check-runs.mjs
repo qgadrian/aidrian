@@ -2,8 +2,9 @@
 // scripts/hook-bash-post.mjs appends one row a test command a call ran to its end, to `checks.jsonl` in the session folder
 // (lib/session-folder.mjs); a run started in the background, moved there at its timeout, or stopped leaves no row there,
 // since no hook sees it end. `aidrian test run -- <command>` and `aidrian test changed` append their own row as the
-// command ends (lib/test-run.mjs), wherever the host runs them. The pull request body rule (lib/rules/github/pr-body.mjs) and the subagent stop hook read it back:
-// a line of a report that says a test command passed needs a row of that command that passed (unsupportedClaims).
+// command ends (lib/test-run.mjs), wherever the host runs them. The pull request body rule (lib/rules/github/pr-body.mjs)
+// and the subagent stop hook read it back: a line of a report that says a test command passed needs a row of that
+// command that passed (unsupportedClaims).
 // The push-first rule (lib/rules/push-first.mjs) reads `isFullSuite` from here too.
 //
 // A row is `{ at, agentId, command, tree, trackedTree, status, pass, fail }`: `command` the test invocation's words with
@@ -366,9 +367,8 @@ export function checkRows({
     const own = (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
-    // `aidrian test changed` states its exit last: a nonzero one rules a pass out where a pipe hid the real status. A zero
-    // proves nothing, since a test can print the line too.
-    // So does `aidrian test run`, whose own words the key leaves out.
+    // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
+    // one rules a pass out where a pipe hid the real status. A zero proves nothing, since a test can print the line too.
     const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
     const hidden = !(exitZero && carries) && states && Number([...text.matchAll(/^aidrian test (?:changed|run): exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
     const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
@@ -712,8 +712,8 @@ export function unsupportedClaims(claims, runs, { tree = null } = {}) {
   return claims.filter((claim) => !runs.some((run) => supports(run, claim, tree)));
 }
 
-// What a pull request body is told of a run no foreground call can hold. A subagent's own report is not: the row the
-// command writes names no agent, so it does not support that report.
+// What a pull request body is told of a run no foreground call can hold. A subagent's own report is not told it: the row
+// that command writes names no agent, so it does not support that report.
 const OUTLASTS = 'For a run that outlasts the host\'s limit on one call, start `aidrian test run -- <command>` in the background: it records its own result as it ends.';
 
 // What a report is told about `missing` claims: what was looked for and what the record holds. `byTree` says the claims

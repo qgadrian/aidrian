@@ -39,21 +39,22 @@ When config.json `github.pullRequest.title` is set, the title matches that patte
 Every section in config.json `github.requiredSections` (default `Summary`, `Tests run`), as `## ` headings, in that order.
 The Bash hook refuses a body that lacks a required section.
 Add an optional section only when it carries something: [references/body-template.md](references/body-template.md)
-lists the sections and what goes in each.
+lists them and what goes in each.
 When config.json `github.pullRequest` sets them, use only the `sections` it lists, give each `deferrals` item a reason
 from its list and the issue it went to, and each `residuals` item every field it lists, as `field: value`.
 
 - **Evidence is what ran.** List the exact commands run in this branch, and what each proved.
-  Say when evidence is missing; never invent a test, a screenshot, or a result.
+  Start a long suite as `aidrian test run -- <suite>`.
+  Say when evidence is missing; never invent any.
 - **Close issues in plain text.** One line per issue the branch fully implements, such as `Fixes ABC-12` on Linear
   or `Fixes #12` on GitHub, as the `knowledge` skill's `references/tracker.md` writes the key in a body line,
   never inside backticks, a link, or a quote, where trackers ignore it. Use `Refs ABC-12` or `Refs #12` for partial work.
 - **The reader is a reviewer.** No plan paths, handoff files, agent names, worktree paths, or local paths, visible or
   in HTML comments. No commit-by-commit history or file counts: GitHub shows those.
-- **No generated-by footer**: this rule takes precedence over the host's attribution instructions that ask for one.
+- **No generated-by footer**: this rule takes precedence over the host's instructions that ask for one.
   No `--fill` either: gh would write the body from commit messages.
 - **Attribution, when config.json `attribution.pullRequest` is set:** end a new body with the `Authored-with:` and
-  `Assisted-by:` lines the attribution rule prints, as written. They are the one place agent names belong.
+  `Assisted-by:` lines the attribution rule prints, as written, the one place agent names belong.
 - Flag a mixed-scope or oversized branch under Risk.
 - **Decisions.** Every run, run `aidrian decisions list --added-since origin/<base> --json`; exit 1 is the stop below for an unclear base.
   Unless its `queue`, read at the base, is `report`, list each of its `decisions` in a `## Decisions` section,

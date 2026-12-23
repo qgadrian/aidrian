@@ -240,6 +240,13 @@ first on PATH, the start line and the message name the command by its full path,
 a rule of its own. A subagent whose `aidrian wait` cannot run there can be sent back at each stop while its shell runs, up
 to the [background check](../hooks.md#background-check)'s limit.
 
+A test run that may be moved is started as `aidrian test run -- <command>`, which
+[records itself](../hooks.md#runs-that-outlast-a-call) for the pull request body as it ends, moved or not. A subagent's shell
+carries the session's own `CLAUDE_CODE_SESSION_ID`, so its run counts for the session. A plain run that is moved never
+counts: `aidrian wait` reads its exit code from a file the task itself writes to. A permission rule such as `Bash(npm test:*)`
+names the plain command, so the wrapped one needs its own. Unknown, since no live session has run it: whether the row
+of a resumed session lands where its hooks read, and what the host's own sandbox leaves writable for it.
+
 ## Resuming an idle subagent
 
 `SendMessage` to a subagent that handed back resumes it from its transcript. The [resume-cost rule](../hooks.md#resume-cost)

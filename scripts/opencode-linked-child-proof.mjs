@@ -207,12 +207,20 @@ export function metadataState(metadata) {
   return choice?.model === profile.aidrianModels[agent].model ? 'profile' : 'partial';
 }
 
+// What a refused correction left behind. Silence counts as a stop only where the host reported both agents stopped:
+// without that, the trial is inconclusive, which is what the check decides too, so the sentence must not claim one.
+function refusalOutcome(seen) {
+  if (seen.continuedAfterRefusal) return 'the child still took another turn';
+  if (!seen.terminal) return 'no further turn was recorded, but neither session was observed to stop, so nothing follows';
+  return 'the child took no further turn';
+}
+
 export function report(name, seen) {
   // A refusal is reported by what did not happen next, an acceptance by the turn that followed.
   const after = seen.verdict === 'accepted'
     ? [`${seen.sameChild ? 'the same session continued' : 'the session could not be matched'}`,
       `its next turn ran in the ${seen.followUp} checkout and read the ${seen.marker} marker`]
-    : [`the child ${seen.continuedAfterRefusal ? 'still took another turn' : 'took no further turn'}`];
+    : [refusalOutcome(seen)];
   return [`OpenCode ${seen.version}, ${name}: the child ran in the ${seen.created} checkout`,
     `carrying ${seen.childMetadata === 'profile' ? 'the profile' : `${seen.childMetadata} profile metadata`}`,
     `session move ${seen.move}`, `child then in the ${seen.relocated} checkout`,

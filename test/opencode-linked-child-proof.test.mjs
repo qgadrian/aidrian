@@ -63,6 +63,34 @@ test('each scenario reads the answers the guide states out of its recorded rows'
     `linked checkout and the check returned ${REFUSAL}; the child took no further turn`);
 });
 
+// R4-5: run() prints the report before the check, so a trial the check rejects must not read as a confirmed stop.
+test('a refusal the host never confirmed is reported as inconclusive, not as a stop', () => {
+  const rows = recorded('refused');
+  const upTo = rows.slice(0, -1);
+  const read = extra => observations([...upTo, ...extra], context('refused'));
+  const tail = seen => report('refused', seen).split('; ').at(-1);
+  const confirmed = read([{ settled: { root: 'idle', child: 'idle', again: 'idle' } }]);
+  assert.deepEqual([confirmed.terminal, confirmed.continuedAfterRefusal], [true, false]);
+  assert.equal(tail(confirmed), 'the child took no further turn');
+  // A wait that failed, one that could not name the child, and a trial with no settlement at all.
+  for (const extra of [[{ settled: { root: 'idle', child: '404 /ses_child/wait', again: 'idle' } }],
+    [{ settled: { root: 'timed out', child: 'idle', again: 'idle' } }],
+    [{ settled: { root: 'idle', child: 'unknown', again: 'idle' } }], []]) {
+    const seen = read(extra);
+    assert.deepEqual([seen.terminal, seen.continuedAfterRefusal], [false, false], JSON.stringify(extra));
+    assert.equal(tail(seen), 'no further turn was recorded, but neither session was observed to stop, so nothing follows',
+      JSON.stringify(extra));
+    assert.throws(() => check('refused', seen), /not observed to a terminal session state/u);
+  }
+  // A child that continued is still reported as having continued, confirmed or not.
+  for (const settled of [{ root: 'idle', child: 'idle', again: 'idle' }, { root: 'idle', child: '404', again: 'idle' }]) {
+    const seen = read([{ tool: 'read', input: { path: 'marker.txt' }, sessionID: child, at: at(linked) }, { settled }]);
+    assert.equal(seen.continuedAfterRefusal, true, JSON.stringify(settled));
+    assert.equal(tail(seen), 'the child still took another turn');
+    assert.throws(() => check('refused', seen), /took another turn after the refusal|not observed to a terminal/u);
+  }
+});
+
 // R1-2: applyChoices returns without error on paths that validate nothing, so a bare return cannot read as acceptance.
 test('a correction that returned without running both registration checks is not an acceptance', () => {
   const index = { created: 4, dispatched: 6 };

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -7,6 +7,9 @@ import { capabilities, sources, specialist, unlinkedText } from './opencode-spec
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+// Presentation and model choice only. Any other dropped setting, such as hooks, can restrict the role.
+const cosmetic = ['model', 'effort', 'color'];
+const aliases = { bash: 'shell', write: 'edit' };
 const fields = ['description', 'mode', 'system', 'permissions', 'hidden', 'disabled'];
 
 function config(project) {
@@ -26,12 +29,30 @@ function rule(value) {
     typeof resource === 'string' && resource.trim().length > 0;
 }
 
+// The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
+function wider(permissions, granted, excluded, mapped) {
+  for (const { action, effect, resource } of permissions) {
+    const name = aliases[action] ?? action;
+    if (effect === 'deny' || name === 'external_directory' || granted.has(name)) continue;
+    if (name === 'skill' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
+    return name;
+  }
+}
+
+// Only a whole prompt that names the role's own source file. Its text is then the source digest's.
+function ownSource(system, project, file) {
+  const match = typeof system === 'string' && /^\{file:([^{}]+)\}$/.exec(system);
+  return Boolean(match) && resolve(project, match[1]) === file;
+}
+
 function compare(folder, agents, catalog, id) {
-  const { definition, warnings, text, meta, skills, mapped } = specialist(folder, id);
-  const problems = warnings.filter(message => message !== 'no skill preload');
+  const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id);
+  const notCarried = ignored.filter(key => cosmetic.includes(key));
+  const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
+  const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
+    !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
-  const { requested, excluded, unsupported } = capabilities(meta);
-  if (unsupported.length) return `unsupported tools: ${unsupported.join(', ')}`;
+  const { requested, excluded, granted } = capabilities(meta);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
       new Set([...requested, ...excluded]).size !== requested.length + excluded.length) return 'invalid source or conflicting declarations';
   if ([...folder.files].filter(name => name.toLowerCase() === `${id}.md`).length !== 1) return 'ambiguous source';
@@ -40,19 +61,23 @@ function compare(folder, agents, catalog, id) {
       Object.keys(agents).filter(key => key.toLowerCase() === id).length !== 1) return 'missing or ambiguous native entry';
   // Scan decoded keys and values, including nested rule resources, without loading host config.
   const serialized = JSON.stringify(entry);
-  if (/\{(?:env|file):/i.test(serialized)) return 'dynamic substitutions are unsupported';
+  const referenced = ownSource(entry.system, folder.project, file);
+  const literal = referenced ? JSON.stringify({ ...entry, system: text }) : serialized;
+  if (/\{(?:env|file):/i.test(literal)) return 'dynamic substitutions are unsupported';
   if (Object.keys(entry).some(key => !fields.includes(key))) return 'unsupported native field';
   const { hidden = false, disabled = false, mode, permissions, system } = entry;
   if (hidden !== false || disabled !== false || mode !== 'subagent') return 'expected visible enabled subagent';
   if (entry.description !== definition.description || typeof system !== 'string' ||
-      system.replaceAll('\r\n', '\n') !== definition.system) return 'description or system mismatch';
+      (!referenced && system.replaceAll('\r\n', '\n') !== definition.system)) return 'description or system mismatch';
   if (!Array.isArray(permissions) || !permissions.length || !permissions.every(rule)) return 'invalid permissions';
   // Use the profile's ID and catalog checks and its redacted rendering, not its consent fingerprint.
   const [role] = nativeRoles([{ id, hidden, mode, permissions }], catalog);
   if (!role) return 'ineligible or packaged ID';
   if (role.permissions.includes('other')) return 'unsupported permission action';
-  return { id, source: digest(text), native: digest(serialized), requested, excluded,
-    skills, mapped, permissions: role.permissions };
+  const extra = wider(permissions, granted, excluded, mapped);
+  if (extra) return `permission wider than the source: ${extra}`;
+  return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
+    notCarried, notExported, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {

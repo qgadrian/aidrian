@@ -209,23 +209,42 @@ Only root `opencode.json` is read for native definitions (strict JSON, unique ke
 regular file up to 64 KiB). No config search, JSONC, Markdown overrides or layer merging.
 Use the original export IDs, including digit-leading names and names longer than 80 characters.
 Packaged names and their unprefixed aliases fail comparison. Declare tools explicitly.
-Unsupported mappings, ignored settings, conflicting
-declarations and unresolved skill IDs fail the check. Each `agents` entry selected must have
-the exported description, `mode: "subagent"`, exact exported `system` (CRLF accepted) and
+An unedited export passes when the source sets `model`, `effort` or `color`: the report lists them under
+`notCarried`. Any other ignored setting fails, since one such as `hooks` can restrict the role.
+Tools the export left out pass too, listed under `notExported`: the role has less access than its source,
+so check that it can still do its job. Conflicting declarations and unresolved skill IDs fail the check.
+Each `agents` entry selected must have the exported description, `mode: "subagent"`, a matching `system` and
 nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
 `disabled: false` are optional; other fields, including model overrides, are unsupported.
-The comparison rejects `{env:...}` and `{file:...}` anywhere in a selected native entry,
-including instructions and rule resources, without resolving them. A digest of a placeholder
-cannot attest the value OpenCode would load.
+
+`system` is the exact exported text (CRLF accepted), or a reference to the role's own source file and
+nothing else, such as `"system": "{file:./.claude/agents/local-reviewer.md}"`, which cannot drift from it.
+The report's `prompt` says which. A reference loads the whole file, frontmatter included, without the lines
+the exporter adds on skills and unresolved checks. `{env:...}` and any other `{file:...}` are refused
+anywhere in a selected entry, and in a referenced source: a digest of a placeholder cannot attest
+the value OpenCode would load.
+
+A role whose source lists Bash but not both Edit and Write gets no shell from the export. OpenCode does not
+sandbox shell, so a person decides: add a reviewed rule by hand, such as
+`{ "action": "shell", "resource": "git diff *", "effect": "ask" }`. The comparison refuses an `allow` or `ask`
+rule for a tool the source does not grant. It leaves `external_directory` to review.
+MCP tools stay out of the export, and a rule for one fails the comparison: let the calling session
+make that MCP call and pass the result on.
 
 Stop on failure or any change to the reviewed SHA-256 digests (source text and serialized
 native entry), even when both definitions still match. The report lists tool and skill IDs
-and ordered native actions and effects, not scoped resources. It neither compares rules
-to the exporter's `ask` defaults nor proves effective permissions, skill availability or
+and ordered native actions and effects, not scoped resources. It neither compares scopes
+or `ask` against `allow` with the export nor proves effective permissions, skill availability or
 profile consent. Review actual inherited and role rules including scopes, skill resolution
 and model in the running host. Reload stale state and preview and reapply the profile while
 idle after review. Do not dispatch an unverifiable role or resume across a definition change.
 Nothing is installed, registered, launched or written.
+
+OpenCode loads a role whose referenced prompt file is missing with an empty prompt and no error. A named profile
+never offers a native role with an empty `system`, names it in the preview, and refuses to dispatch one that
+empties after its confirmation. A role with no `system` field keeps the host's own prompt. On OpenCode 2.6.7
+the probe below dispatched a role by reference, whose whole file reached the model, and saw the role with the
+missing file left out of the native roles. Unit tests cover the dispatch refusal; no live dispatch did.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
@@ -410,7 +429,7 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require protocol 3 on both
+Update the cockpit and server plugin together. Named profiles require protocol 4 on both
 ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
 remains available across versions.
 

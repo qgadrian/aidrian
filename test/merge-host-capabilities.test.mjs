@@ -35,6 +35,7 @@ test('registered hosts get the expected merge verdict, and a caller that proves 
 // in the gate: the host refusal was skipped, and a null session id read as "no mark", which reads as attended, so merge
 // trust never ran.
 test('a caller with no host and no session id is refused and judged unattended, and --standalone alone authorizes nothing', (t) => {
+  // process-proof: the identity refusal is read over a real project's committed config, origin and review record, so no stub stands between the stripped environment and the verdict.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };

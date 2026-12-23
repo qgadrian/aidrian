@@ -1203,6 +1203,7 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
 // by the green it wrote for itself. Before this, `includeGuardedPaths: true` on both branches let a ci.yml merge
 // unattended, which is live on the plugin's own repository today.
 test('a fully green pull request that changes a workflow is refused under includeGuardedPaths, naming the workflow, before any check conclusion is read', (t) => {
+  // process-proof: the refusal is read over a real repository whose committed config lifts guarded paths, so "no check conclusion was read" is an observation of the whole command, not of one function.
   const r = repo(t);
   r.record((state) => finished(state));
   const both = branches(LIFTED, LIFTED);

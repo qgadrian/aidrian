@@ -167,6 +167,7 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
 // judge paths by the one function (pr-auto-merge.mjs pathsProblem), so a workflow change that the gate refuses is
 // refused to a session's own `gh pr merge` too, with the team's lift committed on both branches.
 test('a workflow change is refused by the merge guard as by auto-merge, even under includeGuardedPaths on both branches', (t) => {
+  // process-proof: the guard and the gate judge the workflow change over one real repository whose committed config carries the lift, so both answers come from the branch text GitHub would serve.
   const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, includeGuardedPaths: true } } }));
   r.record(forged());
   const CIRCULAR = /it changes "\.github\/workflows\/ci\.yml", a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through/u;

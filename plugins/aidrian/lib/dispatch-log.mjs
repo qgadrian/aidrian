@@ -20,10 +20,12 @@ export const logPath = (project, config, read) => path.join(stateDir(project, { 
 // The log's previous part, which rotation keeps beside it.
 const rotatedPath = (file) => file.replace(/\.jsonl$/u, '.1.jsonl');
 
-// Appends `row`, unless `config.telemetry.enabled` is false. A log of `telemetry.maxMb` or more rotates first.
-export function appendEvent(project, config, row) {
+// Appends `row`, unless `config.telemetry.enabled` is false, or `unsure()`, asked once the log's folder is found, says that
+// folder may be another project's. A log of `telemetry.maxMb` or more rotates first.
+export function appendEvent(project, config, row, { unsure = () => false } = {}) {
   if (!config.telemetry.enabled) return;
   const file = logPath(project, config);
+  if (unsure()) return;
   rotate(file, config.telemetry.maxMb * 1024 * 1024);
   appendRow(file, row);
 }

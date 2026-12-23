@@ -13,6 +13,7 @@ import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
 import { resetGitStall, runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { recordBlock } from '../plugins/aidrian/lib/hook-deny.mjs';
+import { noteDenial } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
@@ -401,6 +402,45 @@ test('a refusal is recorded with no lookup, and not at all once a git was stoppe
   // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
   for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
   assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);
+});
+
+test('a refusal whose own recording is the first to have git stopped leaves nothing under another project', POSIX, (t) => {
+  const { base, dir, run } = folder(t, INIT);
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const tree = path.join(base, 'tree');
+  // process-proof: only a linked worktree`s own path differs from the main checkout`s, which git alone can name
+  run([['add', '-A'], EMPTY_COMMIT, ['worktree', 'add', '-q', tree]]);
+  const { XDG_STATE_HOME } = process.env;
+  t.after(() => (XDG_STATE_HOME === undefined ? delete process.env.XDG_STATE_HOME : Object.assign(process.env, { XDG_STATE_HOME })));
+  t.after(() => stubGitSpawn());
+  t.after(resetGitStall);
+  // The third refusal of one cause, with its git call number `stop` stopped: how many calls it made, and each place a row
+  // of it landed, with the project the row names.
+  const refused = (stop) => {
+    process.env.XDG_STATE_HOME = path.join(base, `state-${stop}`);
+    const input = { cwd: tree, session_id: 's1' };
+    noteDenial(input, 'a-rule', { cause: 'a test.' });
+    noteDenial(input, 'a-rule', { cause: 'a test.' });
+    resetGitStall();
+    let made = 0;
+    stubGitSpawn((...args) => {
+      made += 1;
+      // process-proof: every call but the stopped one needs git`s own answer on the worktree
+      return made === stop ? { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('stopped'), { code: 'ETIMEDOUT' }) } : spawnSync(...args);
+    });
+    recordBlock(input, 'a-rule', 'Blocked: a test.');
+    stubGitSpawn();
+    const places = readdirSync(process.env.XDG_STATE_HOME, { recursive: true }).filter((name) => name.endsWith('.jsonl'))
+      .flatMap((name) => readFileSync(path.join(process.env.XDG_STATE_HOME, name), 'utf8').split('\n').filter(Boolean).map((row) => `${name} ${JSON.parse(row).project ?? ''}`));
+    return { made, places };
+  };
+  const healthy = refused(0);
+  assert.equal(healthy.places.length, 2, 'the row and the lesson');
+  for (let stop = 1; stop <= healthy.made; stop += 1) {
+    const { places } = refused(stop);
+    assert.deepEqual(places.filter((place) => !healthy.places.includes(place)), [], `git call ${stop} stopped`);
+  }
 });
 
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {

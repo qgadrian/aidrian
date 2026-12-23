@@ -20,15 +20,17 @@ export const firstSentence = (reason) =>
 // Records the block of `rule` on the tool call in `input`, a PreToolUse payload. `match` is the row's reason: the first
 // sentence of `reason` unless the caller has a shorter one. A hook that has the project and its config passes them.
 // Never throws. The host runs the call when the hook outlasts its timeout, so the recording waits for no slow git.
-// Once a git was stopped it records nothing: with no answer on the origin, the row and the count would land under another project's name.
+// Once a git was stopped, before it or by one of its own reads, it files no row and no lesson: with no answer on the origin,
+// they would land under another project's name.
 export function recordBlock(input, rule, reason, { match = firstSentence(reason), project, config } = {}) {
-  if (windDownGit()) return;
+  const unsure = windDownGit;
+  if (unsure()) return;
   try {
     const found = project ?? findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
     const settings = found ? (config ?? loadConfig(found).config) : null;
-    if (settings?.telemetry.hookDenies) appendEvent(found, settings, denyRow(input, rule, match));
+    if (settings?.telemetry.hookDenies) appendEvent(found, settings, denyRow(input, rule, match), { unsure });
   } catch {
     // The row is lost; the lesson count still happens.
   }
-  noteDenial(input, rule, { cause: match });
+  noteDenial(input, rule, { cause: match, unsure });
 }

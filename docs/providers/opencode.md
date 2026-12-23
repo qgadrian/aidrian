@@ -488,10 +488,14 @@ The check never moves a session, starts a replacement or grants permissions. Nat
 still apply. Before continuing, the owner must verify the intended checkout, branch, reviewed
 files and outstanding authorization. Git registration alone cannot establish approval to publish.
 `node scripts/opencode-linked-child-proof.mjs` records what the host does, in a disposable project on the
-installed host. On OpenCode 2.6.7 the child was created in the main checkout, a session move relocated it to
-the linked worktree, the parent's correction resolved that same relocated child, the check accepted it, and
-the child's follow-up turn ran in the linked checkout and read its marker rather than the main one.
-The probe fails, naming the behavior that moved, when a host changes any of those answers.
+installed host, for a child created straight over the API and for one the coordinator dispatches the ordinary
+way. On OpenCode 2.6.7 both children ran in the main checkout and carried the coordinator's frozen profile,
+which this check requires of the relocated child; a session move relocated each to the linked worktree; the
+parent's correction resolved that same session, which the probe checks by session ID and not by directory;
+the check accepted it after both registration checks passed; and the child's follow-up turn ran in the linked
+checkout and read its marker rather than the main one. The probe fails, naming the behavior that moved, when
+a host changes any of those answers, and refuses to read a correction that returned without validating as an
+acceptance.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.

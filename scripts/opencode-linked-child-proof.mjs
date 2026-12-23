@@ -1,6 +1,8 @@
-// What the host does with a packaged child whose work belongs in a linked worktree: where a child created with an
-// explicit linked directory actually runs, whether a native session move relocates it, and which checkout the same
-// child reads on a follow-up correction. The probe records the answers; the guide states them.
+// What the host does with a packaged child whose work belongs in a linked worktree: where the child runs, whether a
+// native session move relocates it, whether a correction reaches that same session, and which checkout its next turn
+// reads. Two scenarios: a child created straight over the API with an explicit linked directory, and one the
+// coordinator dispatches the ordinary way, which is what a real run has. The probe records the answers; the guide
+// states them.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -19,66 +21,92 @@ import { failedStage, stage } from './opencode-proof-stage.mjs';
 const agent = 'aidrian-explorer';
 const profile = { coordinatorProfile: 'fixture', aidrianModels: { [agent]: { model: 'localprobe/probe' } } };
 const model = { providerID: 'localprobe', id: 'probe', variant: 'default' };
-const follow = 'Read the marker of this checkout';
+const FOLLOW = 'Read the marker of this checkout';
+export const SCENARIOS = ['created', 'dispatched'];
 
-// The fixture server plugin, stringified into both checkouts: it records every tool call with the session's own
-// location, moves the child once, and runs the real correction check on the follow-up.
-function fixture(ctx, plugin, { events, child, linked }) {
-  const { appendFileSync: write, readFileSync: read } = require('node:fs');
+// The fixture server plugin, stringified into both checkouts. It records each call with the calling session's own id,
+// parent and metadata, names the child the first time a child session calls, moves that child once the root reads
+// again, and runs the real dispatch check on every subagent call, as install.mjs does.
+function fixture(ctx, plugin, { events, child: childFile, linked }) {
+  const { appendFileSync: write, readFileSync: read, existsSync: exists } = require('node:fs');
   const log = row => write(events, `${JSON.stringify(row)}\n`);
+  const named = () => (exists(childFile) ? JSON.parse(read(childFile, 'utf8')).id : null);
+  let moved = false;
   return ctx.tool.hook('execute.before', async event => {
     const { sessionID, tool, input, agent: role } = event;
     const session = await ctx.session.get({ sessionID });
-    log({ tool, input, role, sessionID, at: session.location, context: ctx.location.directory, version: ctx.app.version });
+    log({ tool, input: { ...input, prompt: undefined }, role, sessionID, parentID: session.parentID ?? null,
+      at: session.location, metadata: session.metadata ?? null, model: session.model ?? null,
+      context: ctx.location.directory, version: ctx.app.version });
+    // The first call from a child names it, so a dispatched child needs no identifier from outside.
+    if (session.parentID && !named()) write(childFile, JSON.stringify({ id: sessionID }));
     if (tool === 'read' && !session.parentID) {
-      const id = JSON.parse(read(child, 'utf8')).id;
-      const moved = await ctx.session.move({ sessionID: id, directory: linked }).then(
+      const id = named();
+      if (!id || moved) return;
+      moved = true;
+      const outcome = await ctx.session.move({ sessionID: id, directory: linked }).then(
         value => ({ value: value ?? null }), error => ({ error: String(error?.message ?? error) }));
       const after = await ctx.session.get({ sessionID: id });
-      log({ move: moved, keys: Object.keys(ctx.session).sort(), after: after.location });
+      log({ move: outcome, child: id, after: after.location, metadata: after.metadata ?? null, model: after.model ?? null });
       return;
     }
     if (tool !== 'subagent' || session.parentID) return;
     const { applyChoices } = await import(`${plugin}/opencode/orchestration.mjs`);
     const { readCatalog: catalog } = await import(`${plugin}/opencode/agents.mjs`);
     const { linkedCheckout } = await import(`${plugin}/lib/linked-checkout.mjs`);
-    const author = await ctx.session.get({ sessionID: input.sessionID });
     const checks = [];
-    const check = (from, to) => {
+    const inspect = (from, to) => {
       const valid = linkedCheckout(from, to);
       checks.push({ from, to, valid });
       return valid;
     };
+    const author = input.sessionID ? await ctx.session.get({ sessionID: input.sessionID }) : null;
+    const resume = author && { id: author.id, at: author.location, metadata: author.metadata ?? null };
     try {
-      await applyChoices(ctx, { tool, agent: role, input, sessionID }, catalog(), check);
-      log({ resume: author.location, checks, accepted: true });
+      await applyChoices(ctx, { tool, agent: role, input, sessionID }, catalog(), inspect);
+      log({ dispatch: input.sessionID ?? 'fresh', resume, checks, accepted: true });
     } catch (error) {
-      log({ resume: author.location, checks, refused: String(error?.message ?? error) });
+      log({ dispatch: input.sessionID ?? 'fresh', resume, checks, refused: String(error?.message ?? error) });
     }
   });
 }
 
-// One scripted reply a request: the root reads a file, then corrects the same child; the child reads its own marker.
-function scriptedModel(base, port) {
+// One scripted reply a request. A child reads its marker; the root dispatches when the scenario asks for it, reads a
+// file until the child is known and moved, then corrects that same child session.
+function scriptedModel(base, port, dispatch) {
   const requests = path.join(base, 'requests');
-  let read = false;
+  const file = name => path.join(base, name);
+  const rows = () => (existsSync(file('events')) ? readFileSync(file('events'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []);
+  let dispatched = !dispatch;
   let corrected = false;
+  let polls = 0;
+  const rootCall = () => {
+    if (!dispatched) {
+      dispatched = true;
+      return ['subagent', { agent, description: 'Read the marker', prompt: FOLLOW }];
+    }
+    if (corrected) return null;
+    // Each read is one cheap turn while the child names itself and the move lands; the cap ends a trial that stalls.
+    if (!existsSync(file('child')) || !rows().some(row => row.move)) return polls++ < 40 ? ['read', { path: 'start.txt' }] : null;
+    corrected = true;
+    const { id } = JSON.parse(readFileSync(file('child'), 'utf8'));
+    return ['subagent', { agent, sessionID: id, description: 'Check the marker again', prompt: FOLLOW }];
+  };
   return createServer(async (req, res) => {
     let raw = '';
     for await (const part of req) raw += part;
     const body = JSON.parse(raw);
     const user = JSON.stringify(body.messages.findLast(message => message.role === 'user')?.content ?? '');
-    const answers = body.messages.filter(message => message.role === 'tool');
-    const child = user.includes(follow);
+    const answers = body.messages.filter(message => message.role === 'tool').map(message => message.content);
+    const child = user.includes(FOLLOW);
+    // A corrected child keeps its first turn in the transcript, so each ask gets its own read.
+    const asks = body.messages.filter(message => message.role === 'user' && JSON.stringify(message.content).includes(FOLLOW)).length;
+    const taken = body.messages.filter(message => message.role === 'assistant'
+      && message.tool_calls?.some(each => each.function?.name === 'read' && each.function.arguments.includes('marker.txt'))).length;
     let call = null;
-    if (child) call = answers.length ? null : ['read', { path: 'marker.txt' }];
-    else if (!read) [read, call] = [true, ['read', { path: 'start.txt' }]];
-    else if (!corrected && existsSync(path.join(base, 'child'))) {
-      corrected = true;
-      const { id } = JSON.parse(readFileSync(path.join(base, 'child'), 'utf8'));
-      call = ['subagent', { agent, sessionID: id, description: 'Check the marker', prompt: follow }];
-    }
-    appendFileSync(requests, `${JSON.stringify({ user, answers: answers.map(a => a.content), call })}\n`);
+    if (child) call = taken < asks ? ['read', { path: 'marker.txt' }] : null;
+    else call = rootCall();
+    appendFileSync(requests, `${JSON.stringify({ child, answers, call })}\n`);
     const delta = call
       ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${randomUUID()}`, type: 'function',
         function: { name: call[0], arguments: JSON.stringify(call[1]) } }] }
@@ -109,8 +137,8 @@ function prepare(base, port) {
   const plugin = path.resolve(import.meta.dirname, '..', 'plugins', 'aidrian');
   const catalog = readCatalog();
   const options = { events: path.join(base, 'events'), child: path.join(base, 'child'), linked };
-  writeFileSync(path.join(main, 'start.txt'), 'start\n');
   for (const dir of [main, linked]) {
+    writeFileSync(path.join(dir, 'start.txt'), 'start\n');
     writeFileSync(path.join(dir, 'marker.txt'), `${dir === main ? 'main' : 'linked'} ${marker}\n`);
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'probe', type: 'module', exports: { '.': './server.mjs' } }));
     writeFileSync(path.join(dir, 'server.mjs'), [
@@ -129,40 +157,69 @@ function prepare(base, port) {
   return { main, linked, marker, env, ...options };
 }
 
-// What the recorded rows say about the two questions the trial asks.
-export function observations(rows, { main, linked, marker }) {
-  const where = location => location?.directory === linked ? 'linked' : location?.directory === main ? 'main' : 'other';
+// What the recorded rows say. `verdict` is `accepted` only when the correction check ran its registration checks and
+// passed them: applyChoices returns without error on paths that validate nothing, so a bare return proves nothing.
+// `sameChild` holds only when the correction and the follow-up turn belong to the session that was moved.
+export function observations(rows, { main, linked, marker, turns = 1, answers = [] }) {
+  const where = location => (location?.directory === linked ? 'linked' : location?.directory === main ? 'main' : 'other');
   const moved = rows.find(row => row.move);
-  const resume = rows.find(row => row.resume);
+  const resumed = rows.find(row => row.dispatch && row.dispatch !== 'fresh');
   const reads = rows.filter(row => row.tool === 'read' && row.input?.path === 'marker.txt');
+  const first = rows.find(row => row.created) ?? rows.find(row => row.parentID);
+  const child = moved?.child ?? rows.find(row => row.parentID)?.sessionID ?? null;
+  const valid = resumed?.checks?.length === 2 && resumed.checks.every(each => each.valid);
+  const last = marker ? [...answers].reverse().find(answer => answer.includes(marker)) : undefined;
+  const followUp = reads.length === turns ? reads.at(-1) : undefined;
   return {
     version: rows.find(row => row.version)?.version ?? 'unknown',
-    created: where(rows.find(row => row.created)?.created),
+    created: where(first?.created ?? first?.at),
+    childMetadata: metadataState(first?.metadata),
     move: moved ? moved.move.error ?? 'accepted' : 'none',
     relocated: moved ? where(moved.after) : 'other',
-    correction: resume ? where(resume.resume) : 'other',
-    verdict: resume?.accepted ? 'accepted' : resume?.refused ?? 'none',
-    followUp: reads.length === 1 ? where(reads[0].at) : 'other',
-    marker: marker && rows.some(row => row.answer?.includes(`linked ${marker}`)) ? 'linked' : 'main',
+    correction: resumed ? where(resumed.resume?.at) : 'other',
+    verdict: resumed?.refused ?? (resumed?.accepted ? (valid ? 'accepted' : 'skipped validation') : 'none'),
+    sameChild: Boolean(child) && resumed?.dispatch === child && resumed?.resume?.id === child
+      && followUp?.sessionID === child,
+    followUp: followUp ? where(followUp.at) : 'other',
+    marker: last?.includes(`linked ${marker}`) ? 'linked' : last ? 'main' : 'none',
   };
 }
 
-export function report(seen) {
-  return [`OpenCode ${seen.version}: created in the ${seen.created} checkout`, `session move ${seen.move}`,
-    `child then in the ${seen.relocated} checkout`, `correction saw the ${seen.correction} checkout`,
-    `the check ${seen.verdict === 'accepted' ? 'accepted' : 'refused'} it`,
-    `the follow-up ran in the ${seen.followUp} checkout and read the ${seen.marker} marker`].join('; ');
+// Whether the child carries the coordinator's frozen profile, which linkedAuthor requires of a relocated child.
+export function metadataState(metadata) {
+  if (!metadata || metadata.coordinatorProfile !== profile.coordinatorProfile) return 'absent';
+  const choice = metadata.aidrianModels?.[agent];
+  return choice?.model === profile.aidrianModels[agent].model ? 'profile' : 'partial';
 }
 
-// Both answers the guide states, so a host that changes either one fails the probe rather than the reader.
-export function check(seen) {
-  assert.equal(seen.created, 'main', 'creation no longer ignores an explicit linked directory');
-  assert.deepEqual([seen.move, seen.relocated], ['accepted', 'linked'], 'a session move no longer relocates an idle child');
-  assert.deepEqual([seen.correction, seen.verdict], ['linked', 'accepted'], 'the correction no longer reaches the relocated child');
-  assert.deepEqual([seen.followUp, seen.marker], ['linked', 'linked'], 'the follow-up turn no longer runs in the linked checkout');
+export function report(name, seen) {
+  return [`OpenCode ${seen.version}, ${name}: the child ran in the ${seen.created} checkout`,
+    `carrying ${seen.childMetadata === 'profile' ? 'the profile' : `${seen.childMetadata} profile metadata`}`,
+    `session move ${seen.move}`, `child then in the ${seen.relocated} checkout`,
+    `the correction reached the ${seen.correction} checkout and the check returned ${seen.verdict}`,
+    `${seen.sameChild ? 'the same session continued' : 'the session could not be matched'}`,
+    `its next turn ran in the ${seen.followUp} checkout and read the ${seen.marker} marker`].join('; ');
 }
 
-async function until(fn, tries = 240) {
+// The answers the guide states. A host that changes one fails the probe, naming the behavior that moved.
+export function check(name, seen) {
+  assert.equal(seen.created, 'main', `${name}: the child no longer starts in the coordinator's checkout`);
+  assert.deepEqual([seen.move, seen.relocated], ['accepted', 'linked'], `${name}: a session move no longer relocates an idle child`);
+  // A child the host leaves without the coordinator's frozen profile cannot continue, and the check must say so
+  // rather than pass: linkedAuthor requires that profile on the relocated child.
+  if (seen.childMetadata !== 'profile') {
+    assert.match(seen.verdict, /^Cannot verify the original direct child in a linked worktree/u,
+      `${name}: a child with ${seen.childMetadata} profile metadata was not refused; the check returned ${seen.verdict}`);
+    return;
+  }
+  assert.equal(seen.sameChild, true, `${name}: the correction and the follow-up turn are not the moved session`);
+  assert.equal(seen.correction, 'linked', `${name}: the correction no longer reaches the relocated child`);
+  // `accepted` holds only for a correction whose registration checks both ran and passed.
+  assert.equal(seen.verdict, 'accepted', `${name}: the check returned ${seen.verdict}`);
+  assert.deepEqual([seen.followUp, seen.marker], ['linked', 'linked'], `${name}: the follow-up turn no longer runs in the linked checkout`);
+}
+
+async function until(fn, tries = 600) {
   for (let attempt = 0; attempt < tries; attempt++) {
     const value = fn();
     if (value) return value;
@@ -171,11 +228,9 @@ async function until(fn, tries = 240) {
   throw new Error('probe timeout');
 }
 
-async function run() {
-  const parent = realpathSync(tmpdir());
-  checkParents(parent);
-  const base = mkdtempSync(path.join(parent, 'aidrian-linked-child-'));
-  const server = scriptedModel(base, 0);
+async function trial(name, parent) {
+  const base = mkdtempSync(path.join(parent, `aidrian-linked-${name}-`));
+  const server = scriptedModel(base, 0, name === 'dispatched');
   let host;
   try {
     await once(server, 'listening');
@@ -187,7 +242,7 @@ async function run() {
     const password = await stage('host', () => until(() => out.match(/server password (\S+)\n/u)?.[1]));
     const post = async (directory, route, body) => {
       const response = await fetch(`${url}/api/session${route}`, { method: 'POST', redirect: 'error',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(30000),
         headers: { 'content-type': 'application/json', 'x-opencode-directory': directory,
           authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
         body: JSON.stringify(body) });
@@ -195,32 +250,57 @@ async function run() {
       if (!response.ok) throw new Error(`${response.status} ${route}`);
       return text && JSON.parse(text).data;
     };
-    const rows = () => readFileSync(project.events, 'utf8').trim().split('\n').map(line => JSON.parse(line));
     const root = await stage('root', () => post(project.main, '', { title: 'Probe', location: { directory: project.main },
       agent: 'aidrian-coordinator', model, metadata: profile }));
-    const child = await stage('child', () => post(project.linked, '', { parentID: root.id,
-      location: { directory: project.linked }, agent, model, metadata: profile }));
-    writeFileSync(project.child, JSON.stringify({ id: child.id }));
-    writeFileSync(project.events, `${JSON.stringify({ created: child.location, root: root.location })}\n`);
+    writeFileSync(project.events, '');
+    if (name === 'created') {
+      const child = await stage('child', () => post(project.linked, '', { parentID: root.id,
+        location: { directory: project.linked }, agent, model, metadata: profile }));
+      writeFileSync(project.child, JSON.stringify({ id: child.id }));
+      appendFileSync(project.events, `${JSON.stringify({ created: child.location, metadata: child.metadata ?? null })}\n`);
+    }
     await stage('prompt', () => post(project.main, `/${root.id}/prompt`, { text: 'Run the probe' }));
-    await stage('follow-up', () => until(() => {
-      const seen = rows();
-      return seen.some(row => row.tool === 'read' && row.input?.path === 'marker.txt') || seen.some(row => row.refused);
-    }));
-    const answers = readFileSync(path.join(base, 'requests'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    const seen = observations([...rows(), ...answers.flatMap(row => row.answers.map(answer => ({ answer })))], project);
-    console.log(JSON.stringify(seen, null, 2));
-    console.log(report(seen));
-    check(seen);
-  } catch (error) {
-    console.error(`linked child proof failed at ${failedStage(error) ?? 'an unnamed stage'}.`);
-    process.exitCode = 1;
+    // The model may not have been asked yet, so a missing request log is "nothing delivered", never a failure.
+    const requests = () => (existsSync(path.join(base, 'requests'))
+      ? readFileSync(path.join(base, 'requests'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+      : []);
+    const rows = () => readFileSync(project.events, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const turns = name === 'dispatched' ? 2 : 1;
+    const delivered = () => requests().filter(row => row.child).at(-1)?.answers
+      .filter(answer => answer.includes(project.marker)) ?? [];
+    // The follow-up is finished only once its result reached the model: a recorded read may still be running.
+    await stage('follow-up', () => until(() => delivered().length >= turns || rows().some(row => row.refused))
+      .catch(error => {
+        // A trial that never got there says where it stopped: the calls it recorded and what the model was asked.
+        error.artifacts = { rows: readFileSync(project.events, 'utf8'), requests: requests(), host: out.slice(-2000) };
+        throw error;
+      }));
+    const seen = observations(rows(), { ...project, turns, answers: delivered() });
+    return { seen, rows: readFileSync(project.events, 'utf8').trimEnd() };
   } finally {
     await stopHost(host).catch(() => undefined);
     server.close();
     server.closeAllConnections();
-    if (existsSync(path.join(base, 'events'))) console.log(readFileSync(path.join(base, 'events'), 'utf8').trimEnd());
     rmSync(base, { recursive: true, force: true });
+  }
+}
+
+async function run() {
+  const parent = realpathSync(tmpdir());
+  checkParents(parent);
+  for (const name of SCENARIOS) {
+    try {
+      const { seen, rows } = await trial(name, parent);
+      console.log(`--- ${name}`);
+      console.log(JSON.stringify(seen, null, 2));
+      console.log(report(name, seen));
+      console.log(rows);
+      check(name, seen);
+    } catch (error) {
+      console.error(`${name}: linked child proof failed at ${failedStage(error) ?? 'an unnamed stage'}.`);
+      if (error.artifacts) console.error(JSON.stringify(error.artifacts, null, 1));
+      process.exitCode = 1;
+    }
   }
 }
 

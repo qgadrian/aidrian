@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { usage } from './profile-outcomes.mjs';
+import { atLaunchDirectory } from './snapshot.mjs';
 
 export const usageThresholds = [40, 60, 85];
 
@@ -224,7 +225,7 @@ export function limitRefresh(show, go, sources) {
   let previous;
   let stop;
   function update(options, revision, location, ids) {
-    const local = location?.directory === process.cwd() && options.enabled !== false;
+    const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
     const binary = codex ? options.codexBinary : undefined;
     const inputs = [local, revision, { ...location }, [...ids], options.goLimits !== false,
@@ -241,11 +242,19 @@ export function limitRefresh(show, go, sources) {
       controller.abort();
       clearTimeout(timer);
     };
+    // The launch directory can disappear between polls, and a same-path workspace can replace it.
+    function current() {
+      if (controller.signal.aborted) return false;
+      if (atLaunchDirectory(location?.directory, location?.workspaceID)) return true;
+      show([], false);
+      return false;
+    }
     async function refresh() {
+      if (!current()) return;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
       const groups = await subscriptions(options, () => go(location, signal), signal, ids, sources);
       // A timeout drops only late sources. A replaced or disposed mount drops the whole batch.
-      if (controller.signal.aborted) return;
+      if (!current()) return;
       show(groups, true);
       if (!controller.signal.aborted) timer = setTimeout(refresh, 120000);
     }

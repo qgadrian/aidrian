@@ -113,6 +113,25 @@ test('every other job uploads its record last, only when every step before it pa
   assert.deepEqual(verify.env.RECORDS.split(/\s+/u).sort(), expected.sort(), 'the check looks for every record, and only those');
 });
 
+// This file is the aggregator proof `aidrian pr expectation` looks for: it reads ci.yml, names the RECORDS list, and
+// derives that list from the job matrices (recordNames above). The four-entry github.requiredChecks is sound only
+// through that pairing, so the check reads this invariant rather than assuming it, and the credit goes away with the test.
+test('the required-check list leans on Check (Node N), which the expectation check credits only with this test', async () => {
+  const { aggregatorProblem } = await import('../plugins/aidrian/lib/check-expectation.mjs');
+  const { workflowJobs } = await import('../plugins/aidrian/lib/forges/github-runners.mjs');
+  const file = '.github/workflows/ci.yml';
+  const jobs = workflowJobs(readFileSync(path.join(ROOT, file), 'utf8')).map((job) => ({ ...job, file }));
+  const aggregator = jobs.find((job) => job.id === 'check');
+  const held = [{ file: 'test/ci-workflow.test.mjs', text: readFileSync(import.meta.filename, 'utf8') }];
+  const required = requiredCheckNames();
+  assert.equal(aggregatorProblem(aggregator, jobs, { requiredChecks: required, tests: held }), null, 'this test holds the record list to the matrices');
+  assert.match(aggregatorProblem(aggregator, jobs, { requiredChecks: required, tests: [] }) ?? '', /no test of this project holds/u);
+  // The record names this test derives are the ones the check compares the aggregator's list against.
+  const { jobs: parsed } = await ciWorkflow();
+  const derived = Object.keys(parsed).filter((id) => id !== 'check').flatMap((id) => recordNames(parsed[id]));
+  assert.deepEqual([...aggregator.env.RECORDS].sort(), derived.sort(), 'the scan reads the same list this test derives');
+});
+
 test('npm run check is the static checks and the tests, and CI runs the same two', async () => {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts.check, 'npm run check:static && npm test');

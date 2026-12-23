@@ -965,6 +965,29 @@ export function createGithubForge({ cwd, run = runGh, mediaType = null, timeoutM
       const seen = Array.isArray(list) && list.some((change) => (change.reviews ?? []).some(by) || (change.comments ?? []).some((comment) => by(comment) && counts(comment?.body)));
       return { changes: Array.isArray(list) ? list.length : 0, seen };
     },
+    // The check contexts the forge itself requires on `branch`, read from the rules that apply there: { contexts }. It
+    // corroborates this project's own required-check expectation (lib/check-expectation.mjs) and never stands in for it.
+    // A repository with no rules answers an empty list; a plan that offers none, rules this user may not read, and any
+    // other failed read answer { unavailable } with the reason, and it throws for nothing: a private repository on a
+    // free plan has no rules at all, and that is a supported configuration.
+    requiredContexts: (repo, branch, { host } = {}) => {
+      try {
+        const rules = list(`repos/${repo}/rules/branches/${encodeURIComponent(branch)}`, { host });
+        const contexts = (Array.isArray(rules) ? rules : []).filter((rule) => rule?.type === 'required_status_checks')
+          .flatMap((rule) => (Array.isArray(rule?.parameters?.required_status_checks) ? rule.parameters.required_status_checks : []))
+          .map((check) => String(check?.context ?? '')).filter(Boolean);
+        return { contexts: [...new Set(contexts)] };
+      } catch (error) {
+        if (!planGated(error)) return { unavailable: String(error?.message ?? error).split('\n')[0] };
+        let owner = null;
+        try {
+          owner = rest(`repos/${repo}`, { host })?.owner?.type;
+        } catch {
+          owner = null;
+        }
+        return { unavailable: planWhy(owner) };
+      }
+    },
     // The names of the repository's active CI workflows, for a project run's preflight.
     ciWorkflows: (repo, { host } = {}) => (rest(`repos/${repo}/actions/workflows`, { host })?.workflows ?? [])
       .filter((workflow) => workflow?.state === 'active').map((workflow) => String(workflow.name)),

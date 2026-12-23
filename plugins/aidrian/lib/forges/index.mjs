@@ -7,6 +7,7 @@
 
 import { apiWrite, changeNotFound, CONFIG_COMMANDS, createGithubForge, diffTooLarge, domains, GITHUB_JSON, isLogin, isTrustedCommenter, MAX_BODY, REF_COMMANDS, REVIEWS_PAGE, servedRepository, TOKEN_VARS, WORKFLOW_FOLDERS } from './github.mjs';
 import { CI_FOLDER, mayReport, readFailure, workflowJobs } from './github-runners.mjs';
+import { jobCheckNames } from './github-workflow.mjs';
 import { gitHelperValue, loginStep, tokenNote, tokenVarFor } from './github-token.mjs';
 import { remoteIdentity, repoIdentity } from './identity.mjs';
 
@@ -48,6 +49,10 @@ export const forgeWorkflowFolders = () => [...WORKFLOW_FOLDERS];
 export const forgeCiFolder = () => CI_FOLDER;
 export const forgeCiJobs = (text) => workflowJobs(text);
 export const forgeCiJobReports = (job, entry) => mayReport(job, entry);
+// The check names a job reports, one per matrix combination, for the required-check expectation
+// (lib/check-expectation.mjs): null when the forge's own file says something this reading cannot fill in, which that
+// check refuses on rather than crediting a job it could not read.
+export const forgeCiJobNames = (job) => jobCheckNames(job);
 export const forgeReadFailure = (error) => readFailure(error);
 
 // The network hosts a session must reach to push to, and read from, the forge serving `repository`, { host, ... } as a

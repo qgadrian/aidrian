@@ -136,6 +136,8 @@
 
 import path from 'node:path';
 
+import { onceExpectation } from './check-expectation.mjs';
+import { localExpectation } from './check-expectation-read.mjs';
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
@@ -830,10 +832,13 @@ function* bodyProblems(state, head, accepts, covered = null) {
 
 // Why the check policy keeps auto-merge off, or null. `config` is the default branch's config, `working` is loadConfig's
 // answer for the checkout `aidrian pr checks` and the review record read, and `where` names the default branch in the message.
-export const checksProblem = (policy, working, where) => checksProblems(policy, working, where).next().value ?? null;
+// `expectation` is the required-check soundness check (lib/check-expectation.mjs), read at most once for a verdict.
+export const checksProblem = (policy, working, where, expectation = null) => checksProblems(policy, working, where, expectation).next().value ?? null;
 
 // Each of those: an error of the working copy's config has its own, and its lists are compared only when it can be read.
-function* checksProblems({ github: policy, state }, working, where) {
+// A list the expectation check cannot prove complete is the last of them: the equal lists above make `aidrian pr checks`
+// judge by the default branch's policy, and this says that policy covers every check that runs, rather than assuming it.
+function* checksProblems({ github: policy, state }, working, where, expectation = null) {
   if (!policy.requiredChecks.length) yield `the default branch names no required checks (github.requiredChecks on ${where}), so a check that has not registered would read as passed`;
   for (const error of working.errors) yield `the working copy's config cannot be read, and aidrian pr checks reads it: ${JSON.stringify(error)}`;
   if (working.errors.length) return;
@@ -843,6 +848,9 @@ function* checksProblems({ github: policy, state }, working, where) {
   if (differing.length) yield `the working copy's ${differing.map((key) => `github.${key}`).join(' and ')} differ from ${where}, and aidrian pr checks reads the working copy`;
   const moved = stateDirProblem(working.config, { state }, where);
   if (moved) yield moved;
+  // Only once a list is named: an empty one is refused above, and the expectation would say it a second time.
+  if (!expectation || !policy.requiredChecks.length) return;
+  for (const problem of expectation().problems) yield `github.requiredChecks is not proven complete: ${problem}`;
 }
 
 // Why the head branch of the pull request must stay after the merge, or null: an open pull request is based on it, and a
@@ -1155,8 +1163,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
   const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
+  // The required-check soundness check, read at most once for this verdict however many checks ask for it.
+  const expectation = onceExpectation(() => localExpectation({
+    root: project.root, requiredChecks: policy.github.requiredChecks, conditionalChecks: policy.github.conditionalChecks, defaultBranch: main,
+  }));
   if (reason !== 'team') {
-    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
+    const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`, expectation);
     if (problem) [effective, reason, why] = [false, 'checks', problem];
     else {
       listed = prefix === null ? pr : wholeFiles(forge, pr);
@@ -1465,7 +1477,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.
     ...(stray ? [] : [
-      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`)]],
+      ['checks', () => ['team', 'checks'].includes(reason) && [...checksProblems(policy, loadConfig(project), `${pr.repo} ${main}`, expectation)]],
       // Too many files, or more than the count, is refused with no further read; fewer than the count are read whole first.
       ['paths', () => tooManyFiles(pr.changedFiles)],
       ['paths', () => (prefix === null || pr.files.length > pr.changedFiles ? pathsProblem(pr, prefix) : null)],

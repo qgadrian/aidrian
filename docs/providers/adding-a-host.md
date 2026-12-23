@@ -442,6 +442,11 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   check of the preflight and every start reads (`lib/project-runners.mjs`; GitHub shows them to an administrator of the
   repository alone, lists no runner of its organization or enterprise there, and a read that fails is a note there,
   never a block);
+  `requiredContexts(repo, branch, { host })`, `{ contexts }`, the check contexts the forge itself requires on `branch`,
+  which corroborates the project's own required-check expectation and never stands in for it
+  (`lib/check-expectation.mjs`): a repository with no rules answers an empty list, and a plan that offers none, rules the
+  user may not read, and any other failed read answer `{ unavailable }` with the reason, since an adapter whose forge
+  holds no rules must not make that an error;
   `refProtection(repo, { host, token })`, `{ branch, protected, why, tags, admin }`: the default branch's name, whether a rule that
   asks for a pull request there binds the signed-in user (true; false; null when the forge shows the rule's settings
   only to an administrator, which the preflight asks of the driver and a start halts on), why not, `admin` true and

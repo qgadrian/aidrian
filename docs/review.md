@@ -862,7 +862,9 @@ Each finding then has an outcome in the finding index: `open`; `fixed`, when a p
 it is accepted and no longer blocks, or repeated as already ruled; or `not_reported`, when the pass it is listed to
 returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is
 never read as fixed. Flow results gate the review step; they are not a merge gate by themselves, so protect the branch
-with the checks the review posts.
+with the checks the review posts. Name those checks in `github.requiredChecks`, and run
+[`aidrian pr expectation`](config.md#whether-the-required-list-is-complete) to see whether that list covers every check
+that runs: a check nobody named is a check nobody waits for, and the gate refuses a list it cannot prove complete.
 
 **An attest after a finished review.** A `received` or `none_needed` outcome holds no pass of its plan with a finding
 open, and `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard) trust it without reading a count.

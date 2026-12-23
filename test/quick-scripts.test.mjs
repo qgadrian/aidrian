@@ -52,12 +52,14 @@ test('any other file is written as it always was', OFF, (t) => {
   mkdirSync(path.join(dir, 'repo/.git/hooks'), { recursive: true });
   const node = `#!${process.execPath}\n`;
   for (const [name, text, mode = 0o755] of [
-    ['git', '#!/bin/sh -e\nexit 1\n'], ['gh', '#!/bin/bash\n'], ['claude', 'x\n'], ['codex', '#!/bin/sh\n', 0o644],
+    ['git', '#!/bin/sh -e\nexit 1\n'], ['gh', '#!/bin/bash\n'], ['claude', 'x\n'], ['codex', '#!/bin/sh\n', 0o644], ['opencode', '#!/bin/sh\n', 0o700],
     ['pre-commit', '#!/bin/sh\n'], ['repo/git', '#!/bin/sh\n'], ['repo/.git/hooks/git', '#!/bin/sh\n'],
     ['security', `${node}require('./beside.js');\n`], ['socat', `${node}console.log(__dirname);\n`],
   ]) {
     writeFileSync(path.join(dir, name), text, { mode });
-    assert.deepEqual([lstatSync(path.join(dir, name)).isFile(), readFileSync(path.join(dir, name), 'utf8')], [true, text], name);
+    writeFileSync(path.join(dir, name), text);
+    const { mode: held } = lstatSync(path.join(dir, name));
+    assert.deepEqual([lstatSync(path.join(dir, name)).isFile(), held & 0o777, readFileSync(path.join(dir, name), 'utf8')], [true, mode, text], name);
   }
   assert.equal(existsSync(path.join(dir, '.run')), false);
 });

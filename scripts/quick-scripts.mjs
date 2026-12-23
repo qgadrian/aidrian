@@ -30,7 +30,9 @@ function inRepository(file) {
 }
 
 const besideOf = (file) => path.join(path.dirname(file), '.run', path.basename(file));
-const executable = (mode) => typeof mode === 'number' && (mode & 0o111) !== 0;
+// The known files' own mode: a script of any other mode, such as 0700, is a plain file, so it reads as the test set it.
+const MODE = 0o755;
+const executable = (mode) => typeof mode === 'number' && (mode & 0o7777) === MODE;
 
 export function installQuickScripts({ platform = process.platform, env = process.env } = {}) {
   if (platform !== 'darwin' || env.AIDRIAN_TEST_SCRIPTS === 'real') return;
@@ -66,7 +68,7 @@ export function installQuickScripts({ platform = process.platform, env = process
       const again = linked(file);
       if (again) fs.rmSync(file);
       if ((again || executable(options?.mode)) && typeof data === 'string' && link(path.resolve(file), data)) return undefined;
-      if (again) return writeFileSync.call(this, file, data, { ...(typeof options === 'string' ? { encoding: options } : options), mode: 0o755 });
+      if (again) return writeFileSync.call(this, file, data, { ...(typeof options === 'string' ? { encoding: options } : options), mode: MODE });
     }
     return writeFileSync.call(this, file, data, options);
   };
@@ -74,10 +76,11 @@ export function installQuickScripts({ platform = process.platform, env = process
     if (typeof file === 'string') {
       if (linked(file)) {
         if (executable(mode)) return undefined;
-        // An ordinary file again, as a test makes one no shell may run.
+        // An ordinary file again, as a test makes one no shell may run, or its owner alone.
         const text = fs.readFileSync(besideOf(file), 'utf8');
         fs.rmSync(file);
-        return writeFileSync(file, text, { mode });
+        writeFileSync(file, text);
+        return chmodSync(file, mode);
       }
       if (executable(mode) && link(path.resolve(file), written(file))) return undefined;
     }

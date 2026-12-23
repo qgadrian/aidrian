@@ -45,6 +45,16 @@ helper does not take. So write fixture calls in the plain shape, and add a shape
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.
 
+## Scripts a test writes
+
+macOS checks an executable file the first time it runs: about 300 ms for a new one-line script, against 9 ms for each
+later run. So on macOS `scripts/quick-scripts.mjs`, which every test file's preload installs, writes a fake program, an executable `#!/bin/sh` or node
+script named `git`, `gh`, `claude`, or another name on its list, as a link to a file in `scripts/known-scripts/`, with the script's text beside it in `.run/`. The path, its
+arguments, `$0`, and its exit status stay the same. Write such a program with `writeFileSync` and `{ mode: 0o755 }`, or `chmodSync`, outside any repository, and add a new
+program's name to the list. Every other executable, such as a git hook or a fixture's script, is the plain file the test wrote.
+
+Linux has no such check, so CI runs every script as written. `AIDRIAN_TEST_SCRIPTS=real npm test` does that on macOS.
+
 ## Running issues without an attempt clone
 
 Only stop-action decisions (including catch-up) and direct feedback ingestion opt in to `test/project-drop-fixture.mjs`.

@@ -231,7 +231,9 @@ function readCommands(command) {
 function words(segment) {
   const git = readGit(segment);
   if (git) return ['git', git.subcommand, ...git.rest.map((token) => token.text)];
-  const { program, args } = readInvocation(segment);
+  // A program word in backticks alone has no text of its own: it is still a command, which no allowed prefix names.
+  const { program: named, dynamic, args } = readInvocation(segment);
+  const program = named || (dynamic ? '`' : '');
   return program ? [program, ...args.map((token) => token.text)] : [];
 }
 

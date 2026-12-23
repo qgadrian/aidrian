@@ -85,6 +85,7 @@ crosses them.
   resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
   whose finding still stands.
+  After the Human chose a fallback for the bot's usage limit on that head, neither is read again: only a new commit clears it.
 - `flows[]`: flows not signed off: `violated` invariants are findings to fix; `unverified` need a verdict with evidence.
   A `disputed` invariant has a `violated` verdict and another reviewer's `holds` or `not_affected` with evidence.
   When the fix is wrong, settle it through the entry's `settle` route below, else ask the Human which side is right,

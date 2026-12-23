@@ -1068,6 +1068,20 @@ test('a held bot answer that a finished step without the bot left behind is rele
   assert.doesNotThrow(attest);
 });
 
+test('a clean bot answer that a step reuses on a later head takes an attest there', async (t) => {
+  // process-proof: only a head the step reuses the answer for shows whether that answer counts there
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const codex = () => ({ ok: true });
+  const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+  const awaitBot = async ({ head }) => ({ status: 'received', head_sha: head, signal: { kind: 'thumbs_up', review_id: null, line_comments: 0 } });
+  await r.step({ codex, exec: clean, awaitBot }, { withBot: true });
+  // process-proof: a commit with no change keeps the answer, on a head the bot never saw
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('the clean answer still stands') }, { withBot: true });
+  assert.deepEqual([later.status, later.human_merge], ['received', undefined]);
+  assert.doesNotThrow(() => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 }));
+});
+
 test('a usage limit on a held bot answer: the Human`s fallback is acted on, and the held finding still blocks', async (t) => {
   for (const choice of ['agent:critic', 'human']) {
     // process-proof: each choice binds to the head of a checkout of its own
@@ -1075,10 +1089,17 @@ test('a usage limit on a held bot answer: the Human`s fallback is acted on, and 
     const codex = () => ({ ok: false, reason: 'the codex CLI is not installed' });
     const card = async ({ head }) => ({ status: 'received', head_sha: head, signal: { kind: 'comment', review_id: null, line_comments: 0, holds_finding: true } });
     const awaitBot = async () => ({ status: 'blocked_quota', requested: true, reason: 'usage limits reached' });
-    assert.equal((await r.step({ codex, awaitBot: card })).status, 'fix_required');
+    const held = await r.step({ codex, awaitBot: card });
+    assert.equal(held.status, 'fix_required');
+    const attest = (pass, findings) => recordPass(r.project, { pr: 7, repo: 'o/r', pass, head: held.head, reviewer: 'pr-bot', findings, fixed: findings });
+    attest('engine:pr-bot', 1);
     assert.equal((await r.step({ codex, awaitBot })).status, 'blocked_quota');
     const chosen = await r.step({ codex, awaitBot }, { quotaFallback: choice });
     assert.deepEqual([chosen.status, chosen.dispatch?.length], choice === 'human' ? ['fix_required', undefined] : ['dispatch', 1], choice);
+    if (chosen.dispatch) attest(chosen.dispatch[0].pass, 0);
+    attest('engine:pr-bot', 1);
+    const after = await r.step({ codex, awaitBot });
+    assert.deepEqual([after.status, after.open?.[0].holds_finding], ['fix_required', true], `${choice}: no attest answers for the bot`);
   }
 });
 

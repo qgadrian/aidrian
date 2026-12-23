@@ -1191,7 +1191,8 @@ and `aidrian pr attest` on the bot's pass keeps it. An attest on a head the answ
 and names the step that asks the bot there.
 While an answer carries `holds_finding`, the next step on that head reads the bot's answer again, with no new request:
 the bot may update its card later, and resolving the last answered thread needs no push. Once the Human chose a
-fallback for the bot's usage limit on that head, the step acts on the choice instead. When only the threads keep the
+fallback for the bot's usage limit on that head, the step acts on the choice instead, and what the bot holds stays open
+there, whatever an attest says: a new commit, on which the bot is asked again, clears it. When only the threads keep the
 answer from being settled, the signal and the `open[]` entry carry `threads_open` too. An approving review with no inline comment needs none of this: it is clean, and it
 passes merge trust too.
 

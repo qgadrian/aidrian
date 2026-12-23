@@ -96,8 +96,10 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   // `--with-bot`. A fallback for the bot records under its own pass id (quota.mjs fallbackPassId).
   const standing = before?.bot && countedFor(state, head).includes(before);
   if (before?.bot && !standing) {
-    const stepped = FINISHED.has(state.outcome?.status) && state.outcome.head === head;
-    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.bot.of ?? before.head).slice(0, 7)}, which does not count on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}${stepped ? ' --with-bot' : ''}\` on that head first`);
+    const stepped = state.outcome?.head === head;
+    const finished = stepped && FINISHED.has(state.outcome.status);
+    const way = stepped && !finished ? `finish the review of that head first, with \`aidrian pr review ${pr}\`` : `run \`aidrian pr review ${pr}${finished ? ' --with-bot' : ''}\` on that head first`;
+    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.bot.of ?? before.head).slice(0, 7)}, which does not count on ${head.slice(0, 7)}: ${way}`);
   }
   // `of` keeps the commit the bot answered on once the attest names a later head.
   const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};

@@ -12,17 +12,17 @@ export function humanMerge(results) {
   return settled ? `the review bot's status card of ${String(settled.bot.of ?? settled.head).slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: the bot has nothing left to fix, but a merge no Human asks for refuses this card, so the Human merges` : null;
 }
 
-// Marks each settled answer among `state.passes` that the step on `head` would use, whether or not its plan names the
+// Marks each answer of the bot among `state.passes` that the step on `head` would use, whether or not its plan names the
 // bot, as counting for that head too (`bot.counts_for`): a later step's plan leaves the bot out when it is not asked for,
-// and the answer it gave stays the last one. `resultFor(pass)` is the step's own rule for reusing a result (step.mjs).
-export function noteSettled(state, head, resultFor) {
+// and the answer it gave stays the last one, which an attest on that head may then add to (record.mjs writePass). `resultFor(pass)` is the step's own rule for reusing a result (step.mjs).
+export function noteAnswers(state, head, resultFor) {
   for (const [id, result] of Object.entries(state.passes)) {
-    if (result?.bot?.settled_finding === true && resultFor({ id })) result.bot = { ...result.bot, counts_for: head };
+    if (result?.bot && resultFor({ id })) result.bot = { ...result.bot, counts_for: head };
   }
 }
 
 // The pass results of `state` that count for `head`, read from the record alone: those of that commit, by their own
-// head or by noteSettled, whatever plan ran last, and, when `outcome` is of that head, those of the head its review
+// head or by noteAnswers, whatever plan ran last, and, when `outcome` is of that head, those of the head its review
 // carried from and of the head last planned (a second clean base merge names only the first merge).
 export function countedFor(state, head, outcome = state.outcome) {
   const heads = sameCommit(outcome?.head, head) ? [head, outcome.carried_from, state.planNote?.head] : [head];

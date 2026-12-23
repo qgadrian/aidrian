@@ -307,7 +307,13 @@ export async function runStages(s) {
     // again, through the one writer of finding ids (findings.mjs recordFindings).
     recordFindings(state, null, null, { plan: planPasses(plan), head, complete: new Set(plan.stages.filter((each) => each.passes.every((pass) => resultFor(pass))).map((each) => each.name)), range: closingRange(root, s.base) });
     if (runOnly) continue;
-    const open = stage.passes.map((pass) => [pass, resultFor(pass)]).filter(([, result]) => result?.open > 0);
+    // An answer the bot gave before its usage limit is not read again once a fallback is chosen, so a finding it holds
+    // stays open whatever count an attest gave it: only the bot's own answer on a new head ends it.
+    const judged = (pass) => {
+      const result = resultFor(pass);
+      return pass.beforeQuota && result?.bot?.holds_finding === true ? { ...result, open: Math.max(1, result.open ?? 0) } : result;
+    };
+    const open = stage.passes.map((pass) => [pass, judged(pass)]).filter(([, result]) => result?.open > 0);
     const unsigned = plan.flows.filter((flow) => stage.passes.some((pass) => (pass.flows ?? []).includes(flow.id))).map((flow) => [flow, flowStatus(flow)]).filter(([, status]) => !status.signed);
     if (open.length || unsigned.length) {
       // A fix needs a new head, and in the last round there is none left: that is the cap, with the work named.

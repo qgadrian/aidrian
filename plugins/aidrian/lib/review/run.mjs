@@ -47,7 +47,7 @@ import { loadTable } from '../finding-disposition.mjs';
 import { dedupe } from './split.mjs';
 import { runExec } from './reviewers.mjs';
 import { where } from './settled.mjs';
-import { countedFor, humanMerge, noteSettled } from './settled-bot.mjs';
+import { countedFor, humanMerge, noteAnswers } from './settled-bot.mjs';
 import { atCap, grantedRounds, raiseAsk, retireChecks } from './extension.mjs';
 import { settleCaptures } from './dispatch.mjs';
 import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcome, prunePasses, readLocalState, sameCommit, stateFromComment, summaryBody, summaryComment, writeSummary, writeLocalState } from './state.mjs';
@@ -407,7 +407,7 @@ function finish(s, status, extra, flows = extra.flows) {
   if (fallbacks.length) result.quota_fallback = fallbacks.map((stop) => ({ stage: stop.stage, replaces: stop.reviewer, choice: stop.choice, signed_off_by: stop.signoff?.by ?? null, note: quota.describe(stop) }));
   // The bot's answer the loop settled though its card still records an earlier finding (pr-await-review.mjs
   // latestBotSignal): the loop and merge trust differ on it, so every result that counts it says so.
-  noteSettled(state, head, resultFor);
+  noteAnswers(state, head, resultFor);
   const merge = humanMerge(countedFor(state, head));
   if (merge) result.human_merge = merge;
   // Slice results of packings this head no longer makes count for nothing again: they leave the record. A pass of

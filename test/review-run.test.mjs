@@ -1026,6 +1026,38 @@ test('a clean base merge that carries a settled bot answer names the Human merge
   assert.equal(humanMerge(countedFor(state, carried.head)), settled.human_merge, 'what auto-merge reads for the merge head');
 });
 
+test('a settled bot answer stands through a later step without the bot and through a session`s attest', async (t) => {
+  // process-proof: a commit with no change is a new head the step reuses the answer for.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const codex = () => ({ ok: true });
+  const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+  const settled = await r.step({ codex, exec: clean, awaitBot: (await settledBot())(true) }, { withBot: true });
+  assert.match(settled.human_merge, /so the Human merges$/u);
+  // process-proof: the head moves by a real commit that changes no file.
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('this step asks for no bot') });
+  assert.deepEqual([later.status, later.head === settled.head, later.human_merge], ['received', false, settled.human_merge]);
+  const line = () => humanMerge(countedFor(readLocalState(r.project, 7), later.head));
+  assert.equal(line(), settled.human_merge, 'what auto-merge reads');
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 });
+  assert.match(line(), /so the Human merges$/u, 'an attest never replaces the bot`s answer');
+});
+
+test('a bot answer held by its card, recorded with no word on its threads, is read again on the same head with no new request', async (t) => {
+  // process-proof: the head commit stays the same while the step goes from fix_required to received.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  const requests = [];
+  const card = async ({ head, request }) => (requests.push(request), { status: 'received', head_sha: head, signal: { kind: 'comment', review_id: null, line_comments: 0, holds_finding: true } });
+  const held = await r.step({ codex: off, awaitBot: card });
+  assert.deepEqual([held.status, held.open[0].threads_open], ['fix_required', undefined]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  const still = await r.step({ codex: off, awaitBot: card });
+  assert.equal(still.status, 'fix_required', 'an attest does not answer for the bot');
+  const settled = await r.step({ codex: off, awaitBot: (await settledBot())(true, requests) });
+  assert.deepEqual([settled.status, settled.head, settled.round, requests.slice(1)], ['received', held.head, held.round, [false, false]]);
+});
+
 test('a settled bot answer beside a deleted flow test: the step still asks for the fix, and human_merge speaks of the bot alone', async (t) => {
   const flows = { booking: { files: ['src/booking/**'], tests: ['test/booking/**'] } };
   // process-proof: the head deletes a test file the base commit holds, which the step reads from the diff.

@@ -137,7 +137,7 @@ export async function runStages(s) {
   // (pr-await-review.mjs latestBotSignal `clean`), leaves nothing open; any other answer holds at least one finding.
   // `holds_finding`: a receipt beside the bot's status card that still holds one of its findings at this head, kept on
   // the record so `fix_required` says the open work is the bot's earlier threads, not this answer. `threads_open` and
-  // `settled_finding` stay on it too: the first is read again below, the second is what the step reports (run.mjs finish).
+  // `settled_finding` stay on it too: an answer held open is read again below, and the second is what the step reports (run.mjs finish).
   const recordBot = (pass, bot) => {
     // An approving review with no inline comment is clean too, as the bot history reads it (extension.mjs botRounds).
     const approves = bot.signal?.kind === 'review' && bot.signal.state === 'APPROVED' && !(bot.signal.line_comments >= 1);
@@ -153,11 +153,12 @@ export async function runStages(s) {
     recorded = true;
     reread.delete(pass.id);
   };
-  // The bot's answers on this head that only its open threads hold: no push is needed to resolve a thread, so the step
-  // reads each again, with no new request, and the result on record stands until it has.
+  // The bot's answers on this head that its card or its open threads hold: no push is needed to resolve a thread, and the
+  // bot can update its card later, so the step reads each again, with no new request, and the result on record stands
+  // until it has.
   const reread = new Set(passes.filter((pass) => {
     const result = resultFor(pass);
-    return result?.head === head && result.bot?.threads_open === true;
+    return map[pass.reviewer]?.kind === 'remote' && result?.head === head && result.bot?.holds_finding === true;
   }).map((pass) => pass.id));
   // A request a wait posted, from either call, is on record for the head it asked about (`requested_head`), never
   // the last head the wait saw: the pull request may have moved past either since. Returns whether it asked about

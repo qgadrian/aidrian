@@ -3,8 +3,7 @@
 // The loop and merge trust differ on that card, so whatever counts the answer says the Human merges.
 
 import { isObject } from '../fs.mjs';
-import { notedPlan } from './findings.mjs';
-import { FINISHED, sameCommit } from './state.mjs';
+import { sameCommit } from './state.mjs';
 
 // The line for a settled answer among `results`, pass results that count for one head, or null: the step's
 // `human_merge`, and why auto-merge refuses. It speaks of the bot's answer alone: other work may still be open.
@@ -13,14 +12,19 @@ export function humanMerge(results) {
   return settled ? `the review bot's status card of ${String(settled.head).slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: the bot has nothing left to fix, but a merge no Human asks for refuses this card, so the Human merges` : null;
 }
 
-// The pass results of `state` that count for `head`, read from the record alone: those of that commit, whatever plan ran
-// last, and, when `outcome` is of that head, those of the head its review carried from and of the head last planned (a
-// second clean base merge names only the first merge), and, for a finished review, every pass of the noted plan, since
-// the step reuses an earlier result the change since does not touch.
+// Marks each settled answer among `state.passes` that the step on `head` would use, whether or not its plan names the
+// bot, as counting for that head too (`bot.counts_for`): a later step's plan leaves the bot out when it is not asked for,
+// and the answer it gave stays the last one. `resultFor(pass)` is the step's own rule for reusing a result (step.mjs).
+export function noteSettled(state, head, resultFor) {
+  for (const [id, result] of Object.entries(state.passes)) {
+    if (result?.bot?.settled_finding === true && resultFor({ id })) result.bot = { ...result.bot, counts_for: head };
+  }
+}
+
+// The pass results of `state` that count for `head`, read from the record alone: those of that commit, by their own
+// head or by noteSettled, whatever plan ran last, and, when `outcome` is of that head, those of the head its review
+// carried from and of the head last planned (a second clean base merge names only the first merge).
 export function countedFor(state, head, outcome = state.outcome) {
-  const passes = isObject(state.passes) ? state.passes : {};
-  const own = sameCommit(outcome?.head, head);
-  const heads = own ? [head, outcome.carried_from, state.planNote?.head] : [head];
-  const planned = own && FINISHED.has(outcome.status) ? notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(passes) : [];
-  return Object.entries(passes).filter(([id, result]) => planned.includes(id) || heads.some((each) => sameCommit(result?.head, each))).map(([, result]) => result);
+  const heads = sameCommit(outcome?.head, head) ? [head, outcome.carried_from, state.planNote?.head] : [head];
+  return Object.values(isObject(state.passes) ? state.passes : {}).filter((result) => heads.some((each) => sameCommit(result?.head, each) || sameCommit(result?.bot?.counts_for, each)));
 }

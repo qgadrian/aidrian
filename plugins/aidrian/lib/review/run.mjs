@@ -129,15 +129,16 @@ function noteFindings({ state, head }, extra) {
   // Only what still blocks: an itemized list (attest --findings-file, an exec reviewer) keeps its fixed and accepted
   // findings too, and a fixed finding read as open would come back as a loop in the next round. A mistake that a
   // slice and the cross-cutting pass both report is one finding, as findings_merged lists it. A pass recorded with
-  // counts only adds its count.
+  // counts only adds its count, and the bot's one held finding when its pass lists none that blocks.
   const itemized = passes.filter((each) => Array.isArray(each.findings));
   const merged = dedupe(itemized.map((each) => [each.pass, each.findings.filter(blocks)]));
   const counted = passes.filter((each) => !Array.isArray(each.findings)).reduce((total, each) => total + (each.open ?? 0), 0);
-  round.open = merged.length + counted + violated.length;
+  const held = itemized.filter((each) => each.holds_finding === true && !each.findings.some(blocks)).length;
+  round.open = merged.length + counted + held + violated.length;
   // A pass whose count is a floor makes the round's count one too (stages.mjs recordBot).
   if (passes.some((each) => each.floor === true)) round.floor = true;
   else delete round.floor;
-  round.findings = itemized.length === passes.length
+  round.findings = itemized.length === passes.length && !held
     ? [...merged.map((each) => ({
       ...(isFindingId(each.id) ? { id: each.id, mint: each.mint, ...(Array.isArray(each.aliases) && each.aliases.length ? { aliases: each.aliases } : {}) } : {}),
       title: each.title ?? null, file: each.file ?? null, line: Number.isInteger(each.line) ? each.line : null, severity: each.severity ?? null,
@@ -316,12 +317,13 @@ export function retryInstead(result, taken) {
 }
 
 // Every bot answer that counts for this head, fresh or reused, answers the reviews the Human asked for
-// (`aidrian pr request`), recorded while the step ran included. A reused answer counts with its own head.
+// (`aidrian pr request`), recorded while the step ran included. A reused answer counts with the head the
+// bot answered on, also after an attest named a later one.
 function answerRequests({ project, root, repo, n, state, passes, map, resultFor }) {
   const answers = passes.filter((pass) => map[pass.reviewer]?.kind === 'remote').map(resultFor).filter((result) => result?.bot);
   if (!answers.length) return;
   state.pending = mergePending(readLocalState(project, n, repo)?.pending, state.pending);
-  for (const result of answers) answerPending(state, 'request', { head: result.head, by: result.reviewer, repo, isAncestor: (a, b) => isAncestor(root, a, b) });
+  for (const result of answers) answerPending(state, 'request', { head: result.bot.of ?? result.head, by: result.reviewer, repo, isAncestor: (a, b) => isAncestor(root, a, b) });
 }
 
 // The residuals the step accepted on the passes that count for this head, for the body's Accepted residuals, each

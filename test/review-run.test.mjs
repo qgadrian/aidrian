@@ -14,6 +14,7 @@ import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } fr
 import { harnessSignoff } from '../plugins/aidrian/lib/review/step.mjs';
 import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';
 import { emptyState, heldRevision, readLocalState, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
@@ -1068,7 +1069,7 @@ test('a held bot answer that a finished step without the bot left behind is rele
   assert.doesNotThrow(attest);
 });
 
-test('a clean bot answer that a step reuses on a later head takes an attest there', async (t) => {
+test('a clean bot answer that a step reuses on a later head takes an attest there, which answers no request for that head', async (t) => {
   // process-proof: only a head the step reuses the answer for shows whether that answer counts there
   const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
   const codex = () => ({ ok: true });
@@ -1079,7 +1080,10 @@ test('a clean bot answer that a step reuses on a later head takes an attest ther
   r.git('commit', '-q', '--allow-empty', '-m', 'empty');
   const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('the clean answer still stands') }, { withBot: true });
   assert.deepEqual([later.status, later.human_merge], ['received', undefined]);
+  recordPending(r.project, { pr: 7, repo: 'o/r', kind: 'request', head: later.head, by: 'Human' });
   assert.doesNotThrow(() => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 }));
+  await r.step({ codex, exec: clean, awaitBot: async () => ({ status: 'blocked_quota', requested: true, reason: 'usage limits reached' }) }, { withBot: true });
+  assert.deepEqual(readLocalState(r.project, 7).pending.filter((each) => each.kind === 'request').map((each) => Boolean(each.answered)), [false], 'the bot was never asked there');
 });
 
 test('a usage limit on a held bot answer: the Human`s fallback is acted on, and the held finding still blocks', async (t) => {
@@ -1100,6 +1104,12 @@ test('a usage limit on a held bot answer: the Human`s fallback is acted on, and 
     attest('engine:pr-bot', 1);
     const after = await r.step({ codex, awaitBot });
     assert.deepEqual([after.status, after.open?.[0].holds_finding], ['fix_required', true], `${choice}: no attest answers for the bot`);
+    const listed = [{ file: 'src/app.js', line: 1, title: 'nit', body: 'b', severity: 'low', likelihood: 'routine', affects: 'users', cost: 'trivial', state: 'accepted' }];
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findingsText: JSON.stringify(listed) });
+    const change = r.forge.change;
+    r.forge.change = (...args) => ({ ...change(...args), body: '## Accepted residuals\n\n- nit (src/app.js): harmless\n' });
+    const accepted = await r.step({ codex, awaitBot });
+    assert.deepEqual([accepted.status, readLocalState(r.project, 7).rounds.at(-1).open], ['fix_required', 1], `${choice}: nor does a listed one the body accepts`);
   }
 });
 

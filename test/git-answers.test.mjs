@@ -443,6 +443,29 @@ test('a refusal whose own recording is the first to have git stopped leaves noth
   }
 });
 
+test('a refusal in an attempt clone whose config check is stopped waits for it once, and leaves no row', POSIX, (t) => {
+  const { base, run } = folder(t);
+  const work = path.join(base, 'runs/r1/attempts/1.1/work');
+  mkdirSync(work, { recursive: true });
+  // process-proof: the check reads the config of a clone only git lays out, with its git folder beside it
+  run([['init', '-q', '-b', 'main', '--separate-git-dir', path.join(work, '../git'), work]]);
+  mkdirSync(path.join(work, '.aidrian'));
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const saved = ['PATH', 'XDG_STATE_HOME'].map((key) => [key, process.env[key]]);
+  t.after(() => saved.forEach(([key, value]) => (value === undefined ? delete process.env[key] : Object.assign(process.env, { [key]: value }))));
+  t.after(resetGitStall);
+  process.env.XDG_STATE_HOME = path.join(base, 'state');
+  process.env.PATH = gitNoting(base, 'exec sleep 20');
+  const checks = () => readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.startsWith('config --file -')).length;
+  const refuse = () => recordBlock({ cwd: work, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
+  refuse();
+  assert.equal(checks(), 1, 'the recording`s own stopped check is its last');
+  refuse();
+  assert.equal(checks(), 1, 'and a check stopped before the recording is the only one');
+  const left = existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true }).filter((name) => name.endsWith('.jsonl')) : [];
+  assert.deepEqual(left, []);
+});
+
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {
   const { base, dir } = folder(t, INIT);
   const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;

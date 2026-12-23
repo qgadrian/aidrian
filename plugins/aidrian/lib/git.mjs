@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 
-import { attemptClone, cloneGitProblem, systemReal } from './attempt-clone.mjs';
+import { attemptClone, cloneGitProblem, resetCloneParse, systemReal, windDownCloneParse } from './attempt-clone.mjs';
 import { isDirectory, isEntry, isFile } from './fs.mjs';
 import { keptAnswer } from './git-answers.mjs';
 
@@ -29,14 +29,16 @@ export function resetGitStall() {
   stalled = null;
   stopped = false;
   ending = false;
+  resetCloneParse();
 }
 
 // For a process about to end, as a hook once it has refused a call: no later call waits for the lookup below, which only
-// calls after it would gain from. Returns whether a git was stopped before, so the caller can leave out reads that would
+// calls after it would gain from. Returns whether a git was stopped before, an attempt clone's config check included, so the caller can leave out reads that would
 // wait again or get no answer.
 export function windDownGit() {
   ending = true;
-  return stopped;
+  const cloneStopped = windDownCloneParse();
+  return stopped || cloneStopped;
 }
 // The signal a git past its limit gets when the call names none: git's own SIGTERM, which lets it remove a lock it holds,
 // or SIGKILL inside killingGit.

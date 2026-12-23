@@ -45,10 +45,10 @@ so a difference between the helper and git fails there: when a test passes local
 ## Scripts a test writes
 
 macOS checks an executable file the first time it runs: about 300 ms for a new one-line script, against 9 ms for each
-later run. So on macOS `scripts/quick-scripts.mjs`, which every test file's preload installs, writes an executable `#!/bin/sh` or node
-script as a link to a file in `scripts/known-scripts/`, with the script's text beside it in `.run/`. The path, its
-arguments, `$0`, and its exit status stay the same. Write such a script with `writeFileSync` and `{ mode: 0o755 }`, or `chmodSync`:
-one a child process writes, or one with any other first line, still pays for its first run.
+later run. So on macOS `scripts/quick-scripts.mjs`, which every test file's preload installs, writes a fake program, an executable `#!/bin/sh` or node
+script named `git`, `gh`, `claude`, or another name on its list, as a link to a file in `scripts/known-scripts/`, with the script's text beside it in `.run/`. The path, its
+arguments, `$0`, and its exit status stay the same. Write such a program with `writeFileSync` and `{ mode: 0o755 }`, or `chmodSync`, outside any repository, and add a new
+program's name to the list. Every other executable, such as a git hook or a fixture's script, is the plain file the test wrote.
 
 Linux has no such check, so CI runs every script as written. `AIDRIAN_TEST_SCRIPTS=real npm test` does that on macOS.
 

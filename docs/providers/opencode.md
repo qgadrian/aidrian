@@ -963,8 +963,10 @@ settings clears them, as does losing local access. A mounted view refreshes ever
 Partial and stale results are marked. Remove the entry to uninstall.
 
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
-cannot distinguish a remote directory from a local one with the same path. It skips the snapshot when the
-root session directory differs from the terminal launch directory. Launch from the desired checkout.
+cannot distinguish a remote directory without a workspace ID from a local one with the same path.
+The snapshot requires a root session without a workspace ID in the terminal launch directory.
+Provider limit reads apply the same check to the displayed session.
+Launch from the desired checkout or subdirectory. Losing that directory clears the rows and stops polling.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the cockpit rendered
@@ -2615,6 +2617,8 @@ one consistent host version throughout each run.
   With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
   and the fixture updates the simulated draft head. A second review reads the new diff and
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
+- Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
 - `aidrian pr auto-merge` refuses a detected OpenCode session even with session guards enabled.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
@@ -2931,6 +2935,8 @@ The probe does not follow skill instructions or test model selection.
   With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
   folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
   OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
+  So the adapter declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields): an unattended session's scratch work
+  goes in the temporary folder or its state folder's `tmp/`, which a refusal names.
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.

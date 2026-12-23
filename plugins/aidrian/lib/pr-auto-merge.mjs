@@ -100,6 +100,8 @@
 //      one call (the forge's reviewTrail), whatever the record's outcome, and the sign-off store holds the Human's
 //      sign-off on exactly the head of every flow the record names for it and every flow the changed files, as GitHub
 //      lists them, may select (flowsFloor). With no bot set, it is off. Its reason is `trust`. An attended run reads none.
+//      In every session, attended or not, the record alone keeps it off, reason `trust` with `bot`, while a pass that
+//      counts for the head holds the bot's settled answer (review/settled-bot.mjs): the bot never passed that head.
 // gh reads, each through the forge facade (lib/forges): one `gh pr view` for the number, head, base, author, URL, files,
 // and reviews; `gh api repos/<repo>` for the default branch; each branch's folder override and config.json through the
 // contents API, at `refs/heads/<branch>` (once when the base is the default branch); and, only when the team, the checks,
@@ -155,6 +157,7 @@ import { driverHold } from './run-driver.mjs';
 import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended-mark.mjs';
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
+import { countedFor, humanMerge } from './review/settled-bot.mjs';
 import { owed } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
@@ -1184,6 +1187,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const recordOf = () => scopedReview(from?.records ?? project, pr);
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
   const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
+  // Why the review bot's answer on record for the head leaves the merge to the Human (review/settled-bot.mjs), or null;
+  // `settled` is undefined until the record is read for it.
+  const settledLine = (state) => (state ? humanMerge(countedFor(state, pr.head)) : null);
+  let settled;
   const signoffArgs = (state = recordOf()) => signoffInputs(pr, listed, policies, prefix, state);
   if (reason !== 'team') {
     const problem = checksProblem(policy, loadConfig(project), `${pr.repo} ${main}`);
@@ -1452,6 +1459,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
           owedLines = verdict.whys;
         }
       }
+      // A settled bot answer is the loop's word, never the bot's pass: no session merges on it unasked, attended or not.
+      settled = settledLine(state);
+      if (effective && settled) [effective, reason, why, trust] = [false, 'trust', settled, 'bot'];
     }
   }
 
@@ -1511,7 +1521,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       ['review', recordProblems],
       ['closes', () => closings],
       ['team', () => (trail && unattended() ? [baseMovedProblem(trail, pr.base) ?? [], mergeQueueProblem(trail, pr.base) ?? []].flat() : null)],
-      ['trust', () => (trail && unattended() ? botProblem(trail, pr.head, policy.github.reviewer) : null)],
+      ['trust', () => (trail && unattended() ? botProblem(trail, pr.head, policy.github.reviewer) : null) ?? (settled === undefined ? settledLine(recordOf()) : settled)],
       ['trust', () => owedLines ?? (loaded !== null && unattended() ? signoffVerdict(signoffArgs())?.whys : null)],
     ]),
   ]);

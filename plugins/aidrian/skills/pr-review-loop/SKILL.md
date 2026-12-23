@@ -34,6 +34,7 @@ Act on `status` and repeat until the review stops:
 | `fix_required` | triage `open`, `flows`, `tests_removed`, and `checks_failing` in step 3, fix, push |
 | `running`, `checks_pending` | run it again; `incomplete`, `timed_out`: as `references/review-plan.md` says |
 | `received`, `none_needed` | copy `residuals` to the body's Accepted residuals; step 2 for comments people or the bot left, then step 7 |
+| any with `human_merge` | also report that line |
 | `received` with `replies.unanswered` | run it once more; report what is left |
 | `replies.waiting` | run nothing for it; report each thread as waiting on its `login`'s machine |
 | `extension_check`, `extension_ask`, `blocked_quota`, `round_limit` | run the judge, or ask the Human `question`, as `references/review-plan.md` says |
@@ -84,13 +85,13 @@ One row per item:
 ## 4. Fix every copy of the mistake
 
 For each finding, search the pull request's changed files, and the code they call or that calls them, for the same
-mistake, and fix every copy in one commit. A copy outside the pull request's scope becomes a follow-up note.
+mistake, and fix every copy in one commit. A copy out of scope becomes a follow-up note.
 
 Pick each fix's owner by the `knowledge` skill's agent rule; give it its files and findings.
 A session the Human runs directly may make a fix itself; under the `orchestrator`, every fix goes to an owner.
 One fixing agent per worktree at a time; each finding gets at most 2 fix passes, per the review rules,
 whose cost stop is a `scope` decision for `aidrian decisions resolve`.
-Fix the root cause the comment points at, not its wording, and nothing unrelated.
+Fix the root cause, not the comment's wording; nothing unrelated.
 
 ## 5. Verify and commit
 

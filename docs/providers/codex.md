@@ -92,10 +92,12 @@ export PATH="${aidrian_dir}bin:$PATH"
   the [review-loop check](../hooks.md#review-loop-check), the [merge hand-back check](../hooks.md#merge-hand-back-check),
   and the session-length reminder read Claude Code transcripts only and stay quiet.
 - Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
-  the adapter names neither. The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
+  the adapter names neither, so it declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields). The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
   folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.
 - The adapter lists no [model prices](../dispatch-log.md#model-prices): no Codex transcript is read, so no cost is estimated.
   OpenAI's price page is `https://developers.openai.com/api/docs/pricing`; rows come with a transcript reader.
+- Not checked: a review step from a Codex session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host.
 - The subagent-stop and session-end inputs are not verified.
   Those hooks run, write nothing they cannot read, and never send a Codex agent back.
 - No [handoff continuation](../handoff.md#continue) route runs here: the adapter lists none, so every

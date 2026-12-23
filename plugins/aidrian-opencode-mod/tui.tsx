@@ -207,6 +207,7 @@ export default Plugin.define({
       const [notice, setNotice] = createSignal("")
       const root = createMemo(() => sessions.root(props.id))
       const directory = createMemo(() => sessions.get(root())?.location?.directory)
+      const workspace = createMemo(() => sessions.get(root())?.location?.workspaceID)
       const lines = createMemo(() => snapshotLines(data(), props.detail, Boolean(notice())))
       const start = snapshotRefresh((value: ReturnType<typeof data>, message: string) => {
         setData(value)
@@ -214,7 +215,7 @@ export default Plugin.define({
       })
       createEffect(() => {
         revision()
-        const target = localTarget(context.options.binary, directory(), root())
+        const target = localTarget(context.options.binary, directory(), root(), workspace())
         const stop = start(target, prefs())
         if (stop) onCleanup(stop)
       })

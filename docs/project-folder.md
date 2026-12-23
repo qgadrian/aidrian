@@ -668,7 +668,7 @@ A decision that changes what any slice must do is content, so it never goes in a
 
 | Command | What it changes |
 | --- | --- |
-| `aidrian plan set <file> <slice> pending\|in_progress\|complete\|blocked [--note TEXT]` | The slice's `status:` line, and with `--note` its `notes:` field, added after the status when the slice has none. |
+| `aidrian plan set <file> <slice> pending\|in_progress\|complete\|blocked [--note TEXT]` | The slice's `status:` line, and with `--note` a line added to its `notes:` field, which goes after the status when the slice has none. |
 | `aidrian plan set <file> --plan in-progress\|complete\|blocked` | The frontmatter's `status:` line. `in-progress` is taken from `ready` or `in-progress` alone; `complete` needs every slice `complete`. |
 | `aidrian plan record <file> --by <who> (--text TEXT \| --text-file FILE)` | One entry, `- <date>, <who>: <text>`, at the end of `## Revision history`, or that section added at the end of the file. The date is today's in UTC. |
 
@@ -677,7 +677,8 @@ A decision that changes what any slice must do is content, so it never goes in a
 - Every other byte stays, line ends included. A `status` keeps its quotes; a `# comment` after it goes when the value changes.
   `generated_at` never changes: a record is no revision. The command prints each line it changed, old and new.
 - `--note`, `--by`, and `--text` are one line each, with no tab or other character that does not show. A note is written in double
-  quotes, escaped. A text file may hold several lines, which go indented inside the one entry, and none may open a heading or
+  quotes, escaped, or as a line of its own in a `|` or `>` block. It adds to the notes the slice has, and adds nothing when it is already the last of them;
+  `--note ''` clears them. Notes in any other shape, such as `[a, b]`, are refused, not replaced. A text file may hold several lines, which go indented inside the one entry, and none may open a heading or
   a code fence, or be only dashes or equals signs, behind list or quote markers too. No record holds an HTML tag or comment,
   which could hide what follows it: one is written in a code span, a pair of single backticks on one line. A text file is UTF-8.
 - The file is a `.md` file directly in the state folder's own `plans/`, not in a subfolder, with every symlink resolved, and one git does not track:

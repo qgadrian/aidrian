@@ -137,7 +137,7 @@ Tools that resume execution from a plan (e.g., `issue-implement`) treat the plan
 
 - Re-read the plan at the start of each slice iteration.
 - Mark a local plan with `aidrian plan`, which changes the lines it names and no other byte: `aidrian plan set <plan> <slice> <status> [--note TEXT]`
-  for a slice's `status` and `notes`, and `aidrian plan record <plan> --by <who> (--text TEXT | --text-file FILE)` for a `## Revision history` entry
+  for a slice's `status` and a line added to its `notes`, and `aidrian plan record <plan> --by <who> (--text TEXT | --text-file FILE)` for a `## Revision history` entry
   that changes no slice. A plan git tracks takes its edits as the `issue-implement` skill's phases 3 and 7 say.
 - Update `slice.status` to `in_progress` before dispatch.
 - Update `slice.status` to `complete` just before the slice's commit; a plan file git tracks goes in that commit.

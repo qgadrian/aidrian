@@ -169,7 +169,7 @@ test('set --plan sets the frontmatter status, and complete only once every slice
   assert.match(fx.read(), /^---\nissue_id: "ABC-483"\nstatus: "complete"\n/u);
 });
 
-test('--note replaces the notes field, or adds it after the status, with quotes, colons, and a hash kept as text', async (t) => {
+test('--note adds to the notes field, or writes it after the status, with quotes, colons, and a hash kept as text', async (t) => {
   const note = 'Reviewed: "fix" it, #705 \\ C:\\x ``` done';
   const line = 'notes: "Reviewed: \\"fix\\" it, #705 \\\\ C:\\\\x ``` done"';
   const fx = fixture(t);
@@ -182,20 +182,20 @@ test('--note replaces the notes field, or adds it after the status, with quotes,
   await accepted(added, 'set', added.file, 'INTEGRATION-REVIEW', 'complete', '--note', note);
   assert.equal(added.read(), PLAN.replace('status: "deferred"\n', `status: "complete"\n${line}\n`));
   const { stdout } = await accepted(added, 'set', added.file, 'INTEGRATION-REVIEW', 'complete', '--note', 'two');
-  assert.match(stdout, /^\+ notes: "two"$/mu);
-  assert.equal(added.read(), PLAN.replace('status: "deferred"\n', 'status: "complete"\nnotes: "two"\n'));
+  const both = `notes: ${JSON.stringify(`${note}\ntwo`)}`;
+  assert.ok(stdout.includes(`\n+ ${both}\n`), stdout);
+  assert.equal(added.read(), PLAN.replace('status: "deferred"\n', `status: "complete"\n${both}\n`));
 
-  // A value over several lines is replaced whole, and the field after it stays.
+  // An empty note clears the field, over several lines too, and the field after it stays.
   const block = fixture(t);
   await accepted(block, 'set', block.file, 'B1', 'in_progress', '--note', '');
   assert.equal(block.read(), PLAN.replace('notes: |\n  first line\n\n  status: "not a field"\n', 'notes: ""\n'));
 
   // A list at the margin is the note's value; the blank line and the field after it are not.
-  for (const value of ['"one"', '\n- one\n- two']) {
-    const tail = `${value.startsWith('\n') ? 'notes:' : 'notes: '}${value}\n`;
+  for (const [tail, now] of [['notes: "one"\n', 'notes: "one\\nx"\n'], ['notes:\n- one\n- two\n', 'notes:\n- one\n- two\n- "x"\n']]) {
     const spaced = fixture(t, PLAN.replace('notes: ""\n', `${tail}\nscreens_covered: []\n`));
     await accepted(spaced, 'set', spaced.file, 'S1', 'pending', '--note', 'x');
-    assert.equal(spaced.read(), PLAN.replace('notes: ""\n', 'notes: "x"\n\nscreens_covered: []\n'));
+    assert.equal(spaced.read(), PLAN.replace('notes: ""\n', `${now}\nscreens_covered: []\n`));
   }
 
   const odd = fixture(t, PLAN.replace('notes: ""\n', 'notes: "one\nnot indented"\n'));
@@ -203,6 +203,32 @@ test('--note replaces the notes field, or adds it after the status, with quotes,
   for (const text of ['two\nlines', 'a\r', 'tab\there', 'line\u2028sep', 'esc\u001b[31m', 'bidi\u202e']) {
     await refused(fx, ['set', fx.file, 'S1', 'blocked', '--note', text], /--note is one line of text/u);
   }
+});
+
+test('--note keeps what the notes field holds, in each shape it can add to, and refuses any other', async (t) => {
+  const plan = (notes) => PLAN.replace('notes: ""\n', `${notes}\n`);
+  for (const [before, after] of [
+    ['notes: >-\n  one\n  more', 'notes: >-\n  one\n  more\n\n  x: "y"'],
+    ['notes: |\n    one\n\n    two', 'notes: |\n    one\n\n    two\n    x: "y"'],
+    ['notes:\n  - one\n    more', 'notes:\n  - one\n    more\n  - "x: \\"y\\""'],
+    ["notes: 'it''s'", 'notes: "it\'s\\nx: \\"y\\""'],
+    ['notes: plain words', 'notes: "plain words\\nx: \\"y\\""'],
+    ['notes:', 'notes: "x: \\"y\\""'],
+  ]) {
+    const fx = fixture(t, plan(before));
+    await accepted(fx, 'set', fx.file, 'S1', 'pending', '--note', 'x: "y"');
+    assert.equal(fx.read(), plan(after), before);
+    // The same note again, as from a run started over, adds nothing.
+    await accepted(fx, 'set', fx.file, 'S1', 'pending', '--note', 'x: "y"');
+    assert.equal(fx.read(), plan(after), before);
+  }
+  for (const notes of ['notes: [one, two]', 'notes: "one" # why', 'notes: "one\n  two"', 'notes: |2\n  one', 'notes: &a one']) {
+    const fx = fixture(t, plan(notes));
+    await refused(fx, ['set', fx.file, 'S1', 'complete', '--note', 'x'], /notes: value a line cannot be added to; .*--note '' clears it first/u);
+  }
+  // In a block, a note that opens with a fence would end the slice's own code block.
+  const fenced = fixture(t, plan('notes: |\n  one'));
+  await refused(fenced, ['set', fenced.file, 'S1', 'complete', '--note', FENCE], /cannot be added to/u);
 });
 
 test('a CRLF plan keeps every line end, and what is added ends the same way', async (t) => {

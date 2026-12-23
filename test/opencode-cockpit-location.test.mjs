@@ -115,3 +115,38 @@ test('provider limit polling requires the displayed session in the launch direct
   assert.deepEqual(views.at(-1), { groups: [], loaded: false });
   assert.equal(go.mock.callCount(), 2, 'losing the directory clears the groups and stops polling');
 });
+
+test('a finished provider read is discarded when the launch directory goes while it is pending', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const here = process.cwd();
+  const views = [];
+  let pending;
+  const go = t.mock.fn(() => {
+    pending = Promise.withResolvers();
+    return pending.promise;
+  });
+  const account = () => ({
+    rolling: { percent: 42, resetsAt: Date.now() + 3600000 },
+    weekly: { percent: 10, resetsAt: Date.now() + 86400000 },
+  });
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }), go, {});
+  t.after(owner.dispose);
+  owner.update({}, 0, { directory: here }, []);
+  await settled();
+  pending.resolve(account());
+  await settled();
+  const shown = views.at(-1);
+  assert.equal(shown.loaded, true);
+  assert.deepEqual(shown.groups.map(group => [group.id, group.limits.map(item => item.percent)]),
+    [['opencode-go', [42, 10]]], 'the same answer populates the view while the directory is there');
+  t.mock.timers.tick(120000);
+  await settled();
+  assert.equal(go.mock.callCount(), 2);
+  t.mock.method(process, 'cwd', () => { throw new Error('removed'); });
+  pending.resolve(account());
+  await settled();
+  assert.deepEqual(views.at(-1), { groups: [], loaded: false }, 'the read that finished after the loss is discarded');
+  t.mock.timers.tick(120000);
+  await settled();
+  assert.equal(go.mock.callCount(), 2, 'the discarded read schedules no further poll');
+});

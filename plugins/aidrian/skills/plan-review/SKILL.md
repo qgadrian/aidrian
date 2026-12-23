@@ -17,7 +17,7 @@ Load `product_sensitive` for critical flows and `security` for sensitive surface
 ```
 
 - A plan path: absolute or from the repository root. An issue key or URL: that issue's plan, as step 1 finds it.
-- `--findings-only`: no proposed diff and no ask: step 4 ends the run.
+- `--findings-only`: no diff, no ask: step 4 ends the run.
 - `--apply`: the Human approves the diff this session proposed earlier; go to step 5. Valid only as step 5 says.
 - `--extended`: allow one refinement pass more than step 6 does.
 - `--quorum`: run step 3b on any plan. `--no-quorum`: skip it.
@@ -94,7 +94,7 @@ Then report, in this order, and stop:
 4. **Findings**: blocking, important, then improvements, each with its anchor.
 5. **Open questions** from the plan, word for word, then **escalations**: product or architecture decisions, scope growth, disputes.
 6. **Proposed diff** with its revision-history line, unless `--findings-only`.
-7. **Ask**: `apply`, `apply with edits: <edits>`, or `skip`.
+7. **Ask**, unless `--findings-only`: `apply`, `apply with edits: <edits>`, or `skip`.
 
 ## 5. Apply
 
@@ -105,7 +105,7 @@ Then read [steps/apply.md](steps/apply.md) and follow its steps 5.1 to 5.5.
 ## 6. Cap
 
 One critique, one apply, and one more critique only when step 5.4 finds a new blocking flaw.
-`--extended` adds one refinement pass, never more. Past the cap, escalate to the Human.
+`--extended` adds one refinement pass, never more. Past it, escalate to the Human.
 A restart from step 5.1 starts this count again and waits on the next `apply` like the first.
 A gate or the quorum runs at most 3 times a review, the first included, across restarts; past that,
 non-blocking findings are carried, and a blocking one escalates.
@@ -113,8 +113,8 @@ A consult that returns a dispute stops the run: escalate both positions and the 
 
 ## Close
 
-The run is done only when each gate is cleared or not applicable, the Human answered any step 4 ask, an applied plan passed step 5.4,
-the report names each carried finding, and no dispute or blocked consult was dropped.
+Done means: each gate is cleared or not applicable, the report names each carried finding, and no dispute or blocked consult was dropped.
+Outside `--findings-only`, the Human answered step 4 and an applied plan passed step 5.4.
 Otherwise report `blocked` or `needs_input` and the resume step.
 
 End with the next step: the `issue-implement` skill for an issue-anchored plan, `plan-implement` for any other,
@@ -122,7 +122,7 @@ design imports included. Report a changed design-import plan as a file change.
 
 ## Do not
 
-- Critique, rewrite, or restyle the plan yourself, in a report or in any brief, or prefer your structure to the author's when both are valid.
+- Critique, rewrite, or restyle the plan yourself, in a report or brief, or prefer your structure to the author's valid one.
 - Apply a change without the Human's approval in this session, or a scope-growing change without its own approval.
 - Skip a gate, or loop past the cap.
 - Hand work an agent can do to the Human as a follow-up.

@@ -38,8 +38,13 @@ test('a script written again, or made one no shell may run, never touches the kn
   const known = readFileSync(path.join(KNOWN, 'sh'), 'utf8');
   writeFileSync(file, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   assert.equal(lstatSync(file).isSymbolicLink(), true);
-  chmodSync(file, 0o644);
-  assert.deepEqual([lstatSync(file).isFile(), lstatSync(file).mode & 0o777, readFileSync(file, 'utf8')], [true, 0o644, '#!/bin/sh\nexit 1\n']);
+  for (const mode of [0o700, 0o644]) {
+    chmodSync(file, 0o755);
+    assert.equal(lstatSync(file).isSymbolicLink(), true);
+    chmodSync(file, mode);
+    assert.deepEqual([lstatSync(file).isFile(), lstatSync(file).mode & 0o777, readFileSync(file, 'utf8')], [true, mode, '#!/bin/sh\nexit 1\n']);
+  }
+  rmSync(file);
   writeFileSync(file, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
   chmodSync(file, 0o755);
   writeFileSync(file, 'plain text\n');
@@ -61,5 +66,16 @@ test('any other file is written as it always was', OFF, (t) => {
     const { mode: held } = lstatSync(path.join(dir, name));
     assert.deepEqual([lstatSync(path.join(dir, name)).isFile(), held & 0o777, readFileSync(path.join(dir, name), 'utf8')], [true, mode, text], name);
   }
+  // A file already there keeps its mode, and a umask narrows a new one's.
+  const [there, narrow] = [path.join(dir, 'aidrian'), path.join(dir, 'cc')];
+  writeFileSync(there, 'x\n', { mode: 0o644 });
+  writeFileSync(there, '#!/bin/sh\n', { mode: 0o755 });
+  const mask = process.umask(0o077);
+  try {
+    writeFileSync(narrow, '#!/bin/sh\n', { mode: 0o755 });
+  } finally {
+    process.umask(mask);
+  }
+  assert.deepEqual([there, narrow].map((file) => [lstatSync(file).isFile(), lstatSync(file).mode & 0o777]), [[true, 0o644], [true, 0o700]]);
   assert.equal(existsSync(path.join(dir, '.run')), false);
 });

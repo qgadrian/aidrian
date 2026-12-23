@@ -67,8 +67,13 @@ export function installQuickScripts({ platform = process.platform, env = process
       // Never through the link, into the known file. A file written again keeps its mode, so it stays executable.
       const again = linked(file);
       if (again) fs.rmSync(file);
-      if ((again || executable(options?.mode)) && typeof data === 'string' && link(path.resolve(file), data)) return undefined;
-      if (again) return writeFileSync.call(this, file, data, { ...(typeof options === 'string' ? { encoding: options } : options), mode: MODE });
+      // A new file takes the mode asked for less the umask, and a file already there keeps its own.
+      const fresh = !again && executable(options?.mode) && (process.umask() & MODE) === 0 && !fs.existsSync(file);
+      if ((again || fresh) && typeof data === 'string' && link(path.resolve(file), data)) return undefined;
+      if (again) {
+        writeFileSync.call(this, file, data, options);
+        return chmodSync(file, MODE);
+      }
     }
     return writeFileSync.call(this, file, data, options);
   };

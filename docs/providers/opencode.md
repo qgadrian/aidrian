@@ -988,10 +988,19 @@ On macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7, `node scripts/opencode-
 exited 0 and printed, after the version line of each ref:
 
 ```
-Tag kept the original hook, executable, package version and knowledge bodies in both sessions.
-Branch loaded the changed hook, matching executable and upgraded knowledge bodies, in a new root and in the
-original one. The resumed turn ran the session start hook again, so the bridge re-initialised the installation.
+Tag: both fresh roots verified the original hook digest and executable, and read the original knowledge
+bodies, whose version came from the installed manifest.
+Branch: the fresh root after the update verified the changed hook digest and matching executable, and read
+the upgraded knowledge bodies. The resumed root read the same upgraded bodies, with no executable or hook
+digest check of its own, and its version came from the installed manifest, not from the session. The resumed
+turn ran the session start hook again, so the bridge re-initialised the installation.
 ```
+
+Each sentence names the root it covers. Only the fresh roots run the `command -v aidrian` lookup, the executable
+byte comparison and the launch digest of `verifyRevision`; the resumed root runs none of the three, so its evidence
+is the knowledge delivery and the installed bytes behind it. A resumed turn that leaves no session start trace is
+reported as inconclusive, never as a session that kept the upgrade: the bridge also leaves none behind when it finds
+no Node program, when OpenCode refuses a hook, when registration produced nothing, or when the start routes are held.
 
 The host fired `execute.before` for `skill`, `read` and `shell` in the exact order each phase expects, and the
 plugin's own `process.pid` equalled the spawned `sandbox-exec` pid in every row, since `sandbox-exec` execs in place.
@@ -1000,8 +1009,9 @@ directory`, so the project binding is `ctx.location.directory`, the plugin's own
 directory is accepted only once a release supplies one. The resumed turn also runs the native prompt-context names
 reminder, which is not a repeated start.
 
-The resumed root received the second skill body, the second reference and the second package version under the
-original session id, on the same server, after a fresh root had already seen the upgrade. It ran the session start
+The resumed root received the second skill body and the second reference under the original session id, on the same
+server, after a fresh root had already seen the upgrade; the second package version is read from the installed
+manifest by the probe, not reported by the session. It ran the session start
 hook again, so this run shows the bridge re-initialising the installation for the resumed turn, **not** a live
 session that kept the upgrade without a new start: `opencode/session-hooks.mjs` caches starts per bridge setup, and
 `plugin update` replaces that runner. The probe records which of the two happened rather than assuming it, so the

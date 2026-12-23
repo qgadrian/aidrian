@@ -559,13 +559,19 @@ export function verifyKnowledge(installed, results, expected, pair = false) {
 // prompt-context names reminder; anything beyond these scripts, and any non-zero exit, stays a failure.
 const resumedScripts = [...hooks, 'names-reminder.mjs'];
 
-// Which mark of a repeated initialisation the resumed trace carries, strongest first, or null for none:
-// a bridge registration (`setup`), a held session start route (`skip`), or a run of the start hook itself.
+// What the resumed trace establishes. Only a registration (`setup` with a registered hook) or a run of the start
+// hook shows the installation initialised again. Every other outcome, including an absent trace, is inconclusive:
+// the bridge also leaves no start behind when its Node program is missing (`off`), when OpenCode refuses a hook
+// (`unregistered`), when registration produced nothing (`failed`), or when the start routes are held (`skip`).
+// No outcome may read silence as a session that kept the upgrade.
 export const restartNotes = {
   setup: 'The resumed turn registered the bridge again, so the installation was initialised again.',
-  skip: 'The resumed turn held its session start routes, so the installation was initialised again.',
   run: 'The resumed turn ran the session start hook again, so the bridge re-initialised the installation.',
-  none: 'The resumed turn ran no session start hook, so the original session already held the upgrade.',
+  skip: 'The resumed turn held its session start routes, which establishes only that initialisation was attempted: whether the original session kept the upgrade is inconclusive.',
+  failed: 'The resumed turn registered no hook at setup, so whether the original session kept the upgrade is inconclusive.',
+  unregistered: 'The resumed turn lost a hook registration, so whether the original session kept the upgrade is inconclusive.',
+  off: 'The resumed turn found no Node program for the hooks, so whether the original session kept the upgrade is inconclusive.',
+  none: 'The resumed turn left no session start trace, which does not distinguish a session that kept the upgrade from unavailable routes or a failed registration: inconclusive.',
 };
 
 export function verifyResumed(trace, paths, installed) {
@@ -575,9 +581,14 @@ export function verifyResumed(trace, paths, installed) {
   if (paths.some(entry => path.dirname(path.dirname(entry)) !== installed)) {
     throw new ProbeFailure('resumed script loaded from another package');
   }
-  if (trace.some(row => row.step === 'setup')) return 'setup';
+  // A failure indicator outside the run rows, and an absent trace, are never evidence of a kept upgrade.
+  if (trace.some(row => row.step === 'off')) return 'off';
+  if (trace.some(row => row.step === 'unregistered')) return 'unregistered';
+  const setup = trace.find(row => row.step === 'setup');
+  if (setup) return setup.status > 0 ? 'setup' : 'failed';
+  if (runs.some(row => row.script === hooks[0])) return 'run';
   if (trace.some(row => row.step === 'skip' && row.script === hooks[0])) return 'skip';
-  return runs.some(row => row.script === hooks[0]) ? 'run' : null;
+  return 'none';
 }
 
 function messageText(content) {
@@ -734,9 +745,13 @@ export async function withInstallCleanup(server, removeHome, prepare) {
     }
     if (serverError) throw new ProbeFailure('Private server failed');
     if (failure) throw failure;
+    // Only the fresh roots run the executable lookup and the launch digest; the resumed root reads knowledge alone.
     const message = trial.tag
-      ? 'Tag kept the original hook, executable, package version and knowledge bodies in both sessions.'
-      : 'Branch loaded the changed hook, matching executable and upgraded knowledge bodies, in a new root and in the original one.';
+      ? 'Tag: both fresh roots verified the original hook digest and executable, and read the original knowledge bodies, '
+        + 'whose version came from the installed manifest.'
+      : 'Branch: the fresh root after the update verified the changed hook digest and matching executable, and read the '
+        + 'upgraded knowledge bodies. The resumed root read the same upgraded bodies, with no executable or hook digest '
+        + 'check of its own, and its version came from the installed manifest, not from the session.';
     console.log([message, ...trial.notes ?? []].join(' '));
   } finally {
     server.close();

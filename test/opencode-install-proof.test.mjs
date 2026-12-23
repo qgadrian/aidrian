@@ -94,7 +94,7 @@ for (const tag of [true, false]) {
     await fixture.done;
     fixture.finish([...operations, 'SIGTERM', ...cleanup]);
     // Only the branch resumes, and its verdict states what the resumed turn did rather than assuming it.
-    assert.deepEqual(fixture.notes.map(note => note.includes('ran no session start hook')), tag ? [] : [true]);
+    assert.deepEqual(fixture.notes.map(note => note.includes('inconclusive')), tag ? [] : [true]);
   });
 
   test(`${ref} observes a startup error and early close before any client and never signals again`, async t => {
@@ -302,19 +302,30 @@ test('a resumed turn records a repeated session start and rejects another packag
   const run = (script, status = 0) => ({ step: 'run', script, status });
   const helper = [path.join(installed, 'scripts/names-reminder.mjs')];
   const setup = { step: 'setup', status: 5 };
-  // A repeated initialisation is recorded, not tolerated silently, and the trace's strongest mark wins:
-  // a bridge registration and a held start route both count, even with no run of the start hook.
-  assert.equal(verifyResumed([], [], installed), null);
+  // Only a registration or a run of the start hook shows the installation initialised again.
   assert.equal(verifyResumed([setup], [], installed), 'setup');
   assert.equal(verifyResumed([setup, run('hook-session-start.mjs')], paths, installed), 'setup');
-  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-session-start.mjs', status: 'cwd' }], [], installed), 'skip');
-  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-subagent-start.mjs', status: 'cwd' }], [], installed), null);
   assert.equal(verifyResumed([run('hook-session-start.mjs')], paths, installed), 'run');
   // OpenCode 2.6.7 runs the names reminder in a resumed turn. It is not a repeated start.
-  assert.equal(verifyResumed([run('names-reminder.mjs'), run('hook-stop.mjs')], helper, installed), null);
   assert.equal(verifyResumed([run('hook-session-start.mjs'), run('names-reminder.mjs')], [...paths, ...helper], installed), 'run');
-  // Every mark names itself in the printed verdict, and no two share a sentence.
-  assert.equal(new Set(Object.values(restartNotes)).size, 4);
+  // Everything else is inconclusive: the bridge also leaves no start behind when it could not run one.
+  // An absent trace, unavailable routes and a failed registration are never evidence of a kept upgrade.
+  assert.equal(verifyResumed([], [], installed), 'none');
+  assert.equal(verifyResumed([run('names-reminder.mjs'), run('hook-stop.mjs')], helper, installed), 'none');
+  assert.equal(verifyResumed([{ step: 'off', status: 'node' }], [], installed), 'off');
+  assert.equal(verifyResumed([{ step: 'unregistered', status: 'context' }], [], installed), 'unregistered');
+  assert.equal(verifyResumed([{ step: 'unregistered', script: 'hook-session-start.mjs', status: 'context' }, setup], [], installed), 'unregistered');
+  assert.equal(verifyResumed([{ step: 'setup', status: 0 }], [], installed), 'failed');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-session-start.mjs', status: 'cwd' }], [], installed), 'skip');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-subagent-start.mjs', status: 'cwd' }], [], installed), 'none');
+  // Every outcome names itself, no two share a sentence, and none reads silence as a kept upgrade.
+  assert.equal(new Set(Object.values(restartNotes)).size, 7);
+  for (const [outcome, note] of Object.entries(restartNotes)) {
+    assert.doesNotMatch(note, /already held|kept the upgrade\./u, outcome);
+    if (['setup', 'run'].includes(outcome)) assert.match(note, /initialis/u, outcome);
+    else assert.match(note, /inconclusive/u, outcome);
+  }
+  assert.match(restartNotes.skip, /only that initialisation was attempted/u);
   for (const rows of [[run('hook-session-start.mjs', 1)], [run('names-reminder.mjs', 2)], [run('hook-prompt.mjs')]]) {
     assert.throws(() => verifyResumed(rows, paths, installed), /unexpected resumed hook run/u);
   }

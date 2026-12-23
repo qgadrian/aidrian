@@ -13,6 +13,7 @@ import { releaseHolds } from './holds.mjs';
 import { recordHumanSignoff } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
+import { countedFor } from './settled-bot.mjs';
 import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
@@ -90,8 +91,20 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   const judged = released.size && counted && verdictsText === null ? before : {};
   const judgments = Object.fromEntries(['files', 'verdicts', 'contracts', 'cross_notes'].filter((key) => judged[key] !== undefined).map((key) => [key, judged[key]]));
   const rulings = Object.fromEntries(['ruled', 'carried'].filter((key) => before?.[key]).map((key) => [key, listOf(before[key]).filter((finding) => isObject(finding) && !holdsMerge(finding))]));
+  // What the review bot answered stays on its pass while it counts for the head: a session's word never replaces it, nor
+  // takes it to another head. Only the bot ends its answer: a step asks it again, one that already finished there with
+  // `--with-bot`. A fallback for the bot records under its own pass id (quota.mjs fallbackPassId).
+  const standing = before?.bot && countedFor(state, head).includes(before);
+  if (before?.bot && !standing) {
+    const stepped = state.outcome?.head === head;
+    const finished = stepped && FINISHED.has(state.outcome.status);
+    const way = stepped && !finished ? `finish the review of that head first, with \`aidrian pr review ${pr}\`` : `run \`aidrian pr review ${pr}${finished ? ' --with-bot' : ''}\` on that head first`;
+    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.bot.of ?? before.head).slice(0, 7)}, which does not count on ${head.slice(0, 7)}: ${way}`);
+  }
+  // `of` keeps the commit the bot answered on once the attest names a later head.
+  const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};
   const files = note?.files ?? null;
-  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings };
+  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a
   // step has floored, for a pass that step dispatched: elsewhere a finding keeps the id of its match in the pass's prior
   // list, and the rest wait for the next step. A returned id counts only among the ids the dispatch note says the pass's

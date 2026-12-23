@@ -50,9 +50,10 @@ export async function selectNative(dialog, profile, metadata, directory) {
   return true;
 }
 
-export function profileNotice({ missingProductRoles, projectProductRoles, nativeRoles }, { coordinatorProfile: named, aidrianFutureModels: future, aidrianNativeModels: native }, fork = false) {
+export function profileNotice({ missingProductRoles, projectProductRoles, nativeRoles, emptyRoles }, { coordinatorProfile: named, aidrianFutureModels: future, aidrianNativeModels: native }, fork = false) {
   const lines = [];
   if (named && fork) lines.push('Native specialists are unavailable under named profiles on forks. Start a new orchestrator session to select them.');
+  if (named && emptyRoles?.length) lines.push(`Not offered, empty prompt: ${emptyRoles.join(', ')}. Check the system text or {file:...} path.`);
   if (missingProductRoles?.length) {
     lines.push(`Product quorum incomplete. Missing roles: ${missingProductRoles.join(', ')}.`,
       'Enable matching packaged roles before product quorum.');

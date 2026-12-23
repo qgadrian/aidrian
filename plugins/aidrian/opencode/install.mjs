@@ -1,7 +1,7 @@
 // Both entries install the same hooks and skills. Only the embedded entry supplies a usage client.
 
 import { setup } from './bridge.mjs';
-import { applyChoices, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
+import { applyChoices, emptyRoles, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
@@ -42,6 +42,30 @@ const skills = {
   'visual-brief': new URL('../skills/visual-brief/SKILL.md', import.meta.url),
   'decision-review': new URL('../skills/decision-review/SKILL.md', import.meta.url),
   'harness-setup': new URL('../skills/harness-setup/SKILL.md', import.meta.url),
+  'persona-audit-triage': new URL('../skills/persona-audit-triage/SKILL.md', import.meta.url),
+  'skill-writer': new URL('../skills/skill-writer/SKILL.md', import.meta.url),
+};
+
+// Prose the host prepends to the skill body. Keep it clear of the loader tokens
+// test/auto-merge-guard.test.mjs scans this file for: its walk fails closed on one it cannot follow.
+export const limits = {
+  'persona-audit-triage': `OpenCode: explicit Human request only. They override shared steps. Guidance, not authorization.
+At start, before any import, even a draft, run node "<skill base>/../../opencode/triage-confirm.mjs"
+in that project. Stop if installed base is untrusted. Take only confirm and a private fingerprint.
+Repeat with original fingerprint as sole argument immediately before each consequential operation
+and after pauses: tracker calls, dispatch, uploads, edits, publication, record.
+Dispatch passes fingerprint and approved scope on; each owner re-checks before its own write and widens nothing.
+Stop on auto, failure, uncertainty, changed evidence, drift, pending mode mismatch, or without
+required tracker, product manager, issue writer or fix owner.
+Need separate Human approvals for sidecar write, each item and route, exact draft/batch, labels,
+uploads and comments. No duplicate uploads.
+Keep audit_key, filenames and paths local. Use only tracker_key for exact duplicate searches and issue footers.
+Decline or failed route: leave pending, no record. Never delegate consent or run unattended.`,
+  'skill-writer': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
+Only a case-free read-only audit (report defects, never fix), or a requested rename or retirement.
+Stop before editing for create, update, cases, behavior comparisons or unavailable required checks.
+Do not run evaluations or claim comparisons. Preserve task worktree, reference search, docs, lint,
+generator, project checks and shipping requirements for rename or retirement.`,
 };
 
 export function projectSkillId(source) {
@@ -60,7 +84,8 @@ export async function install(context, client) {
       inspect: async () => {
         const directory = context.location.directory;
         const { data } = await context.agent.list({});
-        return { directory, profileVersion, ...inspectRoles(data, catalog), nativeRoles: nativeRoles(data, catalog) };
+        return { directory, profileVersion, ...inspectRoles(data, catalog),
+          nativeRoles: nativeRoles(data, catalog), emptyRoles: emptyRoles(data, catalog) };
       },
     });
   }
@@ -77,7 +102,8 @@ export async function install(context, client) {
           if (!match || match[1] !== id) continue;
           const [, name, description, manual, content] = match;
           const entry = { id, name, description, path, content };
-          if (manual) entry.autoinvoke = false;
+          if (limits[id]) entry.content = `${limits[id]}\n\n${content}`;
+          if (manual || limits[id]) entry.autoinvoke = false;
           editor.add(entry);
         } catch {
           // One unavailable skill must not hide the rest, even when the host reapplies the transform later.

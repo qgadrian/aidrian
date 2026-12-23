@@ -6,8 +6,13 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `session-handoff`, `session-continue`, `worktree-new`, `worktree-cleanup`, `challenge`, `persona-audit`,
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
-`pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, and `harness-setup`.
+`pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
+`persona-audit-triage`, and `skill-writer`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
+Of 40 skills, 29 appear initially, six load only by ID and five are absent. Loading grants no authority.
+[Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
+approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
+renames and retirements with all required checks. Stop before edits needing comparisons.
 For attended product feedback, export the read-only `aidrian-product-manager`.
 The Human handles limited posts and Human decisions in an independent shell.
 For attended pull requests, export the required reviewers first. Also export `aidrian-doc-updater`
@@ -61,7 +66,7 @@ That agent returns once the remote has its commit, and the session that sent it 
 
 | Review and quality | What it does |
 | --- | --- |
-| `code-reviewer` | Reviews code for bugs, trust boundaries, and test gaps. Read-only. |
+| `code-reviewer` | Reviews code for bugs, trust boundaries, code nothing uses, and missing or misleading tests. Read-only. |
 | `critic` | Finds missing cases, unstated assumptions, docs drift, and simpler alternatives. Read-only. |
 | `security-engineer` | Reviews trust-boundary work, with a fix for each finding. Read-only. |
 | `helper-scout` | Finds existing helpers a change could reuse. Read-only. |
@@ -106,7 +111,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | Planning | What it does |
 | --- | --- |
 | `planning-agent` | Writes or revises a local plan file. |
-| `plan-review` | Critiques a local plan. An unmatched explicit issue key or URL stops the review. Without an explicit issue or path, lookup can fall back to the branch, then the newest incomplete plan. The Human approves each change. A gate stops re-running once it adds only minor findings, which go to the code review. |
+| `plan-review` | Critiques a local plan. An unmatched explicit issue key or URL stops the review. Without an explicit issue or path, lookup can fall back to the branch, then the newest incomplete plan. The Human approves each change. A gate stops re-running once it adds only minor findings, which go to the code review. A required check with no way to run it blocks the plan, and a fixture, helper, or tool nothing uses, or that the project already has, is overbuild. With `--findings-only` it asks nothing. |
 | `issue-plan` | Creates or revises an issue plan. Only the Human starts it. If unavailable, `plan-review` points to a session where `issue-plan` is available rather than substituting the local planner. |
 | `initiative-agent` | Breaks a broad goal into a project of ordered tracker issues. |
 | `agent-issue-writer` | Drafts or creates tracker issues for agents. |
@@ -117,7 +122,7 @@ Claude Code runs each skill as `/aidrian:<skill>`. In Codex, select a skill from
 | Build | What it does |
 | --- | --- |
 | `issue-implement` | Builds one issue to a draft pull request. A closure criterion proven by other tests changes without the Human. |
-| `plan-implement` | Builds a reviewed local plan to a draft pull request. A closure criterion proven by other tests changes without the Human. |
+| `plan-implement` | Builds a reviewed local plan to a draft pull request. A plan with several slices starts only once a plan review of its current text cleared it, and runs that review when there is none. A closure criterion proven by other tests changes without the Human. |
 | `design-import` | Turns a Claude Design export into a design import and plan. |
 | `worktree-new` | Shows the plan first. Creation and any branch reuse need approval for that exact plan. Creation runs the project's configured bootstrap. |
 | `worktree-integrate` | Lands slice branches in order onto one task branch. |

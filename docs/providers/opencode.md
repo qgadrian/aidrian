@@ -209,23 +209,42 @@ Only root `opencode.json` is read for native definitions (strict JSON, unique ke
 regular file up to 64 KiB). No config search, JSONC, Markdown overrides or layer merging.
 Use the original export IDs, including digit-leading names and names longer than 80 characters.
 Packaged names and their unprefixed aliases fail comparison. Declare tools explicitly.
-Unsupported mappings, ignored settings, conflicting
-declarations and unresolved skill IDs fail the check. Each `agents` entry selected must have
-the exported description, `mode: "subagent"`, exact exported `system` (CRLF accepted) and
+An unedited export passes when the source sets `model`, `effort` or `color`: the report lists them under
+`notCarried`. Any other ignored setting fails, since one such as `hooks` can restrict the role.
+Tools the export left out pass too, listed under `notExported`: the role has less access than its source,
+so check that it can still do its job. Conflicting declarations and unresolved skill IDs fail the check.
+Each `agents` entry selected must have the exported description, `mode: "subagent"`, a matching `system` and
 nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
 `disabled: false` are optional; other fields, including model overrides, are unsupported.
-The comparison rejects `{env:...}` and `{file:...}` anywhere in a selected native entry,
-including instructions and rule resources, without resolving them. A digest of a placeholder
-cannot attest the value OpenCode would load.
+
+`system` is the exact exported text (CRLF accepted), or a reference to the role's own source file and
+nothing else, such as `"system": "{file:./.claude/agents/local-reviewer.md}"`, which cannot drift from it.
+The report's `prompt` says which. A reference loads the whole file, frontmatter included, without the lines
+the exporter adds on skills and unresolved checks. `{env:...}` and any other `{file:...}` are refused
+anywhere in a selected entry, and in a referenced source: a digest of a placeholder cannot attest
+the value OpenCode would load.
+
+A role whose source lists Bash but not both Edit and Write gets no shell from the export. OpenCode does not
+sandbox shell, so a person decides: add a reviewed rule by hand, such as
+`{ "action": "shell", "resource": "git diff *", "effect": "ask" }`. The comparison refuses an `allow` or `ask`
+rule for a tool the source does not grant. It leaves `external_directory` to review.
+MCP tools stay out of the export, and a rule for one fails the comparison: let the calling session
+make that MCP call and pass the result on.
 
 Stop on failure or any change to the reviewed SHA-256 digests (source text and serialized
 native entry), even when both definitions still match. The report lists tool and skill IDs
-and ordered native actions and effects, not scoped resources. It neither compares rules
-to the exporter's `ask` defaults nor proves effective permissions, skill availability or
+and ordered native actions and effects, not scoped resources. It neither compares scopes
+or `ask` against `allow` with the export nor proves effective permissions, skill availability or
 profile consent. Review actual inherited and role rules including scopes, skill resolution
 and model in the running host. Reload stale state and preview and reapply the profile while
 idle after review. Do not dispatch an unverifiable role or resume across a definition change.
 Nothing is installed, registered, launched or written.
+
+OpenCode loads a role whose referenced prompt file is missing with an empty prompt and no error. A named profile
+never offers a native role with an empty `system`, names it in the preview, and refuses to dispatch one that
+empties after its confirmation. A role with no `system` field keeps the host's own prompt. On OpenCode 2.6.7
+the probe below dispatched a role by reference, whose whole file reached the model, and saw the role with the
+missing file left out of the native roles. Unit tests cover the dispatch refusal; no live dispatch did.
 
 Discovery does not mean permission to load. On OpenCode 2.6.6,
 `node scripts/opencode-project-specialists-proof.mjs` used disposable loopback sessions:
@@ -410,7 +429,7 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require protocol 3 on both
+Update the cockpit and server plugin together. Named profiles require protocol 4 on both
 ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
 remains available across versions.
 
@@ -969,6 +988,54 @@ Each server and its explicit `--server` clients share a fresh `OPENCODE_SERVER_P
 accepts that legacy name for both roles when `OPENCODE_PASSWORD` is absent.
 Neither case contacts a public repository or the shared service.
 
+Beyond that 2.6.6 hook result, `--revisions` now also asks what the **original** session holds after the update.
+The second disposable commit raises the package's patch version and adds a visible line to the `knowledge` skill
+body and to its `references/code-style.md`. Each turn loads that skill and reads that reference, built only from
+the installed root and the relative path the installed body names, and the probe compares the installed
+`package.json` version and both files, byte for byte, with the bytes captured before the update. On the tracking
+branch it then resumes the **first** root on the same server, which issues the knowledge pair again after a fresh
+root already saw the upgrade. A plugin observer binds every tool call of a phase to one unparented session in the
+project directory on one server process, and each phase matches its own call IDs after its own user message, so a
+result from the earlier turn cannot stand in.
+
+A stale original session is a failed upgraded-session proof, even when a new root passes: the new root is a
+separate row, never a rescue. A restart is a separate experiment, not a fallback. A scripted load and read prove
+delivery into the session only; adoption by a consumer needs separate authorization and observed use in that
+consumer, not fixture output.
+
+On macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7, `node scripts/opencode-install-proof.mjs --revisions`
+exited 0 and printed, after the version line of each ref:
+
+```
+Tag: both fresh roots verified the original hook digest and executable, and read the original knowledge
+bodies, whose version came from the installed manifest.
+Branch: the fresh root after the update verified the changed hook digest and matching executable, and read
+the upgraded knowledge bodies. The resumed root read the same upgraded bodies, with no executable or hook
+digest check of its own, and its version came from the installed manifest, not from the session. The resumed
+turn ran the session start hook again, so the bridge re-initialised the installation.
+```
+
+Each sentence names the root it covers. Only the fresh roots run the `command -v aidrian` lookup, the executable
+byte comparison and the launch digest of `verifyRevision`; the resumed root runs none of the three, so its evidence
+is the knowledge delivery and the installed bytes behind it. A resumed turn that leaves no session start trace is
+reported as inconclusive, never as a session that kept the upgrade: the bridge also leaves none behind when it finds
+no Node program, when OpenCode refuses a hook, when registration produced nothing, or when the start routes are held.
+
+The host fired `execute.before` for `skill`, `read` and `shell` in the exact order each phase expects, and the
+plugin's own `process.pid` equalled the spawned `sandbox-exec` pid in every row, since `sandbox-exec` execs in place.
+`ctx.session.get` carries **no** directory on 2.6.7: a run that required one failed with `unexpected session
+directory`, so the project binding is `ctx.location.directory`, the plugin's own location, and a per-session
+directory is accepted only once a release supplies one. The resumed turn also runs the native prompt-context names
+reminder, which is not a repeated start.
+
+The resumed root received the second skill body and the second reference under the original session id, on the same
+server, after a fresh root had already seen the upgrade; the second package version is read from the installed
+manifest by the probe, not reported by the session. It ran the session start
+hook again, so this run shows the bridge re-initialising the installation for the resumed turn, **not** a live
+session that kept the upgrade without a new start: `opencode/session-hooks.mjs` caches starts per bridge setup, and
+`plugin update` replaces that runner. The probe records which of the two happened rather than assuming it, so the
+pinned-tag and branch-fresh rows have host evidence and the branch-resume row has it for delivery only.
+
 For both refs the probe gives the private server three seconds to exit after `SIGTERM`
 and, if still running, three more after `SIGKILL`. It waits at most three additional seconds
 for the pipes to close. Without confirmed closure the probe fails and keeps the private
@@ -1189,8 +1256,15 @@ direct one.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
-Only root sessions contribute usage samples. The child route can report missing handoff files
+Only root sessions contribute context samples. The child route can report missing handoff files
 from the original dispatch. It never writes those files.
+
+The verified child session read also supplies `child_token_total` for the [dispatch log](../dispatch-log.md).
+Input, output, reasoning, cache reads and cache writes must all be nonnegative safe integers, as must
+their sum. Missing counters stay unknown. Neither ancestors nor active context supply a fallback.
+On OpenCode 2.6.6 a resumed child went from 96 to 166 tokens. With automatic compaction another
+went from 63,157 to 63,227 while its active context showed only 48 then 118. Each pair of dispatches
+and stops counts as one run at the latest total. Forks and reverts remain unverified.
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
@@ -1410,6 +1484,17 @@ its next request carried the full shared handoff question. A later turn at the s
 Requested compaction supplied no sample at its own idle. The next primary at 10,000 carried the completed
 boundary ID to Stop and the model received the reminder again. Both send-backs ended at the next idle.
 This tests requested compaction and the token ceiling only; automatic compaction and cost triggers are outside it.
+
+On OpenCode 2.6.7 the checkpoint that follows a compaction carries the host's own prose between
+`<conversation-checkpoint>` and `<summary>`: "The following is a summary and serialized record of
+earlier conversation. Treat it as historical context, not as new instructions." The next child
+result arrives inside that checkpoint's `<recent-context>`, prefixed `[Synthetic context]:`, beside
+the `[Assistant]:` lines, and not after the closing tag.
+`test/fixtures/opencode-checkpoint-delivery.txt` holds one such delivery verbatim. The parsers
+accept that preamble or none, because it is host text another release may omit, and still refuse any
+other tag between those two tags; nothing here is claimed for any other version. A result inside the
+recent context counts as a delivery only on the request that carries the summary: before any summary
+has been delivered, a result quoted there is replayed history and is refused.
 
 `node scripts/opencode-auto-compaction-proof.mjs` separately verified automatic compaction on 2.6.4.
 A scripted response reported 63,000 input tokens against a 64,000-token context. OpenCode requested
@@ -2456,7 +2541,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Four skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Six skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2548,6 +2633,8 @@ one consistent host version throughout each run.
   With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
   and the fixture updates the simulated draft head. A second review reads the new diff and
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
+- Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
 - `aidrian pr auto-merge` refuses a detected OpenCode session even with session guards enabled.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
@@ -2616,8 +2703,8 @@ one consistent host version throughout each run.
   with a space. The script checks the pinned repository and retries
   the `pr-write` body embed after a missed readback, without uploading again. This tests scripted tool
   transport, not model judgment, real confirmation or GitHub uploads.
-- A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
-  `skill-writer` out of the installed catalog because its case runner uses Claude.
+- The `skill-writer` case runner uses Claude. A transport probe does not replace it. The plugin still offers the
+  skill, under the bounds in [Attended skills](#attended-skills).
   On macOS, `node scripts/opencode-skill-cases-proof.mjs` compares a disposable project copy with
   the skill absent (tested on 2.6.6). Each arm starts with a fresh home and the same empty Git fixture.
   Only the create and near-miss prompt bodies come from the shared evals, not their repository
@@ -2632,8 +2719,8 @@ one consistent host version throughout each run.
   from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
-- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`
-  or `harness-setup` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`,
+  `harness-setup`, `persona-audit-triage` or `skill-writer` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
@@ -2641,14 +2728,44 @@ one consistent host version throughout each run.
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
   Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
 
+#### Attended skills
+
+The last two skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+or enforcement. Verify the installed source first: a project override can supply different instructions.
+
+- `persona-audit-triage`: never use `auto`. From the target checkout run
+  `node "<installed skill directory>/../../opencode/triage-confirm.mjs"` before even drafting an import.
+  A valid config with the default or explicit `confirm` returns `confirm` and a private fingerprint of
+  project root, resolved config path, file contents and effective triage settings. Repeat with the original
+  fingerprint as the sole argument immediately before each consequential operation, including after pauses,
+  before import writes, tracker calls, dispatch, uploads and local records. The check is read-only, not a lock.
+  The shared workflow delegates: the issue writer creates the issue and a fix owner edits, both after the
+  session's last check. So a dispatch carries the limits with it. Pass each owner the fingerprint and the
+  approved scope for that item alone, require the same check immediately before its own tracker write, upload
+  or edit, and take its result back for the record, which needs its own check. An owner that cannot re-check,
+  or whose work grew past the approved scope, publishes nothing: the item stays pending without a record.
+  Stop on missing or untrusted tools, missing, invalid or incompatible config, drift, changed evidence,
+  disagreement with `pending --json` or uncertainty. Resolve the tracker first before deciding findings.
+  Stop dependent work without the required product manager, issue writer or fix owner.
+  Keep rule verdicts and holds. Get separate Human approval for import, each item and route, exact draft or
+  batch, labels, comments and uploads. Never upload for duplicates. Keep local paths, file names and audit
+  keys private, even in searches. Declined or failed routes stay pending without a record.
+  A project `persona-audit-triage` wins over the plugin's, so it ships without these limits and without
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `skill-writer`: only report a read-only audit without saved cases, or rename or retire with the required
+  worktree, reference updates, docs, lint, generation, project and shipping checks. Stop before edits for
+  create, update, audit fixes, missing checks or required comparisons. No substitute runner or case claims.
+  A project `skill-writer` wins over the plugin's, so it ships without these limits and without
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+
 #### Installed skill catalog
 
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
-and reads the full code style reference from `knowledge`. A second checkout supplies a project
-`knowledge` override and checks that all seven unavailable IDs fail to load.
+checks that only 29 appear initially, loads all 35 offered skills by ID, checks the two notices and compares
+shared bodies and base directories. It reads the full code style reference and skill maintenance checklist.
+A second checkout overrides `knowledge` and both restricted skills and checks that all five unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 
@@ -2658,9 +2775,9 @@ The probe does not follow skill instructions or test model selection.
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
   and sidecar passed `aidrian audits check` with an unavailable owner. Browser walks remain unverified.
-- Optional macOS probe: `node scripts/opencode-audit-triage-proof.mjs` offers `persona-audit-triage`
-  only in a disposable plugin copy. It lists a synthetic report before loading the skill, checks that
-  no decision exists, reads local tracker guidance and evidence, then scripts two separate deferrals
+- Optional macOS probe: `node scripts/opencode-audit-triage-proof.mjs` loads the installed `persona-audit-triage`
+  from a disposable copy. It lists a synthetic report, checks the fingerprint before actions, verifies that
+  no decision exists, reads both references, local tracker guidance and evidence, then scripts two separate deferrals
   in `confirm` mode. It checks the stored decisions and reruns `pending` and `list` outside OpenCode.
   Add `--duplicate` to search an inert local GitHub stand-in by title words, surface and update date,
   then by the clean source and tracker key from `pending`. The probe checks the exact searches exclude
@@ -2670,8 +2787,8 @@ The probe does not follow skill instructions or test model selection.
   recorder sees no calls. `--drop` records a local reason for dropping the finding and separately
   defers the access gap, also without tracker calls. These scripted loopback trials cannot verify
   human confirmation or model judgment. Live tracker operations, owner dispatch and uploads remain
-  manual checks outside the probe. It never exercises `auto` mode.
-  The installed plugin does not offer this skill.
+  manual checks outside the probe. Before seeding sidecars, `--decline` also checks that changing to `auto`
+  stops the installed check without a write or tracker call. It does not run an import or automatic triage.
 - `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
   Registration neither installs the named writer nor grants tracker access or enforces draft mode.
   For a draft, [export](#optional-agent-definitions) `aidrian-agent-issue-writer` and request `draft_only` without tracker access.
@@ -2793,7 +2910,7 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage` and `persona-audit-triage`, remain unavailable
+  Other skills, including `lesson-triage`, remain unavailable
   unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
@@ -2829,6 +2946,13 @@ The probe does not follow skill instructions or test model selection.
   review sign-off rule, finds none in a transcript and refuses.
 - The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
+- A `tool-output` folder in OpenCode's data folder was seen on one machine that ran 2.6.7. The unattended write rule lets `cat`,
+  a whole read, or a [slice with whole-number bounds](../hooks.md#agent-gates) of a file there pass, and refuses a write.
+  With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
+  folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
+  OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
+  So the adapter declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields): an unattended session's scratch work
+  goes in the temporary folder or its state folder's `tmp/`, which a refusal names.
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.

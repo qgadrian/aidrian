@@ -713,7 +713,9 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 Every block by a Bash rule, the main-checkout rule, the review-disposition rule, an [agent gate](#agent-gates), the config guard,
 the [tracker write guard](config.md#tracker), the question names check, or the [resume-cost rule](#resume-cost) is recorded twice,
 in `plugins/aidrian/lib/hook-deny.mjs`, after the hook writes its reason and before it exits 2.
-Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout:
+Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout.
+Once a git call of the hook was stopped at its time limit, one of the recording's own or an attempt clone's config check included, no row and no lesson is
+written: without git's answer the block could be filed under another project. A git that answers slowly, but in time, still holds the recording up:
 
 - A `hook_deny` row in the [dispatch log](dispatch-log.md#hook_deny-when-one-of-the-plugins-rules-blocks-a-tool-call):
   the rule, the tool, the agent, and what the rule matched, never the command.
@@ -1443,6 +1445,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   in Node `require(p)`, `readFileSync(p)`, and `JSON.parse(readFileSync(p))`, each printed or not, with `p` a quoted path.
   A read may be bound to a name, as in `const r = require(p)` or `r = json.load(open(p))`, and that name printed by keys only, as `r.status`.
   The name may not be one a read calls, such as `readFileSync`, `JSON`, or `open`.
+  In Python a read, or a name bound to one, may be sliced with whole-number bounds, `[a:b]`, `[:b]`, or `[a:]`, as in
+  `print(s[1900:24000])`; in Node `.slice(a, b)` may directly follow `readFileSync(p)`. A bound may be negative. A name, a call,
+  a step, or no bound at all in a slice, a Node slice with one bound or of a bound name, and any other call on what was read
+  still count as a write.
   perl and ruby have none. Read, `cat`, and `jq` still read the files, as the block says.
 - A write to a folder that holds one of the files, such as `rm -rf .aidrian`, counts; one to the project root, such as `cp notes.md .`, does not.
   A glob counts when it may match one of the files, and so does a bracket class, such as `conf[i]g.json`, which the shell expands.
@@ -1784,7 +1790,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `..` climbs from the call's own folder, which the host names as the system resolves it, and is placed as usual. In an
   interpreter's code, where a quote or an escape may end a path anywhere, any `/..` counts, `../../x` and `a/..draft`
   included, in text the code only puts in a file too, such as an import; the refusal quotes the run of characters around
-  the first one. It writes only:
+  the first one. A target whose text shows no such `..` is refused too when a brace makes one (`a/{x,../y}`, `a/.{.,}/y`),
+  or a glob part that starts with a dot may match it (`a/.?/y`, `a/.*/y`), as an older bash, macOS's own among them, lets
+  it. As the last part such a glob passes for `rm`, as in `rm -rf a/.*`, and `.*` for `mv`, which leave that folder as it
+  is. Braces that make more than 1,024 words are refused in a target that holds a dot. Accepted residual: `mv x a/.*`,
+  whose glob is the place it moves to. It writes only:
   - its own worktree: the checkout of the folder its mark says the gate started it in, when that checkout shares its git
     folder with the main checkout the mark names: a linked worktree from any folder inside it, such as a package of a
     monorepo, and the main checkout only from its own top, so a removed worktree's folder left as a plain one inside the
@@ -1914,8 +1924,26 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   settings and instruction files, unless it lies in the session's own worktree, a state folder above, or its attempt
   folders. A repository under a dot folder, such as `~/.dotfiles`, still writes itself when it is the session's worktree.
   The refusal of such a dot entry names where scratch files go instead, by their paths: the temporary folders, then
-  each state folder's `tmp/`. A host's own job folder under its dot folder is one, and an agent told only that the Human
-  alone may write there tried the same write three times in a run.
+  each state folder's `tmp/`, since an agent told only that the Human alone may write there tried the same write three
+  times in a run.
+  A host's job folder is such an entry, but for the scratch folder the host gave this very session, which
+  its adapter tells from the host's own records (`sessionScratch`): on Claude Code `~/.claude/jobs/<id>/tmp/`
+  ([the job scratch folder](providers/claude-code.md#the-job-scratch-folder)); OpenCode and Codex declare none.
+  It passes as the temporary folder does, by the shell and the file tools, host and instruction files refused, and a
+  refused write elsewhere in the jobs folder names it first. The job's records beside it, every other session's job
+  folder, a scratch folder that is a link or lies past one, and a file in it with another hard link stay refused, and a
+  pending or unreadable hold passes none of it. Accepted residual: a glob there is not judged for a hard link.
+  A command that names that folder by the host's own variable, as `$CLAUDE_JOB_DIR/state.json` does, is read with each
+  plain `$NAME` or `${NAME}` written out as the folder the adapter gives for the payload's session id, never the
+  environment's value. A command that may set the variable, by any use of its bare name, is not written out. One that still names it, as
+  `${CLAUDE_JOB_DIR%/*}` does, is refused when it writes a target only running it places, by a variable or after a `cd`
+  no path names; the refusal says to write to a literal path. In a shell the lexer cannot read, any write in a command
+  that names it is refused. A home path with a space or a quote is never written out, so such a write is refused there.
+  Accepted residual: the variable, and the home folder of a folder change, are written out inside single quotes too, since an inner shell
+  expands them there, so a file whose own name holds `$CLAUDE_JOB_DIR` is judged as one in the job folder.
+  Accepted residuals: in the scratch folder, as in the temporary folder, three kinds of write are judged only by what the text shows,
+  so each can reach the records beside it: a target built at run time from plain words or a command, as `d=<scratch>; echo x > "${d%/*}/state.json"`,
+  interpreter code that computes its path, and a relative link moved into the folder from elsewhere.
   A write through a hard link to a refused file counts as one to it, and a link a command makes (`ln`, `ln -s`,
   `cp -s`, `cp -l`) is judged by the path it points at: it is refused when that path is refused or outside the places.
   A refused entry, host file, instruction file, or `.git` part is compared by its fold (`foldPath` in `lib/fs.mjs`), case and Unicode form folded.
@@ -1937,6 +1965,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   own parts and no links. The configured worktrees folder is read from `config.json` on each call, and a session in the
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
+  - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
+    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
     expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
@@ -2009,7 +2043,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   | --- | --- | --- |
   | Literal targets of redirections and writing programs | placed by path | placed by the path the tool names |
   | A target built from a variable or a substitution | expanded where it can be, else judged by its names and the whole command | none: a file tool names a literal path |
-  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal | none: the text a file tool writes names no target |
+  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal; code that only reads, slices with whole-number bounds among it, passes, by the [interpreter rule](#agent-gates) of the agent gates; a refusal for a path in a host's transcript folder names only how to read it, the host's file read tool with an offset and a limit, or `cat`, and one for another dot entry of the home folder, where OpenCode and Codex keep theirs, names both routes | none: the text a file tool writes names no target |
   | Links a command makes, and a program's own config | judged by what they point at or change | none |
   | Text written into a review manifest | `pr-<n>.json` itself only by a delete, or a rename or copy of a file on disk with no top-level `reviewer` key that the same call does not write; a temporary copy by a command that names no `reviewer`; interpreter code that names the manifest is refused | `pr-<n>.json` only whole, by a Write or a patch's Add, judged as the review gate reads it; an edit in place is refused |
   | Where the host's sandbox stands | outside the guard: a confined session's Bash also runs in the host's sandbox | the file tools run outside the sandbox, held by this hook alone |

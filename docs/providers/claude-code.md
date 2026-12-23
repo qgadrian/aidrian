@@ -374,6 +374,8 @@ know never counts. The adapter's `ownTranscript` vouches for the transcript: the
 `.claude/projects` under the account's home folder (the user's entry, not `$HOME`), which the write guard refuses an
 unattended session, reached through no link. One the host keeps elsewhere, as under another `HOME` or
 `CLAUDE_CONFIG_DIR`, never counts, since a session could write its own proof there.
+Saved tool output lies in the same folders, as `<project>/<session>/tool-results/`, so that rule holds it too: `cat`, Read, and
+[code that only reads](../hooks.md#agent-gates) pass, and the refusal of any other interpreter code names those first two.
 The agent gate hook reads the last 256 KB of it, from the regular file the checked path names when it is opened,
 on each main-session call while the session holds a plain unattended mark and is not yet recorded attended beside each one,
 and on such an entry records the session attended ([The background route](../handoff.md#the-background-route)). Claude Code
@@ -1307,6 +1309,36 @@ no `status`. The row shapes of an interactive session at work, a background one 
 and one still working with `status: "idle"` come from 2.1.331 listings too, and `test/adapters.test.mjs` holds them. Not verified live: a `done` row in the plain
 listing of a session the harness itself started, read through the adapter.
 
+### The job scratch folder
+
+Claude Code keeps a folder for each background session, `<config folder>/jobs/<id>/`, with its records, such as
+`state.json` and `timeline.jsonl`, and a `tmp/` it tells the session to use for temporary files (`CLAUDE_JOB_DIR`).
+The adapter's `sessionScratch` (`lib/hosts/claude-code-jobs.mjs`) names that `tmp/` to the
+[write guard](../hooks.md#agent-gates) of a session no Human attends, which passes it and refuses the rest of the jobs folder.
+
+- The job is the one named by the first eight characters of the hook payload's session id, and only when its own
+  `state.json` names exactly that session in `sessionId`. That record must be a plain file of this user's, with one link and at
+  most 256 KB. No other job folder is read, so another job that names the session grants nothing.
+- Only `~/.claude/jobs` under the account's home folder counts, reached through no link, as for a
+  [transcript](#prompts-the-human-typed). The value of `CLAUDE_JOB_DIR` is never read, and with `CLAUDE_CONFIG_DIR` set elsewhere a session
+  gets no scratch folder: a config folder the session can write would hold a job of its own making.
+- The adapter names `CLAUDE_JOB_DIR` (`sessionScratch.variable`), so the guard reads `$CLAUDE_JOB_DIR/tmp/x` in a command as
+  the path in the job folder of the payload's session id. It passes only when that job's record names the session, and
+  `$CLAUDE_JOB_DIR/state.json` is refused as its literal path is. A session that goes on under a new id is refused both.
+
+Seen on 2.1.356 on 2026-12-23, by reading the 397 job folders of one machine, comparing fields for equality alone:
+
+- In all 397 the folder's name was the first eight characters of `sessionId`, `tmp/` was a plain folder, and no two jobs
+  named one session. 395 had a transcript by that id. The largest `state.json` was 32 KB.
+- In 13 `resumeSessionId` differed from `sessionId`. Each named another session with its own transcript, and in the 12 whose
+  first transcript was still there it ended later. That fits a job that goes on under a new session id while
+  `sessionId` keeps the first; no such move was watched. The adapter reads `sessionId` alone, so the session that went on gets no scratch folder, and
+  its refusal names the temporary folders.
+- Finding a session's folder took about 0.1 ms, and at most 8.4 ms on a first read; reading every `state.json` took 20 to 23 ms.
+
+Unknown, since no session was started for the check: the id a hook payload carries in a session that resumed or forked,
+whether `CLAUDE_JOB_DIR` reaches a hook's environment, and whether the host always makes `tmp/` before the first turn.
+
 ## Push permission in auto mode
 
 The adapter's `capabilities.pushPermission` ([the adapter's fields](adding-a-host.md#the-adapters-fields)),
@@ -1553,3 +1585,6 @@ Codex has no language server setting, so nothing applies there. OpenCode runs it
 
 Claude Code enforces each agent's tool limits.
 A read-only agent cannot use `Write`, `Edit`, or `NotebookEdit`: [Merge order](../agent-sources.md#merge-order).
+
+Not checked: a live review loop that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+`human_merge` line, and tests cover it, with the refusal of `aidrian pr auto-merge` and the merge guard, without a host.

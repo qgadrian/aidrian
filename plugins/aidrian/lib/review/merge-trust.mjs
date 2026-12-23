@@ -17,7 +17,7 @@
 
 import { isObject } from '../fs.mjs';
 import { isPolicyPath } from '../project.mjs';
-import { cardState, isReviewSummaryCard } from './bot-card.mjs';
+import { cardState, isReviewSummaryCard, recordsEarlierOnly, sameBot } from './bot-card.mjs';
 import { citedDocs } from './cited.mjs';
 import { classify, HARNESS_FLOW, pathPattern } from './plan.mjs';
 import { sameCommit } from './state.mjs';
@@ -25,9 +25,8 @@ import { sameCommit } from './state.mjs';
 // The sign-off store (signoff-store.mjs), for the callers that read merge trust.
 export { readHumanSignoffs, recordHumanSignoff, SIGNOFF_FOLDER, signoffFile, signoffFolder, signoffFolders } from './signoff-store.mjs';
 
-// A bot's login as both GitHub APIs give it, compared: REST adds `[bot]`, GraphQL does not.
-const botName = (login) => (typeof login === 'string' ? login.toLowerCase().replace(/\[bot\]$/u, '') : null);
-export const sameBot = (login, reviewer) => botName(login) !== null && botName(login) === botName(reviewer);
+// The comparison of a bot's login (bot-card.mjs), for the callers that read merge trust.
+export { sameBot };
 
 // Why the review bot's verdict on the forge does not pass `head`, or null when it does. `trail` is the forge's
 // reviewTrail of the pull request; `reviewer` the default branch's `github.reviewer`, read from the forge. A review or a
@@ -35,9 +34,10 @@ export const sameBot = (login, reviewer) => botName(login) !== null && botName(l
 // the bot's status card, whose every edit the bot made, saying its code review of exactly `head` completed with
 // `has_any_findings` and `has_unresolved_findings` both false; and no review of `head` by the bot in any other state,
 // in a review list the forge gave whole (`reviewsComplete`), so the guard and `aidrian pr auto-merge` judge it alike.
-// The two flags are the bot's ledger of its findings that still stand at that commit, equal on every card seen: the bot
-// clears both itself on a later run once its findings are fixed, and neither a receipt nor a resolved thread clears
-// them. A card that names `head` with a flag not false says so in the refusal. A clean receipt or a 👍 never
+// Both flags must be false. They can differ: a card can keep `has_any_findings` true on every later head after its findings
+// were answered, and the review loop then settles the head (pr-await-review.mjs latestBotSignal) while this refuses it.
+// What clears `has_unresolved_findings` is not known, and may be a thread a session resolved by hand, so no merge without
+// a Human rests on it alone. The refusal names which of the two a card of `head` holds. A clean receipt or a 👍 never
 // counts: the receipt names a 10-hex short commit, which a commit ground to share it matches, and the forge gives no
 // push time that would bind it to the head; the 👍 names no commit, and lands seconds after the receipt, so after a
 // push it answers the head before it.
@@ -67,10 +67,12 @@ export function botVerdict(trail, head, reviewer) {
     && typeof review.commit_sha === 'string' && review.commit_sha.toLowerCase() === head.toLowerCase());
   const holds = (review) => review.has_any_findings !== false || review.has_unresolved_findings !== false;
   if (completedOnHead.some((review) => !holds(review))) return null;
+  const earlierOnly = completedOnHead.length > 0 && completedOnHead.every(recordsEarlierOnly);
   let why = '';
   if (whole.length > own.length) why = ', and its status card was edited by another account';
   else if (cards.length > whole.length) why = ', and the forge gave only part of its status card\'s edit history, so who edited it cannot be told';
-  else if (completedOnHead.length) why = ', and its status card of that commit says its review finished with a finding of its own still unresolved there: a later review by the bot clears that once the finding is fixed; a receipt or a resolved thread does not';
+  else if (earlierOnly) why = ', and its status card of that commit says nothing is unresolved there but still records an earlier finding of its own, which a later review may never clear: the Human merges';
+  else if (completedOnHead.length) why = ', and its status card of that commit says its review finished with a finding of its own still unresolved there: fix it, and the bot reviews the new head; a receipt does not pass it';
   else if (!cards.length && trail.commentsComplete === false) why = ', and the pull request has more comments than the forge read gives, so its status card may be past them';
   return { kind: why === '' ? 'pending' : 'failed', why: `${reviewer} has not passed head ${sha7} on the forge: no approving review of that commit, and no status card of its own that says its review of that commit finished and found nothing${why}` };
 }

@@ -375,19 +375,17 @@ test('a refusal is recorded with no lookup, and not at all once a git was stoppe
   const { base, dir } = folder(t, INIT);
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
-  const saved = ['PATH', 'GIT_CONFIG_NOSYSTEM', 'XDG_STATE_HOME', 'TMPDIR'].map((key) => [key, process.env[key]]);
+  const saved = ['PATH', 'GIT_CONFIG_NOSYSTEM', 'XDG_STATE_HOME'].map((key) => [key, process.env[key]]);
   t.after(() => saved.forEach(([key, value]) => (value === undefined ? delete process.env[key] : Object.assign(process.env, { [key]: value }))));
   t.after(resetGitStall);
   delete process.env.GIT_CONFIG_NOSYSTEM;
   process.env.XDG_STATE_HOME = path.join(base, 'state');
-  process.env.TMPDIR = path.join(base, 'counts');
-  mkdirSync(process.env.TMPDIR);
   process.env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
   const calls = () => (existsSync(path.join(base, 'log')) ? readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter(Boolean) : []);
   const rows = () => (existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true }) : []).filter((name) => name.endsWith('dispatch-log.jsonl'))
     .flatMap((name) => readFileSync(path.join(process.env.XDG_STATE_HOME, name), 'utf8').split('\n').filter(Boolean));
   // The bytes of each denial count toward a lesson.
-  const counts = () => readdirSync(process.env.TMPDIR, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && entry.parentPath.includes('aidrian-denials-'))
+  const counts = () => (existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true, withFileTypes: true }) : []).filter((entry) => entry.isFile() && entry.parentPath.includes('aidrian-denials-'))
     .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
   const refuse = () => recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
   // process-proof: only a git that does not end is stopped by the limit of the guard's own read
@@ -398,7 +396,8 @@ test('a refusal is recorded with no lookup, and not at all once a git was stoppe
   resetGitStall();
   refuse();
   assert.ok(calls().length > before, 'the project is read through git');
-  assert.deepEqual([rows().length, counts()], [1, ['.']]);
+  refuse();
+  assert.deepEqual([rows().length, counts()], [2, ['..']], 'a second refusal of one process, on a healthy git, is recorded too');
   // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
   for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
   assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);

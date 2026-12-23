@@ -21,20 +21,22 @@ export const GIT_TIMEOUT_MS = 2000;
 let stalled = null;
 // Whether any call was stopped, one with a timeout of its own too: no later call then waits for a lookup it can do without.
 let stopped = false;
+// Whether this process is about to end (windDownGit).
+let ending = false;
 
 // Forgets a stopped call, as a new process starts: a test that runs hooks in its own process calls it before each call.
 export function resetGitStall() {
   stalled = null;
   stopped = false;
+  ending = false;
 }
 
 // For a process about to end, as a hook once it has refused a call: no later call waits for the lookup below, which only
 // calls after it would gain from. Returns whether a git was stopped before, so the caller can leave out reads that would
 // wait again or get no answer.
 export function windDownGit() {
-  const before = stopped;
-  stopped = true;
-  return before;
+  ending = true;
+  return stopped;
 }
 // The signal a git past its limit gets when the call names none: git's own SIGTERM, which lets it remove a lock it holds,
 // or SIGKILL inside killingGit.
@@ -133,7 +135,7 @@ const nodeSpawn = spawnSync;
 // Whether a call with `options` may wait for the lookup below first: not one whose limit would leave it less than git's
 // usual time after a lookup that is stopped, as a hook's read with little time left, nor one with a signal of its own.
 // Nor any once a git was stopped: a hook that refuses a call then has to record it before the host stops waiting.
-const mayLook = ({ timeout, killSignal: signal }) => !stopped && !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
+const mayLook = ({ timeout, killSignal: signal }) => !stopped && !ending && !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
 
 // The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
 // so that this extra call, when it is stopped, holds back no other one (startGit).

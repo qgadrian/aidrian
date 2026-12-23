@@ -1307,14 +1307,39 @@ compaction, both before resume and at child idle. It remained available in the u
 and `aidrian-coordinator`. Both requested explorer then code reviewer in parallel. Each parent
 received the reviewer's marker first and the explorer's after a summary request. Both result IDs
 matched the corresponding dispatch and child request. The loopback provider tagged the first
-marker with its child ID in the generated summary. Both assignment probes require that ID and
-marker together in a completed user-role receipt in the compaction request. They reject receipt
+marker with its child ID in the generated summary. Both the default and the overlap assignment
+probe require that ID and marker together in a completed user-role receipt in the compaction
+request. They reject receipt
 envelopes in other roles' message content, but allow the opening tags without session IDs that
 OpenCode quotes in system and tool instructions. On the parent request carrying the second
 receipt, it read that tag from the delivered summary and combined both markers into a filename.
 Each root completed the authorized read with one completed compaction in context, and the provider
 received the synthetic file contents. This verifies delivery and tool execution under a scripted
 sequence, not whether a model preserves results, judges them correctly or chooses to continue.
+
+`node scripts/opencode-assignment-proof.mjs --continuation` is an opt-in paired trial on four fresh
+roots. For Build and `aidrian-coordinator` it runs one case where the scripted parent completes a
+single already authorized read after the explorer's actionable result, and one control where it only
+reports progress; in both, the review reports a separate blocked task that authorizes nothing and
+names no file. Each root is classified from its own observed trace as continued, progress-only or
+inconclusive. A continued verdict needs a settled root idle it owns with an empty background, one
+completed compaction, and exactly one completed read. Because `session.context` gives only the
+messages after the latest boundary, the root tool calls it reports at that idle are cross-checked
+against the observed tool events since the actionable delivery, not against the whole run: the
+dispatches that preceded the compaction are gone from that context by then. A failed or
+half-observed read is inconclusive, never a continuation. Each case records the validated release,
+the runner path that was launched, and the session shape the ownership lookup returned.
+
+The mode ran on OpenCode 2.6.7 and exited 0, printing `build read continued`,
+`build progress progress-only`, `aidrian-coordinator read continued` and
+`aidrian-coordinator progress progress-only`, then "Build and coordinator each completed one already
+authorized read after an actionable child result, and each stopped at progress-only in the paired
+control." All four roots reported that release and the launched binary, and ended at
+`Authorized read complete.` and `Checks received; work remains.` respectively. Every root recorded
+`lookup: ok`, `same: true`, `parentKey: false`, `parent: null` and an empty background: a root
+session carries no `parentID` key at all, so ownership rests on the successful same-session lookup
+and never on the absent field. This separates host delivery and tool execution from model choice;
+it does not show that a model preserves results, judges them correctly or chooses to continue.
 
 `node scripts/opencode-assignment-overlap-proof.mjs` used one embedded SDK 2.6.6 host in a
 disposable project. The initial Build and `aidrian-coordinator` primary requests overlapped.

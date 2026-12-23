@@ -147,7 +147,7 @@ export async function runBrief({ server, beginResume, check, config = {}, observ
       beginResume();
       await exec('run', '--standalone', '-s', events()[0].parent, 'Resume the child');
     }
-    check(events(), version);
+    check(events(), version, binary);
     return version;
   } finally {
     server.close();

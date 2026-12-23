@@ -117,6 +117,16 @@ export function shellWrites(command, cwd, env) {
   return found;
 }
 
+// The words built at run time in each mode change and each git call that makes a folder, which modeTargets
+// (handoff-guard.mjs) and subcommandWrites leave out: for a command in which such a word is refused whatever it names.
+const MODE_CHANGES = new Set(['chmod', 'chown', 'chgrp']);
+const GIT_MAKERS = new Set(['clone', 'init', 'worktree']);
+export function builtWords(command, cwd) {
+  return walkCommands(command, cwd)
+    .filter(({ segment, invocation: { program } }) => MODE_CHANGES.has(program) || (program === 'git' && GIT_MAKERS.has(readGit(segment)?.subcommand)))
+    .flatMap(({ invocation }) => invocation.args.filter((token) => token.dynamic && /[$`]/u.test(token.text)).map(({ text }) => text));
+}
+
 // Whether a `mkdir` call's arguments set the mode of what it makes: -m, or --mode, alone or in a cluster such as -pm.
 const setsMode = (args) => plainWords(args).some((text) => (/^-[A-Za-z]*m/u.test(text) && !text.startsWith('--')) || /^--mode(?:=|$)/u.test(text))
   || args.some((token) => token.dynamic && /^-/u.test(token.text));

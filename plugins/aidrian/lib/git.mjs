@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 
-import { attemptClone, cloneGitProblem, systemReal } from './attempt-clone.mjs';
+import { attemptClone, cloneGitProblem, resetCloneParse, systemReal, windDownCloneParse } from './attempt-clone.mjs';
 import { isDirectory, isEntry, isFile } from './fs.mjs';
 import { keptAnswer } from './git-answers.mjs';
 
@@ -19,10 +19,26 @@ export { cloneGitProblem };
 // waits as long as git takes.
 export const GIT_TIMEOUT_MS = 2000;
 let stalled = null;
+// Whether any call was stopped, one with a timeout of its own too: no later call then waits for a lookup it can do without.
+let stopped = false;
+// Whether this process is about to end (windDownGit).
+let ending = false;
 
 // Forgets a stopped call, as a new process starts: a test that runs hooks in its own process calls it before each call.
 export function resetGitStall() {
   stalled = null;
+  stopped = false;
+  ending = false;
+  resetCloneParse();
+}
+
+// For a process about to end, as a hook once it has refused a call: no later call waits for the lookup below, which only
+// calls after it would gain from. Returns whether a git was stopped before, an attempt clone's config check included, so the caller can leave out reads that would
+// wait again or get no answer.
+export function windDownGit() {
+  ending = true;
+  const cloneStopped = windDownCloneParse();
+  return stopped || cloneStopped;
 }
 // The signal a git past its limit gets when the call names none: git's own SIGTERM, which lets it remove a lock it holds,
 // or SIGKILL inside killingGit.
@@ -120,7 +136,8 @@ const nodeSpawn = spawnSync;
 
 // Whether a call with `options` may wait for the lookup below first: not one whose limit would leave it less than git's
 // usual time after a lookup that is stopped, as a hook's read with little time left, nor one with a signal of its own.
-const mayLook = ({ timeout, killSignal: signal }) => !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
+// Nor any once a git was stopped: a hook that refuses a call then has to record it before the host stops waiting.
+const mayLook = ({ timeout, killSignal: signal }) => !stopped && !ending && !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
 
 // The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
 // so that this extra call, when it is stopped, holds back no other one (startGit).
@@ -133,6 +150,7 @@ function systemConfig(env) {
 // runGit's spawn, with no refusal and no kept answer.
 function startGit(args, cwd, options, env) {
   const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env });
+  if (result.error?.code === 'ETIMEDOUT') stopped = true;
   if (result.error?.code === 'ETIMEDOUT' && options.timeout === undefined) stalled = { status: null, stdout: '', stderr: '', error: result.error };
   // A call that gives its own maxBuffer reads a whole list: an error on the result, as output cut at that buffer
   // (ENOBUFS), whatever status git exited with, is no answer, never a list.

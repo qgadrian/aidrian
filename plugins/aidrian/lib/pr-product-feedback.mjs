@@ -38,7 +38,7 @@ import { parseArgs } from 'node:util';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
-import { appliedHandOver, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
 import { feedbackOwnShell } from './hosts/index.mjs';
 import { shellQuote } from './review/dispatch.mjs';
@@ -421,6 +421,24 @@ function answerFor(number, item, state, entry, decidedBy = 'human') {
   if (kind === 'choice') return { ...only(`${base} answer ${number} ${id} <decision> --by ${by}`), decisions: choiceDecisions() };
   if (kind === 'minor') return only(`${base} answer ${number} ${id} defer --reason '<why>'`);
   return only(`${base} answer ${number} ${id} fix-now`);
+}
+
+// What to ask the Human about an item that waits for a decision: { question, options }, each option { label, decision,
+// needs, command }. The answer rule takes an answer to that question whose label is one of these, alone or with
+// " (Recommended)" after it. `decided` is offered only where it releases a held verdict (notFinalProblem). A command
+// names the pull request by its URL and holds no word the shell or the rule cannot read; the value a decision needs is a
+// quoted placeholder, in the first of the ways `needs` names. A minor item's `defer` needs a reason too (tableProblem).
+function askFor(pr, item, entry) {
+  const url = shellQuote(`https://${pr.host}/${pr.repo}/pull/${pr.number}`);
+  const open = openDecisions(item, entry).filter((decision) => decision !== 'covered' && (decision !== 'decided' || heldFor(item, entry)));
+  return {
+    question: askQuestion({ pr: pr.number, id: item.id, title: item.title }),
+    options: open.map((decision) => {
+      const needs = DECISION_NEEDS[decision] ?? (decision === 'defer' && item.kind === 'minor' ? DECISION_NEEDS.drop : null);
+      const value = needs ? ` ${needs.split(' or ')[0].replace(/ (<[^>]+>)$/u, " '$1'")}` : '';
+      return { label: labelOf(decision), decision, needs, command: `aidrian pr product-feedback answer ${url} ${item.id} ${decision} --by human${value}` };
+    }),
+  };
 }
 
 // A sidecar this pull request's record may name: valid, of this pull request, and of the head gh reports now.
@@ -950,7 +968,8 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
 // demand: which run it is, what to re-check, and what the comment says. `head` is gh's head now, and `recorded_head` the
 // head the record was written at, which the comment names. No record prints `recorded: false`, exit 0. Once it holds an
 // item, each stands as `status` counts it, by the team's decidedBy on GitHub (teamDecider): one it cannot read exits 3.
-// `stale_read` says the record's read is one `status` owes again (staleRead).
+// `stale_read` says the record's read is one `status` owes again (staleRead). `ask` is how to ask the Human about an
+// unanswered item (askFor), null on any other.
 function items({ argv: [value], values, project, forge, remotes }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = stateDir(project, { config: commandConfig(project, { exitCode: 3 }) });
@@ -965,6 +984,7 @@ function items({ argv: [value], values, project, forge, remotes }) {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
       decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null,
       ...(where === 'answered' ? { command: null, decisions: null, outcomes: null } : answerFor(pr.number, item, where, entry, decidedBy)),
+      ask: where === 'unanswered' ? askFor(pr, item, entry) : null,
     };
   });
   const result = {

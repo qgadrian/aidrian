@@ -24,6 +24,25 @@ const DECISION_FIELDS = ['decision', 'by', 'reason', 'issue', 'url', 'doc', 'dat
 // person, a terminal, and a deny, and the rule matches it against the question the Human answered.
 export const cleanTitle = (title) => [...String(title).replace(/\s+/gu, ' ').replace(new RegExp(HIDDEN, 'gu'), '').trim()].slice(0, TITLE_LIMIT).join('');
 
+// The decision as an option label reads it: `fix-now` as "Fix now".
+export const labelOf = (decision) => decision.charAt(0).toUpperCase() + decision.slice(1).replace('-', ' ');
+
+// The question that asks the Human about one item, as `items` prints it and the answer rule matches it (titleSpans). A
+// double quote inside the title is written as a single one, since it would end the quoted title early for a reader.
+export const askQuestion = ({ pr, id, title }) => `Pull request #${pr}, item ${id}: what should happen with "${title.replace(/["“”]/gu, "'")}"?`;
+
+// Where `text` names `title` in double quotes, straight or curly: [start, end] of each place. Only the title's own quotes
+// may differ: a double one may be dropped or be another quote mark, and a single one or an apostrophe straight or curly.
+// A run of quotes is one bounded repeat, so a title made of quotes costs no backtracking.
+export function titleSpans(text, title) {
+  const pattern = title.split(/(["“”'‘’]+)/u).map((part, at) => {
+    if (at % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const single = part.replace(/["“”]/gu, '').length;
+    return `[${single === part.length ? '' : '"“”'}'‘’]{${single},${part.length}}`;
+  }).join('');
+  return [...text.matchAll(new RegExp(`(?=(["“”]${pattern}["“”]))`, 'gu'))].map((match) => [match.index, match.index + match[1].length]);
+}
+
 // The fields of a decision that `record` found under a key it did not copy there, as an item keeps them.
 export const decisionFields = (entry) => Object.fromEntries(DECISION_FIELDS.map((field) => [field, entry[field] ?? null]));
 const sameDecision = (entry, kept) => DECISION_FIELDS.every((field) => (entry?.[field] ?? null) === (kept[field] ?? null));
@@ -151,8 +170,12 @@ export function heldFolders(root) {
   });
 }
 
+// An item's id as `record` gives it. It goes into commands a person pastes, so a file changed by hand gives no other text.
+const ITEM_ID = /^PF[1-9]\d*$/u;
+
 const itemProblem = (item) => {
   if (!isObject(item) || typeof item.id !== 'string' || typeof item.title !== 'string' || !KINDS.includes(item.kind)) return 'an item has no id, title, or kind';
+  if (!ITEM_ID.test(item.id)) return 'an item has an id that is not PF and a number';
   if (HIDDEN.test(item.title)) return `the title of item ${item.id} holds a control or format character`;
   if (item.source === PERSONA) return AUDIT_KEY.test(item.audit_key ?? '') ? null : `item ${item.id} has no audit key`;
   return item.source === PRODUCT_MANAGER ? null : `item ${item.id} has no known source`;

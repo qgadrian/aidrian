@@ -18,12 +18,16 @@ record: report the failure.
 
 Only with verified answers, take each open product choice to the Human, one question at a time, with the host's
 verified question tool (such as `AskUserQuestion`).
-The question names `#<number>`, the item's id, and its title in double quotes, and no
-other item; it gives the recommendation in one plain line. Each option's label is one decision alone, such as `Fix now` or
-`Defer`, with any note in its description, never its label; the recommended first. Record the answer with
+Ask with the item's `ask` from `items '<pr>' --json`: its `question` word for word, and the `label` of the `options` that
+fit the item, as many as the tool takes. The question names `#<number>`, the item's id, and its title in double quotes, and no
+other item. Put the recommended option first; only ` (Recommended)` may follow a label. The recommendation's reason and any
+note go in an option's description, never in the question or a label. Record the answer with the picked option's `command`,
 `aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`, where `<decision>` is
 `issue` with `--issue <key> or --url <url>`, `fix-now`, `duplicate` with `--issue <key> or --url <url>`,
 `drop` with `--reason '<why>'`, `defer`, or `documented` with `--doc '<path#section>'`.
-Ask the Human for that value too, and add `--reason` with the Human's words to any other decision.
+Run one command for each item, with the URL, the id, and the decision written out: the hook refuses one it cannot read, such
+as a shell variable or a loop's word. Ask the Human for the value a decision needs too, put it in place of the command's
+`<...>` placeholder, and add `--reason` with the Human's words to any other decision.
 With no Human present, or on a host whose answers no hook can read, ask nothing:
 list each question with its command and each decision with what it needs, for the Human to run in their own shell.
+Take both from `ask`, and fill in or name each `<...>` value first, so each command runs as printed.

@@ -263,7 +263,7 @@ as `persona-audit` does, then:
    [product feedback post rule](hooks.md#bash-rules) holds `post` there until an answer in the session, within the limits
    that page lists, such as a record a session forges. With no Human to answer, the skill posts nothing, leaves the comment
    in the state folder's `tmp`, and reports the `post` command for the Human's own shell. Then it asks the Human about each open
-   product choice, one question at a time, naming the pull request, the item's id, and its title in double quotes, and
+   product choice, one question at a time, in the words `items --json` prints for it (its [`ask`](config.md#the-commands)), and
    records the answer with `--by human`; with no Human present, or on a host whose answers no hook reads, it lists each
    question and its command instead.
 

@@ -46,7 +46,7 @@ function tail() {
 export function runToEnd({ file, args = [], shell = false, cwd, env, keep }, { spawn = nodeSpawn, drainMs = DRAIN_MS, out = process.stdout, err = process.stderr } = {}) {
   return new Promise((resolve) => {
     const tails = [];
-    const end = (status, signal, error = null) => resolve({ status, signal, error, output: tails.map((each) => each.text()).join('\n') });
+    const end = (status, signal, error = null) => resolve({ status, signal, error, output: tails.map((each) => each.text()).join('\n'), lineOpen: !keep || tails.some((each) => /[^\n]$/u.test(each.text())) });
     let child;
     try {
       child = spawn(file, args, { cwd, env, shell, stdio: keep ? ['inherit', 'pipe', 'pipe'] : 'inherit' });
@@ -136,8 +136,9 @@ export async function recordedRun({ file, args, shell, line, label, cwd, project
     return done instanceof Error ? `not recorded: ${done.message}` : done;
   };
   const status = exitStatus(ran);
-  // Last, so a run read through `tail` still tells how it ended, whatever its runner's counts say.
-  (seams.err ?? process.stderr).write(`${label}: exit ${status}, ${said()}\n`);
+  // Last, so a run read through `tail` still tells how it ended, whatever its runner's counts say, and on a line of its
+  // own, where check-runs.mjs looks for it: a runner may leave its last line open.
+  (seams.err ?? process.stderr).write(`${ran.lineOpen ? '\n' : ''}${label}: exit ${status}, ${said()}\n`);
   return status;
 }
 

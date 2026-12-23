@@ -393,6 +393,14 @@ export function treelessRun(command, { output, persisted = null }) {
   return line.endsWith(FILES_CHANGED) ? { filesChanged: true } : {};
 }
 
+// The start of the tree aidrian's own last line says it recorded the run of that call at, or null: the files may change
+// again before the hook reads them, and then the hook's row names no tree.
+const AT_TREE = /^aidrian test (?:changed|run): exit \d+, recorded as \w+ for session \S+ at tree ([0-9a-f]{12})$/gmu;
+export function statedTree(command, { output, persisted = null }) {
+  if (!OWN_RUN.test(shellPlain(command))) return null;
+  return [...(outputText(output, persisted) ?? '').matchAll(AT_TREE)].at(-1)?.[1] ?? null;
+}
+
 // Appends `rows` to the record in `folder`, which sessionFolder gave; past CHECK_RUNS_MAX_BYTES, rewrites it with the
 // newest rows within half of it, then these. Returns whether it wrote. Never throws.
 export function appendCheckRuns(folder, rows, options = {}) {

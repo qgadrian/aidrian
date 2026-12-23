@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
-import { checkRows, claimFacts, claimProblem, treelessRun, unsupportedClaims, workingTree } from '../plugins/aidrian/lib/check-runs.mjs';
+import { checkRows, claimFacts, claimProblem, statedTree, treelessRun, unsupportedClaims, workingTree } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DETECT_VARS, IDENTITY_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { runTest, runToEnd } from '../plugins/aidrian/lib/test-run.mjs';
@@ -115,6 +115,10 @@ test('a run that ends leaves the row the plain command would, passes its output 
   const [row, ...more] = recorded('pass');
   const [plain] = checkRows({ command: 'npm run check', cwd: PROJECT, output: PASSED, exitZero: true, testing: { fullSuite: ['npm run check'] }, tree: () => TREE });
   assert.deepEqual([row, more], [{ ...plain, at: row.at }, []]);
+
+  // A runner that leaves its last line open does not hide aidrian's.
+  const open = await run(['--', 'npm', 'run', 'check'], { session: 'open-line', stdout: PASSED, stderr: 'progress 7/7' });
+  assert.match(open.stderr, /^progress 7\/7\naidrian test run: exit 0, /u);
 
   // A word the shell would read stays one plain word, and is keyed as the quoted plain command is.
   const quoted = await run(['--', 'node', '--test', 'a b', '$HOME', "it's"], { session: 'quoted', stdout: PASSED });
@@ -331,11 +335,21 @@ test('the row the hook adds for a run whose files changed under it names no tree
   const body = "gh pr create --draft --title x --body-file - <<'EOF'\n## Summary\n\n- x\n\n## Tests run\n\n- `npm run check`: 7/7 pass\nEOF";
   assert.match(prBody(body, { cwd: PROJECT, env: claude('ends-clean'), input: { session_id: 'ends-clean' }, listOpenPrs: () => [] }), /while its files changed/u);
 
+  // Files another session changes after the run's own row is written, before the hook reads them.
+  const later = await run(['--', 'npm', 'run', 'check'], { session: 'changed-after', stdout: PASSED, tree: null });
+  writeFileSync(target, 'after\n');
+  await post('aidrian test run -- npm run check', 'changed-after', later.stdout, later.stderr);
+  writeFileSync(target, 'x\n');
+  const [own, hooks] = recorded('changed-after');
+  assert.ok(own.tree);
+  assert.deepEqual([hooks.status, hooks.tree, hooks.trackedTree, hooks.filesChanged], ['passed', null, null, true]);
+
   const said = (why) => ({ output: `${PASSED}aidrian test run: exit 0, recorded as passed for session s ${why}\nmore\n` });
   const [wrapped, changed] = ['aidrian test run -- npm test', said('at no tree, so it supports no pull request body: files changed while it ran')];
   assert.deepEqual(treelessRun(wrapped, said('at no tree, so it supports no pull request body: git could not read the files')), {});
   assert.deepEqual(treelessRun('aidrian test changed', changed), { filesChanged: true });
   assert.equal(treelessRun(wrapped, said('at tree abc')), null);
+  assert.deepEqual([statedTree(wrapped, said(`at tree ${'b'.repeat(12)}`)), statedTree('npm test', said(`at tree ${'b'.repeat(12)}`))], ['b'.repeat(12), null]);
   assert.equal(treelessRun('npm test', changed), null, 'a plain run that prints the line keeps its tree');
 });
 

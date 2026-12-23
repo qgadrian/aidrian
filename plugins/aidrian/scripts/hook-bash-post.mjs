@@ -77,7 +77,7 @@ if (isMain(import.meta.url)) await runHook(handle);
 async function recordCheckRuns(input, command) {
   const run = detectHost({ input }).shellRun?.(input.tool_response);
   if (!run?.finished) return;
-  const [{ checkRows, appendCheckRuns, testFolders, testRuns, treelessRun, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
+  const [{ checkRows, appendCheckRuns, testFolders, testRuns, statedTree, treelessRun, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
     import('../lib/check-runs.mjs'),
     import('../lib/project.mjs'),
     import('../lib/config.mjs'),
@@ -86,17 +86,22 @@ async function recordCheckRuns(input, command) {
   ]);
   const agentId = typeof input.agent_id === 'string' ? input.agent_id : null;
   const treeless = treelessRun(command, run);
+  const stated = statedTree(command, run);
+  let moved = false;
   // Each folder's trees are read once a call, however many projects its runs are filed in.
   const trees = new Map();
   const tree = (folder) => {
     if (treeless) return {};
     if (!trees.has(folder)) trees.set(folder, workingTree(folder));
-    return trees.get(folder);
+    const read = trees.get(folder);
+    if (!stated || !read.tree || read.tree.startsWith(stated)) return read;
+    moved = true;
+    return {};
   };
   const record = (project, keep, lineRuns) => {
     const { config } = loadConfig(project);
     const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null,
-      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, tree, keep, lineRuns }).map((row) => ({ ...row, ...treeless }));
+      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, tree, keep, lineRuns }).map((row) => ({ ...row, ...treeless, ...(moved && !row.tree ? { filesChanged: true } : {}) }));
     const folder = rows.length ? sessionFolder(stateDir(project, { config }), input.session_id, { checkouts: projectCheckouts(project) }) : null;
     if (folder) appendCheckRuns(folder, rows);
   };

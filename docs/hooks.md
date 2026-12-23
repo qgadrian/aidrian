@@ -3182,7 +3182,8 @@ aidrian test changed                 # records itself the same way
   `aidrian test run: exit 0, recorded as passed for session <id> at tree <id>`. A record it cannot write, as from a
   sandbox that keeps the state folder from the shell, changes no exit status.
 - In the foreground the hook adds its own row of the same run too. Two rows of one run support what one does: when
-  aidrian's last line says its row has no tree, every row the hook adds for that call has none either. A call that hides
+  aidrian's last line says its row has no tree, every row the hook adds for that call has none either. When
+  that line names a tree and the files have changed since, the hook's row has `filesChanged: true` and no tree. A call that hides
   that line, as with `2>/dev/null`, gets the row a plain run does, which names the tree after the run.
 - The counts read the last 32 KB of each stream. Output a process the command left running prints more than 2 seconds after
   the command ended is lost.

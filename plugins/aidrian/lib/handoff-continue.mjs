@@ -128,7 +128,7 @@ export function baseBranchConfig(project, what = 'the team\'s config', git = () 
   const base = commit ?? baseBranchTip(project.root, git);
   if (!base) return { why: `git names no base branch commit to read ${what} from` };
   try {
-    const file = committedConfigFile(project, base, git());
+    const file = committedConfigFile(project, base, git);
     if (!file) return { why: 'the base branch\'s folder override names no usable project folder' };
     const errors = [];
     const config = committedConfig({ ...project, paths: { ...project.paths, config: file } }, base, errors, git() ?? {});

@@ -28,6 +28,20 @@ A file over its budget has two ways out. Run its commands and hooks in the test'
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.
 
+## Fixture git calls
+
+A test makes its repositories with plain `git` calls, and `scripts/quick-git.mjs`, which every test file's preload installs,
+answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`, `rev-parse <ref>`, `remote add`,
+`update-ref` of a remote branch, and `config` of an identity. It writes what git writes, and `test/quick-git.test.mjs`
+holds the two to the same ids, index, refs, logs, and config. They count as no child process.
+
+Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
+from a subfolder, a set date, or a fake `git` on `PATH`. The code under test always runs git, since the plugin's calls carry settings the
+helper does not take. So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
+
+`AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
+so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.
+
 ## Running issues without an attempt clone
 
 Only stop-action decisions (including catch-up) and direct feedback ingestion opt in to `test/project-drop-fixture.mjs`.

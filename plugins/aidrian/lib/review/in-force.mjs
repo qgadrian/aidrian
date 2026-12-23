@@ -151,7 +151,7 @@ export function recourse(problem, base) {
 // aidrian. `git` gives each read's options.
 function againstBase(project, working, baseTip, where, git) {
   const folderMoved = `the working copy's project folder differs from ${where}, and the review record is read from it`;
-  const file = committedConfigFile(project, baseTip, git());
+  const file = committedConfigFile(project, baseTip, git);
   if (file === null) return { committed: null, problem: folderMoved, unread: true };
   if (file !== project.paths.config && fileAt(project.root, baseTip, file, git()) !== null) return { committed: null, problem: folderMoved, differs: true };
   const committed = committedConfig(project, baseTip, [], git());

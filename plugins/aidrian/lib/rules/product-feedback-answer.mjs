@@ -5,9 +5,11 @@
 // record` with the same, on a key a feedback record lists, answered or not. A subagent is refused either one, whatever key
 // it names. A main session passes only when the transcript holds an AskUserQuestion answer, given after the record was
 // written, to a question naming `#<PR>`, the item's id, and its title in double quotes, and no other item, whose chosen
-// option is that decision alone (review-extend transcriptAnswers). The host writes that answer; the agent's own tool calls
-// cannot. With no such transcript, as on Codex or in an unattended run, the Human runs the command in their own shell,
-// which no hook reads. A chain of calls is judged call by call, wherever each runs (shell-lex walkCommands). A command the
+// option is that decision alone, or with " (Recommended)" after it (review-extend transcriptAnswers). Only the quotes
+// inside the title may differ (feedback-record titleSpans); `items --json` prints a question and labels that pass. The host
+// writes that answer; the agent's own tool calls cannot. With no answer to read, as on OpenCode, on Codex, or in an
+// unattended run, the Human runs the command in their own shell, which no hook reads.
+// A chain of calls is judged call by call, wherever each runs (shell-lex walkCommands). A command the
 // rule did not judge, whose own words or heredoc name a call, is refused unless it only handles text, and so is `xargs`,
 // `parallel`, or a shell fed unread text on a line naming one. It reads no gh, since a hook runs none, and what it cannot
 // read about a record leaves the record out. A word the shell expands (shell-lex `expands`: an unquoted glob character, or
@@ -26,7 +28,7 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { reportName } from '../audits.mjs';
-import { cleanTitle, heldFolders, listRecords, PERSONA } from '../feedback-record.mjs';
+import { cleanTitle, heldFolders, labelOf, listRecords, PERSONA, titleSpans } from '../feedback-record.mjs';
 import { isDirectory } from '../fs.mjs';
 import { findProject, stateDir, stateRoot } from '../project.mjs';
 import { aidrianArgs, inlineShellCommand, lexPipeline, quotedScalar, readInvocation, readsShellInput, shellPlain, walkCommands } from '../shell-lex.mjs';
@@ -94,6 +96,13 @@ export function readWords(words, values) {
 
 const unreadBy = ({ by, unread }) => unread || by.includes(null);
 const claimsHuman = (read) => unreadBy(read) || read.by.includes('human');
+// What readCall adds for a call that claims a human or that it cannot read: `human`, whether it claims one in so many
+// words, and `unreadWords`, what it cannot read, by the `names` of its positional words.
+const claimOf = (read, names) => ({
+  human: read.by.includes('human'),
+  unreadBy: unreadBy(read),
+  unreadWords: names.filter((_, at) => read.operands[at] === null).join(' and ') || (read.by.includes(null) ? '--by' : 'one of its words'),
+});
 
 // A call's PR word as { number, repo? }, or null when it cannot read one. A hook holds a URL to no remote, since it runs
 // no git for this: the command does that.
@@ -107,7 +116,7 @@ export function pullRequestOf(word) {
 
 // What one walked command is, or null when it is none of these: { type: 'clean' }, a call of the two commands' families
 // that claims no human; { type: 'unreadable' }, a dynamic word where the subcommand goes; { type: 'answer', pr, id,
-// decision, project, unreadBy }; or { type: 'record', keys, decision, project, unreadBy }, with null for what it cannot
+// decision, project, ...claimOf }; or { type: 'record', keys, decision, project, ...claimOf }, with null for what it cannot
 // read, and `project` undefined when it names none.
 export function readCall(invocation) {
   const { program, args } = invocation;
@@ -125,60 +134,71 @@ export function readCall(invocation) {
     const read = readWords(words.slice(3), ANSWER_VALUES);
     if (!claimsHuman(read)) return { type: 'clean' };
     const [pr = null, id = null, decision = null] = read.operands;
-    return { type: 'answer', pr: pullRequestOf(pr), id, decision, project: read.options['--project'], unreadBy: unreadBy(read) };
+    return { type: 'answer', pr: pullRequestOf(pr), id, decision, project: read.options['--project'], ...claimOf(read, ['the pull request', 'the item', 'the decision']) };
   }
   if (first?.text !== 'audits') return null;
   const read = readWords(words.slice(1), AUDITS_VALUES);
   const [action = null, report = null, keys = null, decision = null] = read.operands;
   if ((action !== 'record' && action !== null) || !claimsHuman(read)) return { type: 'clean' };
   const fullKeys = report === null || keys === null ? null : keys.split(',').map((key) => key.trim()).filter(Boolean).map((key) => (key.includes('#') ? key : `${reportName(path.basename(report))}#${key}`));
-  return { type: 'record', keys: fullKeys, decision, project: read.options['--project'], unreadBy: unreadBy(read) };
+  return { type: 'record', keys: fullKeys, decision, project: read.options['--project'], ...claimOf(read, ['its action', 'the report', 'the finding keys', 'the decision']) };
 }
 
 // What a question to the Human must name for this item of this record.
 const askOf = (record, item) => ({ pr: record.pr, id: item.id, title: item.title, others: record.items.filter((each) => each !== item && each.title !== item.title).map((each) => each.title), since: record.recorded_at });
 
-// The decision as an option label reads it: `fix-now` as "Fix now".
-const labelOf = (decision) => decision.charAt(0).toUpperCase() + decision.slice(1).replace('-', ' ');
-
-// The whole label the option must be: "fix-now" also reads as "Fix now".
-const onlyDecision = (decision) => new RegExp(`^\\s*${decision.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace('-', '[- ]')}\\s*[.!]?\\s*$`, 'iu');
+// Whether the chosen label is the decision alone, `fix-now` also as "Fix now", with at most a closing `.` or `!`, or the
+// decision and the suffix that marks the recommended option. Any other word makes it no pick of that decision alone.
+const RECOMMENDED = ' (Recommended)';
+function picksOnly(label, decision) {
+  const text = label.trim();
+  const picked = text.endsWith(RECOMMENDED) ? text.slice(0, -RECOMMENDED.length) : text.replace(/[.!]$/u, '').trimEnd();
+  return [decision, decision.replace('-', ' ')].some((words) => words.toLowerCase() === picked.toLowerCase());
+}
 
 // Why `answers` hold no word of the Human on this decision, or null when they do. Names the nearest miss.
 function answerMismatch(answers, { pr, id, title, others, since }, decision) {
-  const names = new RegExp(`(?<![\\w/])#${pr}(?!\\d)`, 'u');
+  const names = new RegExp(`(?<![\\w/])#${pr}(?!\\d)`, 'gu');
   const shown = JSON.stringify(title);
   if (!answers.length) return 'the transcript holds no AskUserQuestion answer';
   const after = answers.filter((each) => typeof since === 'string' && each.at !== null && Date.parse(each.at) >= Date.parse(since));
   if (!after.length) return 'no AskUserQuestion answer came after it was recorded';
-  const onPr = after.filter((each) => names.test(each.question));
+  const onPr = after.filter((each) => each.question.search(names) !== -1);
   if (!onPr.length) return `no question answered since it was recorded names #${pr}`;
-  const onTitle = onPr.filter((each) => each.question.includes(`"${title}"`));
+  const onTitle = onPr.map((each) => ({ ...each, own: titleSpans(each.question, title) })).filter(({ own }) => own.length);
   if (!onTitle.length) return `the questions naming #${pr} do not name ${shown} in double quotes`;
-  const onId = onTitle.filter((each) => {
-    const ids = [...new Set(each.question.match(ITEM_IDS) ?? [])];
+  // A number, an id, or another item's title that stands inside this item's own title is a part of it, and names nothing.
+  const inOwn = ({ own }, [start, end]) => own.some(([from, to]) => from <= start && end <= to);
+  const onOwnPr = onTitle.filter((each) => [...each.question.matchAll(names)].some((match) => !inOwn(each, [match.index, match.index + match[0].length])));
+  if (!onOwnPr.length) return `the question names #${pr} only inside the item's title`;
+  const onId = onOwnPr.filter((each) => {
+    const named = [...each.question.matchAll(ITEM_IDS)].filter((match) => !inOwn(each, [match.index, match.index + match[0].length]));
+    const ids = [...new Set(named.map(([word]) => word))];
     return ids.length === 1 && ids[0] === id;
   });
   if (!onId.length) return `the question must name ${id} and no other item's id`;
-  const onItem = onId.filter((each) => !others.some((other) => each.question.includes(`"${other}"`)));
+  const onItem = onId.filter((each) => !others.some((other) => titleSpans(each.question, other).some((span) => !inOwn(each, span))));
   if (!onItem.length) return 'the question names another item\'s title too, so its answer is not about this one';
-  const only = onlyDecision(decision);
-  if (onItem.some((each) => only.test(each.answer))) return null;
-  return `the Human picked ${JSON.stringify(cleanTitle(onItem.at(-1).answer))}, and the option label must be ${decision} alone, as "${labelOf(decision)}", with any note in the option's description, not its label`;
+  if (onItem.some((each) => picksOnly(each.answer, decision))) return null;
+  return `the Human picked ${JSON.stringify(cleanTitle(onItem.at(-1).answer))}, and the option label must be ${decision} alone, as "${labelOf(decision)}", with any note in the option's description, not its label; only "${RECOMMENDED}" may follow it`;
 }
 
 const judgeAsk = (ask, decision, input) => {
   const why = answerMismatch(transcriptAnswers(readTranscript(input?.transcript_path)), ask, decision);
   if (why === null) return null;
-  return `${HUMAN_LEAD}, and this session holds no such answer (${why}). Ask the Human with AskUserQuestion: a question naming #${ask.pr}, ${ask.id}, and ${JSON.stringify(ask.title)}, the title in double quotes, ` +
+  return `${HUMAN_LEAD}, and this session holds no such answer (${why}). Ask the Human with AskUserQuestion, in the words \`aidrian pr product-feedback items ${ask.pr} --json\` prints for the item: a question naming #${ask.pr}, ${ask.id}, and ${JSON.stringify(ask.title)}, the title in double quotes, ` +
     `and no other item, with one option labelled ${decision} alone, as "${labelOf(decision)}", and any note in the option's description, not its label. Or the Human runs the command in their own shell.`;
 };
 
 const unreadableReason = (what) =>
   `${HUMAN_LEAD}, and the rule cannot read ${what}. Write it out in the command, ask the Human with AskUserQuestion, or the Human runs it in their own shell.`;
+// The same for a call that claims no human in so many words: the word it cannot read is the whole cause.
+const unreadWord = ({ unreadWords }) =>
+  `Blocked: this \`aidrian pr product-feedback answer\` or \`aidrian audits record\` call gives ${unreadWords} in a form this rule cannot read, such as a shell variable or a loop, ` +
+  'so it cannot tell whose decision the call records. Write each word out in the command, the pull request as its URL, with one call for each item.';
 
 function judgeAnswer(call, input, project) {
-  if (call.unreadBy) return unreadableReason('every word of it');
+  if (call.unreadBy) return call.human ? unreadableReason(call.unreadWords) : unreadWord(call);
   if (!call.pr) return unreadableReason('the pull request');
   if (call.id === null) return unreadableReason('the item');
   if (call.decision === null) return unreadableReason('the decision');
@@ -195,13 +215,16 @@ const listedItems = (project) => listRecords(stateDir(project)).flatMap((record)
 
 function judgeRecord(call, input, project) {
   const items = listedItems(project);
-  if (call.keys === null) return items.length ? unreadableReason('its keys, and a key it may name is an item of a feedback record') : null;
+  if (call.keys === null) {
+    if (!items.length) return null;
+    return call.human ? unreadableReason('its keys, and a key it may name is an item of a feedback record') : unreadWord(call);
+  }
   const asks = call.keys.flatMap((key) => {
     const held = items.find((each) => each.item.audit_key === key);
     return held ? [askOf(held.record, held.item)] : [];
   });
   if (!asks.length) return null;
-  if (call.unreadBy) return unreadableReason('every word of it');
+  if (call.unreadBy) return call.human ? unreadableReason(call.unreadWords) : unreadWord(call);
   if (call.decision === null) return unreadableReason('the decision');
   return asks.map((ask) => judgeAsk(ask, call.decision, input)).find(Boolean) ?? null;
 }
@@ -361,7 +384,7 @@ export function check(command, { cwd = process.cwd(), input = {}, env = process.
     if (!project) continue;
     // It cannot say which project it means, so nothing below can be looked up, and the call may claim no human at all.
     if (project === UNKNOWN) return UNKNOWN_PROJECT;
-    if (subagent) return SUBAGENT;
+    if (subagent) return call.unreadBy && !call.human ? unreadWord(call) : SUBAGENT;
     if (call.type === 'unreadable') return unreadableReason('its subcommand');
     const denied = call.type === 'answer' ? judgeAnswer(call, input, project) : judgeRecord(call, input, project);
     if (denied) return denied;

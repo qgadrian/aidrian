@@ -12,6 +12,7 @@ import test from 'node:test';
 import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
 import { resetGitStall, runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { recordBlock } from '../plugins/aidrian/lib/hook-deny.mjs';
 import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
@@ -368,6 +369,29 @@ test('once a git was stopped, no later call waits for the lookup of the system`s
   assert.equal(looked(), false);
   resetGitStall();
   assert.equal(looked(), true);
+});
+
+test('a refusal is recorded with no lookup, and with no git at all once one was stopped', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { PATH, GIT_CONFIG_NOSYSTEM } = process.env;
+  t.after(() => Object.assign(process.env, { PATH, GIT_CONFIG_NOSYSTEM }));
+  t.after(resetGitStall);
+  delete process.env.GIT_CONFIG_NOSYSTEM;
+  process.env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
+  const calls = () => readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter(Boolean);
+  // process-proof: the log of a real git says what recording one refusal starts
+  runGit(['rev-parse', '--git-dir'], dir);
+  resetGitStall();
+  recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
+  // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
+  for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
+  assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);
+  resetGitStall();
+  // process-proof: only a git that does not end is stopped by the limit of the guard's own read
+  assert.equal(runGit(['status'], dir, { timeout: 300 }).error?.code, 'ETIMEDOUT');
+  const before = calls().length;
+  recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
+  assert.equal(calls().length, before);
 });
 
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {

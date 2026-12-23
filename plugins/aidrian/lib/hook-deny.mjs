@@ -8,6 +8,7 @@
 import { loadConfig } from './config.mjs';
 import { appendEvent } from './dispatch-log.mjs';
 import { denyRow } from './dispatch-rows.mjs';
+import { windDownGit } from './git.mjs';
 import { noteDenial } from './lesson-signals.mjs';
 import { findProject } from './project.mjs';
 
@@ -18,8 +19,9 @@ export const firstSentence = (reason) =>
 
 // Records the block of `rule` on the tool call in `input`, a PreToolUse payload. `match` is the row's reason: the first
 // sentence of `reason` unless the caller has a shorter one. A hook that has the project and its config passes them.
-// Never throws.
+// Never throws. The host runs the call when the hook outlasts its timeout, so the recording waits for no slow git.
 export function recordBlock(input, rule, reason, { match = firstSentence(reason), project, config } = {}) {
+  windDownGit();
   try {
     const found = project ?? findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
     const settings = found ? (config ?? loadConfig(found).config) : null;

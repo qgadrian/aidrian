@@ -27,6 +27,13 @@ export function resetGitStall() {
   stalled = null;
   stopped = false;
 }
+
+// For a process about to end, as a hook once it has refused a call: no lookup below, which only later calls would gain
+// from, and, once any git was stopped, no more waiting for git at all, as after a stopped call with no limit of its own.
+export function windDownGit() {
+  if (stopped) stalled ??= { status: null, stdout: '', stderr: '', error: Object.assign(new Error('git was stopped earlier'), { code: 'ETIMEDOUT' }) };
+  stopped = true;
+}
 // The signal a git past its limit gets when the call names none: git's own SIGTERM, which lets it remove a lock it holds,
 // or SIGKILL inside killingGit.
 let killSignal;

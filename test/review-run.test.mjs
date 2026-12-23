@@ -1057,8 +1057,18 @@ test('a bot answer held by its card, recorded with no word on its threads, is re
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
   const still = await r.step({ codex: off, awaitBot: card });
   assert.equal(still.status, 'fix_required', 'an attest does not answer for the bot');
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  // process-proof: a real commit that changes no file moves the head between the attest and the next step.
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const moved = await r.step({ codex: off, awaitBot: card });
+  assert.deepEqual([moved.status, moved.head === held.head, moved.open[0].holds_finding], ['fix_required', false, true], 'nor on the next head, where the bot is asked again');
+  requests.length = 0;
   const settled = await r.step({ codex: off, awaitBot: (await settledBot())(true, requests) });
-  assert.deepEqual([settled.status, settled.head, settled.round, requests.slice(1)], ['received', held.head, held.round, [false, false]]);
+  assert.deepEqual([settled.status, settled.head, settled.round, requests], ['received', moved.head, moved.round, [false]]);
+  r.write('src/app.js', 'c\n');
+  r.commit();
+  const pushed = await r.step({ codex: () => ({ ok: true }), exec: async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] }), awaitBot: () => assert.fail('this step asks for no bot') });
+  assert.deepEqual([pushed.status, pushed.human_merge], ['received', undefined], 'a real change ends the settled answer');
 });
 
 test('a settled bot answer beside a deleted flow test: the step still asks for the fix, and human_merge speaks of the bot alone', async (t) => {

@@ -511,7 +511,8 @@ export async function prepareStep(s) {
     if (!result || result.evidenceWithheld === true || result.notesWithheld === true || !sameFiles(pass, result)) return null;
     if (result.head === head) return result;
     const since = delta(result.head);
-    if (!since || touches(since, pass.files) || result.open !== 0) return null;
+    // An answer the bot holds open is asked for again on a new head, whatever an attest says of it.
+    if (!since || touches(since, pass.files) || result.open !== 0 || result.bot?.holds_finding === true) return null;
     const bound = boundFor(result.head);
     return bound && !bound.files ? null : result;
   };

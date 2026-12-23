@@ -22,7 +22,7 @@
 
 import {
   excerpt, inlineShellCommand, isLongOption, lexCommand, lexPipeline, lexSubstitutions, readInvocation, readShortOptions,
-  shellRedirections, shellWord,
+  shellRedirections, shellWord, testRunCommand,
 } from '../shell-lex.mjs';
 import { asksForCount, asksForQuiet, GREP_PROGRAMS, GREP_VALUE_FLAGS, startsOrEndsGroup } from './grep-exit-chain.mjs';
 
@@ -264,7 +264,10 @@ function unwrapPrefixes({ program, args }) {
   }
   for (;;) {
     let start = 0;
-    if (SHELL_CONTROL_WORDS.has(program)) {
+    const recorded = testRunCommand({ program, args });
+    if (recorded) {
+      start = args.length - recorded.length;
+    } else if (SHELL_CONTROL_WORDS.has(program)) {
       if (program === 'time') {
         while (args[start] && !args[start].dynamic && (args[start].text === '-p' || args[start].text === '--')) start += 1;
       }

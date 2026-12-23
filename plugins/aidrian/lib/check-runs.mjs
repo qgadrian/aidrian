@@ -1,7 +1,8 @@
 // The check-run record (docs/hooks.md#check-runs): the test runs a session's shell calls finished, and what each showed.
 // scripts/hook-bash-post.mjs appends one row a test command a call ran to its end, to `checks.jsonl` in the session folder
-// (lib/session-folder.mjs); a run started in the background, moved there at its timeout, or stopped leaves no row, since
-// no hook sees it end. The pull request body rule (lib/rules/github/pr-body.mjs) and the subagent stop hook read it back:
+// (lib/session-folder.mjs); a run started in the background, moved there at its timeout, or stopped leaves no row there,
+// since no hook sees it end. `aidrian test run -- <command>` and `aidrian test changed` append their own row as the
+// command ends (lib/test-run.mjs), wherever the host runs them. The pull request body rule (lib/rules/github/pr-body.mjs) and the subagent stop hook read it back:
 // a line of a report that says a test command passed needs a row of that command that passed (unsupportedClaims).
 // The push-first rule (lib/rules/push-first.mjs) reads `isFullSuite` from here too.
 //
@@ -10,7 +11,8 @@
 // untracked files git does not ignore included, and `trackedTree` the same of the tracked files alone (workingTree), each
 // null when git cannot say; and `status` `passed`, `failed`, or `unjudged`. A run whose folder the command does not tell,
 // as `env -C "$W"` or a `cd` after `;`, has `folder: 'unknown'` too, which no other row has: its trees are null, never
-// those of the session's own checkout, so it supports no claim held to a tree (unplaced).
+// those of the session's own checkout, so it supports no claim held to a tree (unplaced). One aidrian ran itself while the
+// folder's files changed has `filesChanged: true` and null trees too: it ran on no one tree.
 // A known zero exit covers a run with only `&&` separators unless its counts show a failure.
 // Otherwise the counts decide: positive passes and zero failures support a pass, failures show a failure,
 // and missing counts leave the run unjudged. A known nonzero exit also leaves passing counts unjudged:
@@ -26,7 +28,7 @@ import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, lexPipeline, readInvocation, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, lexPipeline, readInvocation, shellPlain, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -273,6 +275,7 @@ export function runStatus({ pass, fail }, exitZero) {
 const UNKNOWN_FOLDER = 'unknown';
 const unplaced = (run) => run.folder === UNKNOWN_FOLDER;
 const RUN_PLACED = 'Run it again with a literal absolute path, `env -C <path> ...`.';
+const RUN_STILL = 'Run it again and leave the files alone until it ends.';
 
 // The most untracked code and test files a row names.
 const UNTRACKED_MAX = 20;
@@ -365,7 +368,9 @@ export function checkRows({
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` states its exit last: a nonzero one rules a pass out where a pipe hid the real status. A zero
     // proves nothing, since a test can print the line too.
-    const hidden = !(exitZero && carries) && /\baidrian test changed\b/u.test(key) && Number([...text.matchAll(/^aidrian test changed: exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
+    // So does `aidrian test run`, whose own words the key leaves out.
+    const states = /\baidrian test changed\b/u.test(key) || /\btest\s+run\s+--/u.test(shellPlain(command));
+    const hidden = !(exitZero && carries) && states && Number([...text.matchAll(/^aidrian test (?:changed|run): exit (\d+)/gmu)].at(-1)?.[1] ?? 0) !== 0;
     const status = verdict !== 'passed' ? verdict : hidden ? 'failed' : exitNonzero ? 'unjudged' : verdict;
     const row = { at, agentId, command: key, tree: full, trackedTree, untrackedCode, status, pass: own.pass, fail: own.fail };
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
@@ -707,6 +712,10 @@ export function unsupportedClaims(claims, runs, { tree = null } = {}) {
   return claims.filter((claim) => !runs.some((run) => supports(run, claim, tree)));
 }
 
+// What a pull request body is told of a run no foreground call can hold. A subagent's own report is not: the row the
+// command writes names no agent, so it does not support that report.
+const OUTLASTS = 'For a run that outlasts the host\'s limit on one call, start `aidrian test run -- <command>` in the background: it records its own result as it ends.';
+
 // What a report is told about `missing` claims: what was looked for and what the record holds. `byTree` says the claims
 // are held to a tree, so a run whose folder is unknown is one to run again.
 export function claimProblem(missing, runs, { where, byTree = false }) {
@@ -715,6 +724,7 @@ export function claimProblem(missing, runs, { where, byTree = false }) {
   const counted = (run) => (run.pass === null && run.fail === null ? '' : ` (pass ${run.pass ?? 'unknown'}, fail ${run.fail ?? 'unknown'})`);
   const at = (run) => {
     if (unplaced(run)) return 'in a folder its command does not tell';
+    if (run.filesChanged) return 'while its files changed';
     return run.tree ? `at tree ${String(run.tree).slice(0, 12)}` : 'at a tree git could not read';
   };
   const shown = held.slice(-3).map((run) => `${run.status}${counted(run)} ${at(run)}`);
@@ -732,13 +742,15 @@ export function claimProblem(missing, runs, { where, byTree = false }) {
   const unknown = byTree && held.some(unplaced)
     ? ` A run's folder could not be told from its command, as with one a variable holds, so that run supports no claim here. ${RUN_PLACED}`
     : '';
+  const changed = byTree && held.some((run) => run.filesChanged) ? ` A run whose files changed while it ran is of no commit. ${RUN_STILL}` : '';
   const unread = missing.some(({ key, counts }) => counts.length > 0 && held.some((run) => run.command === key && uncounted(run)))
     ? ` ${COUNT_UNREAD}`
     : '';
   return `${where} says ${named} passed, but no run of it that a shell call finished with a pass, ${stated}` +
-    `is on this session's record. ${record}${unread}${untracked}${unknown} Quote only output a tool returned in this session; a run stopped or still running ` +
+    `is on this session's record. ${record}${unread}${untracked}${unknown}${changed} Quote only output a tool returned in this session; a run stopped or still running ` +
     'is "not finished", never a result, and a CI result is quoted from the checks the forge shows. ' +
-    'To get a result, run the command in the foreground to its end, or `aidrian test changed` for the test files this change touches.';
+    'To get a result, run the command in the foreground to its end, or `aidrian test changed` for the test files this change touches.' +
+    (byTree ? ` ${OUTLASTS}` : '');
 }
 
 // The facts of the recorded run nearest to a claim no run supports at `tree`: a pass of the command there, else one of
@@ -750,24 +762,28 @@ const CITE = 'Cite one finished run: its command as written in the call that ran
 const CITE_UNCOUNTED = 'Cite it with no count: its command as written in the call that ran it, and its commit.';
 const NO_COMMIT = 'Commit the files it ran on and cite that commit, or run it at the commit you cite.';
 const NO_CITE = 'Report that outcome, or get a passing run.';
+// Why a run is at no commit whatever git holds, and what to do about it, or null for any other run.
+function placeless(run) {
+  if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
+  return run.filesChanged ? { fact: 'its files changed while it ran', advice: RUN_STILL } : null;
+}
 export function claimFacts({ key }, runs, { tree, commitOf = () => null, named = () => null }) {
   const own = runs.filter((run) => run.command === key);
   const passed = (run) => run.status === 'passed' && run.pass !== 0;
   const runner = key.split(' ')[0];
   const others = runs.filter((run) => run.command !== key && run.command.split(' ')[0] === runner);
   const passedHere = (run) => passed(run) && atTree(run, tree);
-  const nearest = own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !unplaced(run)) ?? own.at(-1);
+  const nearest = own.findLast(passedHere) ?? others.findLast(passedHere) ?? own.findLast((run) => passed(run) && !placeless(run)) ?? own.at(-1);
   if (!nearest) {
-    return 'the record holds no finished run of it: a run in the background, inside `sh -c` or `$( )`, or in another ' +
-      `session leaves no row. ${NO_CITE}`;
+    return 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside ' +
+      `\`sh -c\` or \`$( )\`, or in another session leaves no row. ${NO_CITE}`;
   }
   const commit = (atTree(nearest, tree) ? named() : null)
     ?? commitOf(nearest.tree) ?? (nearest.untrackedCode?.length ? null : commitOf(nearest.trackedTree));
   const held = typeof nearest.pass === 'number' || typeof nearest.fail === 'number';
   const counts = held ? `${nearest.pass ?? 'unknown'} pass, ${nearest.fail ?? 'unknown'} fail` : 'no counts';
-  const unfound = unplaced(nearest)
-    ? 'its folder could not be told from its command'
-    : "its files' commit not found among HEAD's last 100, or git could not list them";
+  const unfound = placeless(nearest)?.fact
+    ?? "its files' commit not found among HEAD's last 100, or git could not list them";
   const facts = [
     `the nearest recorded run is of \`${nearest.command}\`: ${nearest.status}, ${counts}`,
     commit ? `at commit ${commit}` : unfound,
@@ -776,7 +792,7 @@ export function claimFacts({ key }, runs, { tree, commitOf = () => null, named =
   if (nearest.status === 'unjudged') {
     facts.push(held ? 'the command exited nonzero despite passing counts' : 'no counts or confirmed successful exit establish a pass');
   }
-  const uncited = unplaced(nearest) ? RUN_PLACED : NO_COMMIT;
+  const uncited = placeless(nearest)?.advice ?? NO_COMMIT;
   const cite = uncounted(nearest) ? CITE_UNCOUNTED : CITE;
   const citable = commit ? cite : uncited;
   return `${facts.join('; ')}. ${passed(nearest) ? citable : NO_CITE}`;

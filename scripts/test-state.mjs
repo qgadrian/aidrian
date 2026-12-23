@@ -21,6 +21,9 @@
 // Git calls: a test's plain fixture calls, such as an init, an add, or a commit, are answered in this process
 // (scripts/quick-git.mjs), unless AIDRIAN_TEST_GIT=real.
 //
+// Scripts: on macOS, an executable script a test writes starts through a file the system already checked
+// (scripts/quick-scripts.mjs), unless AIDRIAN_TEST_SCRIPTS=real.
+//
 // Timing: with AIDRIAN_TEST_LOG set, as scripts/run-tests.mjs sets it, and a test file as the main script, the setup
 // counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true }
 // to that file as it loads, and the file fails there when it cannot, then { file, ms, git, other } when the process exits,
@@ -36,12 +39,15 @@ import { promisify } from 'node:util';
 import { DETECT_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { isolate } from '../plugins/aidrian/lib/review/env.mjs';
 import { installQuickGit } from './quick-git.mjs';
+import { installQuickScripts } from './quick-scripts.mjs';
 
 export { isolate };
 
 isolate(process.env);
 // Which host runs the suite changes no answer, so a test that needs a host names it.
 for (const name of DETECT_VARS) delete process.env[name];
+// Before the first script is written, the fakes below included.
+installQuickScripts();
 
 if (!process.env.AIDRIAN_TEST_STATE) {
   const state = mkdtempSync(path.join(tmpdir(), 'aidrian-test-state-'));

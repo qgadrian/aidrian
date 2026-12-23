@@ -1,0 +1,55 @@
+// The scripts tests write on macOS (scripts/quick-scripts.mjs) run as the plain files would, and start through a known file.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const KNOWN = path.join(import.meta.dirname, '../scripts/known-scripts');
+const OFF = { skip: process.platform !== 'darwin' || process.env.AIDRIAN_TEST_SCRIPTS === 'real' };
+
+function folder(t) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-quick-scripts-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('a shell or node script a test makes executable starts through a known file, with its own path, arguments, input, and exit status', OFF, (t) => {
+  const dir = folder(t);
+  const at = (name) => path.join(dir, name);
+  writeFileSync(at('sh one'), '#!/bin/sh\nread -r line\necho "$0|$#|$2|$line"\nexit 7\n', { mode: 0o755 });
+  writeFileSync(at('made'), '#!/bin/sh\nexit 3\n');
+  chmodSync(at('made'), 0o755);
+  writeFileSync(at('node'), `#!${process.execPath}\nconsole.log(process.argv.slice(2).join('|'));\nprocess.exitCode = 5;\n`, { mode: 0o755 });
+  assert.deepEqual(['sh one', 'made', 'node'].map((name) => readlinkSync(at(name))), ['sh', 'sh', 'node'].map((name) => path.join(KNOWN, name)));
+  // process-proof: only the system starting each file shows the arguments, the path, and the status its script gets.
+  const [sh, made, node] = ['sh one', 'made', 'node'].map((name) => spawnSync(at(name), ['a', 'b  c'], { encoding: 'utf8', input: 'in\n' }));
+  assert.deepEqual([sh.status, sh.stdout], [7, `${at('sh one')}|2|b  c|in\n`]);
+  assert.equal(made.status, 3);
+  assert.deepEqual([node.status, node.stdout], [5, 'a|b  c\n']);
+});
+
+test('a script written again, or made one no shell may run, never touches the known file', OFF, (t) => {
+  const file = path.join(folder(t), 'tool');
+  const known = readFileSync(path.join(KNOWN, 'sh'), 'utf8');
+  writeFileSync(file, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.equal(lstatSync(file).isSymbolicLink(), true);
+  chmodSync(file, 0o644);
+  assert.deepEqual([lstatSync(file).isFile(), lstatSync(file).mode & 0o777, readFileSync(file, 'utf8')], [true, 0o644, '#!/bin/sh\nexit 1\n']);
+  writeFileSync(file, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+  chmodSync(file, 0o755);
+  writeFileSync(file, 'plain text\n');
+  assert.deepEqual([lstatSync(file).isFile(), readFileSync(file, 'utf8')], [true, 'plain text\n']);
+  assert.equal(readFileSync(path.join(KNOWN, 'sh'), 'utf8'), known);
+});
+
+test('any other file is written as it always was', OFF, (t) => {
+  const dir = folder(t);
+  for (const [name, text, mode] of [['strict', '#!/bin/sh -e\nexit 1\n', 0o755], ['bash', '#!/bin/bash\n', 0o755], ['data', 'x\n', 0o755], ['closed', '#!/bin/sh\n', 0o644]]) {
+    writeFileSync(path.join(dir, name), text, { mode });
+    assert.deepEqual([lstatSync(path.join(dir, name)).isFile(), readFileSync(path.join(dir, name), 'utf8')], [true, text], name);
+  }
+  assert.equal(existsSync(path.join(dir, '.run')), false);
+});

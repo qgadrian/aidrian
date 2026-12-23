@@ -640,14 +640,23 @@ function endReleased(state) {
 
 // The part of recordFindings that a read runs too, with no index entry added: each released hold ends (endReleased),
 // every twin of a marked finding takes the mark (tieTwins), and a body acceptance that mark ends blocks again
-// (holdUnacceptable). A merged read (state.mjs mergeRecords) runs this alone and gives no id its index entry: a later
+// (holdUnacceptable), and the bot's held finding stays open (holdBotFinding). A merged read (state.mjs mergeRecords) runs this alone and gives no id its index entry: a later
 // write does. An attest's, or a step's once a stage of its plan completes, names the range that closes a fixed finding;
 // any other write closes the entry with no range, which only its display reads.
 export function normalizeFindings(state) {
   endReleased(state);
   tieTwins(state);
   holdUnacceptable(state);
+  holdBotFinding(state);
   return state;
+}
+
+// A finding the review bot's answer holds stays open, one at least, whatever count an attest or a list read again gives
+// its pass: only the bot's next answer ends it.
+function holdBotFinding(state) {
+  for (const result of Object.values(isObject(state.passes) ? state.passes : {})) {
+    if (result?.bot?.holds_finding === true && !(result.open > 0)) Object.assign(result, { open: 1, floor: true });
+  }
 }
 
 // Counts every finding of `state` a residual line of the body accepted (BODY_ACCEPTED) that no longer qualifies for it

@@ -2615,6 +2615,8 @@ one consistent host version throughout each run.
   With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
   and the fixture updates the simulated draft head. A second review reads the new diff and
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
+- Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
 - `aidrian pr auto-merge` refuses a detected OpenCode session even with session guards enabled.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and

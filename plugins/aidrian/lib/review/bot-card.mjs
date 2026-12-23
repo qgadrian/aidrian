@@ -7,6 +7,15 @@
 export const REVIEW_SUMMARY_CARD_MARKER = '<!-- codex-pull-request-review-summary -->';
 export const isReviewSummaryCard = (body) => typeof body === 'string' && body.includes(REVIEW_SUMMARY_CARD_MARKER);
 
+// A bot's login as both GitHub APIs give it, compared: REST adds `[bot]`, GraphQL does not.
+const botName = (login) => (typeof login === 'string' ? login.toLowerCase().replace(/\[bot\]$/u, '') : null);
+export const sameBot = (login, reviewer) => botName(login) !== null && botName(login) === botName(reviewer);
+
+// Whether all a card's code review still holds is its record of an earlier finding: `has_any_findings` true beside
+// `has_unresolved_findings` false. The card of a pull request the bot commented on can stay so on every later head. What
+// clears either flag is not known (docs/review.md). Any other value, a missing one included, is not this.
+export const recordsEarlierOnly = (review) => review?.has_any_findings === true && review.has_unresolved_findings === false;
+
 // The status card's machine state, `<!-- codex-review-state:v1 {...} -->`: its `code_review` names the commit the review
 // ran on, its status, and whether it left unresolved findings. Null when the card carries none or it does not parse.
 const REVIEW_STATE_PATTERN = /<!--\s*codex-review-state:v1\s+(.*?)\s*-->/su;

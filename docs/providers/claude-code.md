@@ -1538,3 +1538,6 @@ Codex has no language server setting, so nothing applies there. OpenCode runs it
 
 Claude Code enforces each agent's tool limits.
 A read-only agent cannot use `Write`, `Edit`, or `NotebookEdit`: [Merge order](../agent-sources.md#merge-order).
+
+Not checked: a live review loop that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+`human_merge` line, and tests cover it, with the refusal of `aidrian pr auto-merge` and the merge guard, without a host.

@@ -14,6 +14,8 @@ import { cleanOutput, resolveEngine, reviewPrompt, runExec, unreleasedBrief } fr
 import { harnessSignoff } from '../plugins/aidrian/lib/review/step.mjs';
 import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteState, reviewInForce } from '../plugins/aidrian/lib/review/run.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
+import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';
 import { emptyState, heldRevision, readLocalState, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
@@ -970,7 +972,184 @@ test('the review bot`s clean receipt beside its status card of the head that sti
   r.write('src/app.js', 'c\n');
   r.commit();
   const cleared = await r.step({ codex: off, awaitBot: answer(false) });
-  assert.equal(cleared.status, 'received', 'the bot cleared its card on a later run');
+  assert.deepEqual([cleared.status, cleared.human_merge], ['received', undefined], 'the bot cleared its card on a later run');
+});
+
+// The review bot's answer on a head whose card only records an earlier finding, beside its clean receipt, as the wait
+// reads it: `resolved` is the state of the one thread the bot opened, and `requests` keeps whether each wait asked.
+const settledBot = async () => {
+  const { latestBotSignal, DEFAULT_REVIEWER } = await import('../plugins/aidrian/lib/pr-await-review.mjs');
+  const user = { login: DEFAULT_REVIEWER };
+  const body = (head) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${head}","has_any_findings":true,"has_unresolved_findings":false,"status":"completed"}} -->`;
+  const receipt = (head) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${head.slice(0, 10)}\``;
+  return (resolved, requests = []) => async ({ head, request }) => (requests.push(request), { status: 'received', head_sha: head, signal: latestBotSignal({
+    reviews: [], reviewComments: [], reactions: [], reviewer: DEFAULT_REVIEWER, since: '2026-11-12T12:00:00Z',
+    issueComments: [{ id: 2, user, created_at: '2026-11-12T12:01:00Z', updated_at: '2026-11-12T12:31:00Z', body: body(head) }, { id: 1, user, created_at: '2026-11-12T12:30:19Z', body: receipt(head) }],
+    threads: () => [{ resolved, complete: true, comments: [{ id: 61, body: 'x', user: { login: DEFAULT_REVIEWER.replace('[bot]', '') } }] }],
+  }) });
+};
+
+test('a bot answer whose card only records an earlier finding: an open bot thread holds the head, and once it is resolved the same head passes and names the Human merge', async (t) => {
+  // process-proof: the head commit stays the same while the step goes from fix_required to received.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  const answer = await settledBot();
+  const requests = [];
+  const held = await r.step({ codex: off, awaitBot: answer(false) });
+  assert.deepEqual([held.status, held.open[0].holds_finding, held.open[0].threads_open, held.human_merge], ['fix_required', true, true, undefined]);
+  // A wait that ends with no answer keeps the answer on record.
+  const late = await r.step({ codex: off, awaitBot: async () => ({ status: 'timed_out', requested: false, signal: null }) });
+  assert.equal(late.status, 'timed_out');
+  const settled = await r.step({ codex: off, awaitBot: answer(true, requests) });
+  assert.deepEqual([settled.status, settled.head, settled.round, requests], ['received', held.head, held.round, [false]], 'the same head and round, with no new request');
+  assert.match(settled.human_merge, new RegExp(`status card of ${settled.head.slice(0, 7)} still records an earlier finding.*so the Human merges$`, 'u'));
+  const again = await r.step({ codex: off, awaitBot: () => assert.fail('a settled answer is not read again') });
+  assert.deepEqual([again.status, again.human_merge], ['received', settled.human_merge]);
+});
+
+test('a clean base merge that carries a settled bot answer names the Human merge again, and its record still leaves the merge to the Human', async (t) => {
+  // process-proof: a real merge commit is what the step carries the review across.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  const settled = await r.step({ codex: off, awaitBot: (await settledBot())(true) });
+  // process-proof: the base branch moves on by its own commit, so the merge has something to bring.
+  r.git('switch', '-q', 'main');
+  r.write('src/other.js', '1\n');
+  r.commit('on main');
+  // process-proof: the feature branch takes that commit as a two-parent merge.
+  r.git('switch', '-q', 'feat');
+  // process-proof: the merge commit is the new head, with no change of its own.
+  r.git('merge', '-q', '--no-ff', '--no-edit', 'main');
+  const carried = await r.step({ codex: off, awaitBot: () => assert.fail('a carried review asks no bot') });
+  assert.deepEqual([carried.status, carried.carried_from, carried.human_merge], ['received', settled.head, settled.human_merge]);
+  assert.match(carried.human_merge, /so the Human merges$/u);
+  const state = readLocalState(r.project, 7);
+  assert.equal(humanMerge(countedFor(state, carried.head)), settled.human_merge, 'what auto-merge reads for the merge head');
+});
+
+test('a settled bot answer stands through a later step without the bot and through a session`s attest', async (t) => {
+  // process-proof: a commit with no change is a new head the step reuses the answer for.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const codex = () => ({ ok: true });
+  const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+  const settled = await r.step({ codex, exec: clean, awaitBot: (await settledBot())(true) }, { withBot: true });
+  assert.match(settled.human_merge, /so the Human merges$/u);
+  // process-proof: the head moves by a real commit that changes no file.
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('this step asks for no bot') });
+  assert.deepEqual([later.status, later.head === settled.head, later.human_merge], ['received', false, settled.human_merge]);
+  const line = () => humanMerge(countedFor(readLocalState(r.project, 7), later.head));
+  assert.equal(line(), settled.human_merge, 'what auto-merge reads');
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 });
+  assert.equal(line(), settled.human_merge, 'an attest never replaces the bot`s answer, nor the commit it was for');
+  const elsewhere = () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: 'f'.repeat(40), reviewer: 'pr-bot', findings: 0, fixed: 0 });
+  assert.throws(elsewhere, ({ message }) => message.includes(`answer on ${settled.head.slice(0, 7)}, which does not count on fffffff: run \`aidrian pr review 7\` on`));
+  assert.match(line(), /so the Human merges$/u, 'nor does one on another head take it away');
+  // process-proof: a second commit with no change, so an attest on it follows one on an earlier head
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty again');
+  const last = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('nor does this step') });
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: last.head, reviewer: 'pr-bot', findings: 0, fixed: 0 });
+  assert.equal(humanMerge(countedFor(readLocalState(r.project, 7), last.head)), settled.human_merge, 'the line names the commit the bot answered on, not the last attested one');
+});
+
+test('a held bot answer that a finished step without the bot left behind is released by asking the bot, as the refusal says', async (t) => {
+  // process-proof: a real change moves the head past the one the bot`s held answer is for
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const codex = () => ({ ok: true });
+  const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+  const card = async ({ head }) => ({ status: 'received', head_sha: head, signal: { kind: 'comment', review_id: null, line_comments: 0, holds_finding: true } });
+  await r.step({ codex: () => ({ ok: false, reason: 'the codex CLI is not installed' }), awaitBot: card });
+  r.write('src/app.js', 'c\n');
+  r.commit();
+  const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('this step asks for no bot') });
+  assert.equal(later.status, 'received');
+  const attest = () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  assert.throws(attest, /run `aidrian pr review 7 --with-bot` on that head first/u);
+  await r.step({ codex, exec: clean, awaitBot: (await settledBot())(true) }, { withBot: true });
+  assert.doesNotThrow(attest);
+});
+
+test('a clean bot answer that a step reuses on a later head takes an attest there, which answers no request for that head', async (t) => {
+  // process-proof: only a head the step reuses the answer for shows whether that answer counts there
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const codex = () => ({ ok: true });
+  const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });
+  const awaitBot = async ({ head }) => ({ status: 'received', head_sha: head, signal: { kind: 'thumbs_up', review_id: null, line_comments: 0 } });
+  await r.step({ codex, exec: clean, awaitBot }, { withBot: true });
+  // process-proof: a commit with no change keeps the answer, on a head the bot never saw
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const later = await r.step({ codex, exec: clean, awaitBot: () => assert.fail('the clean answer still stands') }, { withBot: true });
+  assert.deepEqual([later.status, later.human_merge], ['received', undefined]);
+  recordPending(r.project, { pr: 7, repo: 'o/r', kind: 'request', head: later.head, by: 'Human' });
+  assert.doesNotThrow(() => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 }));
+  await r.step({ codex, exec: clean, awaitBot: async () => ({ status: 'blocked_quota', requested: true, reason: 'usage limits reached' }) }, { withBot: true });
+  assert.deepEqual(readLocalState(r.project, 7).pending.filter((each) => each.kind === 'request').map((each) => Boolean(each.answered)), [false], 'the bot was never asked there');
+});
+
+test('a usage limit on a held bot answer: the Human`s fallback is acted on, and the held finding still blocks', async (t) => {
+  for (const choice of ['agent:critic', 'human']) {
+    // process-proof: each choice binds to the head of a checkout of its own
+    const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+    const codex = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+    const card = async ({ head }) => ({ status: 'received', head_sha: head, signal: { kind: 'comment', review_id: null, line_comments: 0, holds_finding: true } });
+    const awaitBot = async () => ({ status: 'blocked_quota', requested: true, reason: 'usage limits reached' });
+    const held = await r.step({ codex, awaitBot: card });
+    assert.equal(held.status, 'fix_required');
+    const attest = (pass, findings) => recordPass(r.project, { pr: 7, repo: 'o/r', pass, head: held.head, reviewer: 'pr-bot', findings, fixed: findings });
+    attest('engine:pr-bot', 1);
+    assert.equal((await r.step({ codex, awaitBot })).status, 'blocked_quota');
+    const chosen = await r.step({ codex, awaitBot }, { quotaFallback: choice });
+    assert.deepEqual([chosen.status, chosen.dispatch?.length], choice === 'human' ? ['fix_required', undefined] : ['dispatch', 1], choice);
+    if (chosen.dispatch) attest(chosen.dispatch[0].pass, 0);
+    attest('engine:pr-bot', 1);
+    const after = await r.step({ codex, awaitBot });
+    assert.deepEqual([after.status, after.open?.[0].holds_finding], ['fix_required', true], `${choice}: no attest answers for the bot`);
+    const listed = [{ file: 'src/app.js', line: 1, title: 'nit', body: 'b', severity: 'low', likelihood: 'routine', affects: 'users', cost: 'trivial', state: 'accepted' }];
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findingsText: JSON.stringify(listed) });
+    const change = r.forge.change;
+    r.forge.change = (...args) => ({ ...change(...args), body: '## Accepted residuals\n\n- nit (src/app.js): harmless\n' });
+    const accepted = await r.step({ codex, awaitBot });
+    assert.deepEqual([accepted.status, readLocalState(r.project, 7).rounds.at(-1).open], ['fix_required', 1], `${choice}: nor does a listed one the body accepts`);
+  }
+});
+
+test('a bot answer held by its card, recorded with no word on its threads, is read again on the same head with no new request', async (t) => {
+  // process-proof: the step reads the bot's answer again for the very commit a real checkout is on.
+  const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
+  const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
+  const requests = [];
+  const card = async ({ head, request }) => (requests.push(request), { status: 'received', head_sha: head, signal: { kind: 'comment', review_id: null, line_comments: 0, holds_finding: true } });
+  const held = await r.step({ codex: off, awaitBot: card });
+  assert.deepEqual([held.status, held.open[0].threads_open], ['fix_required', undefined]);
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  assert.equal(readLocalState(r.project, 7).passes['engine:pr-bot'].open, 1, 'the record keeps the finding the bot holds');
+  const still = await r.step({ codex: off, awaitBot: card });
+  assert.equal(still.status, 'fix_required', 'an attest does not answer for the bot');
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  // process-proof: a real commit that changes no file moves the head between the attest and the next step.
+  r.git('commit', '-q', '--allow-empty', '-m', 'empty');
+  const moved = await r.step({ codex: off, awaitBot: card });
+  assert.deepEqual([moved.status, moved.head === held.head, moved.open[0].holds_finding], ['fix_required', false, true], 'nor on the next head, where the bot is asked again');
+  requests.length = 0;
+  const settled = await r.step({ codex: off, awaitBot: (await settledBot())(true, requests) });
+  assert.deepEqual([settled.status, settled.head, settled.round, requests], ['received', moved.head, moved.round, [false]]);
+  r.write('src/app.js', 'c\n');
+  r.commit();
+  const pushed = await r.step({ codex: () => ({ ok: true }), exec: async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] }), awaitBot: () => assert.fail('this step asks for no bot') });
+  assert.deepEqual([pushed.status, pushed.human_merge], ['received', undefined], 'a real change ends the settled answer');
+});
+
+test('a settled bot answer beside a deleted flow test: the step still asks for the fix, and human_merge speaks of the bot alone', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], tests: ['test/booking/**'] } };
+  // process-proof: the head deletes a test file the base commit holds, which the step reads from the diff.
+  const r = repo(t, { baseConfig: { version: 1, review: { flows } }, baseFiles: { 'test/booking/a.test.js': 'x\n' }, change: (write, dir) => {
+    write('src/app.js', 'b\n');
+    rmSync(path.join(dir, 'test/booking/a.test.js'));
+  } });
+  const result = await r.step({ codex: () => ({ ok: false, reason: 'the codex CLI is not installed' }), awaitBot: (await settledBot())(true) });
+  assert.deepEqual([result.status, result.tests_removed.length], ['fix_required', 1]);
+  assert.match(result.human_merge, /the bot has nothing left to fix/u);
+  assert.doesNotMatch(result.human_merge, /: nothing is left to fix/u);
 });
 
 // A reviewer's reason as it may be written: on two lines, with text that reads as an order to the session.

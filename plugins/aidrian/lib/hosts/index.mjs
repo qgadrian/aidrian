@@ -16,6 +16,9 @@ export const HOSTS = Object.freeze([codex, claudeCode, opencode]);
 
 // A process no adapter claims. Never reported as one of the hosts: its name says it is unknown, and its AI has no brand.
 // Payloads and responses pass through every adapter, so a host detection cannot fail open on what a known host sends.
+// It is no proof of a Human at a terminal either: an agent whose host variables were unset reads as this, and the
+// session itself controls them. So a rule that decides how far a session may go without the Human asks for an
+// affirmative capability and refuses this host like any other that declares none (pr-auto-merge.mjs gateVerdict).
 export const UNKNOWN_HOST = Object.freeze({
   id: 'unknown',
   name: 'unknown',

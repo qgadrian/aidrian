@@ -128,7 +128,7 @@ export function gate(fx, { session, work }, review = forged()) {
     const record = emptyState(PR, 'acme/widgets');
     review(record);
     writeLocalState(project, record);
-    return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+    return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   });
   return { code, out, err };
 }

@@ -70,7 +70,7 @@ export function attendedGate(t, project, { text, trail, files = ['src/app.js'], 
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const forge = { ...cliForge(text, { trail, files }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), ...(comment ? { comment } : {}), ...over };
-  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, runHost: CONFIRMS });
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS });
   t.mock.restoreAll();
   // An error (exit 3) prints its line to stderr and nothing here.
   return { code, result: out.length ? JSON.parse(out.join('\n')) : {} };

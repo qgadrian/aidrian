@@ -68,7 +68,7 @@ function confinedSession(t) {
   const gate = () => {
     const out = [];
     anchorClones({ session, env: process.env, home });
-    const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
+    const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, runHost: DELIVERS, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
     return { code, ...JSON.parse(out[0]) };
   };
   // What the mark alone tells the gate: why #7 of acme/notes is another repository's, and the closing words' context.
@@ -77,6 +77,10 @@ function confinedSession(t) {
   return { ...r, session, home, folder, work, state, build, mark, denied, gate, held, context };
 }
 const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
+
+// The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
+// refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
+const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
 
 test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned and no other', (t) => {
   if (skipAsRoot(t)) return;

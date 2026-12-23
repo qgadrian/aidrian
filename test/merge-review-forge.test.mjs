@@ -52,12 +52,16 @@ const RECEIPT_TEXT = (short) => `<!-- codex-review-receipt:v1 -->\n\nCodex Revie
 const receipt = (short = HEAD.slice(0, 10), extra = {}) => ({ ...card(), id: 10, body: RECEIPT_TEXT(short), ...extra });
 const changing = (...paths) => ({ files: paths.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: paths.length });
 
-function autoMerge(t, r, { unattended = true, ...options } = {}) {
+// `held` follows `unattended`, as the guard's `mark` does: a session no Human attends stands under a hold that names
+// its main checkout. The gate reads an unprovable session id as a hold it cannot read (pr-auto-merge.mjs holdOf), which
+// refuses before every check below, so a case about those checks says which hold it means.
+function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), ...options } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const { forge, calls } = cliForge(r.text, options);
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended });
+  // The host is named: the suite proves none, and the gate refuses a caller that proves no host (T7).
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -150,7 +154,7 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
   assert.equal(attended.result.trust, undefined, 'no trust field off the trust reason');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
-  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true });
+  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: codex });
   t.mock.restoreAll();
   assert.deepEqual(out, [`auto-merge off for #7 (trust: bot): ${NO_BOT}`, 'other refusals known so far, which may not be all: none'], 'the plain line names the reason and the half');
   const calls = [];
@@ -866,7 +870,7 @@ test('a project run`s driver whose run`s ledger cannot be read pins no repositor
   assert.match(guard ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but the repository it merges in cannot be told/u, 'by the default reader, from its driver mark');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
-  const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home, runHost: codex });
   t.mock.restoreAll();
   const gated = JSON.parse(out.join('\n'));
   assert.deepEqual([code, gated.reason], [1, 'team']);
@@ -1059,7 +1063,7 @@ test('the merge guard holds the run\'s driver, whose mark names no issue, to the
     const text = JSON.stringify(fx.committed);
     const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }) });
     const view = { ...forge.change(), url: WIDGETS.url };
-    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver });
+    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver, runHost: codex });
     return [code, result.reason];
   };
   // The route of project-autopilot's references/merge-request.md: the gate and the guard let a clean pull request of its

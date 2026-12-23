@@ -72,7 +72,7 @@ test('a stranger\'s summary comment supplies no record: the reviewer still runs,
     conversationComments: none,
     reviews: none,
     reviewComments: none,
-  } });
+  }, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, unattended: () => false });
   t.mock.restoreAll();
   assert.deepEqual([exit, JSON.parse(lines[0]).reason], [1, 'review']);
 });

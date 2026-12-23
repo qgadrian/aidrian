@@ -1,4 +1,4 @@
-// `aidrian pr auto-merge [PR] --check [--json]`: whether a session may merge this pull request without asking; without
+// `aidrian pr auto-merge [PR] --check [--json] [--standalone]`: whether a session may merge this pull request without asking; without
 // `--check`, whether it merged too (runAutoMergeCommand). It is on only
 // when all of these hold, and the first that fails is the reason it is off:
 //   1. team: both the repository's default branch and the pull request's base allow it. `github.autoMerge` is read
@@ -152,7 +152,7 @@ import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPlug
 import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
-import { readUnattendedMark } from './unattended-mark.mjs';
+import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended-mark.mjs';
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { owed } from './review/state.mjs';
@@ -165,8 +165,13 @@ import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWa
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
-// the one its driver mark stands for.
-export const holdOf = (session, options = {}) => readUnattendedMark(session, options) ?? driverHold(session, options);
+// the one its driver mark stands for. A session id of no readable shape (unattended-mark.mjs provesSession), as a
+// process whose host variables were unset gives, proves nothing and holds as an unreadable mark (UNPROVABLE_HOLD): a
+// caller that cannot prove who it is takes the strictest path, never the most permissive, since an agent controls its
+// own environment and an absent variable would otherwise drop merge trust (docs/review.md#merge-trust).
+export const holdOf = (session, options = {}) => (provesSession(session)
+  ? readUnattendedMark(session, options) ?? driverHold(session, options)
+  : UNPROVABLE_HOLD);
 
 export const scopedReview = (records, pr) => scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
 
@@ -196,15 +201,18 @@ export const ghError = (error) => String(error?.stderr ?? '').split('\n').map((l
   String(error?.message ?? error).split('\n')[0];
 export const notFound = (error) => /HTTP 404/u.test(`${error?.stderr ?? ''}\n${error?.message ?? ''}`);
 
-// [PR] [--json] [--check], where PR is a number, `#number`, or a pull request URL: { target, asJson, check, unknown }.
+// [PR] [--json] [--check] [--standalone], where PR is a number, `#number`, or a pull request URL:
+// { target, asJson, check, standalone, unknown }. `--standalone` is how a caller that is no agent session says so
+// (gateVerdict): it reaches the standalone path, and authorizes nothing by itself.
 export function parseArgs(argv) {
-  const positional = argv.filter((arg) => arg !== '--json' && arg !== '--check');
+  const positional = argv.filter((arg) => !['--json', '--check', '--standalone'].includes(arg));
   const [first, ...extra] = positional;
   const valid = first === undefined || /^#?\d+$/u.test(first) || prNumber(first) !== null;
   return {
     target: first === undefined ? null : first.replace(/^#/u, ''),
     asJson: argv.includes('--json'),
     check: argv.includes('--check'),
+    standalone: argv.includes('--standalone'),
     unknown: valid ? extra[0] ?? null : first,
   };
 }
@@ -956,7 +964,7 @@ function mergeLine(merge, status, result, host, command) {
   return `${line}${keepNote(result)}`;
 }
 
-// `aidrian pr auto-merge [PR] [--json] [--check]`. With `--check`, the gate alone (runAutoMerge). Without it, a session
+// `aidrian pr auto-merge [PR] [--json] [--check] [--standalone]`. With `--check`, the gate alone (runAutoMerge). Without it, a session
 // that reads the command as the merge is never told it merged when nothing did (#620 and #622 sat green until the Human
 // merged them): after a gate that allows it, one read of the pull request (the forge's mergeStatus) says whether GitHub
 // merged it (exit 0, `merge` "merged"), its merge queue holds it (exit 0, "queued"), or it holds an auto-merge request
@@ -1058,7 +1066,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return { code: 3 };
   };
-  const { target, unknown } = parseArgs(argv);
+  const { target, unknown, standalone } = parseArgs(argv);
   if (unknown) return fail(`unknown argument: ${unknown}`);
   let pr;
   let view;
@@ -1110,6 +1118,14 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return fail(error.message);
   }
 
+  // Whether this caller's host delivers the merge guard, and the sentence when it does not: a claimed host that
+  // declares the capability, or a caller that says with `--standalone` that it is no agent session, which the gate then
+  // judges as a session no Human attends.
+  const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
+  const hostDelivers = runHost?.capabilities?.mergeGuard === true || (standalone && unproven);
+  const hostLine = unproven
+    ? 'this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset: a caller that is no agent session passes --standalone, which reaches that path and authorizes no merge by itself'
+    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard`;
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;
@@ -1139,11 +1155,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
   const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
   if (foreign) [effective, reason, why] = [false, 'team', foreign];
-  // A standalone CLI invocation has no host. A detected agent needs a delivery path for the merge guard
-  // before the gate can recommend a command. This is separate from permission to run that command.
-  if (effective && runHost !== UNKNOWN_HOST && runHost?.capabilities?.mergeGuard !== true) {
-    [effective, reason, why] = [false, 'host', `${runHost?.name ?? 'the session host'} does not deliver the merge guard`];
-  }
+  // A session needs a delivery path for the merge guard before the gate can recommend a command. This is separate from
+  // permission to run that command. No affirmative capability, no merge: a process no adapter claims (UNKNOWN_HOST) is
+  // one whose host variables may simply have been unset, which an agent controls, so it is refused like any host that
+  // delivers no guard rather than read as a Human at a terminal. Only `--standalone` reaches the standalone path, and
+  // it grants nothing: such a caller proves no session id either, so it is judged as a session no Human attends
+  // (holdOf) and every check of merge trust applies to it.
+  if (effective && !hostDelivers) [effective, reason, why] = [false, 'host', hostLine];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
@@ -1473,6 +1491,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
+    ['host', () => (hostDelivers ? null : hostLine)],
     ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.

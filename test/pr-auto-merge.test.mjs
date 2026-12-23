@@ -158,14 +158,19 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
   return { forge, calls };
 }
 
-// Runs the command and returns { code, out, err, calls }.
+// The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
+// refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
+const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
+
+// Runs the command and returns { code, out, err, calls }. A Human attends it unless a case says otherwise: these are
+// the gate's own checks, and a case about a session no Human attends passes `unattended` itself.
 function run(t, r, argv, ghOptions) {
   const out = [];
   const err = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', (line) => err.push(line));
   const { forge, calls } = fakeForge(ghOptions);
-  const code = runAutoMerge(argv, r.project, { forge });
+  const code = runAutoMerge(argv, r.project, { forge, runHost: DELIVERS, unattended: () => false });
   t.mock.restoreAll();
   return { code, out, err, calls };
 }
@@ -245,7 +250,7 @@ function runCommand(t, r, argv, status, ghOptions = {}) {
     calls.push(['mergeStatus', repo, n, host]);
     return typeof status === 'function' ? status() : status;
   };
-  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, runHost: DELIVERS, unattended: () => false, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   return { code, out, err, calls };
 }
 const OPEN = { state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false };
@@ -1878,7 +1883,8 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   };
   const out = [];
   const err = [];
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  // The hold names this checkout, as such a session's mark does: an unprovable session id holds as an unreadable mark.
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: DELIVERS, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   const { reason = null, why = null, others } = out.length ? JSON.parse(out[0]) : {};
   return { code, out, err, calls, reason, why, others };
 }
@@ -2036,7 +2042,7 @@ test('closes: a session no mark names an issue for, and an attended one, read no
   r.record((state) => finished(state));
   const { forge, calls } = fakeForge();
   const out = [];
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => false, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => false, runHost: DELIVERS, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
   assert.ok(!calls.some((call) => call[0] === 'pull'), 'an attended session reads no closing words');
 });
 
@@ -2102,7 +2108,7 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
     };
   }
   const reads = mark ? { mark } : { run: () => run, ...(closing ? { runIssue: () => closing.context } : {}) };
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, runHost, ...reads });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), runHost, ...reads });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -2344,7 +2350,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   // A pull request of another repository than the one an unattended session works in is judged by nothing of this checkout.
   const out = [];
   const { forge } = fakeForge({ files: { 'acme/other@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, view: { ...view, url: 'https://github.com/acme/other/pull/7' } });
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, out: { log: (line) => out.push(line) } }), 1);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, runHost: DELIVERS, out: { log: (line) => out.push(line) } }), 1);
   const stray = JSON.parse(out[0]);
   assert.match(stray.why, /acme\/notes/u);
   assert.deepEqual(stray.others, [{ reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/other main)' }]);

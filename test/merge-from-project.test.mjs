@@ -170,10 +170,14 @@ function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source 
     reviewComments: () => [],
     reviewTrail: () => trail,
   };
-  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue });
+  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue, runHost: DELIVERS });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')) };
 }
+
+// The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
+// refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
+const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
 
 test('a project run`s driver merges a pull request of another repository whose team lists the run`s repository, judged against that repository', (t) => {
   const fx = fixture(t);

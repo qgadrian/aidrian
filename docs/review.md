@@ -2068,6 +2068,13 @@ the review bot, waives only this machine's reviewers' findings of `medium` sever
 bot passed the head, so a waived merge meets both checks below as any other does. The guard reads the review trail once
 for both: the waiver's read serves merge trust.
 
+A session proves who it is, or it is one no Human attends. The session id comes from the host's adapter, and a process
+whose host variables were unset gives none and is claimed by no adapter; the session controls its own environment, so an
+absent variable is no proof of a Human. Such a caller is therefore held as a session with an unreadable mark: every
+check below applies to it, and the gate refuses it for its host as well, since nothing can deliver the merge guard to a
+host that cannot be named. `aidrian pr auto-merge --standalone` is how a caller that is no agent session says so: it
+reaches that path and authorizes no merge by itself.
+
 Whoever attends it, a change under `.github/workflows` or `.github/actions`, at the repository root or the project root,
 never merges through `aidrian pr auto-merge` or past the merge guard while
 [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on: those files emit the check conclusions the gate's

@@ -65,7 +65,7 @@ function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) =
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
-  runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true });
+  runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } } });
   t.mock.restoreAll();
   const gateCalls = calls.splice(0);
   const at = Date.now();

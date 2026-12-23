@@ -385,7 +385,8 @@ export function checkRows({
 // to no tree, so the files as they are after the call are not the ones it ran on: { filesChanged } or {}; null for any
 // other call. `run` is the call's { output, persisted }. The line can be faked, and that only costs a row its tree.
 const OWN_RUN = /\btest\s+(?:run\s+--|changed\b)/u;
-const NO_TREE = /^aidrian test (?:changed|run): exit \d+, (?:recorded as \w+ for session \S+|not recorded: .*) at no tree, .*$/mu;
+// A shell that could neither save the record nor read git says nothing of the files, so the hook's own reading stands there.
+const NO_TREE = new RegExp(`^aidrian test (?:changed|run): exit \\d+, (?:recorded as \\w+ for session \\S+ at no tree, .*|not recorded: .* at no tree, .*${FILES_CHANGED})$`, 'mu');
 export function treelessRun(command, { output, persisted = null }) {
   if (!OWN_RUN.test(shellPlain(command))) return null;
   const [line] = NO_TREE.exec(outputText(output, persisted) ?? '') ?? [];

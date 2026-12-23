@@ -350,10 +350,22 @@ test('the row the hook adds for a run whose files changed under it names no tree
   await post('aidrian test run -- npm run check && aidrian test run -- npm test', 'two-runs', PASSED + second.stdout, first + second.stderr);
   assert.deepEqual(recorded('two-runs').slice(1).map((row) => [row.tree, row.trackedTree]), [[null, null], [null, null]]);
 
-  // A shell that cannot write the session's folder still says the files changed, and the hook, which can, holds its row to it.
-  const unsaved = `aidrian test run: exit 0, not recorded: this shell cannot write the session's folder under /s, as in a sandbox, and it ran at no tree, so it supports no pull request body: files changed while it ran\n`;
-  await post('aidrian test run -- npm run check', 'unsaved', PASSED, unsaved);
-  assert.deepEqual(recorded('unsaved').map((row) => [row.tree, row.trackedTree, row.filesChanged]), [[null, null, true]]);
+  // A shell that cannot write the session's folder still says what became of the files, and the hook, which can write it,
+  // holds its own row to that. One that could not read git either says nothing of them, so the hook's own reading stands.
+  const sealedState = path.join(ROOT, 'sealed-hook');
+  writeFileSync(sealedState, '');
+  const tree = own.tree;
+  for (const [session, trees, row] of [
+    ['unsaved-changed', [TREE, { ...TREE, tree: 'b'.repeat(40) }], [null, null, true]],
+    ['unsaved-same', [{ ...TREE, tree }, { ...TREE, tree }], [tree, own.trackedTree, undefined]],
+    ['unsaved-other', [TREE, TREE], [null, null, true]],
+    ['unsaved-unread', [{}, {}], [tree, own.trackedTree, undefined]],
+  ]) {
+    const unsaved = await run(['--', 'npm', 'run', 'check'], { env: { ...claude(session), XDG_STATE_HOME: sealedState }, stdout: PASSED, tree: () => trees.shift() });
+    assert.match(unsaved.stderr, /not recorded: this shell cannot write/u, session);
+    await post('aidrian test run -- npm run check', session, unsaved.stdout, unsaved.stderr);
+    assert.deepEqual(recorded(session).map((each) => [each.tree, each.trackedTree, each.filesChanged]), [row], session);
+  }
 
   const said = (why) => ({ output: `${PASSED}aidrian test run: exit 0, recorded as passed for session s ${why}\nmore\n` });
   const [wrapped, changed] = ['aidrian test run -- npm test', said('at no tree, so it supports no pull request body: files changed while it ran')];

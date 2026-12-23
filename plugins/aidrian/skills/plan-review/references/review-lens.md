@@ -9,7 +9,7 @@ spend no finding on it.
 List every finding you can anchor. The classes order the report; they never filter what you look for.
 
 - **Blocking flaw**: the plan cannot proceed. A missing schema field or `files_in_scope`, an open question, a broken hard rule,
-  a gate not cleared, an acceptance criterion not covered.
+  a gate not cleared, an acceptance criterion not covered, a required check with no way to run it.
 - **Important gap**: implementation can start, but quality or safety suffers.
 - **Improvement**: tighter wording, a redundant step removed, a safe slice made parallel.
 
@@ -42,6 +42,9 @@ Every finding cites one. A finding without an anchor is opinion: drop it.
   multi-slice plan.
 - **Simplest solution.** No abstraction, option, configuration, or module the requirement does not need now.
   The plan names the upkeep of anything it adds.
+- **Support work earns its place.** For each fixture, helper, or tool the plan builds, look for what the project already has, such as
+  seeded accounts or a documented runner. One that an existing one covers is overbuild, and so is one nothing uses: no slice, no existing
+  code or test, and not the goal itself.
 
 ## Scope and clarity
 
@@ -58,7 +61,7 @@ Every finding cites one. A finding without an anchor is opinion: drop it.
   - every required frontmatter field, and the body sections in order;
   - each slice's `files_in_scope`, `closure_criteria`, and `verification_path` with the exact test commands;
   - each `upstream_dependency` null or a slice of the same plan;
-  - each `primary_owner` an agent that exists, as a project agent or this plugin's;
+  - each `primary_owner` an agent this session can dispatch, a project agent or this plugin's;
   - the `INTEGRATION-REVIEW` slice last, when the plan has two or more implementation slices;
   - the decision-complete definition, before `status: ready`.
 - **Issue.** An issue-anchored plan matches its issue:

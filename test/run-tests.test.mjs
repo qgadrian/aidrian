@@ -302,8 +302,17 @@ test('the run ends only once stderr took the summary, however late a pipe takes 
   assert.match(run.stderr, /\nResult: exit 1, the test runner failed\n$/u);
 });
 
+test('a file over its budget of processes other than git fails the run, with its whole count within budget', (t) => {
+  // process-proof: only a whole run shows that the second budget decides its exit status
+  const run = runTests(folder(t, { default: 300, files: {}, other: { default: 1, files: {} } }), ['trio.test.mjs', 'quiet.test.mjs']);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /^trio\.test\.mjs started 2 child processes other than git, over its "other" budget of 1 in test\/child-process-budget\.json\.$/mu);
+  assert.doesNotMatch(run.stderr, /quiet\.test\.mjs started|over its budget of/u);
+  for (const line of WAYS_OUT) assert.match(run.stderr, line);
+});
+
 test('a file at its budget passes', (t) => {
-  const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 } }), ['trio.test.mjs', 'quiet.test.mjs']);
+  const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 }, other: { default: 0, files: { 'trio.test.mjs': 2 } } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
   assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);
@@ -383,7 +392,7 @@ test('a run that selected no test file passes', (t) => {
 });
 
 test('a budget file that cannot be read fails a run whose runner passed, and the script still removes its folder', (t) => {
-  for (const budget of ['{ not json', JSON.stringify({ default: 300, files: { 'quiet.test.mjs': 'many' } }), JSON.stringify({ files: {} }), JSON.stringify({ default: 300, files: null }), JSON.stringify({ default: 300, files: [] }), 'null']) {
+  for (const budget of ['{ not json', JSON.stringify({ default: 300, files: {}, other: { default: 100 } }), JSON.stringify({ default: 300, files: { 'quiet.test.mjs': 'many' } }), JSON.stringify({ files: {} }), JSON.stringify({ default: 300, files: null }), JSON.stringify({ default: 300, files: [] }), 'null']) {
     const where = folder(t, budget);
     const run = runTests(where, ['quiet.test.mjs']);
     assert.equal(run.status, 1, budget);
@@ -394,12 +403,13 @@ test('a budget file that cannot be read fails a run whose runner passed, and the
 
 test('this repository`s budget is the default 300 and names only test files that exist, each above the default', () => {
   const budget = JSON.parse(readFileSync(path.join(ROOT, 'test/child-process-budget.json'), 'utf8'));
-  assert.deepEqual(Object.keys(budget).sort(), ['default', 'files']);
-  assert.equal(budget.default, 300);
-  for (const [name, count] of Object.entries(budget.files)) {
+  assert.deepEqual(Object.keys(budget).sort(), ['default', 'files', 'other']);
+  assert.deepEqual([budget.default, budget.other.default], [300, 100]);
+  const entries = [[budget, 50], [budget.other, 25]].flatMap(([part, step]) => Object.entries(part.files).map(([name, count]) => ({ name, count, step, least: part.default })));
+  for (const { name, count, step, least } of entries) {
     assert.ok(existsSync(path.join(ROOT, 'test', name)), `${name} names no test file`);
     assert.ok(name.endsWith('.test.mjs'), name);
-    assert.ok(Number.isInteger(count) && count > budget.default && count % 50 === 0, `${name}: ${count} is not a multiple of 50 above the default`);
+    assert.ok(Number.isInteger(count) && count > least && count % step === 0, `${name}: ${count} is not a multiple of ${step} above the default`);
   }
 });
 

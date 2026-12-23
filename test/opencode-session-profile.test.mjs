@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { applyToSession, openRoot, sameChoices } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { applyChoices, coordinator, inspectRoles, nativeRoles, profileVersion } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { applyChoices, coordinator, emptyRoles, inspectRoles, nativeRoles, profileVersion } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
 
@@ -173,7 +173,7 @@ function menu(state, saved, keys, candidates, agents = [], version = profileVers
   state.context.client.rpc = () => ({ inspect: async (_, { location }) => {
     assert.equal(location.directory, directory);
     return {
-      directory, profileVersion: version, adaptiveModels: true, candidates, nativeRoles: nativeRoles(agents, readCatalog()), roles: [{ id: coordinator }, { id: worker }],
+      directory, profileVersion: version, adaptiveModels: true, candidates, nativeRoles: nativeRoles(agents, readCatalog()), emptyRoles: emptyRoles(agents, readCatalog()), roles: [{ id: coordinator }, { id: worker }],
     };
   } });
   state.context.ui.dialog.select = async value => { menus.push(value); return keys.shift(); };
@@ -499,4 +499,20 @@ test('saving a profile asks where to use it, and Not now only keeps it', async (
     const expected = scope === 'project' ? { [projectId({ root: directory })]: 'trial' } : {};
     assert.deepEqual(saved.selections ?? {}, expected);
   }
+});
+
+test('a native role with an empty prompt is never offered, and a confirmed one that empties is refused by name', async () => {
+  const role = { id: 'translator', mode: 'subagent', hidden: false, permissions: [], system: 'Read.' };
+  const agents = [role, { ...role, id: 'reader', system: ' \n' }, { ...role, id: 'host-prompt', system: undefined }];
+  const state = fixture();
+  const picker = menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'session', role.id, ':review'], [], agents);
+  await picker.run();
+  assert.deepEqual(picker.menus.at(-1).options.map(o => o.value), [':review', role.id, 'host-prompt']);
+  assert.match(state.confirms.at(-1).message, /Not offered, empty prompt: reader\./u);
+  let data = agents;
+  const ctx = { location: { directory }, session: { get: async () => state.stored }, agent: { list: async () => ({ data }) } };
+  const call = () => applyChoices(ctx, { agent: coordinator, tool: 'subagent', sessionID: state.stored.id, input: { agent: role.id } }, readCatalog());
+  await call();
+  data = [{ ...role, system: '' }];
+  await assert.rejects(call(), /translator has an empty prompt/u);
 });

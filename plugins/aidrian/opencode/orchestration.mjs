@@ -69,13 +69,20 @@ function inspectedModel(model) {
   return { source: 'native', ref: { providerID, id, ...(variant !== undefined && { variant }) } };
 }
 
+// OpenCode loads a role whose {file:...} prompt is missing with an empty prompt. One with no prompt field uses the host's.
+const emptyPrompt = ({ system }) => typeof system === 'string' && !system.trim();
+export function emptyRoles(agents, catalog) {
+  return agents.filter(agent => customId(agent.id, catalog) && agent.mode === 'subagent' && !agent.hidden &&
+    !agent.disabled && !agent.builtin && emptyPrompt(agent)).map(agent => agent.id);
+}
+
 // Hash the entire server-side Agent.Info, including request options and ordered rules.
 // Resource patterns can contain private paths or command arguments.
 export function nativeRoles(agents, catalog) {
   const roles = [];
   for (const agent of agents) {
     const { id, model, permissions } = agent;
-    if (!customId(id, catalog) ||
+    if (!customId(id, catalog) || emptyPrompt(agent) ||
         agent.mode !== 'subagent' || agent.hidden !== false || agent.disabled || agent.builtin ||
         agents.filter(other => other.id?.toLowerCase() === id).length !== 1 ||
         !Array.isArray(permissions)) continue;
@@ -322,6 +329,9 @@ async function confirmedNative(context, catalog, session, id) {
   if (!directory || session.location?.directory !== directory || !Object.hasOwn(choices ?? {}, id)) return;
   const choice = choices[id];
   const { data } = await context.agent.list({});
+  if (emptyRoles(data, catalog).includes(id)) {
+    throw new Error(`${id} has an empty prompt. Check its system text or {file:...} path in the OpenCode config.`);
+  }
   const role = nativeRoles(data, catalog).find(role => role.id === id);
   if (!role || nativeConsent(directory, role, choice).fingerprint !== choice.fingerprint) return;
   const model = nativeName(reference(choice, id));

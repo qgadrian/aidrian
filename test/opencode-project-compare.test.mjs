@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
 import { compareProject } from '../scripts/opencode-specialist-comparison.mjs';
 
 function fixture(t, ids = ['local-reviewer']) {
@@ -147,7 +148,7 @@ test('reject reserved and packaged IDs, linked sources, YAML warnings and unsupp
   for (const id of ['build', 'agent-issue-writer']) rejected(fixture(t, [id]).run());
   const { source, run } = fixture(t);
   const text = readFileSync(source, 'utf8');
-  for (const replacement of ['tools: Unknown', 'tools: Read\nmodel: private', 'tools: !private Read',
+  for (const replacement of ['tools: Unknown', 'tools: Read\nhooks: private', 'tools: Read\nmcpServers: private', 'tools: !private Read',
     'tools: Read\ntools: Read', 'tools: Read\npermissionMode: acceptEdits']) {
     writeFileSync(source, text.replace('tools: Read', replacement));
     rejected(run());
@@ -158,4 +159,54 @@ test('reject reserved and packaged IDs, linked sources, YAML warnings and unsupp
   rmSync(source);
   symlinkSync(source + '.old', source);
   rejected(run());
+});
+
+function exported(t, fields, change = () => {}) {
+  const { run, source, project } = fixture(t);
+  writeFileSync(source, `---\nname: local-reviewer\ndescription: private role\n${fields}\n---\nprivate instructions`);
+  const { agents } = projectSpecialists(project, ['local-reviewer'], () => {});
+  change(agents['local-reviewer'], source);
+  return run(JSON.stringify({ agents }));
+}
+
+test('an unedited export passes and names what does not carry over', t => {
+  const result = exported(t, 'tools: Read, Bash, LSP\ndisallowedTools: NotebookEdit\nmodel: opus\neffort: high\ncolor: red');
+  assert.equal(result.status, 0, result.stderr);
+  const [role] = JSON.parse(result.stdout).reports;
+  assert.deepEqual(role.notCarried, ['model', 'effort', 'color']);
+  assert.deepEqual(role.notExported, ['Bash', 'LSP']);
+  assert.deepEqual(role.excluded, ['NotebookEdit']);
+  assert.equal(role.prompt, 'exported text');
+});
+
+test('a rule added by hand passes only for a tool the source grants', t => {
+  const add = (action, effect = 'ask', resource = '*') => entry => entry.permissions.push({ action, effect, resource });
+  const passes = [['tools: Read, Bash', add('shell', 'ask', 'git diff *')], ['tools: Read, Bash', add('bash')],
+    ['tools: Read', add('edit', 'deny')], ['tools: Read', add('external_directory')]];
+  for (const [fields, change] of passes) assert.equal(exported(t, fields, change).status, 0, fields);
+  for (const [fields, action] of [['tools: Read', 'shell'],
+    ['tools: Read, Edit', 'edit'], ['tools: Read, Write', 'write'], ['tools: Read', '*'], ['tools: Read', 'skill']]) {
+    const result = exported(t, fields, add(action));
+    rejected(result);
+    assert.match(result.stderr, /wider than the source/, `${fields} + ${action}`);
+  }
+  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read')).stderr, /unsupported permission action/);
+});
+
+test('a prompt may only reference the whole source file of its own role', t => {
+  const refer = system => entry => { entry.system = system; };
+  for (const path of ['./.claude/agents/local-reviewer.md', '.claude/agents/local-reviewer.md']) {
+    const result = exported(t, 'tools: Read', refer(`{file:${path}}`));
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).reports[0].prompt, 'source file');
+  }
+  for (const system of ['{file:./.claude/agents/other.md}', '{file:../local-reviewer.md}', '{file:~/.claude/agents/local-reviewer.md}',
+    'Extra {file:./.claude/agents/local-reviewer.md}', '{file:./.claude/agents/local-reviewer.md} ', '{env:private}', '{file:}']) {
+    rejected(exported(t, 'tools: Read', refer(system)));
+  }
+  // The source text itself can hold a placeholder, which nothing here has checked the host for.
+  rejected(exported(t, 'tools: Read', (entry, source) => {
+    writeFileSync(source, `${readFileSync(source, 'utf8')} {env:private}`);
+    refer('{file:./.claude/agents/local-reviewer.md}')(entry);
+  }));
 });

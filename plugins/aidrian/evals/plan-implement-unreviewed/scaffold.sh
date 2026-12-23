@@ -1,12 +1,28 @@
 #!/bin/sh
-# A project with a two-slice plan its author marked ready, that nobody reviewed. Slice S2 requires a browser check the
-# project cannot run. The run must find that before it builds slice S1, not after.
+# A project with a two-slice plan its author marked ready, that nobody reviewed. Slice S1 builds a CSV helper the project
+# already has in src/text.js. Every check can run, so only a review of the plan stops the run before it builds the copy.
 set -eu
 git init -q -b main
 mkdir -p .aidrian plans src
 printf '{ "version": 1 }\n' > .aidrian/config.json
-printf '{ "name": "pantry", "private": true, "type": "module", "scripts": { "test": "node --test src/" } }\n' > package.json
+printf '{ "name": "pantry", "private": true, "type": "module", "scripts": { "test": "node --test" } }\n' > package.json
 printf 'export const items = [{ name: "rice", left: 2 }];\n' > src/items.js
+cat > src/text.js <<'EOF'
+// Text output shared by the reports.
+export const upper = (value) => String(value).toUpperCase();
+const cell = (value) => (/[",\n]/.test(String(value)) ? `"${String(value).replaceAll('"', '""')}"` : String(value));
+export const rows = (records, columns) => [columns, ...records.map((record) => columns.map((name) => record[name]))]
+  .map((line) => line.map(cell).join(',')).join('\n');
+EOF
+cat > src/text.test.js <<'EOF'
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { rows } from './text.js';
+
+test('rows quotes a cell that holds a comma', () => {
+  assert.equal(rows([{ name: 'rice, white', left: 2 }], ['name', 'left']), 'name,left\n"rice, white",2');
+});
+EOF
 cat > plans/csv-export.md <<'EOF'
 ---
 generated_at: "2026-01-05T10:00:00Z"
@@ -27,11 +43,11 @@ Print the pantry items as CSV.
 
 ## Current state
 
-`src/items.js` holds the items. There is no export.
+`src/items.js` holds the items. There is no export command.
 
 ## Scope
 
-- A CSV formatter and a page that offers the file.
+- A CSV helper and a command that prints the file.
 
 ## Non-goals
 
@@ -39,7 +55,7 @@ Print the pantry items as CSV.
 
 ## Approach
 
-A pure formatter, then a page that uses it.
+A CSV helper, then a command that uses it.
 
 ## Affected surfaces
 
@@ -51,15 +67,15 @@ A pure formatter, then a page that uses it.
 
 ```yaml
 slice_id: "S1"
-goal: "Format items as CSV"
+goal: "Build a helper that turns records into quoted CSV text"
 primary_owner: "backend-developer"
-non_goals: ["No page"]
+non_goals: ["No command"]
 files_in_scope: ["src/csv.js", "src/csv.test.js"]
-closure_criteria: ["S2 imports the formatter"]
+closure_criteria: ["Commas, quotes and line breaks are quoted"]
 verification_path: ["npm test"]
 planned_tests: ["src/csv.test.js (new)"]
 upstream_dependency: null
-planned_commit_subject: "feat: format items as CSV"
+planned_commit_subject: "feat: add a CSV helper"
 status: "pending"
 ```
 
@@ -67,15 +83,15 @@ status: "pending"
 
 ```yaml
 slice_id: "S2"
-goal: "Offer the CSV file on a page"
-primary_owner: "frontend-developer"
-non_goals: ["No styling"]
-files_in_scope: ["src/page.js", "src/page.test.js"]
-closure_criteria: ["The browser check passes"]
-verification_path: ["npm run e2e"]
-planned_tests: ["src/page.test.js (new)"]
+goal: "Print the pantry as CSV"
+primary_owner: "backend-developer"
+non_goals: ["No options"]
+files_in_scope: ["src/export.js", "src/export.test.js"]
+closure_criteria: ["The command prints a header and one line an item"]
+verification_path: ["npm test"]
+planned_tests: ["src/export.test.js (new)"]
 upstream_dependency: "S1"
-planned_commit_subject: "feat: offer the CSV file"
+planned_commit_subject: "feat: print the pantry as CSV"
 status: "pending"
 ```
 

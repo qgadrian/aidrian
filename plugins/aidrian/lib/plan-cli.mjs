@@ -242,7 +242,7 @@ function noteEdit(plan, block, status, note, where) {
   if (end < block.to && !/^(?:#|[\w"'][^:]*:(?![^ \t]))/u.test(plan.texts[end])) refuse(`${where} has a notes: field whose end cannot be told`);
   while (plan.texts[end - 1].trim() === '') end -= 1;
   const whole = (insert) => (plan.lines.slice(at, end).join('') === insert ? [] : [{ at, remove: end - at, insert: [insert] }]);
-  const value = plan.texts[at].slice('notes:'.length).trim();
+  const value = uncommented(plan.texts[at].slice('notes:'.length).trim());
   const rest = plan.texts.slice(at + 1, end);
   if (note === '' || (rest.length === 0 && EMPTY.test(value))) return whole(line);
   if (rest.length === 0) {
@@ -250,9 +250,12 @@ function noteEdit(plan, block, status, note, where) {
     return old.split('\n').at(-1) === note ? [] : whole(`notes: ${JSON.stringify(old ? `${old}\n${note}` : note)}${eol}`);
   }
   const added = addedLines(value, rest, note) ?? refuse(cannotAdd(where));
-  return rest.at(-1) === added.at(-1) ? [] : [{ at: end, remove: 0, insert: added.map((text) => `${text}${eol}`) }];
+  const item = /^ *- +(.*)$/u.exec(rest.at(-1))?.[1];
+  return rest.at(-1) === added.at(-1) || (value === '' && item && oneLineValue(uncommented(item)) === note) ? [] : [{ at: end, remove: 0, insert: added.map((text) => `${text}${eol}`) }];
 }
 
+// A field's value without the comment after it, which goes when the value changes, as a status line's does.
+const uncommented = (value) => /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?!["'])(?:(?!(?:^|\s)#).)*)(?:(?:^|\s+)#.*)?$/u.exec(value)?.[1].trim() ?? value;
 const EMPTY = /^(?:""|''|~|null|[|>][+-]?)?$/u;
 const cannotAdd = (where) => `${where} has a notes: value a line cannot be added to; planning-agent edits it, or --note '' clears it first`;
 

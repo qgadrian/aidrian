@@ -214,6 +214,10 @@ test('--note keeps what the notes field holds, in each shape it can add to, and 
     ["notes: 'it''s'", 'notes: "it\'s\\nx: \\"y\\""'],
     ['notes: plain words', 'notes: "plain words\\nx: \\"y\\""'],
     ['notes:', 'notes: "x: \\"y\\""'],
+    ['notes: "" # what a run found', 'notes: "x: \\"y\\""'],
+    ['notes: "a # b"   # why', 'notes: "a # b\\nx: \\"y\\""'],
+    ['notes: | # why\n  one', 'notes: | # why\n  one\n  x: "y"'],
+    ["notes:\n  - one\n  - 'x: \"y\"'", "notes:\n  - one\n  - 'x: \"y\"'"],
   ]) {
     const fx = fixture(t, plan(before));
     await accepted(fx, 'set', fx.file, 'S1', 'pending', '--note', 'x: "y"');
@@ -222,7 +226,7 @@ test('--note keeps what the notes field holds, in each shape it can add to, and 
     await accepted(fx, 'set', fx.file, 'S1', 'pending', '--note', 'x: "y"');
     assert.equal(fx.read(), plan(after), before);
   }
-  for (const notes of ['notes: [one, two]', 'notes: "one" # why', 'notes: "one\n  two"', 'notes: |2\n  one', 'notes: &a one']) {
+  for (const notes of ['notes: [one, two]', 'notes: "one" two', 'notes: "one\n  two"', 'notes: |2\n  one', 'notes: &a one']) {
     const fx = fixture(t, plan(notes));
     await refused(fx, ['set', fx.file, 'S1', 'complete', '--note', 'x'], /notes: value a line cannot be added to; .*--note '' clears it first/u);
   }

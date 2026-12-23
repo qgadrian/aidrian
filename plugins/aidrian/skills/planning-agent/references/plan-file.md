@@ -101,7 +101,7 @@ acceptance_criteria_covered:
   - "AC1"
   - "AC2"
 status: "pending"                # one of: pending | in_progress | complete | blocked
-notes: ""                        # free-form notes added during execution; safe to overwrite on re-entry
+notes: ""                        # free-form notes added during execution; a later run adds to them and keeps what is there
 ```
 
 ## Decision-complete definition

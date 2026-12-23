@@ -1911,8 +1911,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   settings and instruction files, unless it lies in the session's own worktree, a state folder above, or its attempt
   folders. A repository under a dot folder, such as `~/.dotfiles`, still writes itself when it is the session's worktree.
   The refusal of such a dot entry names where scratch files go instead, by their paths: the temporary folders, then
-  each state folder's `tmp/`. A host's own job folder under its dot folder is one, and an agent told only that the Human
-  alone may write there tried the same write three times in a run.
+  each state folder's `tmp/`, since an agent told only that the Human alone may write there tried the same write three
+  times in a run.
+  A host's job folder is such an entry, but for the scratch folder the host gave this very session, which
+  its adapter tells from the host's own records (`sessionScratch`): on Claude Code `~/.claude/jobs/<id>/tmp/`
+  ([the job scratch folder](providers/claude-code.md#the-job-scratch-folder)); OpenCode and Codex declare none.
+  It passes as the temporary folder does, by the shell and the file tools, host and instruction files refused, and a
+  refused write elsewhere in the jobs folder names it first. The job's records beside it, every other session's job
+  folder, a scratch folder that is a link or lies past one, and a file in it with another hard link stay refused, and a
+  pending or unreadable hold passes none of it. Accepted residual: a glob there is not judged for a hard link.
   A write through a hard link to a refused file counts as one to it, and a link a command makes (`ln`, `ln -s`,
   `cp -s`, `cp -l`) is judged by the path it points at: it is refused when that path is refused or outside the places.
   A refused entry, host file, instruction file, or `.git` part is compared by its fold (`foldPath` in `lib/fs.mjs`), case and Unicode form folded.

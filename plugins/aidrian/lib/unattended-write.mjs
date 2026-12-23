@@ -12,7 +12,7 @@
 // (lib/unattended-shell.mjs shellWrites): a target built from a variable, a link a command makes, and a program that
 // writes its own config.
 
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 
@@ -26,7 +26,7 @@ import { foldCase, foldPath, globParts, isWithin, joinSpelled } from './fs.mjs';
 import { gitConfigFiles, gitFolders, repositoryCheckouts, runGit, underGit, withGitFacts } from './git.mjs';
 import { GLOB_WORD, globStarts, sameFile } from './glob-links.mjs';
 import { globReaches, modeTargets, sessionWorktrees, startedFolder, stateFolders, storeMatch } from './handoff-guard.mjs';
-import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, transcriptFolders } from './hosts/index.mjs';
+import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, sessionScratch, transcriptFolders } from './hosts/index.mjs';
 import { issueForgeDenial } from './issue-forge-guard.mjs';
 import { worktreesDir } from './project.mjs';
 import { isDraftName } from './review/drafts.mjs';
@@ -57,8 +57,9 @@ const REFUSED_NAME = new RegExp(String.raw`(?<![\w.-])(?:${[...STARTUP, ...ZSH_S
 // A host's transcripts, beside which it may keep a session's saved tool output.
 const TRANSCRIPTS = 'the host\'s session transcripts, the proof that a Human typed into a session';
 // A text that names a dot entry of the home folder.
-// A home dot entry no other entry names, such as a host's own job folder: an agent told its scratch folder is there
-// writes it again, so its refusal names the places scratch work goes instead (sayer scratch).
+// A home dot entry no other entry names, such as a host's own job folder but for the session's own scratch folder in it
+// (ownScratch): an agent told its scratch folder is there writes it again, so its refusal names the places scratch work
+// goes instead (sayer scratch).
 const HOME_DOT_ENTRY = 'a dot file or folder of the user\'s home folder';
 const HOME_DOT = /(?:^|[^\w$])(?:~|\$HOME\b|\$\{HOME\})\/\./u;
 // A path in a text, such as code an interpreter runs: absolute, or from the home folder.
@@ -135,6 +136,8 @@ const refuser = (list) => (file, what, folder = false, allows = null, always = f
 //     and `reviews` pass, even inside a temporary folder, as a state folder under /tmp is. `checkouts`: every checkout of
 //     the mark's repository, where a temporary folder passes nothing either, so a checkout under /tmp keeps its own rules;
 //     with checkouts git cannot list, no temporary folder passes. A main checkout that is no git repository has none.
+//   - scratch: where a host gives a session a scratch folder (hosts/index.mjs sessionScratch), whose own one passes as a
+//     temporary folder does (ownScratch).
 //   - made: the task worktrees `aidrian worktree new` made in the session (madePlaces), each kept as `worktree` is.
 //   - refused, each refused wherever it lies, and `later()`, the user's and the system's git config as git names them
 //     (git.mjs gitConfigFiles), read only for a target that would pass.
@@ -152,7 +155,7 @@ function placesOf({ cwd, mark, project, config, base, own = null, env = process.
   if (!limited && !project) return null;
   try {
     const user = home ?? userInfo().homedir;
-    const places = { limited, pending: mark.pending === true, specific: [], reviews: [], worktree: null, worktreeCommon: null, made: [], temp: [], states: [], refused: [], nested: [], home: real(user), issue: null, issueHeld: issueHeld(mark) };
+    const places = { limited, pending: mark.pending === true, specific: [], reviews: [], worktree: null, worktreeCommon: null, made: [], temp: [], scratch: [], states: [], refused: [], nested: [], home: real(user), issue: null, issueHeld: issueHeld(mark) };
     const refuse = refuser(places.refused);
     userRefused(refuse, user, env);
     let named;
@@ -261,7 +264,17 @@ function ownPlaces(places, { mark, project, config, base, own, home, temp, sessi
   }
   const states = stateWork(places, { project, config, base, home }, refuse);
   if (repo) madePlaces(places, { repo, checkouts, folders: [worktreesDir(project, { config })], recorded: () => sessionWorktrees(states, session, [...project.checkouts, ...(checkouts ?? [])], config.session.handoff.maxChain) }, refuse);
-  places.temp = unknown || (repo && !checkouts) ? [] : (temp ?? [tmpdir(), '/tmp']).filter(absolute).map(real);
+  if (unknown || (repo && !checkouts)) return;
+  places.temp = (temp ?? [tmpdir(), '/tmp']).filter(absolute).map(real);
+  places.scratch = sessionScratch({ session, home: home ?? userInfo().homedir }).map(({ under, read }) => ({ under: real(under), read, folders: null }));
+}
+
+// The scratch folders a host gave the session, for a write to the real, case-folded path `target`: none, and no record
+// read, unless it lies where a host keeps them (`places.scratch`); read once a call. One that is a link, or lies past one,
+// leads anywhere, so it is none.
+function ownScratch(places, target) {
+  return places.scratch.filter(({ under }) => isWithin(under, target))
+    .flatMap((each) => (each.folders ??= each.read().filter((folder) => canonical(folder) === folder).map(real)));
 }
 
 // The task worktrees `aidrian worktree new` made in the session (`recorded()`, handoff-guard.mjs sessionWorktrees), each
@@ -642,9 +655,11 @@ const HELD_CHECKOUT = 'a folder that holds a checkout of the repository, whose r
 // its handoff briefs, quorum ledgers, and other sessions' files from the session. Elsewhere in it, a host file some host
 // loads from any depth is refused (TEMP_HOST), judged as a confined clone is (nestedHit), with each temporary folder
 // that holds the target as a root, and so is an instruction file a host loads from every folder above a session
-// (instructionHit).
+// (instructionHit). The session's own scratch folder (ownScratch) passes as a temporary folder does, though it lies in a
+// dot folder of the home folder, but for a file with another hard link.
 function placeOf(target, spelled, places, { holds = true } = {}) {
-  const own = [...places.specific, places.worktree, ...(places.made ?? []), ...places.temp].includes(target);
+  const scratch = ownScratch(places, target);
+  const own = [...places.specific, places.worktree, ...(places.made ?? []), ...places.temp, ...scratch].includes(target);
   const hit = refusedHit(target, spelled, places.refused, { own, holds }) ?? nestedHit(target, places.nested ?? [], spelled);
   if (hit) return { refused: hit };
   // A folder that holds a checkout of the repository git lists, wherever it lies, as a temporary folder above a sibling
@@ -657,13 +672,27 @@ function placeOf(target, spelled, places, { holds = true } = {}) {
   const holder = [...places.specific, ...places.reviews, places.worktree, ...(places.made ?? [])].find((dir) => dir && isWithin(dir, target));
   if (holder) return gitEntry(holder, target, spelled) ?? passes();
   const below = isWithin(places.home, target) ? path.relative(places.home, target).split(path.sep)[0] : '';
-  if (below.startsWith('.')) return { refused: { what: HOME_DOT_ENTRY, spelled, scratch: true } };
+  const inScratch = scratch.some((dir) => isWithin(dir, target));
+  if (below.startsWith('.') && !inScratch) return { refused: { what: HOME_DOT_ENTRY, spelled, scratch: true } };
+  if (inScratch && hardLinked(spelled)) return { refused: HARD_LINKED };
   if (places.limited) return passes();
   const held = [...(places.states ?? []), ...(places.checkouts ?? [])].some((dir) => isWithin(dir, target));
-  const temp = held ? [] : places.temp.filter((dir) => isWithin(dir, target));
+  const temp = held ? [] : [...places.temp, ...scratch].filter((dir) => isWithin(dir, target));
   // `links: []`: a temporary folder has no git index whose links nestedLinkHit would list.
   if (temp.length) return nestedHit(target, temp.map((root) => ({ root, links: [] })), spelled) || instructionHit(target, spelled, temp) ? { refused: TEMP_HOST } : passes();
   return { outside: true };
+}
+
+// A file of the session's scratch folder with a second hard link: the folder shares a disk with the host's records and
+// settings, so the other name may be one of them.
+const HARD_LINKED = { what: 'a file of its scratch folder with another hard link, so the write may change a file elsewhere' };
+function hardLinked(file) {
+  try {
+    const stat = statSync(file);
+    return stat.isFile() && stat.nlink > 1;
+  } catch {
+    return false;
+  }
 }
 
 // A host file some host loads from any depth (hosts/index.mjs nestedProtected), in a temporary folder: a host that reads
@@ -905,15 +934,18 @@ function sayer(input, human, opaque, mark) {
   const verb = opaque ? 'may change' : 'writes';
   let suffix = '';
   let list = 'its own worktree or its attempt\'s folders, a task worktree `aidrian worktree new` made in it, the state folders it writes by hand (plans, tmp, handoffs, quorum, a review manifest or capture, and a persona audit\'s report, sidecar, or screenshots), and the temporary folder';
-  let scratch = '';
+  let scratch = () => '';
   const deny = (match, why, remedy = null) => ({ match, reason: projectRuleReason(input, `${why}${suffix}`, human, 'to make that change, or where the work should go instead', { mark, remedy }) });
-  const refusedWhy = (entry, shown) => `it ${verb} ${shown}, ${entry.what}, which a session no Human attends never changes; only ${human} does${entry.scratch ? scratch : ''}`;
+  const refusedWhy = (entry, shown) => `it ${verb} ${shown}, ${entry.what}, which a session no Human attends never changes; only ${human} does${entry.scratch ? scratch() : ''}`;
   return {
     verb,
     hold(found) {
-      // The folders a scratch file may go in, by their paths: the temporary folders, then each state folder's tmp.
-      const folders = [...found.temp, ...found.specific.filter((dir) => path.basename(dir) === 'tmp')];
-      if (folders.length > 0) scratch = `; write scratch files in ${folders.join(' or ')} instead`;
+      // The folders a scratch file may go in, by their paths: the session's own scratch folder, when the refused write
+      // made the guard read it (ownScratch), the temporary folders, then each state folder's tmp.
+      scratch = () => {
+        const folders = [...found.scratch.flatMap((each) => each.folders ?? []), ...found.temp, ...found.specific.filter((dir) => path.basename(dir) === 'tmp')];
+        return folders.length > 0 ? `; write scratch files in ${folders.join(' or ')} instead` : '';
+      };
       if (found.pending) suffix = '; a project start is in progress, and until the gate files the new session\'s own mark, every session it did not list before the start is held this way';
       else if (found.limited) suffix = '; its unattended mark cannot be read, so it is held this way';
       if (found.limited) list = 'anywhere but the entries refused wherever they lie';
@@ -934,7 +966,7 @@ function sayer(input, human, opaque, mark) {
       return null;
     },
     deny,
-    scratch: () => scratch,
+    scratch: () => scratch(),
   };
 }
 

@@ -2912,6 +2912,8 @@ The probe does not follow skill instructions or test model selection.
   With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
   folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
   OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
+  So the adapter declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields): an unattended session's scratch work
+  goes in the temporary folder or its state folder's `tmp/`, which a refusal names.
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.

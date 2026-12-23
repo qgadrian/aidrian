@@ -1044,7 +1044,7 @@ test('a settled bot answer stands through a later step without the bot and throu
 });
 
 test('a bot answer held by its card, recorded with no word on its threads, is read again on the same head with no new request', async (t) => {
-  // process-proof: the head commit stays the same while the step goes from fix_required to received.
+  // process-proof: the step reads the bot's answer again for the very commit a real checkout is on.
   const r = repo(t, { change: (write) => write('src/app.js', 'b\n') });
   const off = () => ({ ok: false, reason: 'the codex CLI is not installed' });
   const requests = [];

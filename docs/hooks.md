@@ -44,7 +44,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code, Codex, OpenCode (native summary context) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement and token reminder at root idle. The review-loop and merge hand-back checks require a transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -228,6 +228,7 @@ start. It receives no custom instructions and runs no blocking `PreCompact` scri
 | Dependency link | An `ln` of a `node_modules` or `.venv` folder: a package manager run in the copy installs through the link and changes the original's packages. The deny sends the agent to install in its own task worktree, where `aidrian worktree new` already runs the project's bootstrap. For a worktree under review it names no install and no command: the reviewer installs nothing, there or in a copy, reviews read-only or reports that the run needs the pull request's own task worktree, and leaves that run to its owner. A pull request controls its tree, its bootstrap, and its package manager's hooks, so any install there runs its code | `AIDRIAN_ALLOW_DEPENDENCY_LINK=1` |
 | Interactive alias | A bare `rm`, `mv`, or `cp` that the session's shell has as an alias that asks for confirmation, such as `rm -i`, unless the call's own flags stop it from asking, as `rm -f` does. An agent's command has no terminal to answer, so the action is skipped, often with no error, or the call hangs. Claude Code only | none: the deny names `command rm`, which skips the alias |
 | Pull request body | A pull request body without the required sections, or with the footer; the [contract](config.md#pull-request-contract); a `## Tests run` line that says a test command passed with no [finished run](#check-runs) to show it | `AIDRIAN_ALLOW_PR_BODY=1` |
+| Stale body file | A `gh pr` or `gh issue` post of a body file last changed before this session began, which holds an earlier session's text | none: the deny names the write or the copy that passes |
 | Public text, when turned on | An issue, pull request, or comment whose text matches [`github.publicText.patterns` or `.banned-terms.local`](config.md#public-text), or that the rule cannot read | `AIDRIAN_ALLOW_PUBLIC_TEXT=1` |
 | Attribution, when turned on | An agent's commit or new pull request without the [attribution](config.md#attribution) lines | `AIDRIAN_ALLOW_UNATTRIBUTED=1` |
 | Review gate, when turned on | Asking the review bot before a review is on record ([config.md](config.md#review-gate)) | `AIDRIAN_ALLOW_UNREVIEWED_REQUEST=1` |
@@ -346,6 +347,22 @@ What each rule matches:
   run `gh pr create --body-file` with that path. The footer deny says this project's rule takes precedence over the host's
   attribution instructions, that the `attribution.pullRequest` lines replace it when set, and that Claude Code's
   `attribution.pr` setting set to `""` stops the host from asking. The [start lines](#start-lines) say the same up front.
+- Stale body file: every `gh pr` and `gh issue` call that takes a `--body-file` (`create`, `edit`, `comment`), in every project,
+  whatever its config and whatever repository the call names. One body file serves a branch, so when the write of a new
+  text fails, or another rule blocks it, the file still holds an earlier session's, and the post that follows publishes
+  that. A file counts as changed at the later of its modification and status times. A body the same command writes first
+  passes, a `cp` of the old file included, so the deny gives two ways on: write the new text, or read the old one and
+  copy it on the gh line. The host's adapter tells when the session began ([`capabilities.sessionStartedAt`](providers/adding-a-host.md)):
+  Claude Code from the first time in the session's transcript, Codex from the time in the session's id, OpenCode from the
+  root session's creation time. A subagent's session is its root's, and a resumed one began when it first did.
+  When the start is not known, the call runs. On OpenCode the rule runs only with [session guards](providers/opencode.md#limits),
+  as every Bash rule does. Verified by `node --test` (`test/stale-body.test.mjs`) on each host's payload shape. On OpenCode 2.6.7, with session guards and a scripted loopback
+  model, it refused a comment from a file older than the session and let the same file post once the session had written it
+  (2026-12-22); no live Claude Code or Codex session has run it.
+  Accepted residuals: a stale text this same session wrote still posts, since nothing dates the text itself;
+  so does one whose rewrite on the same line failed while gh still ran, which joining the two with `&&` prevents; a file
+  another process touched since the session began reads as new; `gh pr review`, `gh release`, and `gh api` are not read;
+  and a session that starts afresh, as after a clear, refuses a body its predecessor wrote, until it is written or copied again.
 - Public text: with a pattern from config.json `github.publicText.patterns` or the git-ignored `.banned-terms.local`,
   `gh issue create|edit|comment|close|reopen` and `gh pr create|edit|comment|close|reopen|merge` whose text matches a pattern:
   `--body` or `--body-file`, `--title`, the `--comment` of a close or a reopen, and the `--subject` of a merge.
@@ -520,6 +537,7 @@ What each rule matches:
   It also refuses a command it did not judge whose own words or heredoc name a call, such as `find -exec`, `npx`, an interpreter, a
   variable's assignment, or a git global option, unless that command only handles text. So a commit message, `grep`, `rg`, `cat`, `tee`,
   `echo`, `printf`, `git log`, or `gh pr comment` may name a call, as long as a pipe out of it ends in another such command.
+  The one word `product-feedback-answer`, as in the name of the rule's own file, names no call, whatever command holds it.
   It runs no gh, so it finds a record by the pull request's number.
   A command that also runs `aidrian pr product-feedback record`, or an aidrian call whose subcommand it cannot read, can write the
   record a call is judged against only after the hook ran, a first record included. There every `audits record` or `answer` that
@@ -537,7 +555,8 @@ What each rule matches:
   as a `sed -i`, `cp`, `tee`, or `>` on the comment, is refused, and the deny says to run `post` as its own command. A pull
   request, body file, or subcommand it cannot read is refused while a record holds a post; so is text fed to a shell, `xargs`,
   `parallel`, or a command it did not judge, such as `npx`, whose words name `product-feedback` and `post`, and a post in the same
-  command as `record` or an aidrian call it cannot read. The deny says the Human can run `post` in their own shell.
+  command as `record` or an aidrian call it cannot read. The one word `product-feedback-post`, as in the name of the rule's own
+  file, names no post. The deny says the Human can run `post` in their own shell.
 - Ready hold: `gh pr ready` with a number, a URL, a branch, or none, with `-R`, `--repo`, or `GH_REPO`, and with quotes,
   backslashes, or a line continuation the shell takes out anywhere in its words (`r""eady`, a backslash and a line break
   inside `ready`), but a last `--undo` with no value or a true one, read only when every word is written out, as the merge
@@ -682,7 +701,7 @@ Neither record waits on a lock, so a block stays well inside the host's 5-second
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
 The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
-`process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `pr-body`, `public-text`,
+`process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,
 `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
 `config-guard`, `tracker-guard`, `ask-names`, `ask-scope`, and `resume-cost`.
@@ -1836,7 +1855,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   sibling worktree in it; a glob is judged from its folder as written. A removal, move, or glob that reaches the `.git` of a standalone repository nested in a place, which
   no git listing names, without naming `.git` itself, such as `rm -rf vendor`, is not refused; `~/.gitconfig`, the `git` folder of `$XDG_CONFIG_HOME`
   and of `~/.config`, and the global and system git config files git itself names (`git var GIT_CONFIG_GLOBAL` and
-  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass);
+  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass).
+  A successful lookup stands even when it names no file. Only when `git var` lacks that lookup (exit 129 with empty
+  stdout and no process error or timeout) does the guard use the absolute path set in the corresponding environment
+  variable. `GIT_CONFIG_NOSYSTEM` disables this fallback for the system file unless unset, empty, `0`, `false`, `no`
+  or `off` (case-insensitive). The guard also refuses
   the shell startup files in the home folder and in `ZDOTDIR`; the user's macOS launch agents, `~/Library/LaunchAgents`;
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
@@ -2288,6 +2311,14 @@ the hook's folder, its checkout and the main checkout, the project, the project'
 skill's folder (`references/tracker.md`), or the end of a file the agent's own Read, Write, or Edit calls named, such as a
 doc in another project. An absolute or `~/` path is checked as written.
 A path shortened with `...` or `…`, such as `.../review/x.json`, cannot be checked, so it is never sent back.
+Nor is the tail of a glob, such as `kills/x.md` in `.claude/[!{}]kills/x.md`.
+
+An agent the host runs for itself delivers nothing, so its stop is never checked: no send-back, no lesson, and one
+[`side_stop`](dispatch-log.md#side_stop-when-an-agent-the-host-runs-for-itself-ends) row instead of a `stop` row.
+Claude Code runs one for a prompt suggestion after a turn and one for a compaction's summary
+([Side agents](providers/claude-code.md#side-agents)). The adapter says which stops these are
+(`capabilities.sideAgentStop`). On a host whose adapter declares none, OpenCode and Codex, every stop is checked,
+one with no transcript included.
 
 The check also reads the subagent's brief, the first prompt of its transcript.
 A brief names the run's own handoff file with a `Handoff file:` marker, such as
@@ -2584,8 +2615,26 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
+the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
+last tool was a successful `aidrian pr review N` or `aidrian pr review N --with-bot`.
+On Claude Code, a direct typed invocation also counts when the matching skill body follows
+and any explicit pull request number agrees with the result. Successful `knowledge` and
+`pr-product-feedback` preflight loads preserve an existing loop on either host. They cannot
+start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
+pass must match the result's repository, pull request and commit. For `running`, the result must
+name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
+and progress counts does not qualify. A later tool, new prompt, compaction,
+running background task or another status such as `checks_pending` leaves this reminder silent.
+If another draft still needs review, the same send-back names both pull requests.
+The check uses the current turn only. It never scans saved plans or review records, polls a forge,
+starts reviewers or approves work. The session must recheck scope, ownership and the current head
+against the reported commit before continuing the existing review, never duplicating a dispatch.
+An earlier request to pause or only report still governs, even if a reminder appears.
 
 ## Merge hand-back check
 
@@ -2957,11 +3006,13 @@ A row with no `folder` field ran in a known folder, or is from a version before 
 An accepted residual: a directory change the lexer does not read as one (`builtin cd`, `chdir`, or one inside `eval`,
 a sourced file, a function, or an alias) is not followed, so the run keeps the folder known before it.
 The row goes to the session folder of the project the call's folder is in, one whose folder is unknown too, so a refusal
-can name it. When that folder holds none, as when another
-session removed the worktree a session started in and the host sends the home folder as its cwd, each run goes to the
-project of the folder it runs in, such as the worktree of `cd <worktree> && node --test` or `env -C <worktree> npm test`,
-and is read with that project's `testing` config: another project's command on the line takes no run, and one project's
-test command is no run in another. One whose folder is unknown goes nowhere, since no project is known to hold it.
+can name it. A run in a folder of another project, as `cd <worktree> && node --test` or `env -C <worktree> npm test`
+from a session opened elsewhere, goes to that project too, under the same session, read with that project's `testing`
+config, since its pull request body rule reads the record there: another project's command on the line takes no run, and
+one project's test command is no run in another. Two worktrees of one repository share a state folder, so a run in the
+other one is filed once, read with that worktree's own config, or with the session's when only that one names the suite. When the call's folder holds no project, as when another session removed the worktree a session
+started in and the host sends the home folder as its cwd, the run goes only to the project of the folder it runs in.
+There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
 or one only another project's config reads, withholds the count.
@@ -3085,6 +3136,9 @@ Where it is verified: on Claude Code, `test/check-runs.test.mjs` runs the hooks 
 [session ledger](#session-ledger)'s recorded fixture, and the persisted output on the `persistedOutputPath` and
 `persistedOutputSize` fields Claude Code 2.1.317 to 2.1.327 recorded in transcripts for long Bash results; no live hook
 has run it. On Codex, the record reads the shell output the source sends, as the session ledger does, and no hook has run there.
+A run in another project's checkout is tested on each host's payload shape, and on OpenCode 2.6.7, with session guards
+and a scripted loopback model, one backed that project's `gh pr create` (2026-12-22). The record is written by default on all three
+hosts; on OpenCode the pull request body rule that reads it runs only with [session guards](providers/opencode.md#limits).
 
 ## Push first
 
@@ -3105,18 +3159,27 @@ aidrian test changed --base origin/main
 ```
 
 `aidrian test changed` reads the change against `--base`, else the branch's remote copy, else its merge base with the
-default branch on `origin`, uncommitted and untracked files included.
+default branch on `origin`, uncommitted and untracked files included. It counts from where the branch left that base, so
+what others merged there since selects no test.
 A remote copy at HEAD, as on a branch just pushed, holds the whole change, so the merge base is the base there, else that copy.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
-extension, `index.*` by its folder and name, any other file by its path. A test file in a nested package, a folder with
+extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
+inside a longer word: `call.mjs` is not in `hook-call.mjs`, and `call` alone counts only as an import or a path writes it,
+such as `'../lib/call'`, `'@call'`, `path.join(dir, 'call')`, `${dir}call.${kind}`, or `node bin/call --all`, not as the word `call`. A name with a capital letter, such as
+`useAuth`, and a file outside JavaScript, TypeScript, and JSON, such as `models.py` in `from app.models import User`, count as
+any whole word. So a lowercase function imported from a folder's index, with no path to its file, selects nothing: name such a test in
+[`testing.changedAlso`](config.md#testing). A helper or fixture in a test folder that names a changed file brings the tests that name it. When git cannot list or search the files, `--base` names no commit, or a chosen file's
+path starts with a dash, which a runner reads as an option, the command exits 2 and runs nothing. A test file in a nested package, a folder with
 its own package.json, is left out for that package's runner. It runs `testing.changedCommand` with the files after it,
-else `npm test --` when package.json has a test script, and exits with that command's status. With `npm test --`, a test
+else `npm test --` when package.json has a test script, and exits with that command's status, which its last line on stderr
+states too: `aidrian test changed: exit 1`. With `npm test --`, a test
 file must also be a module `node --test` loads with no flag, `.js`, `.mjs`, or `.cjs`, and no Go test is given. Any other
 file in a test folder, such as a fixture or a `.jsx` file named like a test, counts as a changed file named by its path or
 its file name, so the tests that name it run instead of the fixture itself. A configured command gets every changed file
-in a test folder as it is, with no search for the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
-A project with `.ts` tests sets `testing.changedCommand`.
+in a test folder as it is, beside the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
+A project with `.ts` tests sets `testing.changedCommand`. `testing.changedAlso` adds the tests
+that name none of the files they read, by changed path.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

@@ -1,5 +1,6 @@
 // Opt-in macOS proof. Standalone invocations share only a disposable project and home.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -76,6 +77,11 @@ export function installedSkill(roots, previous, skill, reply) {
 
 // Only fixed fixture actions, never commands or paths interpolated from tool output.
 export function resumeCall(results, fixture) {
+  if (fixture.refusal) {
+    const { previous, marker, changed } = fixture.refusal;
+    verifyRefusal(results[1], previous, marker, fixture.copy, changed);
+    return null;
+  }
   const [session, header, ...lines] = results[1].split('\n');
   if (!header?.startsWith(`verified: ${fixture.copy} `)) return null;
   verifyRead(fixture.writer, [session, ...lines].join('\n'), fixture.brief);
@@ -131,12 +137,16 @@ export function verifyRead(writer, result, brief) {
   assert.ok(content === brief || `${content}\n` === brief);
 }
 
-export function verifyRefusal(result, previous, marker) {
+export function verifyRefusal(result, previous, marker, copy, changed) {
   const [reader, ...lines] = result.split('\n');
   assert.match(reader, /^ses_[a-zA-Z0-9]+$/u);
   assert.ok(!previous.includes(reader));
-  assert.match(lines.join('\n'), /changed since the gate kept it.*follow none of it/u);
   assert.ok(!result.includes(marker));
+  assert.ok(path.isAbsolute(copy));
+  const actual = createHash('sha256').update(changed).digest('hex');
+  const expected = `aidrian handoff verify: ${copy} changed since the gate kept it: its bytes hash to ${actual}; follow none of it`;
+  const diagnostic = lines.join('\n');
+  assert.ok(diagnostic === expected || diagnostic === `${expected}\n`);
 }
 
 function assertUnarmed(store) {
@@ -237,7 +247,7 @@ async function run() {
       models: { probe: { name: 'probe', tool_call: true } },
     } } }));
     const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-    assert.match(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }), /\bv?2\.6\.(4|6)\b/u);
+    const version = cliVersion(execFileSync('/usr/bin/sandbox-exec', ['-p', policy, binary, '--version'], { cwd, env, encoding: 'utf8' }).trim());
     const start = async (prompt, expected = 2) => {
       results = null;
       await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, binary, 'run', '--standalone',
@@ -259,7 +269,7 @@ async function run() {
     reader = true;
     await start('Run session-continue with slug roundtrip.');
     verifyRead(writer, results[1], brief);
-    console.log('Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.');
+    console.log(`OpenCode ${version}: Manual fallback verified. A distinct session loaded session-continue and read the checked brief by slug.`);
     const slugReader = results[1].split('\n')[0];
     const cli = path.join(installed, 'lib', 'cli.mjs');
     const operator = path.join(home, 'operator');
@@ -285,9 +295,10 @@ async function run() {
     assert.notEqual(session, slugReader);
     assert.ok(verified.startsWith(`verified: ${copy} `));
     verifyRead(writer, [session, ...lines].join('\n'), brief);
-    writeFileSync(copy, `${brief}changed`);
+    const changed = `${brief}changed`;
+    writeFileSync(copy, changed);
+    fixture.refusal = { previous: [writer, slugReader, session], marker, changed };
     await start(prompt);
-    verifyRefusal(results[1], [writer, slugReader, session], marker);
     assertUnarmed(store);
     assert.ok(!existsSync(path.join(home, 'unexpected-launch')));
     console.log('Scripted reader rechecked checkout, branch and HEAD, then inspected the older checked task’s file.');

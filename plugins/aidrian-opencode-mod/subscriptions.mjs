@@ -3,8 +3,10 @@ import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { usage } from './profile-outcomes.mjs';
+import { atLaunchDirectory } from './snapshot.mjs';
 
 export const usageThresholds = [40, 60, 85];
 
@@ -179,28 +181,86 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
   }
 }
 
-export async function subscriptions(options, go, signal, ids) {
-  if (options.enabled === false) return [];
+const localSources = { findCodex, readCodex, recent, publish };
+
+export async function subscriptions(options, go, signal, ids, sources = localSources) {
+  if (options.enabled === false || signal.aborted) return [];
   const jobs = [];
   if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
-    const binary = options.codexBinary ?? await findCodex();
-    if (!binary) return { id: 'openai', name: 'OpenAI · Codex', limits: [] };
-    const limits = await readCodex(binary, signal);
+    const binary = options.codexBinary ?? await sources.findCodex();
+    if (!binary || signal.aborted) return { id: 'openai', name: 'OpenAI · Codex', limits: [] };
+    const limits = await sources.readCodex(binary, signal);
+    signal.throwIfAborted();
     const at = Date.now();
-    if (options.shareLimits === true && !signal.aborted) await publish('openai', limits, at).catch(() => {});
+    if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => ({
-    id: 'anthropic', name: 'Anthropic · Claude', limits: await recent('anthropic', Date.now()),
-  }));
+  if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => {
+    const limits = await sources.recent('anthropic', Date.now());
+    signal.throwIfAborted();
+    return { id: 'anthropic', name: 'Anthropic · Claude', limits };
+  });
   if (options.goLimits !== false) jobs.push(async () => {
     const info = await go();
+    signal.throwIfAborted();
     const at = Date.now();
     const limits = windows([{ ...info?.rolling, kind: 'five_hour' }, { ...info?.weekly, kind: 'seven_day' }], at);
     return { id: 'opencode-go', name: 'OpenCode Go', limits: limits.map(item => ({ ...item, at })) };
   });
-  const results = await Promise.allSettled(jobs.map(job => job()));
-  return results.flatMap(result => result.status === 'fulfilled' && result.value.limits.length ? [result.value] : []);
+  // Discovery and cache reads can outlive cancellation. Keep timely groups in source order.
+  const groups = [];
+  const aborted = Promise.withResolvers();
+  signal.addEventListener('abort', aborted.resolve, { once: true });
+  const reads = jobs.map(async (job, index) => {
+    const group = await job();
+    if (!signal.aborted && group.limits.length) groups[index] = group;
+  });
+  await Promise.race([Promise.allSettled(reads), aborted.promise]);
+  signal.removeEventListener('abort', aborted.resolve);
+  return groups.filter(Boolean);
+}
+
+// One owner per mount. Reactive reruns can supply new objects for the same read.
+export function limitRefresh(show, go, sources) {
+  let previous;
+  let stop;
+  function update(options, revision, location, ids) {
+    const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
+    const codex = codexEnabled(options);
+    const binary = codex ? options.codexBinary : undefined;
+    const inputs = [local, revision, { ...location }, [...ids], options.goLimits !== false,
+      codex, binary, options.shareLimits === true];
+    if (isDeepStrictEqual(previous, inputs)) return;
+    previous = inputs;
+    stop?.();
+    show([], false);
+    if (!local) return;
+
+    const controller = new AbortController();
+    let timer;
+    stop = () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+    // The launch directory can disappear between polls, and a same-path workspace can replace it.
+    function current() {
+      if (controller.signal.aborted) return false;
+      if (atLaunchDirectory(location?.directory, location?.workspaceID)) return true;
+      show([], false);
+      return false;
+    }
+    async function refresh() {
+      if (!current()) return;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+      const groups = await subscriptions(options, () => go(location, signal), signal, ids, sources);
+      // A timeout drops only late sources. A replaced or disposed mount drops the whole batch.
+      if (!current()) return;
+      show(groups, true);
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 120000);
+    }
+    void refresh();
+  }
+  return { update, dispose: () => stop?.() };
 }
 
 export function countdown(ms) {

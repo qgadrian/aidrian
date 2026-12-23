@@ -6,6 +6,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 
+import { headObjects } from '../fs.mjs';
 import { attachLine, findLine, findSessions, heldSessions, listBackground, nameMatcher, readAsked, sessionEnded, sessionFinished, startBackground, startChoice, startFolder, startProject, stopBackground, stopLine, stopOwnBackground } from './claude-code-background.mjs';
 import { agentOverrides, PROJECT_AGENTS, subagentEffort } from './claude-code-agents.mjs';
 import { configDir, MODEL_CHOICES } from './claude-code-config.mjs';
@@ -21,8 +22,31 @@ import { shellAliases } from './claude-code-shell.mjs';
 import { FOREGROUND, findTask, readTask } from './claude-code-tasks.mjs';
 import { trustProblem } from './claude-code-trust.mjs';
 import { responseObjects } from './response.mjs';
+import { readOwnText } from '../fs.mjs';
 
 const agentName = (env) => env.CLAUDE_CODE_AGENT || null;
+const onDisk = (file) => lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+// The agent the session of the transcript `main` runs as, by the `agent-setting` line in its first 8 KB: null with none,
+// as in a session with no --agent, and undefined when the transcript cannot be read.
+function sessionAgent(main) {
+  const head = readOwnText(main, 8 * 1024);
+  if (head === null) return undefined;
+  for (const line of head.split('\n')) {
+    if (!line.includes('"agent-setting"')) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (entry.type === 'agent-setting') return entry.agentSetting || null;
+    } catch {
+      // A line the cap cut, or no JSON: read the next.
+    }
+  }
+  return null;
+}
+function sideAgentStop({ agent_id: id, agent_type: type, agent_transcript_path: own, transcript_path: main }) {
+  if (typeof id !== 'string' || typeof own !== 'string' || typeof main !== 'string') return false;
+  if (path.basename(own) !== `agent-${id}.jsonl` || onDisk(own) || onDisk(own.replace(/\.jsonl$/u, '.meta.json'))) return false;
+  return sessionAgent(main) === (type || null);
+}
 const effort = (env) => env.CLAUDE_EFFORT || null;
 // What a session in a linked worktree reads from the main checkout (the adapter's `mainCheckoutPaths`, below).
 const MAIN_CHECKOUT_PATHS = Object.freeze({
@@ -37,6 +61,16 @@ function agentFolders(checkouts) {
   if (!roots.length) return [];
   const inherited = MAIN_CHECKOUT_PATHS.folders.includes(PROJECT_AGENTS) && roots.length > 1 ? [roots.at(-1)] : [];
   return [roots[0], ...inherited].map((root) => path.join(root, PROJECT_AGENTS));
+}
+
+// When the session of the transcript `file` began, in epoch milliseconds, or null: the first time one of its entries
+// holds, which the first entries, such as the permission mode, do not. In 598 of 600 transcripts it was in the first 64 KB.
+// A subagent's payload names the main session's transcript, and a session forked from another holds that one's entries,
+// with their times.
+const TRANSCRIPT_HEAD = 64 * 1024;
+function firstEntryTime(file) {
+  const times = (headObjects(file, TRANSCRIPT_HEAD) ?? []).map((entry) => (typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : Number.NaN));
+  return times.find(Number.isFinite) ?? null;
 }
 
 // The file a Bash payload's `persistedOutputPath` names, or null unless it is a regular file, by lstat, so no symlink, in a
@@ -435,6 +469,7 @@ export default {
     // { reason, match }, or null (hosts/claude-code-resume.mjs); `dir` keeps the refusals. The agent gate hook asks it
     // before every tool call.
     resumeCost: ({ input, now, dir }) => resumeRefusal(input, { now, dir }),
+    sessionStartedAt: (input) => firstEntryTime(input.transcript_path),
     // The tool calls that end a resume in its transcripts, a file edit or a dispatch: lib/resume-tokens.mjs measures what
     // a session resumed from a brief read before the first of them (docs/handoff.md#the-cost-model).
     workTools: ['Edit', 'Write', 'NotebookEdit', 'Agent', 'Task'],
@@ -473,6 +508,14 @@ export default {
     // leaves such a child out (lib/dispatch-rows.mjs blockingChildren). `taskTypes` are its `background_tasks` types of an
     // agent; a shell task is none. docs/providers/claude-code.md#background-agents.
     wakesOnChildReport: { taskTypes: ['subagent', 'local_agent', 'remote_agent'] },
+    // Whether a SubagentStop comes from an agent the host runs for itself: a prompt suggestion after a turn, or a
+    // compaction's summary. It fires no SubagentStart, carries the main session's agent type, and names a transcript the
+    // host never writes, nor its `.meta.json`, while a dispatched agent has both when it stops (seen on 2.1.355). The
+    // session's own transcript must say it runs as that type, so a dispatched agent of another type is checked even with
+    // its files lost, and a host that keeps no transcripts at all has no stop left unchecked.
+    // Accepted residual: a dispatched agent of the session's own type whose two files are both lost reads as the host's own.
+    // docs/providers/claude-code.md#side-agents.
+    sideAgentStop,
     // A background shell's end reaches the subagent that started it as a task notification, and starts it again after it
     // ended its turn: 280 such wakes in subagent transcripts of 2.1.316 and later, each right after an end_turn. The stop
     // hook lets a handoff file wait for the stop after such a wake (hooks.md#delivery-check); a shell that never ends, such

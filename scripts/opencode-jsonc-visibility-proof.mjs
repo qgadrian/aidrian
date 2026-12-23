@@ -1,9 +1,9 @@
-// Observe the first primary request only. No registration, reload or tool calls.
+// Observe catalog visibility only. No registration, reload or tool calls.
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { run } from './opencode-identity-proof.mjs';
-import { roleProofVersion } from './opencode-proof-version.mjs';
+import { proofVersion } from './opencode-proof-version.mjs';
 
 const sources = ['json', 'md'];
 
@@ -41,7 +41,7 @@ function configure(dir, write) {
 export function verify(events, offer) {
   assert.equal(events.length, 1);
   const [{ version, agents }] = events;
-  roleProofVersion(version);
+  proofVersion(version);
   const expected = sources.flatMap(source => ['control', 'hidden', 'partial'].map(kind => {
     const id = `proof-${source}-${kind}`;
     return { id, mode: 'subagent', description: kind === 'partial' ? 'Changed' : 'Original',
@@ -58,6 +58,8 @@ if (isProofEntry(import.meta)) {
     configure,
     calls: () => [],
     observe({ tools }, { root, index }) {
+      // SHORTCUT: the first offer suffices for visibility. Trace request kind and order independently
+      // of tools to distinguish a title, an empty first primary request and a retry.
       if (!root || index || !tools?.length || offer !== undefined) return;
       const catalog = tools?.find(t => t.function.name === 'subagent')?.function.description ?? '';
       offer = catalog.split('\n').filter(line => line.includes('proof-')).sort();

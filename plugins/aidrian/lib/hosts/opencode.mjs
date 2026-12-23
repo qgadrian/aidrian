@@ -307,6 +307,8 @@ export default {
       }
       return task => owned.has(task.id) && owned.get(task.id) === task.type;
     },
+    // The root session's creation time, which the bridge reads with the session's parents before a guarded shell call.
+    sessionStartedAt: (input) => input.opencode?.started_at,
     promptReply: true,
     contextSample: true,
     agentCallValues,

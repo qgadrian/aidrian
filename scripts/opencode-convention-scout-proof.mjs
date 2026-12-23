@@ -1,5 +1,6 @@
 // Opt-in synthetic project. Search only text delivered to the loopback model.
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +60,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       if (child && body.tools?.length) turns.push(body);
     },
     verify(_, versions, read) {
-      assert.deepEqual(versions, ['2.6.6']);
+      assert.equal(versions.length, 1);
+      const version = proofVersion(versions[0]);
       assert.equal(turns.length, calls.length + 1);
       for (const body of turns) {
         assert.deepEqual(body.tools.map(t => t.function.name).sort(), ['read', 'skill']);
@@ -72,7 +74,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const report = reportFor(results);
       assert.deepEqual(report, { precedent: ['snapshot/current.js'], counterexample: ['snapshot/legacy.js'], alternative: [] });
       for (const [path, text] of Object.entries(snapshot)) assert.equal(read(path), text);
-      console.log(JSON.stringify({ agent, report }));
+      console.log(JSON.stringify({ version, agent, report }));
     },
   });
 }

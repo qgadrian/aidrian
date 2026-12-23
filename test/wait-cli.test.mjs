@@ -4,7 +4,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -64,6 +64,75 @@ test('a task that ends during the wait returns at once, with its exit code and t
     status: 0, out: ['ended b0l303d88', 'exit code: 7', 'last lines of its output (at most 40):', '| pushing', '| done'], err: [],
   });
   assert.equal(time.waited(), 4, 'no second longer than the task took');
+});
+
+// The transcript the host keeps of SESSION under `base`, with a row for each of `rows`, and `agent`'s with its own.
+function transcript(base, rows, agent) {
+  const folder = path.join(base, 'config/projects/-work-app', ...(agent ? [SESSION, 'subagents'] : []));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, agent ? `agent-${agent}.jsonl` : `${SESSION}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+}
+const started = (id, file, more = {}) => ({ type: 'user', sessionId: SESSION, toolUseResult: { stdout: '', backgroundTaskId: id, backgroundOutputPath: file }, ...more });
+
+test('a task of a resumed session is found where the session`s own transcript says the host writes it', async (t) => {
+  const { base, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const file = put('bresumed', 'late\n\n[exited with code 4]\n', OTHER);
+  assert.equal((await wait(['bresumed'], { env })).status, 2, 'no transcript names it, so it may be another session`s');
+  transcript(base, [started('bresumed', file)]);
+  assert.deepEqual((await wait(['bresumed'], { env })).out.slice(0, 2), ['ended bresumed', 'exit code: 4']);
+  assert.equal(findTask({ id: 'bother', env }), null, 'another task beside it, which this transcript does not name');
+  // A subagent's own transcript names what it started.
+  transcript(base, []);
+  transcript(base, [started('bresumed', file, { isSidechain: true })], 'a1');
+  assert.equal(findTask({ id: 'bresumed', env }), file);
+  symlinkSync(path.join(base, 'config'), path.join(base, 'config-alias'));
+  assert.equal(findTask({ id: 'bresumed', env: { ...env, CLAUDE_CONFIG_DIR: path.join(base, 'config-alias') } }), file, 'a config folder that is a link');
+  // The session's own folder comes first.
+  const own = put('bresumed', 'own\n');
+  assert.equal(findTask({ id: 'bresumed', env }), own);
+});
+
+test('a subagent`s transcript that cannot be read hides no other one', (t) => {
+  const { base, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const file = put('bseen', 'x\n', OTHER);
+  const agents = path.join(base, 'config/projects/-work-app', SESSION, 'subagents');
+  transcript(base, []);
+  transcript(base, [started('bseen', file)], 'a1');
+  transcript(base, [], 'a2');
+  // Times of their own, so the one that cannot be opened is always tried first.
+  utimesSync(path.join(agents, 'agent-a1.jsonl'), 1000, 1000);
+  utimesSync(path.join(agents, 'agent-a2.jsonl'), 2000, 2000);
+  chmodSync(path.join(agents, 'agent-a2.jsonl'), 0);
+  assert.equal(findTask({ id: 'bseen', env }), file, 'the newest cannot be opened');
+  transcript(base, [started('bseen', file)]);
+  chmodSync(agents, 0o400);
+  const found = findTask({ id: 'bseen', env });
+  chmodSync(agents, 0o700);
+  assert.equal(found, file, 'none can be looked up, and the session`s own names it');
+});
+
+test('a path the transcript names is read only in the host`s temp folder, at a task`s own place, through no link', (t) => {
+  const { base, root, env: bare, put } = hostTemp(t);
+  const env = { ...bare, CLAUDE_CONFIG_DIR: path.join(base, 'config') };
+  const good = put('btask', 'x\n', OTHER);
+  const outside = path.join(base, 'elsewhere/-work-app', OTHER, 'tasks/btask.output');
+  const deep = path.join(root, '-work-app', OTHER, 'more/tasks/btask.output');
+  const shallow = path.join(root, OTHER, 'tasks/btask.output');
+  const linked = path.join(root, '-linked', OTHER, 'tasks/btask.output');
+  for (const file of [outside, deep, shallow, linked]) mkdirSync(path.dirname(file), { recursive: true });
+  for (const file of [outside, deep, shallow]) writeFileSync(file, 'x\n');
+  symlinkSync(good, linked);
+  const found = (row) => (transcript(base, [row]), findTask({ id: 'btask', env }));
+  assert.equal(found(started('btask', good)), good);
+  // The host may name the temp folder through a link above it, as /tmp is on macOS.
+  symlinkSync(base, path.join(base, 'alias'));
+  assert.equal(found(started('btask', good.replace(base, path.join(base, 'alias')))), good, 'a link above the temp folder');
+  for (const file of [outside, deep, shallow, linked, path.join(root, '-work-app', OTHER, 'tasks/bother.output'), `${root}/-work-app/../-work-app/${OTHER}/tasks/btask.output`, 7]) assert.equal(found(started('btask', file)), null, String(file));
+  assert.equal(found(started('btask', good, { sessionId: OTHER })), null, 'a row of another session');
+  assert.equal(found(started('btask', good, { type: 'assistant' })), null, 'a row that is no result');
+  assert.equal(found({ type: 'user', sessionId: SESSION, toolUseResult: { stdout: JSON.stringify(started('btask', good)) } }), null, 'words a command printed');
 });
 
 test('a task still running at the cap exits 3 there, and --max-wait lowers the cap', async (t) => {

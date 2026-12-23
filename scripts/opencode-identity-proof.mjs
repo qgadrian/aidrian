@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
+import { runStage, stage } from './opencode-proof-stage.mjs';
 
 const rootPrompt = 'Run root identity probe';
 const childPrompt = 'Run child identity probe';
@@ -86,11 +87,16 @@ export function verifyIdentity(events, root, child) {
   });
 }
 
-export async function run(probe) {
+// A failed launch carries its stage and timing (opencode-proof-stage.mjs). Only a test gives `launch` or `checkBase`:
+// it starts no OpenCode, and its temporary folder may sit under a shared one that a real run refuses.
+export async function run(probe, { launch = promisify(execFile), checkBase = checkParents } = {}) {
   const base = realpathSync(tmpdir());
-  checkParents(base);
+  checkBase(base);
   const dir = mkdtempSync(path.join(base, 'aidrian-identity-'));
+  const arrivals = [];
+  let answered = 0;
   const server = createServer(async (req, res) => {
+    arrivals.push(performance.now());
     try {
       let text = '';
       for await (const chunk of req) text += chunk;
@@ -98,6 +104,7 @@ export async function run(probe) {
     } catch {
       res.writeHead(400).end();
     }
+    answered++;
   });
   try {
     server.listen(0, '127.0.0.1');
@@ -108,8 +115,10 @@ export async function run(probe) {
       HTTP_PROXY: 'http://127.0.0.1:1', HTTPS_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost',
       AIDRIAN_OPENCODE_TRACE: path.join(dir, 'trace'), XDG_STATE_HOME: path.join(dir, 'state'),
       XDG_DATA_HOME: path.join(dir, 'data'), XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
-    await promisify(execFile)('opencode', ['run', '--standalone', '-m', `localprobe/${probe?.rootModel ?? 'probe'}`, rootPrompt],
-      { cwd: dir, env, timeout: 45000 });
+    const started = performance.now();
+    await launch('opencode', ['run', '--standalone', '-m', `localprobe/${probe?.rootModel ?? 'probe'}`, rootPrompt],
+      { cwd: dir, env, timeout: 45000 }).catch(error => stage(
+      runStage({ started, ended: performance.now(), arrivals, answered, timedOut: error.killed === true }), () => { throw error; }));
     const read = (name) => readFileSync(path.join(dir, name), 'utf8');
     const events = read('events').trim().split('\n').map(JSON.parse);
     if (probe) return probe.verify(dir, events, read);

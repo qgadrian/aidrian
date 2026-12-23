@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { atLaunchDirectory, localTarget, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { limitRefresh } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
 
 const target = (directory, workspaceID) => localTarget(process.execPath, directory, 'ses_Test', workspaceID);
 
@@ -86,4 +89,29 @@ test('mounted refresh clears rows across same-path workspace changes and ignores
   await Promise.resolve();
   assert.deepEqual(view, { data: undefined, notice: 'Local snapshot unavailable' });
   assert.equal(target(here), undefined);
+});
+
+test('provider limit polling requires the displayed session in the launch directory', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const here = process.cwd();
+  const views = [];
+  const go = t.mock.fn(async () => ({}));
+  const owner = limitRefresh((groups, loaded) => views.push({ groups, loaded }), go, {});
+  t.after(owner.dispose);
+  owner.update({}, 0, { directory: here }, []);
+  await settled();
+  assert.deepEqual(views.at(-1), { groups: [], loaded: true });
+  assert.equal(go.mock.callCount(), 1);
+  owner.update({}, 1, { directory: here, workspaceID: 'wrk_other' }, []);
+  await settled();
+  assert.deepEqual(views.at(-1), { groups: [], loaded: false });
+  assert.equal(go.mock.callCount(), 1, 'a same-path workspace never reaches the account read');
+  owner.update({}, 2, { directory: here }, []);
+  await settled();
+  assert.equal(go.mock.callCount(), 2);
+  t.mock.method(process, 'cwd', () => { throw new Error('removed'); });
+  t.mock.timers.tick(120000);
+  await settled();
+  assert.deepEqual(views.at(-1), { groups: [], loaded: false });
+  assert.equal(go.mock.callCount(), 2, 'losing the directory clears the groups and stops polling');
 });

@@ -18,6 +18,7 @@ import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { endedSessions } from '../plugins/aidrian/lib/jsonl.mjs';
 import { rowCostUsd } from '../plugins/aidrian/lib/model-prices.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
+import { cliCall } from './cli-call.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -113,6 +114,13 @@ test('claimedPaths finds .md and .json paths with a slash, and skips URLs, templ
   ].join('\n');
   assert.deepEqual(claimedPaths(message), ['/abs/out/handoff.json', 'docs/hooks.md', 'src/a.md', '~/notes/todo.md']);
   assert.deepEqual(claimedPaths(undefined), []);
+});
+
+// A report once quoted the glob `.claude/[!{}]kills/x.md` on a delivery line, and was sent back for kills/x.md.
+test('claimedPaths reads no path out of the tail of a glob', () => {
+  const tails = ['.claude/[!{}]kills/x.md', 'docs/[ab]/x.md', '.claude/?kills/x.md', 'docs/{a,b}/x.md', 'docs/*/x.md'];
+  for (const glob of tails) assert.deepEqual(claimedPaths(`Wrote the rule for \`${glob}\` and docs/real.md.`), ['docs/real.md'], glob);
+  assert.deepEqual(claimedPaths('Wrote [the plan](docs/plan.md) and [x] docs/done.md.'), ['docs/plan.md', 'docs/done.md'], 'a link and a checkbox hold no glob');
 });
 
 test('claimedPaths reads only the lines that present a file as delivered', () => {
@@ -1138,24 +1146,29 @@ test('aidrian report docs prints the doc view, --json all of it; a stray word or
   assert.deepEqual([report(['docs', 'more']).status, report(['docs', '--prs', '1']).status], [1, 1]);
 });
 
-test('report docs distinguishes missing usage, partial observations and measured zero', (t) => {
-  const { dir, env, state } = project(t);
-  const folder = state();
+test('report docs distinguishes missing usage, partial observations and measured zero', async (t) => {
+  // process-proof: state and all three reports must discover the same checkout and its indexed docs.
+  const { dir, env } = project(t);
+  const state = await cliCall(['state'], { cwd: dir, env });
+  assert.equal(state.status, 0, state.stderr);
+  const folder = state.stdout.trim();
   mkdirSync(folder, { recursive: true });
-  const render = (...rows) => {
+  const render = async (...rows) => {
     writeFileSync(path.join(folder, 'dispatch-log.jsonl'), rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
-    const result = spawnSync(CLI, ['report', 'docs'], { cwd: dir, env, encoding: 'utf8' });
+    const result = await cliCall(['report', 'docs'], { cwd: dir, env });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
   };
-  const zero = { event: 'stop', ts: new Date().toISOString(), agent_id: 'a', docs_read: [] };
-  const missing = { ...zero, agent_id: 'b', usage_missing: true };
-  const unknown = render(missing);
+  const missing = stopRow({ agent_id: 'b' }, null, { delivery: { claims: [], missing: [] } });
+  const { usage_missing, ...historical } = missing;
+  assert.equal(usage_missing, true);
+  const zero = { ...historical, agent_id: 'a' };
+  const unknown = await render(missing);
   assert.match(unknown, /Partial: .*tokens, cost, requests, tool calls and doc reads\./);
   assert.match(unknown, /Knowledge doc reads unknown\.\n$/);
   assert.doesNotMatch(unknown, /No knowledge|never read/);
-  assert.match(render(missing, zero), /No knowledge doc reads recorded in measured rows\.\nIndexed docs never read in measured rows since/);
-  assert.match(render(zero), /none read a knowledge doc\.\nIndexed docs never read since/);
+  assert.match(await render(missing, zero), /No knowledge doc reads recorded in measured rows\.\nIndexed docs never read in measured rows since/);
+  assert.match(await render(zero), /none read a knowledge doc\.\nIndexed docs never read since/);
 });
 
 test('missing usage marks only absent, unreadable and empty transcripts, not readable zero or historical zeros', (t) => {
@@ -1174,13 +1187,20 @@ test('missing usage marks only absent, unreadable and empty transcripts, not rea
   assert.equal(Object.hasOwn(zero, 'usage_missing'), false);
   assert.deepEqual([old.cost_usd, old.requests, old.tool_calls, old.tokens.input], [0, 0, 0, 0]);
   assert.deepEqual([absent, zero, old].map((row) => rowCostUsd(row).exact), [false, true, true]);
-  for (const row of [zero, old]) assert.equal(summarize([row]).agents[0].cost_per_run_usd, 0);
+  for (const row of [zero, old]) {
+    const [agent] = summarize([row]).agents;
+    assert.deepEqual([agent.cost_per_run_usd, agent.median_tokens, agent.runs_without_usage], [0, 0, 0]);
+  }
 });
 
 test('missing usage counts latest in-window runs and delivery, not costs, docs or tool samples', () => {
   const day = (n) => new Date(NOW - n * 86_400_000).toISOString();
-  const missing = { event: 'stop', ts: day(1), agent_id: 'a', agent_type: 'reader', usage_missing: true,
-    delivered: 'chat', docs_read: [], tool_calls: 0, tool_requests: 0, tokens_by_model: {} };
+  const missing = stopRow({ agent_id: 'a', agent_type: 'reader' }, null, {
+    now: Date.parse(day(1)), delivery: { claims: [], missing: [] },
+  });
+  assert.equal(missing.usage_missing, true);
+  const { input, output, cache_read, cache_write } = missing.tokens;
+  assert.deepEqual([input, output, cache_read, cache_write], [0, 0, 0, 0]);
   const measured = { event: 'stop', ts: day(1), agent_id: 'b', agent_type: 'reader', cost_usd: 2,
     tokens: { input: 5000, output: 0, cache_read: 0, cache_write: 0 }, docs_read: [{ path: 'doc', bytes: 42 }], tool_calls: 3, tool_requests: 2 };
   const rows = [{ ...missing, ts: day(9), agent_id: 'old' }, { ...missing, agent_id: 'b' }, measured, missing, missing];

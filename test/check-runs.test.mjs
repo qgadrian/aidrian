@@ -6,6 +6,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import test, { after } from 'node:test';
 
 import {
   appendCheckRuns, checkRows, claimFacts, claimProblem, commandKey, fileTail, isFullSuite, mayRunTests, outputText, passClaims, readCheckRuns, runCounts, runStatus, testRuns, unsupportedClaims,
-  workingTree,
+  workingTree, testFolders,
 } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
@@ -239,6 +240,9 @@ test('the working trees count uncommitted files, with and without the untracked 
   mkdirSync(path.join(dir, 'lib'));
   writeFileSync(path.join(dir, 'lib/new.mjs'), 'x\n');
   assert.deepEqual(workingTree(path.join(dir, '.aidrian')).untrackedCode, ['lib/new.mjs'], 'untracked code, from the top');
+  writeFileSync(path.join(dir, 'lib/se\u00f1al.mjs'), '');
+  assert.deepEqual(workingTree(dir).untrackedCode, ['lib/new.mjs', 'lib/se\u00f1al.mjs'], 'a name git would quote');
+  rmSync(path.join(dir, 'lib/se\u00f1al.mjs'));
 });
 
 test('a row a finished run, with the status the line carries', () => {
@@ -769,6 +773,71 @@ test('a run after a cd is recorded when the call\'s own folder holds no project'
   assert.deepEqual(recorded('moved-7').map(({ command, pass }) => [command, pass]), [['make smoke', null]]);
 });
 
+// The sessions' folders that hold a record for `session`, by project, as [[project id, rows]].
+const holdersOf = (session) => readdirSync(path.join(STATE, 'aidrian/projects')).flatMap((id) => {
+  try {
+    const text = readFileSync(path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'), 'utf8');
+    return [[id, text.trim().split('\n').map((line) => JSON.parse(line))]];
+  } catch {
+    return [];
+  }
+});
+
+test('a run in another project\'s checkout backs that project\'s pull request body, on each host', async () => {
+  const { dir: opened } = repo();
+  const { dir: other, git } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } } });
+  const post = `gh pr create --draft --title x --body-file - <<'EOF'\n${BODY(['- `make smoke`: 7/7 pass.'])}EOF`;
+  for (const host of ['claude-code', 'codex', 'opencode']) {
+    const fixture = JSON.parse(readFileSync(path.join(ROOT_DIR, 'test/fixtures/hosts', host, 'bash-post.json'), 'utf8'));
+    const env = { ...ENV, ...fixture.env, CLAUDECODE: fixture.env.CLAUDECODE ?? '' };
+    const output = 'ℹ pass 7\nℹ fail 0\n';
+    const response = { 'claude-code': (sent) => ({ ...sent, stdout: output }), codex: () => output, opencode: (sent) => ({ ...sent, output: { ...sent.output, output } }) }[host](fixture.post.tool_response);
+    const session = `foreign-${host}`;
+    const call = (command) => hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { env, input: JSON.stringify({ ...fixture.post, session_id: session, cwd: opened, tool_input: { command }, tool_response: response }) });
+    const claim = (id) => prBody(post, { cwd: other, env, input: { session_id: id }, listOpenPrs: () => [] });
+    await call(`cd ${opened} && git status`);
+    assert.match(claim(session) ?? '', /^Blocked/u, `${host}: no run yet`);
+    await call(`cd ${other} && make smoke`);
+    assert.equal(claim(session), null, `${host}: the run is found`);
+    assert.match(claim(`${session}-later`) ?? '', /^Blocked/u, `${host}: another session's run backs nothing`);
+    const [[, rows], ...rest] = holdersOf(session);
+    assert.deepEqual([rest.length, rows.map(({ command, status, pass }) => [command, status, pass])], [0, [['make smoke', 'passed', 7]]], host);
+    // A run both configs read is filed in both: a subagent's report is checked in the project its session opened in.
+    await call(`env -C ${other} node --test && env -C "$W" node --test`);
+    const filed = holdersOf(session).map(([, each]) => each.filter(({ command }) => command === 'node --test').map(({ folder, pass }) => [folder ?? 'known', pass]));
+    assert.deepEqual(filed.sort((a, b) => a.length - b.length), [[['known', null]], [['known', null], ['unknown', null]]], `${host}: the unknown folder's run stays with the session's project`);
+  }
+  // The tree still counts: the other checkout moved on, so the run is no longer of its files.
+  writeFileSync(path.join(other, 'README.md'), 'changed\n');
+  // process-proof: the rule reads HEAD's tree from git, so only a second commit makes the recorded run another tree's.
+  git('commit', '-qam', 'second');
+  assert.match(prBody(post, { cwd: other, env: ENV, input: { session_id: 'foreign-codex' }, listOpenPrs: () => [] }) ?? '', /^Blocked/u);
+});
+
+test('of the gh calls on a line, only an extension may be a test run', () => {
+  const at = (command) => testFolders(command, '/work');
+  assert.deepEqual(at('cd /other && gh pr view 3 && gh -R a/b issue list && gh'), []);
+  assert.deepEqual(at('cd /other && gh smoke --all'), ['/other']);
+  assert.deepEqual(at('cd /other && gh extension exec smoke'), ['/other']);
+});
+
+test('a run in another worktree of the session\'s own repository is filed once', async () => {
+  const { dir, git } = repo();
+  const tree = path.join(ROOT, `linked-${made}`);
+  // process-proof: two checkouts share one state folder only when git itself links the worktree to its repository.
+  git('worktree', 'add', '-q', '-b', 'feat/linked', tree);
+  await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && npm run check`, { cwd: dir, session: 'linked-1', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
+  assert.deepEqual(recorded('linked-1').map(({ command, pass }) => [command, pass]), [['npm run check', 7]]);
+  // Its branch may name another suite: that run is read with the config of the worktree it ran in.
+  writeFileSync(path.join(tree, '.aidrian/config.json'), JSON.stringify({ version: 1, testing: { fullSuite: ['make smoke'] } }));
+  await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && make smoke`, { cwd: dir, session: 'linked-2', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
+  assert.deepEqual(recorded('linked-2').map(({ command, pass }) => [command, pass]), [['make smoke', 7]]);
+  // Or its branch predates a suite the session's own config names: the run stays on the session's record.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, testing: { fullSuite: ['make verify'] } }));
+  await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(postPayload(`cd ${tree} && make verify`, { cwd: dir, session: 'linked-3', stdout: 'ℹ pass 7\nℹ fail 0\n' })), env: ENV });
+  assert.deepEqual(recorded('linked-3').map(({ command, pass }) => [command, pass]), [['make verify', 7]]);
+});
+
 test('a call whose output Claude Code kept in a file is counted from that file\'s tail', () => {
   const { dir, git } = repo();
   const tree = git('rev-parse', 'HEAD^{tree}');
@@ -894,12 +963,20 @@ test('the pull request body rule refuses a pass the session record does not supp
   git('commit', '-q', '-m', 'fix again');
   assert.equal(judge([claim], [{ ...run, ...ran }]), null, 'the tracked files\' tree matches the commit');
 
-  // Reword the commit, keeping its tree, until its abbreviated id is all digits, as one in about 27 is.
-  for (let tries = 0; !/^[0-9]{7}/u.test(git('rev-parse', 'HEAD')); tries += 1) {
-    assert.ok(tries < 2000, 'no commit id of only digits');
-    git('commit', '-q', '--amend', '-m', `fix again ${tries}`);
-  }
-  const first = git('rev-parse', 'HEAD');
+  // Reword the commit, keeping its tree, until its abbreviated id is all digits, as one in about 27 is. The ids are
+  // computed here and git writes only the one found, so the file starts the same number of processes every run.
+  // process-proof: only git gives the commit's own tree, parent and author lines, which its id is made of.
+  const [head] = git('cat-file', 'commit', 'HEAD').split('\n\n');
+  const reworded = Array.from({ length: 2000 }, (_, tries) => `${head}\n\nfix again ${tries}\n`)
+    .find((text) => /^[0-9]{7}/u.test(createHash('sha1').update(`commit ${Buffer.byteLength(text)}\0${text}`).digest('hex')));
+  assert.ok(reworded, 'no commit id of only digits');
+  const object = path.join(ROOT, 'reworded-commit');
+  writeFileSync(object, reworded);
+  // process-proof: the rule asks git to read the id a line names, so git must hold that commit.
+  const first = git('hash-object', '-t', 'commit', '-w', object);
+  assert.match(first, /^[0-9]{7}/u);
+  // process-proof: the branch must point at the reworded commit, which the next commit builds on.
+  git('reset', '-q', '--soft', first);
   writeFileSync(path.join(dir, 'later.txt'), 'l\n');
   git('add', 'later.txt');
   git('commit', '-q', '-m', 'later');
@@ -1084,7 +1161,7 @@ test('aidrian test changed finds the changed test files and the ones that name a
   writeFileSync(path.join(dir, 'pkg/sum_test.go'), goTest);
   const nodeOnly = (files) => touchedTests(dir, files, undefined, { nodeOnly: true });
   assert.deepEqual(touchedTests(dir, ['lib/b.mjs']), ['test/b.test.mjs', 'test/fixtures/a.json', 'test/fixtures/notes.md'], 'a configured command decides what it runs');
-  assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/fixtures/a.json'], 'a configured command gets a changed fixture alone, as before');
+  assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/b.test.mjs', 'test/fixtures/a.json'], 'a configured command gets a changed fixture, and the tests that name it');
   assert.deepEqual(touchedTests(dir, ['test/fixtures/gone.json']), ['test/reads.test.mjs'], 'a removed fixture it cannot get selects the tests that name it');
   rmSync(path.join(dir, 'test/fixtures/a.json'));
   assert.deepEqual(touchedTests(dir, ['test/fixtures/a.json']), ['test/b.test.mjs'], 'a tracked fixture deleted in the working tree selects the tests that name it');

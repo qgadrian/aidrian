@@ -1,5 +1,6 @@
 // Opt-in macOS transport proof. The loopback provider scripts both review outcomes.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -30,13 +31,21 @@ export function received(out, head) {
 }
 
 export function completed(messages, id, verdict = clean) {
-  const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === id);
-  const session = messages[index]?.content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
-  assert.ok(session);
-  const expected = `<background-result kind="subagent" sessionID="${session}" state="completed" description="${description}">
-${verdict}
+  return completion(messages, id, description, verdict) !== null;
+}
+
+export function completion(messages, call, label, reply, check) {
+  const index = messages.findIndex(m => m.role === 'tool' && m.tool_call_id === call);
+  assert.ok(index >= 0);
+  const content = messages[index].content;
+  assert.equal(typeof content, 'string');
+  const id = content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
+  assert.ok(id);
+  check?.(id);
+  const expected = `<background-result kind="subagent" sessionID="${id}" state="completed" description="${label}">
+${reply}
 </background-result>`;
-  return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected);
+  return messages.slice(index + 1).some(m => m.role === 'user' && m.content === expected) ? id : null;
 }
 
 export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
@@ -50,7 +59,7 @@ export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
 
 function install({ dir, file, run }) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const source = path.join(path.dirname(dir), 'source');
   mkdirSync(source);
   const archive = path.join(source, 'plugin.tar');

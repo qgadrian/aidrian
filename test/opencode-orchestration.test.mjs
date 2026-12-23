@@ -17,6 +17,17 @@ const engineer = { providerID: 'b', id: 'worker', variant: 'high' };
 const models = [root, engineer].map(ref => ({ ...ref, variants: [{ id: ref.variant }] }));
 const choices = { explorer: { model: 'b/worker', effort: 'high' } };
 
+test('only instruction drift on a visible restricted primary suggests managed sync', () => {
+  for (const change of [{ hidden: true }, { mode: 'subagent' }, { permissions: [] }]) {
+    const profile = inspectRoles([{ ...agents[0], system: 'edited', ...change }, agents[1]], catalog);
+    assert.throws(() => launchPlan(profile, {}, models, root), error => {
+      assert.match(error.message, change.permissions ? /permissions differ/u : /missing or modified/u);
+      assert.doesNotMatch(error.message, /sync/u);
+      return true;
+    });
+  }
+});
+
 // The RPC validates the object before JSON serialization can drop undefined fields.
 for (const [shape, model] of Object.entries({
   inherited: undefined, variantless: { providerID: 'b', id: 'worker' }, high: engineer,

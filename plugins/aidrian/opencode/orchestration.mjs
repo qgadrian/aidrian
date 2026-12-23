@@ -339,9 +339,11 @@ async function linkedAuthor(context, catalog, root, child, input, inspectLinked)
       input.agent !== id || input.model !== undefined || !model ||
       [root, child].some(s => s.fork || s.revert || s.time?.archived != null || s.location.workspaceID ||
         s.subpath || s.permissions?.length)) return false;
-  const choice = root.metadata.aidrianModels?.[id];
-  if (!choice || root.metadata.coordinatorProfile !== child.metadata?.coordinatorProfile ||
-      digest(choice) !== digest(child.metadata?.aidrianModels?.[id]) ||
+  const { aidrianModels: chosen } = root.metadata;
+  const { aidrianModels: theirs, coordinatorProfile } = child.metadata ?? {};
+  const choice = chosen?.[id];
+  if (!choice || root.metadata.coordinatorProfile !== coordinatorProfile ||
+      digest(choice) !== digest(theirs?.[id]) ||
       nativeName(model) !== nativeName(reference(choice, id))) return false;
   if (!inspectLinked(from, to)) return false;
   const target = await context.agent.list({ location: { directory: to } });

@@ -72,7 +72,7 @@
       "tags": []
     },
     "config.md": {
-      "summary": "config.json: auto-merge, expectation, roles/autoStart/decisions, feedback maxPersonas/allWidths/items/diff, projectRun next/preflight/result/report/released",
+      "summary": "config.json: auto-merge, expectation, roles/autoStart/decisions/authority, maxPersonas/allWidths/items/diff, projectRun next/preflight/result/report/released",
       "tags": []
     },
     "dispatch-log.md": {

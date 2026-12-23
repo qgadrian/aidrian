@@ -46,13 +46,14 @@ function restrictions(meta, warnings, skills) {
 }
 
 export function sources(project) {
-  let directory = realpathSync(project);
+  const root = realpathSync(project);
+  let directory = root;
   // readDefinition normally follows links. Reject linked ancestors before listing any children.
   for (const part of PROJECT_AGENTS.split('/')) {
     directory = join(directory, part);
     if (!lstatSync(directory).isDirectory()) throw new Error('Expected an unlinked directory');
   }
-  return { directory, files: new Set(readdirSync(directory)) };
+  return { project: root, directory, files: new Set(readdirSync(directory)) };
 }
 
 function declaredSkills(skills, id, warnings) {
@@ -107,7 +108,8 @@ export function specialist({ directory, files }, id) {
   }
   if (permissionMode !== 'default') throw new Error(`${id}: unsupported permissionMode`);
   const known = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
-  const warnings = Object.keys(meta).filter(key => !known.includes(key))
+  const ignored = Object.keys(meta).filter(key => !known.includes(key));
+  const warnings = ignored
     .map(key => /^[\w-]+$/.test(key) ? `ignored: ${key}` : 'ignored source field');
   const mapped = declaredSkills(skills, id, warnings);
   const permissions = restrictions(meta, warnings, mapped);
@@ -121,12 +123,15 @@ export function specialist({ directory, files }, id) {
   }
   const system = `${instructions.join('\n')}\n\n${body}`;
   const definition = { ...openCodeFields({ file, meta: { description } }, { permissions }), system };
-  return { definition, warnings, text, meta, skills, mapped: [...mapped] };
+  return { definition, warnings, ignored, file, text, meta, skills, mapped: [...mapped] };
 }
 
 export function capabilities(meta) {
   const requested = tools(meta.tools);
   const excluded = tools(meta.disallowedTools ?? []);
-  const unsupported = [...requested, ...excluded].filter(name => !actions.has(name));
-  return { requested, excluded, unsupported };
+  const selected = requested.filter(name => !excluded.includes(name));
+  const granted = new Set(selected.map(name => actions.get(name)));
+  // OpenCode's edit rule also covers whole-file writes and patches.
+  if (!selected.includes('Edit') || !selected.includes('Write')) granted.delete('edit');
+  return { requested, excluded, granted };
 }

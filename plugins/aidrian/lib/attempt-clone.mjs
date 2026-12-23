@@ -466,6 +466,19 @@ export function parseOnce(text, from, parse) {
   return result;
 }
 
+// Whether the parse below was stopped at its time limit, and whether this process is about to end (git.mjs windDownGit):
+// from then on one stopped parse is the last, so a hook that has refused a call waits for it once at most.
+let parseStopped = false;
+let parseEnding = false;
+export function windDownCloneParse() {
+  parseEnding = true;
+  return parseStopped;
+}
+export function resetCloneParse() {
+  parseStopped = false;
+  parseEnding = false;
+}
+
 // Why a call in the folder `cwd` may not run because the attempt clone it lies in sets, in its own git config, a key
 // that makes git run a program (PROGRAM_KEYS), or null. The config is the file in the attempt's git folder, beside the
 // clone, read once and parsed by `git config --file -`, with no other git call; a config that cannot be read refuses.
@@ -490,7 +503,12 @@ export function cloneConfigProblem(cwd) {
   if (!config) return null;
   // Git follows an include of a config it is given this way unless told not to, and reads the config of the repository it
   // starts in: either could name a file that never ends, so it follows none and starts in no repository.
-  const parse = (input) => spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  const parse = (input) => {
+    if (parseStopped && parseEnding) return { status: null };
+    const result = spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+    if (result.error?.code === 'ETIMEDOUT') parseStopped = true;
+    return result;
+  };
   const read = parseOnce(config.text, process.env.PATH, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {

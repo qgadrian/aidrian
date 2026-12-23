@@ -211,7 +211,7 @@ function committedAuto(project, ref) {
     return undefined;
   }
   if (file === null) return undefined;
-  const shown = runGit(['show', `${ref}:./${file}`], project.root);
+  const shown = runGit(['show', `${ref}:./${file}`, '--'], project.root);
   if (shown.status !== 0) return undefined;
   try {
     return JSON.parse(shown.stdout)?.review?.productFeedback?.auto === true;

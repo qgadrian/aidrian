@@ -329,9 +329,10 @@ export function baseCatchUp(root, { reviewed, head, base }) {
 // (baseMergeOf).
 export const cleanBaseMerge = (root, head, opts) => baseMergeOf(root, head, opts)?.clean === true;
 
-// The text of `file` at `commit`, or null when it is not there.
+// The text of `file` at `commit`, or null when it is not there. The `--` says it is one file: without it, git takes a name
+// with a `[` that the commit lacks for a pattern, and answers with success and no text.
 export function fileAt(root, commit, file, options = TIMEOUT) {
-  const result = runGit(['show', `${commit}:./${file}`], root, options);
+  const result = runGit(['show', `${commit}:./${file}`, '--'], root, options);
   return result.status === 0 ? result.stdout : null;
 }
 

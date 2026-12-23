@@ -1522,6 +1522,22 @@ test('a call in an attempt clone whose .git points at another git folder is refu
   assert.match(cloneConfigProblem(work) ?? '', /is not a pointer file to its own git folder/u);
 });
 
+test('a clone`s config that includes a file which never ends is refused at once, wherever the process is', { skip: process.platform === 'win32' }, (t) => {
+  const root = tempRoot(t, 'aidrian-include-');
+  const { attempt, work } = clone({ state: path.join(root, 'state'), main: path.join(root, 'main') });
+  // process-proof: node has no call that makes a named pipe, the one file whose read never ends
+  assert.equal(spawnSync('mkfifo', [path.join(root, 'pipe')]).status, 0);
+  appendFileSync(path.join(attempt, 'git/config'), `[include]\n\tpath = ${path.join(root, 'pipe')}\n`);
+  const from = process.cwd();
+  t.after(() => process.chdir(from));
+  for (const at of [from, work]) {
+    process.chdir(at);
+    // A text of its own, so no parse of the other place is given again.
+    appendFileSync(path.join(attempt, 'git/config'), `# ${at}\n`);
+    assert.match(cloneConfigProblem(work) ?? '', /sets include\.path/u, 'a parse that waits is stopped, and names no key');
+  }
+});
+
 test('a .git pointer whose `..` follows a link is read where git lands, past the link\'s target, not folded before it', (t) => {
   const root = tempRoot(t, 'aidrian-pointer-dots-');
   const { attempt, work } = clone({ state: path.join(root, 'state'), main: path.join(root, 'main') });

@@ -1169,17 +1169,44 @@ pass with no open finding: the receipt, matched on its layout (the `codex-review
 that opens with "Codex Review: Didn't find any major issues", and the reviewed commit), or a comment for a commit whose
 code review the bot's status card records as completed with `has_any_findings` and `has_unresolved_findings` both
 false, where the card was last updated in this round, at or after the request, and no earlier than the comment. That
-card, when there is one, decides over the receipt: the two flags are the bot's ledger of its findings that still stand
-at the reviewed commit, and a receipt speaks only of that run's new findings, so the bot can post one on a head whose
-card still holds an earlier finding. A receipt beside a completed card of its commit with either flag not false is no
-pass: the signal carries `holds_finding: true`, the bot's pass keeps one open finding, and `fix_required` marks that
-`open[]` entry `holds_finding`: the work is in the bot's answer and its threads that still stand. Only the bot's own
-later run clears the card, once the finding is fixed; resolving a thread does not. Such an answer is that head's
-answer: the wait ends `already_present` or `received` with `holds_finding`, and nothing, `--request` included, asks the
-bot about that head again. The loop fixes the finding and pushes, and the new head gets its request as usual. A receipt while the card
-still runs a code review, one named for that commit or last updated at or after the request, is no answer yet: the
-signal carries `card_pending: true`, and the wait goes on until the card completes or the wait times out, with
-`retry_recommended`. With no such card, as when it was last updated before the receipt and is completed, names another
+card, when there is one, decides over the receipt: a receipt speaks only of that run's new findings, so the bot can
+post one on a head whose card still holds an earlier finding. A receipt beside a completed card of its commit with
+either flag not false is no pass: the signal carries `holds_finding: true`, the bot's pass keeps one open finding, and
+`fix_required` marks that `open[]` entry `holds_finding`: the work is in the bot's answer and its threads that still
+stand. Such an answer is that head's answer: the wait ends `already_present` or `received` with `holds_finding`, and
+nothing, `--request` included, asks the bot about that head again. The loop fixes the finding and pushes, and the new
+head gets its request as usual.
+
+**A settled bot answer.** One such answer is settled, since a card can keep `has_any_findings` true on every later head after its findings were
+answered. All of these must hold on the head: the card reads `has_any_findings` true and `has_unresolved_findings`
+exactly false; the card's `security_review` is absent, null, or only nulls, or is completed with
+`has_unresolved_findings` exactly false; the comment is the clean receipt; every review of that commit by the bot is an
+approval with no inline comment; and every review thread the bot opened on the pull request is resolved. The bot's pass
+then has no open finding, the signal carries `clean` and `settled_finding`, and every step result that counts the
+answer, a clean base merge that carries it included, carries `human_merge`: one line that says the card still records an
+earlier finding, that the bot has nothing left to fix, and that the Human merges, because [merge trust](#merge-trust)
+still refuses that card. The line speaks of the bot alone: a `fix_required` beside it still names other work.
+`aidrian pr auto-merge` refuses the head in every session while the record holds that answer
+([`trust`](config.md#auto-merge)). A read of the threads that fails, or that gives only part of them, settles nothing.
+The answer stays on the record for every later head a step would reuse it for, also when that step's plan has no bot,
+and `aidrian pr attest` on the bot's pass keeps it. An attest on a head the answer does not count for is refused,
+and names the step that asks the bot there.
+While an answer carries `holds_finding`, the next step on that head reads the bot's answer again, with no new request:
+the bot may update its card later, and resolving the last answered thread needs no push. Once the Human chose a
+fallback for the bot's usage limit on that head, the step acts on the choice instead, and what the bot holds stays open
+there, whatever an attest says: a new commit, on which the bot is asked again, clears it. When only the threads keep the
+answer from being settled, the signal and the `open[]` entry carry `threads_open` too. An approving review with no inline comment needs none of this: it is clean, and it
+passes merge trust too.
+
+What clears either flag is unknown. On earlier cards the bot cleared both once the findings were fixed. On the one
+card whose edit history was read, `has_unresolved_findings` turned false on the first review after one finding was
+fixed, another was accepted, and both threads were answered, while `has_any_findings` stayed true on that head and the
+four after it. Resolving a thread by hand may be what clears `has_unresolved_findings`; no live check has tried it.
+
+A receipt while the card still runs a code review, one named for that commit or last updated at or after the request,
+is no answer yet: the signal carries `card_pending: true`, and the wait goes on until the card completes or the wait
+times out, with `retry_recommended`. With no such card, as when it was last updated before the receipt and is
+completed, names another
 commit, or carries no state, the receipt decides as before. A comment that only quotes the phrase is not a receipt.
 The 👍 is never an answer: it names no commit, and the receipt it follows may name the head before a push,
 may predate the request, or may be one the read missed. A receipt answers the head when its 10-hex short commit is a
@@ -2063,7 +2090,10 @@ session no Human attends never rests on the record alone. Such a session is one 
 host gives, or a project run's driver, by its driver mark ([hooks.md](hooks.md#agent-gates)). For it, `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard), on Claude Code and Codex alike,
 also ask for two things no such session writes (`plugins/aidrian/lib/review/merge-trust.mjs`); the guard first asks the
 team's auto-merge policy of the forge too, as `aidrian pr auto-merge` does. A merge in a session the Human attends
-reads nothing more, except a judge's verdict: under the unattended waiver, the guard and auto-merge read the review
+reads nothing more from the forge, except for a judge's verdict. `aidrian pr auto-merge` still refuses there, from the
+review record alone, while a bot pass that counts for the head, one a clean base merge carried included, is a settled
+bot answer (under [Rounds](#rounds)): the bot never passed that head, so no session merges it unasked. A merge the Human
+asks for needs no such gate. For a judge's verdict, under the unattended waiver, the guard and auto-merge read the review
 trail for the bot's pass, and the sign-off store, before one stands, attended or not. A judge's verdict at the round cap
 ([Unattended waiver](config.md#unattended-waiver)) changes only the record's `round_limit` stop: it never stands in for
 the review bot, waives only this machine's reviewers' findings of `medium` severity or lower, and stands only once the
@@ -2093,10 +2123,12 @@ cannot tell refuses. The guard and `aidrian pr auto-merge` both hold it.
 1. **The review bot's verdict, on the forge.** The default branch's `github.reviewer`, read from GitHub, a bot account,
    passed exactly the merge's head: an approving review of that commit, or its own status card saying its code review of
    that full commit completed and found nothing (`has_any_findings` and `has_unresolved_findings` both false), with
-   every edit of the card the bot's, its last editor and anyone who deleted an edit from its history included. The two
-   flags are the bot's ledger of its findings that still stand at that commit, equal on every card seen: the bot clears
-   both itself on a later run once its findings are fixed, and neither a receipt nor a resolved thread clears them, so a
-   card of the head with either flag not false is refused with that reason. A pull request the bot commented on merges
+   every edit of the card the bot's, its last editor and anyone who deleted an edit from its history included. A card of
+   the head with either flag not false is refused with that reason, and no receipt or resolved thread changes that. The
+   review loop is looser on one card: with only `has_any_findings` true it can settle the head
+   (a settled bot answer, under [Rounds](#rounds)), and its result says the Human merges. The refusal here says the
+   same, since a later review may never clear that flag. Merge trust does not follow the loop because what clears `has_unresolved_findings` is
+   unknown: it may be a thread a session resolved by hand. A pull request the bot commented on merges
    unattended once the bot's card of the head reads both flags false. A review of that commit by the bot in any other
    state, a dismissed one included, keeps it off. A clean receipt or a 👍 never counts. The receipt names a 10-hex short commit, which a commit ground to
    share it matches (about 2^40 hashes), and the forge gives no push time of a fast-forward push that would bind it to

@@ -1292,7 +1292,7 @@ test('raising --max-rounds past the config cap needs the Human override, whateve
 });
 
 // The bot's answers on a draft, as it posted them on a pull request: the clean receipt, and the status card whose
-// machine state says the code review of the head left nothing unresolved. Its two flags were equal on every card seen.
+// machine state says the code review of the head left nothing unresolved. Its two flags can differ.
 const RECEIPT_BODY = (sha) => `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Breezy!\n\n**Reviewed commit:** \`${sha.slice(0, 10)}\`\n\n<details> <summary>About Codex in GitHub</summary>\n</details>`;
 const STATE_CARD_BODY = (sha, unresolved, any = unresolved) => `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"commit_sha":"${sha}","has_any_findings":${any},"has_unresolved_findings":${unresolved},"status":"completed"},"security_review":{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: Completed</summary>\n</details>`;
 
@@ -1413,6 +1413,79 @@ test('latestBotSignal: a clean receipt beside a card of its commit that still ho
   // it, and one of another commit. A card still running is the next test's.
   assert.equal(signal(card(true, true, { updated_at: T(6) }), receipt).clean, true, 'a card last updated before the receipt');
   assert.equal(signal({ ...card(true), body: STATE_CARD_BODY('0123456789abcdef0123456789abcdef01234567', true) }, receipt).clean, true, 'a card of another commit');
+});
+
+// The pull request this was learned on: every finding was answered and both threads resolved, and the bot's card kept
+// has_any_findings true, with has_unresolved_findings false, on each later head beside a clean receipt.
+const threadBy = (login, resolved, id = 61) => ({ resolved, complete: true, comments: [{ id, body: 'finding', user: { login }, author_association: 'NONE' }] });
+const BOT_NAME = DEFAULT_REVIEWER.replace('[bot]', '');
+
+test('latestBotSignal: a clean receipt beside a card that only records an earlier finding is settled once every bot thread is resolved', () => {
+  const head = '3871361bfb9f6e701a03438b1e300b0e921b909b';
+  const earlier = 'c'.repeat(40);
+  const receipt = { id: 1, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) };
+  const card = (unresolved, any) => ({ id: 2, user: BOT, created_at: T(6), updated_at: T(8), body: STATE_CARD_BODY(head, unresolved, any) });
+  // The bot's earlier review and its inline comment, which starts thread 61; GraphQL names the bot without `[bot]`.
+  const review = (commit) => ({ id: 5, user: BOT, submitted_at: T(2), commit_id: commit, state: 'COMMENTED' });
+  const inline = { id: 61, user: BOT, pull_request_review_id: 5 };
+  const read = ({ flags = [false, true], comment = receipt, commit = earlier, more = [], security = null, threads = () => [threadBy(BOT_NAME, true)] } = {}) => {
+    const status = card(...flags);
+    if (security) status.body = status.body.replace(/"security_review":\{[^}]*\}/u, security.text ?? `"security_review":${JSON.stringify(security)}`);
+    const s = latestBotSignal({ reviews: [review(commit), ...more], reviewComments: [inline], reactions: [], reviewer: DEFAULT_REVIEWER, since: T(5), issueComments: [status, comment], threads });
+    return [s.clean, s.settled_finding, s.holds_finding, s.threads_open];
+  };
+  const SETTLED = [true, true, undefined, undefined];
+  const WAITS = [undefined, undefined, true, true];
+  const HELD = [undefined, undefined, true, undefined];
+  assert.deepEqual(read(), SETTLED);
+  assert.deepEqual(read({ threads: () => [threadBy(BOT_NAME, true), threadBy('a-person', false, 70)] }), SETTLED, 'a person`s open thread is not the bot`s');
+  const unsettled = [
+    ['one bot thread open', () => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, false, 62)]],
+    ['the login with its suffix', () => [threadBy(BOT_NAME, true), threadBy(DEFAULT_REVIEWER, false, 62)]],
+    ['an open thread whose opener is unknown', () => [threadBy(BOT_NAME, true), threadBy(null, false, 62)]],
+    ['a thread read as nothing', () => [threadBy(BOT_NAME, true), null]],
+    ['a list without the thread of a bot comment', () => []],
+    ['a read that fails', () => { throw new Error('gh: HTTP 502'); }],
+    ['a read that gives no list', () => null],
+    ['no thread read at all', null],
+  ];
+  for (const [what, threads] of unsettled) assert.deepEqual(read({ threads }), WAITS, what);
+  assert.deepEqual(read({ commit: head }), HELD, 'an inline comment on the head, its thread resolved');
+  assert.deepEqual(read({ comment: { ...receipt, body: `Codex Review: one finding.\n\n**Reviewed commit:** \`${head.slice(0, 10)}\`` } }), HELD, 'an answer that is no clean receipt');
+  const unread = () => assert.fail('the threads decide nothing here');
+  // A review of the head by the bot, older than the receipt and with no inline comment: only an approval says nothing against it.
+  const bodyOnly = (state, over = {}) => [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state, ...over }];
+  for (const state of ['COMMENTED', 'CHANGES_REQUESTED', 'DISMISSED']) assert.deepEqual(read({ more: bodyOnly(state), threads: unread }), HELD, state);
+  assert.deepEqual(read({ more: bodyOnly('APPROVED') }), SETTLED, 'an approval');
+  assert.deepEqual(read({ more: bodyOnly('CHANGES_REQUESTED', { commit_id: earlier }) }), SETTLED, 'of an earlier commit');
+  assert.deepEqual(read({ more: bodyOnly('CHANGES_REQUESTED', { user: { login: 'a-person' } }) }), SETTLED, 'a person`s');
+  // The card's security review: absent, null, all nulls (the fixture's), or completed with nothing unresolved settles.
+  const secured = (over) => ({ commit_sha: head, has_any_findings: true, has_unresolved_findings: false, status: 'completed', ...over });
+  for (const security of [{ text: '"other":1' }, { text: '"security_review":null' }, secured()]) assert.deepEqual(read({ security }), SETTLED, JSON.stringify(security));
+  const openSecurity = [
+    secured({ status: 'in_progress', has_any_findings: null, has_unresolved_findings: null }), secured({ status: 'in_progress' }),
+    secured({ has_unresolved_findings: true }), secured({ has_unresolved_findings: null }), secured({ has_unresolved_findings: 'false' }), { text: '"security_review":"none"' },
+  ];
+  for (const security of openSecurity) assert.deepEqual(read({ security, threads: unread }), HELD, JSON.stringify(security));
+  assert.deepEqual(read({ flags: [false, false], security: secured({ has_unresolved_findings: true }), threads: unread }), [true, undefined, undefined, undefined], 'both code review flags false: clean as before');
+  // Without exactly `true` and `false`, nothing settles, and the threads are never read.
+  for (const flags of [[true, true], [true, false], [null, true], ['"false"', true], [false, null]]) assert.deepEqual(read({ flags, threads: unread }), HELD, JSON.stringify(flags));
+  assert.deepEqual(read({ flags: [false, false], threads: unread }), [true, undefined, undefined, undefined], 'both flags false: clean as before');
+});
+
+test('awaitReview reads the bot`s threads through the forge, and settles nothing when that read fails', async () => {
+  const head = '3871361bfb9f6e701a03438b1e300b0e921b909b';
+  const trigger = { id: 1, user: { login: 'adrian' }, created_at: T(5), body: `${REQUEST_COMMENT}\n\n<!-- pr-await-review: head=${head} -->` };
+  const issueComments = [trigger, { id: 3, user: BOT, created_at: T(7), body: RECEIPT_BODY(head) }, { id: 2, user: BOT, created_at: T(1), updated_at: T(8), body: STATE_CARD_BODY(head, false, true) }];
+  const run = async (findingThreads) => {
+    const forge = { ...fakeForge([{ head, headCommittedAt: T(4), issueComments }]), findingThreads };
+    const r = await awaitReview({ pr: '42', repo: null, reviewer: DEFAULT_REVIEWER, request: true, timeoutSec: 0, intervalSec: 60 }, { forge, git: { pushedHead: () => null, behind: () => false }, ...clock() });
+    return [r.status, forge.posts.length, r.signal.settled_finding, r.signal.holds_finding];
+  };
+  const asked = [];
+  assert.deepEqual(await run((...args) => (asked.push(args), [threadBy(BOT_NAME, true)])), ['already_present', 0, true, undefined]);
+  assert.deepEqual(asked, [['acme/notes', '42']], 'one read, of every thread');
+  assert.deepEqual(await run(() => { throw new Error('gh: HTTP 502'); }), ['already_present', 0, undefined, true]);
 });
 
 // The status card while its code review runs: the bot edits it to running when it starts, posts its receipt, and edits

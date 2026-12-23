@@ -10,7 +10,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -20,7 +20,7 @@ import { noteStarted, openStore, startedFolders } from '../plugins/aidrian/lib/h
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { committedConfig } from '../plugins/aidrian/lib/config-committed.mjs';
 import { foldCase, isWithin } from '../plugins/aidrian/lib/fs.mjs';
-import { normalizeHookInput, protectedPaths } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { normalizeHookInput, protectedPaths, scratchVariables } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { runGit } from '../plugins/aidrian/lib/git.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { unattendedPlaces, unattendedWriteDenial } from '../plugins/aidrian/lib/unattended-write.mjs';
@@ -1303,6 +1303,7 @@ test('a main checkout git cannot read, with a .git on disk, grants no checkout a
   const found = placesFor(broken);
   assert.equal(found.worktree, null);
   assert.deepEqual(found.temp, []);
+  assert.deepEqual(found.scratch, []);
   for (const file of [path.join(broken, 'src', 'a.ts'), path.join(fx.root, 'elsewhere', 'notes.md')]) {
     assert.match(fx.ask(write(file), { held: { root: broken, cwd: broken }, cwd: broken, places: () => found })?.reason ?? '', /outside the places/u, file);
   }
@@ -2012,6 +2013,284 @@ test('a refused write to a home dot folder, or to a path built at run time besid
   }
   // The temporary folder it names passes.
   assert.equal(fx.ask(bash(`node --test > ${fx.temp}/changed.log 2>&1`)), null);
+});
+
+// Claude Code tells a background session to keep temporary files in its job folder's `tmp`, and the guard refused them.
+// A job folder of the fixture `fx` with a state file that holds `state`, as { job, tmp }.
+function jobFolder(fx, id, state = { sessionId: SESSION }) {
+  const job = path.join(fx.home, '.claude', 'jobs', id);
+  mkdirSync(path.join(job, 'tmp'), { recursive: true });
+  writeFileSync(path.join(job, 'state.json'), typeof state === 'string' ? state : JSON.stringify(state));
+  return { job, tmp: path.join(job, 'tmp') };
+}
+// The guard of `fx` with the session's places read once and the host's job records read again for each ask, so a table
+// of job folders runs git once.
+function jobAsk(fx) {
+  const found = unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session: SESSION });
+  return (input) => fx.ask(input, { places: () => ({ ...found, scratch: found.scratch.map((each) => ({ ...each, folders: null })) }) });
+}
+const OWN_JOB = SESSION.slice(0, 8);
+const HOME_ENTRY = /a dot file or folder of the user's home folder/u;
+
+test('a session no Human attends writes its own job\'s tmp folder, by the shell and the file tools, and nothing else in the jobs folder', (t) => {
+  const fx = fixture(t);
+  const { job, tmp } = jobFolder(fx, OWN_JOB);
+  const other = jobFolder(fx, 'beef00aa', { sessionId: 'beef00aa-0000-4000-8000-0000000000aa' });
+  const ask = jobAsk(fx);
+  for (const input of [
+    write(path.join(tmp, 'x.json')), write(path.join(tmp, 'deep', 'x.json'), { agent_id: 'a5f0c1' }), { tool_name: 'Edit', tool_input: { file_path: path.join(tmp, 'x.json'), old_string: 'a', new_string: 'b' } },
+    bash(`echo x > ${tmp}/x.json`), bash(`mkdir -p ${tmp}/probe && cp /dev/null ${tmp}/probe/x`), bash(`cd ${tmp} && echo x > x.json`), bash(`rm -rf ${tmp}/probe`), bash(`rm -f ${tmp}/*.json`),
+    bash(`python3 -c "open('${tmp}/x.json', 'w').write('x')"`), bash(`ln -s ${fx.worktree}/README.md ${tmp}/readme`),
+  ]) assert.equal(ask(input), null, input.tool_input.command ?? input.tool_input.file_path);
+
+  const refused = [
+    job, path.join(job, 'state.json'), path.join(job, 'timeline.jsonl'), path.join(job, 'tmp2', 'x'), path.dirname(job), path.join(path.dirname(job), 'pins.json'),
+    other.tmp, path.join(other.tmp, 'x.json'), path.join(other.job, 'state.json'), path.join(path.dirname(job), 'cafe00aa', 'tmp', 'x'),
+    // Other spellings a disk that folds case, or full Unicode case, reads as another job or as the jobs folder.
+    path.join(fx.home, '.claude', 'JOBS', 'BEEF00AA', 'TMP', 'x'), path.join(fx.home, '.claude', 'job\u017f', OWN_JOB, 'tmp', 'x'),
+    path.join(fx.home, '.claude', 'settings.json'), path.join(fx.home, '.claude', 'projects', '-x', `${SESSION}.jsonl`),
+  ];
+  for (const file of refused) {
+    for (const input of [write(file), bash(`echo x > ${file}`), bash(`rm -rf ${file}`), bash(`mv ${file} ${tmp}/x`), bash(`python3 -c "open('${file}', 'w')"`)]) {
+      assert.match(ask(input)?.reason ?? '', /a dot file or folder of the user's home folder|the host's session transcripts/u, input.tool_input.command ?? file);
+    }
+  }
+  // Another case of the folder's own path is that folder only where the places compare without case.
+  const upper = ask(write(path.join(fx.home, '.claude', 'jobs', OWN_JOB, 'TMP', 'x')));
+  assert.equal(upper === null, foldCase('TMP') === 'tmp');
+  // A climb out of the folder, a glob above it, and a link to a record, by which a later write would change it.
+  assert.ok(ask(write(`${tmp}/../state.json`)), 'Write tmp/../state.json');
+  for (const command of [`echo x > ${tmp}/../state.json`, `cd ${tmp} && echo x > ../state.json`, `rm -f ${path.dirname(job)}/*/tmp/x`, `rm -f ${job}/*.json`,
+    `ln -s ${job}/state.json ${tmp}/s`, `ln ${job}/state.json ${tmp}/s`, `ln -s ${other.tmp} ${tmp}/o`, `ln -s ${fx.home}/.claude ${tmp}/c`]) assert.ok(ask(bash(command)), command);
+  // A host file a session started below it would load is refused there, as in a temporary folder.
+  assert.match(ask(write(path.join(tmp, 'CLAUDE.md')))?.reason ?? '', /a host file a session started below that temporary folder loads/u);
+  assert.match(ask(write(path.join(tmp, 'x', '.claude', 'settings.json')))?.reason ?? '', /a host file a session started below that temporary folder loads/u);
+});
+
+test('a write into a link or a hard link inside the session\'s own job tmp folder is judged by the file it changes', (t) => {
+  const fx = fixture(t);
+  const { job, tmp } = jobFolder(fx, OWN_JOB);
+  const ask = jobAsk(fx);
+  symlinkSync(job, path.join(tmp, 'up'));
+  linkSync(path.join(job, 'state.json'), path.join(tmp, 'hard.json'));
+  symlinkSync(path.join(tmp, 'hard.json'), path.join(tmp, 'soft.json'));
+  // The record itself now has two links, and is then no proof either: the folder is granted only once that link is gone.
+  assert.match(ask(write(path.join(tmp, 'x')))?.reason ?? '', HOME_ENTRY);
+  rmSync(path.join(tmp, 'hard.json'));
+  const settings = path.join(fx.home, '.claude', 'settings.json');
+  writeFileSync(settings, '{}');
+  linkSync(settings, path.join(tmp, 'hard.json'));
+  assert.equal(ask(write(path.join(tmp, 'x'))), null);
+  for (const name of ['hard.json', 'soft.json']) {
+    for (const input of [write(path.join(tmp, name)), bash(`echo x > ${path.join(tmp, name)}`)]) assert.match(ask(input)?.reason ?? '', /a file of its scratch folder with another hard link/u, name);
+  }
+  for (const input of [write(path.join(tmp, 'up', 'state.json')), bash(`echo x > ${tmp}/up/timeline.jsonl`)]) assert.match(ask(input)?.reason ?? '', HOME_ENTRY);
+});
+
+test('a job folder grants its tmp only by a plain state file of the host\'s that names the session', (t) => {
+  const fx = fixture(t);
+  const jobs = path.join(fx.home, '.claude', 'jobs');
+  const ask = jobAsk(fx);
+  const elsewhere = path.join(fx.root, 'elsewhere');
+  mkdirSync(path.join(elsewhere, 'tmp'), { recursive: true });
+  writeFileSync(path.join(elsewhere, 'state.json'), JSON.stringify({ sessionId: SESSION }));
+  const reset = () => rmSync(path.join(fx.home, '.claude'), { recursive: true, force: true });
+  const plain = () => jobFolder(fx, OWN_JOB);
+  // Each row makes the job folders and gives the tmp folder the session asks to write.
+  const rows = {
+    'no job folder': () => path.join(jobs, OWN_JOB, 'tmp'),
+    'no state file': () => { const { job, tmp } = plain(); rmSync(path.join(job, 'state.json')); return tmp; },
+    'a state file that names another session': () => jobFolder(fx, OWN_JOB, { sessionId: `${OWN_JOB}-0000-4000-8000-0000000000bb` }).tmp,
+    'one that names it only as the session it resumes': () => jobFolder(fx, OWN_JOB, { sessionId: `${OWN_JOB}-0000-4000-8000-0000000000bb`, resumeSessionId: SESSION }).tmp,
+    'one that names it in a list': () => jobFolder(fx, OWN_JOB, { sessionId: [SESSION] }).tmp,
+    'a malformed state file': () => jobFolder(fx, OWN_JOB, `{"sessionId":"${SESSION}"`).tmp,
+    'a state file of null': () => jobFolder(fx, OWN_JOB, 'null').tmp,
+    'a huge state file': () => jobFolder(fx, OWN_JOB, { sessionId: SESSION, pad: 'x'.repeat(256 * 1024) }).tmp,
+    'a state file that is a folder': () => { const { job, tmp } = plain(); rmSync(path.join(job, 'state.json')); mkdirSync(path.join(job, 'state.json')); return tmp; },
+    'a state file that is a link': () => { const { job, tmp } = plain(); rmSync(path.join(job, 'state.json')); symlinkSync(path.join(elsewhere, 'state.json'), path.join(job, 'state.json')); return tmp; },
+    'a second job that names the session, under another id': () => { plain(); return jobFolder(fx, 'beef00aa').tmp; },
+    'an id with odd characters': () => jobFolder(fx, `${OWN_JOB} $x`).tmp,
+    'a tmp that links to another job': () => { const { tmp } = plain(); rmSync(tmp, { recursive: true }); symlinkSync(jobFolder(fx, 'beef00aa', {}).tmp, tmp); return tmp; },
+    'a tmp that links to its own job folder': () => { const { job, tmp } = plain(); rmSync(tmp, { recursive: true }); symlinkSync(job, tmp); return tmp; },
+    'a tmp that links out of the home folder': () => { const { tmp } = plain(); rmSync(tmp, { recursive: true }); symlinkSync(path.join(elsewhere, 'tmp'), tmp); return tmp; },
+    'a tmp that links to nothing': () => { const { job, tmp } = plain(); rmSync(tmp, { recursive: true }); symlinkSync(path.join(job, 'later'), tmp); return tmp; },
+    'a job folder that is a link': () => { mkdirSync(jobs, { recursive: true }); symlinkSync(jobFolder(fx, 'beef00aa').job, path.join(jobs, OWN_JOB)); return path.join(jobs, OWN_JOB, 'tmp'); },
+    'a jobs folder that is a link': () => { const { tmp } = plain(); renameSync(jobs, path.join(fx.home, '.claude', 'moved')); symlinkSync(path.join(fx.home, '.claude', 'moved'), jobs); return tmp; },
+  };
+  for (const [name, make] of Object.entries(rows)) {
+    reset();
+    const tmp = make();
+    for (const input of [write(path.join(tmp, 'x')), bash(`echo x > '${tmp}/x'`)]) assert.match(ask(input)?.reason ?? '', /a dot file or folder of the user's home folder|outside the places/u, name);
+  }
+  // The same folder with a plain state file passes, also before its tmp is there, which the session may make.
+  reset();
+  const { tmp } = plain();
+  assert.equal(ask(write(path.join(tmp, 'x'))), null);
+  rmSync(tmp, { recursive: true });
+  assert.equal(ask(bash(`mkdir -p ${tmp} && echo x > ${tmp}/x`)), null);
+  assert.ok(ask(bash(`mkdir -p ${path.dirname(tmp)}/other`)));
+});
+
+test('a job record another user owns grants no folder', { skip: typeof process.getuid !== 'function' }, (t) => {
+  const fx = fixture(t);
+  const { tmp } = jobFolder(fx, OWN_JOB);
+  const ask = jobAsk(fx);
+  assert.equal(ask(write(path.join(tmp, 'x'))), null);
+  const uid = process.getuid();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  assert.match(ask(write(path.join(tmp, 'x')))?.reason ?? '', HOME_ENTRY);
+});
+
+test('no environment value names a job folder: a job under a moved config folder grants nothing, and the account\'s own still does', (t) => {
+  const fx = fixture(t);
+  const moved = path.join(fx.home, '.moved');
+  const tmp = path.join(moved, 'jobs', OWN_JOB, 'tmp');
+  mkdirSync(tmp, { recursive: true });
+  writeFileSync(path.join(moved, 'jobs', OWN_JOB, 'state.json'), JSON.stringify({ sessionId: SESSION }));
+  const env = { ...fx.env, CLAUDE_CONFIG_DIR: moved, CLAUDE_JOB_DIR: path.dirname(tmp) };
+  const found = unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env, home: fx.home, temp: [fx.temp], session: SESSION });
+  const ask = (input) => fx.ask(input, { places: () => found });
+  for (const input of [write(path.join(tmp, 'x')), bash(`echo x > ${tmp}/x`)]) assert.match(ask(input)?.reason ?? '', HOME_ENTRY);
+  // Read only now, for a write into the jobs folder: the job was made after every ask above.
+  assert.equal(ask(write(path.join(jobFolder(fx, OWN_JOB).tmp, 'x'))), null);
+});
+
+test('a refused write into a job folder names the session\'s own scratch folder first when it has one, and a pending hold grants none', (t) => {
+  const fx = fixture(t);
+  const { job, tmp } = jobFolder(fx, OWN_JOB);
+  const ask = jobAsk(fx);
+  assert.ok((ask(bash(`echo x > ${job}/notes.md`))?.reason ?? '').includes(`write scratch files in ${realFolded(tmp)} or ${realFolded(fx.temp)}`));
+  // A dot entry outside the jobs folder reads no job record, so it names the temporary folders alone.
+  assert.ok((ask(bash(`echo x > ${fx.home}/.cache/x`))?.reason ?? '').includes(`write scratch files in ${realFolded(fx.temp)}`));
+  assert.match(fx.ask(write(path.join(tmp, 'x')), { held: { ...fx.mark, pending: true } })?.reason ?? '', HOME_ENTRY);
+});
+
+// A host names the session's own folder in a shell variable, which the guard judged by its name only, so a write to the
+// job's records through it passed. The variable's name comes from the adapter, as the guard takes it.
+const [JOB_DIR] = scratchVariables();
+
+test('the host\'s variable for the job folder is judged as the folder it holds: its tmp passes, and the records beside it, another job, and the settings do not', (t) => {
+  const fx = fixture(t);
+  const { job, tmp } = jobFolder(fx, OWN_JOB);
+  const other = jobFolder(fx, 'beef00aa', { sessionId: 'beef00aa-0000-4000-8000-0000000000aa' });
+  // The hook's own environment says another folder, which nothing may read.
+  fx.env[JOB_DIR] = other.job;
+  process.env[JOB_DIR] = other.job;
+  t.after(() => { delete process.env[JOB_DIR]; });
+  const ask = jobAsk(fx);
+  const own = `$${JOB_DIR}`;
+  const cut = (by) => `\${${JOB_DIR}${by}}`;
+  for (const command of [
+    `echo x > ${own}/tmp/x`, `echo x > "${cut('')}/tmp/x"`, `mkdir -p ${own}/tmp/d && cp /dev/null ${own}/tmp/d/x`, `cd ${own}/tmp && echo x > x`, `d=${own}/tmp; echo x > $d/x`,
+    `for f in a b; do echo x > ${own}/tmp/$f; done`, `sh -c 'echo x > ${own}/tmp/x'`, `bash -c "echo x > \\${own}/tmp/x"`, `[ -n "${cut(':-')}" ] && echo x > ${own}/tmp/x`,
+    `cat ${own}/state.json > ${fx.temp}/x`, `grep -rn ${JOB_DIR} docs > ${fx.temp}/x`, `git commit -m "say ${own}/state.json"`,
+  ]) assert.equal(ask(bash(command)), null, command);
+  for (const command of [
+    `echo x > ${own}/state.json`, `cd ${own} && echo x > state.json`, `rm -rf ${own}`, `rm -f ${own}/*.json`, `tee ${own}/tmp/x ${own}/timeline.jsonl`, `sh -c 'echo x > ${own}/state.json'`,
+    `bash -c "echo x > \\${own}/state.json"`, `chmod 600 ${own}/state.json`, `git worktree add ${own}/x`, `python3 -c "open('${own}/state.json', 'w')"`, `x=${own}; cp a "$x/state.json"`, `cd ${own}/tmp && echo x > ../state.json`,
+    // The value cut to another folder: another job's, the jobs folder, or the settings above it.
+    `echo x > "${cut('%/*')}/beef00aa/state.json"`, `cd "${cut('%/*')}" && echo x > pins.json`, `cd "${cut('%/jobs/*')}"; echo x > settings.json`, `d=${cut('%/*')}; rm -rf $d`, `d=$(printenv ${JOB_DIR}); echo x > "$d/state.json"`,
+    `chmod 600 "${cut('%/*')}/pins.json"`, `d=${cut('%/*')}; chmod $m $d`, `git clone -q ${fx.dir} "${cut('%/*')}/c"`, `git worktree add "${cut('%/*')}/c"`,
+    // The variable set by the command, so it holds another folder than the host gave.
+    `${JOB_DIR}=${other.job}; echo x > ${own}/tmp/x`, `export ${JOB_DIR.slice(0, 4)}""${JOB_DIR.slice(4)}=$X; echo x > ${own}/tmp/x`, `for ${JOB_DIR} in $X; do echo x > ${own}/tmp/x; done`, `echo "${cut(':=/x')}"; echo x > ${own}/tmp/x`,
+  ]) assert.ok(ask(bash(command)), command);
+  assert.match(ask(bash(`echo x > ${own}/state.json`))?.reason ?? '', HOME_ENTRY);
+  // A shell the lexer cannot read is held by the name alone.
+  assert.match(ask({ tool_name: 'PowerShell', tool_input: { command: `Set-Content $env:${JOB_DIR}/state.json x` } })?.reason ?? '', /only running the command places/u);
+
+  // The folder is the one the session's own id names, and it passes only while its record names the session.
+  writeFileSync(path.join(job, 'state.json'), JSON.stringify({ sessionId: 'beef00aa-0000-4000-8000-0000000000aa' }));
+  for (const input of [bash(`echo x > ${own}/tmp/x`), write(path.join(tmp, 'x'))]) assert.match(ask(input)?.reason ?? '', HOME_ENTRY);
+});
+
+test('a write by the host\'s variable for the job folder is refused in a pending hold, and in a session whose id names no job', (t) => {
+  const fx = fixture(t);
+  jobFolder(fx, OWN_JOB);
+  for (const [held, session] of [[{ ...fx.mark, pending: true }, SESSION], [fx.mark, 'ses_2f8a0011ffeeddccbbaa'], [fx.mark, null]]) {
+    const found = unattendedPlaces({ cwd: fx.worktree, mark: held, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session });
+    for (const command of [`echo x > $${JOB_DIR}/state.json`, `cd $${JOB_DIR} && echo x > state.json`, `echo x > "\${${JOB_DIR}%/*}/pins.json"`]) {
+      assert.ok(fx.ask(bash(command), { held, places: () => found }), `${session} ${command}`);
+    }
+  }
+});
+
+// The lexer follows a `cd` to a plain path alone, so a relative write after `cd ~/.ssh` was judged in the folder before it.
+test('a relative write after a folder change to the home folder, by its shorthand or its variable, is judged there', (t) => {
+  const fx = fixture(t);
+  const worktree = path.join(fx.home, 'code', 'wt');
+  // process-proof: git must list this checkout below the home folder, so a write there is one the session may make.
+  gitIn(fx.dir)('worktree', 'add', '-q', '-b', 'feat/home', worktree);
+  mkdirSync(path.join(worktree, 'pkg'));
+  mkdirSync(path.join(fx.home, '.claude', 'skills'), { recursive: true });
+  symlinkSync(path.join(fx.home, '.claude', 'skills'), path.join(worktree, 'link'));
+  const mark = { ...fx.mark, cwd: worktree };
+  const found = unattendedPlaces({ cwd: worktree, mark, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session: SESSION });
+  const ask = (command, cwd = path.join(worktree, 'pkg')) => fx.ask(bash(command), { held: mark, cwd, places: () => found });
+  for (const home of ['~', '$HOME', '${HOME}', '"$HOME"', '\'~\'']) {
+    for (const command of [
+      `cd ${home}/.claude && cp /dev/null settings.json`, `cd ${home} && echo x > .zshrc`, `cd ${home}/.ssh; echo x > config`, `cd -P ${home}/.ssh && echo x > config`, `pushd ${home}/.ssh && echo x > config`,
+      `(cd ${home}/.ssh && echo x > config)`, `cd ${home}/.claude && chmod 600 settings.json`, `git -C ${home}/.dotfiles rm a`, `env -C ${home}/.ssh touch config`, `cd ${home} && echo x > notes.md`,
+      // A `..` from a folder past a link lands beside the link's target.
+      `cd ${home}/code/wt/link && echo x > ../settings.json`,
+    ]) assert.ok(ask(command), command);
+    for (const command of [
+      `cd ${home}/code/wt && echo x > a.txt`, `cd ${home}/code/wt/pkg; echo x > ../a.txt`, `cd ${home}/code/wt/pkg/a && echo x > ../b.txt`, `cd ${home}/code/wt && mkdir -p src && touch src/{a,b}.ts && rm -f *.log`, `cd ${home}/code/wt && chmod +x run.sh && git add -A`,
+      `cd ${home}/code/wt && for f in a b; do echo x > $f.txt; done`, `git -C ${home}/code/wt rm a.txt`, `cd ${home}/.claude && cat settings.json > ${fx.temp}/x`, `echo "run cd ${home}/.claude" > ${fx.temp}/x`,
+    ]) assert.equal(ask(command), null, command);
+  }
+  for (const command of ['cd && echo x > .ssh/config', 'cd; echo x > .aws/credentials', 'sh -c \'cd $HOME/.ssh && echo x > config\'', 'bash -c "cd \\$HOME/.ssh && echo x > config"']) assert.ok(ask(command), command);
+});
+
+// A shell makes a `..` from a brace, and an older bash from a glob that starts with a dot, that the text shows as no part.
+test('a target that climbs out of its folder by a brace or a dot glob is refused, in the job scratch, the temporary folder, and the worktree', (t) => {
+  const fx = fixture(t);
+  const { tmp } = jobFolder(fx, OWN_JOB);
+  const ask = jobAsk(fx);
+  const climbs = ['{x,../state.json}', '{../state.json,x}', '.{.,}/state.json', '{..,.}/state.json', '{.,x}{.,y}/s', '{a,{b,..}}/s', '{a,{y},..}/s', '{x,..}', '{-..0}{-..0}/s', '.{?,x}/s', '.?/state.json', '.*/state.json', '.[.]/state.json', 'a/.?/s'];
+  const plain = ['{a,b}.md', 'a/{b,c}/d', 'a.{test,spec}.{js,ts}', '.next/{a,b}', '{1..3}', '{a,b..c}', '{.a,.b}/x', './{a,b}', '..x', 'x{,.bak}'];
+  for (const dir of [tmp, fx.temp, fx.worktree]) {
+    for (const each of climbs) for (const command of [`tee ${dir}/${each} < /dev/null`, `cd ${dir} && tee ${each} < /dev/null`, `rm -f ${dir}/${each}`]) assert.ok(ask(bash(command)), command);
+    for (const each of plain) for (const command of [`touch ${dir}/${each}`, `cd ${dir} && rm -rf ${each}`]) assert.equal(ask(bash(command)), null, command);
+    assert.ok(ask(bash(`tee ${dir}{,/..} < /dev/null`)), dir);
+  }
+  for (const dir of [tmp, fx.temp]) {
+    // A last part that may match `..`: rm and mv leave that folder as it is, and any other write lands in it.
+    for (const command of [`rm -rf ${dir}/.*`, `rm -rf ${dir}/.??*`, `mv ${dir}/.* ${fx.temp}/x/`, `cp -R ${dir}/. ${fx.temp}/x/`, `rm -f ${dir}/*.json`]) assert.equal(ask(bash(command)), null, command);
+    for (const command of [`cp state.json ${dir}/.?`, `cp state.json ${dir}/.*`, `mv state.json ${dir}/.?`]) assert.ok(ask(bash(command)), command);
+  }
+  // More words than the guard expands, one of which may climb.
+  assert.ok(ask(bash(`touch ${tmp}/${'{a,b}'.repeat(11)}.x`)));
+  assert.equal(ask(bash(`touch ../${path.basename(fx.worktree)}/{a,b}.js`)), null);
+});
+
+// OpenCode and Codex declare no scratch folder (hosts/index.mjs sessionScratch), so their sessions, by their own ids and
+// tool calls, get none: neither beside their saved output nor in another host's jobs folder.
+test('an OpenCode or Codex session gets no job scratch folder, and still writes the temporary folder', (t) => {
+  const fx = fixture(t);
+  const openCode = 'ses_2f8a0011ffeeddccbbaa';
+  const codex = '0199feed-00aa-7000-8000-0000000000aa';
+  const places = (session) => unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env: fx.env, home: fx.home, temp: [fx.temp], session });
+  const patch = (file) => `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch\n`;
+  for (const [session, mark, call] of [
+    [openCode, { opencode: {} }, (file) => [
+      { tool_name: 'write', tool_input: { path: file, content: 'x' } }, { tool_name: 'patch', tool_input: { patchText: patch(file) } }, { tool_name: 'shell', tool_input: { command: `echo x > ${file}` } },
+    ]],
+    [codex, { turn_id: 'turn' }, (file) => [{ tool_name: 'apply_patch', tool_input: { command: patch(file) } }, bash(`echo x > ${file}`)]],
+  ]) {
+    const found = places(session);
+    const ask = (input) => fx.ask(normalizeHookInput({ session_id: session, cwd: fx.worktree, hook_event_name: 'PreToolUse', ...mark, ...input }, {}), { places: () => found });
+    jobFolder(fx, OWN_JOB);
+    const files = [path.join(fx.home, '.claude', 'jobs', OWN_JOB, 'tmp', 'x'), path.join(jobFolder(fx, session.slice(0, 8), { sessionId: session === openCode ? session : null }).tmp, 'x'),
+      path.join(fx.home, '.local', 'share', 'opencode', 'tool-output', 'tool_1'), path.join(fx.home, '.codex', 'tmp', 'x')];
+    for (const file of files) {
+      for (const input of call(file)) {
+        const reason = ask(input)?.reason ?? '';
+        assert.match(reason, HOME_ENTRY, file);
+        assert.ok(reason.includes(`write scratch files in ${realFolded(fx.temp)}`), reason);
+      }
+    }
+    for (const input of call(path.join(fx.temp, 'x'))) assert.equal(ask(input), null, session);
+  }
 });
 
 // A script an interpreter runs may write any path its text names, so one that names a home dot path is refused, even

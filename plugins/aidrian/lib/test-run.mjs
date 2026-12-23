@@ -46,7 +46,7 @@ function tail() {
 export function runToEnd({ file, args = [], shell = false, cwd, env, keep }, { spawn = nodeSpawn, drainMs = DRAIN_MS, out = process.stdout, err = process.stderr } = {}) {
   return new Promise((resolve) => {
     const tails = [];
-    const end = (status, signal, error = null) => resolve({ status, signal, error, output: tails.map((each) => each.text()).join('\n'), lineOpen: !keep || tails.some((each) => /[^\n]$/u.test(each.text())) });
+    const end = (status, signal, error = null) => resolve({ status, signal, error, output: tails.map((each) => each.text()).join('\n'), lineOpen: tails.some((each) => /[^\n]$/u.test(each.text())) });
     let child;
     try {
       child = spawn(file, args, { cwd, env, shell, stdio: keep ? ['inherit', 'pipe', 'pipe'] : 'inherit' });

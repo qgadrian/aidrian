@@ -20,10 +20,12 @@ export const logPath = (project, config, read) => path.join(stateDir(project, { 
 // The log's previous part, which rotation keeps beside it.
 const rotatedPath = (file) => file.replace(/\.jsonl$/u, '.1.jsonl');
 
-// Appends `row`, unless `config.telemetry.enabled` is false. A log of `telemetry.maxMb` or more rotates first.
-export function appendEvent(project, config, row) {
+// Appends `row`, unless `config.telemetry.enabled` is false, or `unsure()`, asked once the log's folder is found, says that
+// folder may be another project's. A log of `telemetry.maxMb` or more rotates first.
+export function appendEvent(project, config, row, { unsure = () => false } = {}) {
   if (!config.telemetry.enabled) return;
   const file = logPath(project, config);
+  if (unsure()) return;
   rotate(file, config.telemetry.maxMb * 1024 * 1024);
   appendRow(file, row);
 }
@@ -78,6 +80,18 @@ export const stamp = (now) => new Date(now).toISOString();
 
 // Only an explicit marker distinguishes placeholder zeros from measured or historical zeros.
 export const usageMissing = (row) => row?.event === 'stop' && row.usage_missing === true;
+
+export const validTokenCount = value => Number.isSafeInteger(value) && value >= 0;
+
+// Missing transcripts leave zero placeholders. Only an explicit snapshot measures such a run.
+export function stopTokens(row) {
+  if (usageMissing(row)) return validTokenCount(row.child_token_total) ? row.child_token_total : null;
+  const tokens = row.tokens;
+  const parts = [tokens?.input, tokens?.output, tokens?.cache_read, tokens?.cache_write];
+  if (!parts.every(validTokenCount)) return null;
+  const total = parts.reduce((sum, n) => sum + n, 0);
+  return validTokenCount(total) ? total : null;
+}
 
 // A row's `docs_read` as { path, bytes }. A row written before sizes were logged holds bare paths, of unknown size.
 export const docsRead = (row) =>
@@ -148,7 +162,8 @@ export const loggedNote = (usd, logged) => (loggedCost(usd, logged) ? ` (${logge
 // older rows and the window starts before it; else null. A time telemetry was off leaves no rows, so no report can see it.
 export function coverage(rows, config, { sinceMs = 0 } = {}) {
   const fresh = rows.filter((row) => Date.parse(row.ts) >= sinceMs);
-  const counted = [...latest(fresh, 'stop', 'agent_id'), ...endedSessions(fresh)];
+  const stops = latest(fresh, 'stop', 'agent_id');
+  const counted = [...stops, ...endedSessions(fresh)];
   const sendBacks = sendBackStates(fresh.filter((row) => row.event === 'stop'));
   const oldest = rows.reduce((min, row) => Math.min(min, Date.parse(row.ts) || Infinity), Infinity);
   const lost = rows.some((row) => row.event === 'rotate' && row.dropped === true);
@@ -158,6 +173,7 @@ export function coverage(rows, config, { sinceMs = 0 } = {}) {
     hook_denies: config.telemetry.hookDenies,
     rows_without_doc_reads: counted.filter((row) => row.docs_read === null).length,
     runs_without_usage: counted.filter(usageMissing).length,
+    runs_without_tokens: stops.filter(row => stopTokens(row) === null).length,
     runs_without_send_back: [...sendBacks.values()].filter((state) => state === null).length,
     rotated_out_before: lost && oldest > sinceMs && oldest !== Infinity ? new Date(oldest).toISOString() : null,
   };
@@ -169,7 +185,12 @@ export function coverage(rows, config, { sinceMs = 0 } = {}) {
 export function coverageLines(cover, { docReads = true, hookDenies = false, sendBacks = false } = {}) {
   const lines = [];
   if (docReads && cover.runs_without_usage) {
-    lines.push(`Partial: usage unknown for ${cover.runs_without_usage} agent runs without transcripts: tokens, cost, requests, tool calls and doc reads.`);
+    const n = cover.runs_without_usage;
+    lines.push(`Partial: usage unknown for ${n} agent run${n === 1 ? '' : 's'} without transcripts: cost, requests, tool calls and doc reads.`);
+  }
+  if (docReads && cover.runs_without_tokens) {
+    const n = cover.runs_without_tokens;
+    lines.push(`Partial: tokens unknown for ${n} agent run${n === 1 ? '' : 's'}.`);
   }
   if (!cover.enabled) lines.push('Telemetry is off (telemetry.enabled is false): the hooks write no rows, so this shows only older ones.');
   else {

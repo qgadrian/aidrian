@@ -1237,6 +1237,12 @@ test('findingThreads: every review thread of the pull request, read page by page
   const long = recorded(() => JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [{ id: 'T', isResolved: false, comments: { totalCount: 101, nodes: [{ fullDatabaseId: '5', body: 'x', author: { login: 'me' } }] } }] } } } } }));
   assert.equal(long.forge.findingThreads('o/r', 7)[0].complete, false, 'a thread past the 100 comments read is read only in part');
   assert.throws(() => recorded(() => '{"data":null}').forge.findingThreads('o/r', 7), /no list/u);
+  // A page that says more follow and names no cursor, or does not say: part of the list, never the whole one.
+  for (const pageInfo of [{ hasNextPage: true, endCursor: null }, {}, undefined]) {
+    const cut = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo, nodes: [] } } } } });
+    assert.throws(() => recorded(() => cut).forge.findingThreads('o/r', 7), /only part of the review threads/u, JSON.stringify(pageInfo));
+    assert.deepEqual(recorded(() => cut).forge.findingThreads('o/r', 7, { roots: [61] }), [], 'a read for named roots stays as it was');
+  }
   assert.throws(() => recorded(() => threadsPage([['T1', false, 61]], 'again')).forge.findingThreads('o/r', 7), /more than 10000 review threads/u, 'a read past the page limit throws');
   // Review comment ids are past 32 bits: the query asks for fullDatabaseId, never the deprecated databaseId.
   const big = 4552514677;

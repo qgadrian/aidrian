@@ -103,7 +103,7 @@ test('Bash(prefix) in allow lets a call run only when every command in it starts
   for (const command of ['npm test', 'npm test -- --watch=false', 'git status && git log -3', 'git -C app status']) {
     assert.equal(verdict(agents, agentCall('tester', 'Bash', bash(command))), null, command);
   }
-  for (const command of ['npm test && rm -rf build', 'npm install', 'echo $(git status)', '$TOOL status', 'sh -c "npm test"', 'cd app && npm test', "bash -c 'npm install'"]) {
+  for (const command of ['npm test && rm -rf build', 'npm install', 'echo $(git status)', '$TOOL status', '`git status` -e y', 'sh -c "npm test"', 'cd app && npm test', "bash -c 'npm install'"]) {
     assert.match(verdict(agents, agentCall('tester', 'Bash', bash(command))), /agents\.tester\.allow does not list it/, command);
   }
   assert.notEqual(verdict(agents, agentCall('tester', 'Bash', {})), null, 'a call with no command is not on the list');

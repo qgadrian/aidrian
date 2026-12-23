@@ -29,17 +29,22 @@ const TEXT = String.raw`(?:'[^'"\\$\x60\n]*'|"[^'"\\$\x60\n]*")`;
 const FS = String.raw`(?:'(?:node:)?fs'|"(?:node:)?fs")`;
 // Code that names a file only to read it: every statement is an import or a read, printed or not, followed by keys
 // only, as in `print(json.load(open(p))['agents'])` or `console.log(require(p).agents)`. Anything else, such as a call
-// that renames, replaces, or deletes the file, is not one, whatever its name.
-const PYTHON_READ = String.raw`(?:json\.load\(\s*OPEN\s*\)|OPEN\.read\(\s*\))(?:\s*\[\s*(?:${TEXT}|\d+)\s*\])*`
+// that renames, replaces, or deletes the file, is not one, whatever its name. A Python key may be a slice with one or
+// both bounds, `[a:b]`, `[:b]`, or `[a:]`, and a Node file's text may end in `.slice(a, b)`: each bound is a whole number,
+// so it calls and names nothing.
+const INTEGER = String.raw`-?\d+`;
+const PYTHON_KEYS = String.raw`(?:\s*\[\s*(?:${TEXT}|\d+|${INTEGER}\s*:(?:\s*${INTEGER})?|:\s*${INTEGER})\s*\])*`;
+const PYTHON_READ = String.raw`(?:json\.load\(\s*OPEN\s*\)|OPEN\.read\(\s*\))${PYTHON_KEYS}`
   .replaceAll('OPEN', String.raw`open\(\s*${TEXT}(?:\s*,\s*(?:'[rbt]+'|"[rbt]+"))?\s*\)`);
 const NODE_FILE = String.raw`(?:(?:require\(\s*${FS}\s*\)|fs)\s*\.\s*)?readFileSync\(\s*${TEXT}(?:\s*,\s*${TEXT})?\s*\)`;
-const NODE_READ = String.raw`(?:require\(\s*${TEXT}\s*\)|JSON\.parse\(\s*${NODE_FILE}\s*\)|${NODE_FILE})(?:\s*\.\s*[A-Za-z_$][\w$]*|\s*\[\s*(?:${TEXT}|\d+)\s*\])*`;
+const NODE_SLICE = String.raw`${NODE_FILE}\s*\.\s*slice\(\s*${INTEGER}\s*,\s*${INTEGER}\s*\)`;
+const NODE_READ = String.raw`(?:${NODE_SLICE}|(?:require\(\s*${TEXT}\s*\)|JSON\.parse\(\s*${NODE_FILE}\s*\)|${NODE_FILE})(?:\s*\.\s*[A-Za-z_$][\w$]*|\s*\[\s*(?:${TEXT}|\d+)\s*\])*)`;
 // A read may also be bound to a name, as in `r = json.load(open(p))` or `const r = require(p)`, and a name followed by
 // keys only, such as `r['agents']` or `r.agents`, printed: neither calls anything. A bound name is never one a read
 // calls, such as `readFileSync` or `open`, so a binding cannot turn a later read into another call.
 const PYTHON_BOUND = String.raw`(?!(?:open|json|print)\b)[A-Za-z_]\w*`;
 const NODE_BOUND = String.raw`(?!(?:fs|require|readFileSync|JSON|console)(?![\w$]))[A-Za-z_$][\w$]*`;
-const PYTHON_NAME = String.raw`[A-Za-z_]\w*(?:\s*\[\s*(?:${TEXT}|\d+)\s*\])*`;
+const PYTHON_NAME = String.raw`[A-Za-z_]\w*${PYTHON_KEYS}`;
 const NODE_NAME = String.raw`[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*|\s*\[\s*(?:${TEXT}|\d+)\s*\])*`;
 const PYTHON_VALUE = String.raw`(?:${PYTHON_READ}|${PYTHON_NAME})`;
 const NODE_VALUE = String.raw`(?:${NODE_READ}|${NODE_NAME})`;

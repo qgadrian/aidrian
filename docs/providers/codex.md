@@ -91,8 +91,13 @@ export PATH="${aidrian_dir}bin:$PATH"
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
   the [review-loop check](../hooks.md#review-loop-check), the [merge hand-back check](../hooks.md#merge-hand-back-check),
   and the session-length reminder read Claude Code transcripts only and stay quiet.
+- Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
+  the adapter names neither, so it declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields). The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
+  folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.
 - The adapter lists no [model prices](../dispatch-log.md#model-prices): no Codex transcript is read, so no cost is estimated.
   OpenAI's price page is `https://developers.openai.com/api/docs/pricing`; rows come with a transcript reader.
+- Not checked: a review step from a Codex session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
+  `human_merge` line, and tests cover it without a host.
 - The subagent-stop and session-end inputs are not verified.
   Those hooks run, write nothing they cannot read, and never send a Codex agent back.
 - No [handoff continuation](../handoff.md#continue) route runs here: the adapter lists none, so every
@@ -103,6 +108,21 @@ export PATH="${aidrian_dir}bin:$PATH"
   That list has not been checked against a live Codex; a subcommand it does not name counts as a start.
 
 To check that the hooks run, open a session, run `git commit --amend --dry-run`, and check that the Bash hook blocks it.
+
+## Answers to its question tool
+
+No Codex answer counts as the Human's for the [product feedback answer rule](../hooks.md#bash-rules): the adapter has no
+`humanAnswer`, and nothing reads its transcripts. An agent's `aidrian pr product-feedback answer ... --by human` is refused by
+the Bash hook, so only where the plugin's hooks are trusted and run; the command itself refuses nothing here. The Human runs
+the commands that `aidrian pr product-feedback items <PR> --json` lists in each item's `ask` in their own shell, where they run as printed
+once each value they need is filled in.
+
+Read in the source at `rust-v0.179.0` on 2026-12-23, not checked live:
+[`request_user_input`](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/request_user_input.rs)
+returns the answers as JSON, keyed by each question's id, and it keeps the default hook payloads of
+[`registry.rs`](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/registry.rs), so a `PostToolUse` hook
+should receive them with the questions. No live session has shown that it does, or that only the Human's client can answer.
+A hook would also have to keep the answer where the session's shell cannot write, and no such record exists. So the refusal stays.
 
 ## Prove the tracker guard
 
@@ -368,6 +388,12 @@ Read in Codex's source at `rust-v0.166.0` on 2026-11-18, and again at `rust-v0.1
   session its hooks file theirs. A project start drops both variables from the session it starts, which gets its own.
   Verified by `node --test` (`test/host-detect.test.mjs`, `test/project-start-codex.test.mjs`); no live Codex
   subagent has run it.
+- `aidrian test run -- <command>` files its [row](../hooks.md#runs-that-outlast-a-call) under that same id, so a run in the
+  background, a subagent's included, counts for the session's pull request body. That is how a run that outlasts a call
+  counts here: by the source at `rust-v0.169.0`, a call still running sends no `PostToolUse`, and a finished one no exit
+  status, while aidrian saw the command exit. The shell must be able to write the state folder, `~/.local/state/aidrian`
+  by default: where the sandbox refuses it, the run's last line says it was not recorded, and the claim stays refused. Not
+  run live: whether `workspace-write` with that folder added lets the row through is unknown.
 - A session id is a UUID of version 7, whose first 48 bits are the time it was made in milliseconds. In the 153 rollouts
   of one machine, read on 2026-12-22, that time was within a second of the start the rollout records. The adapter reads the session's
   start from it (`capabilities.sessionStartedAt`), for the [stale body rule](../hooks.md#bash-rules), and an id of another

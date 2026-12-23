@@ -416,9 +416,72 @@ function placeholderHeld(file, text) {
   }
 }
 
+// The largest file readRegular reads: past it, the caller asks git.
+const MOST_READ = 4 * 1024 * 1024;
+
+// The regular file `file`, read whole and at once: { text, mark }, its bytes as latin1 text, and a mark that differs for
+// any write or swap, even one that puts the same text back. Null when it is not there. Everything else throws, so no read
+// waits: a pipe or a device, a file over MOST_READ, one it may not read, and, unless `follow`, a symbolic link.
+export function readRegular(file, { follow = false } = {}) {
+  let fd;
+  try {
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (follow ? 0 : (constants.O_NOFOLLOW ?? 0)));
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.size > MOST_READ) throw new Error(`${file} is no regular file of a usual size`);
+    const buffer = Buffer.alloc(Number(stat.size) + 1);
+    const length = readSync(fd, buffer, 0, buffer.length, 0);
+    if (length !== Number(stat.size)) throw new Error(`${file} changed while it was read`);
+    return { text: buffer.toString('latin1', 0, length), mark: `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// git's parse of each config text already read, by the PATH git came from and the text, and about how many characters they
+// hold: past MOST_PARSED all are dropped, and a text and parse longer than that are not kept.
+const parsed = new Map();
+const MOST_PARSED = 4 * 1024 * 1024;
+let parsedSize = 0;
+
+// `parse(text)`'s result for the config text `text`, or the one the same text gave before. The caller hands git the text
+// itself, so what is kept under it is what git read. Kept only when git exited 0.
+export function parseOnce(text, from, parse) {
+  const key = `${from}\0${text}`;
+  if (parsed.has(key)) return parsed.get(key);
+  const result = parse(Buffer.from(text, 'latin1'));
+  if (result.error || result.status !== 0) return result;
+  const size = key.length + result.stdout.length;
+  if (size > MOST_PARSED) return result;
+  if (parsedSize + size > MOST_PARSED) {
+    parsed.clear();
+    parsedSize = 0;
+  }
+  parsedSize += size;
+  parsed.set(key, result);
+  return result;
+}
+
+// Whether the parse below was stopped at its time limit, and whether this process is about to end (git.mjs windDownGit):
+// from then on one stopped parse is the last, so a hook that has refused a call waits for it once at most.
+let parseStopped = false;
+let parseEnding = false;
+export function windDownCloneParse() {
+  parseEnding = true;
+  return parseStopped;
+}
+export function resetCloneParse() {
+  parseStopped = false;
+  parseEnding = false;
+}
+
 // Why a call in the folder `cwd` may not run because the attempt clone it lies in sets, in its own git config, a key
 // that makes git run a program (PROGRAM_KEYS), or null. The config is the file in the attempt's git folder, beside the
-// clone, read with `git config --file` and no other git call; a config that cannot be read refuses.
+// clone, read once and parsed by `git config --file -`, with no other git call; a config that cannot be read refuses.
 export function cloneConfigProblem(cwd) {
   if (typeof cwd !== 'string' || cwd === '') return null;
   const at = attemptOf(cwd);
@@ -431,7 +494,22 @@ export function cloneConfigProblem(cwd) {
   } catch (error) {
     return error.code === 'ENOENT' ? null : `the attempt clone's git config, ${file}, cannot be read`;
   }
-  const read = spawnSync('git', ['config', '--file', file, '--list', '-z'], { encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+  let config;
+  try {
+    config = readRegular(file);
+  } catch {
+    return `the attempt clone's git config, ${file}, cannot be read`;
+  }
+  if (!config) return null;
+  // Git follows an include of a config it is given this way unless told not to, and reads the config of the repository it
+  // starts in: either could name a file that never ends, so it follows none and starts in no repository.
+  const parse = (input) => {
+    if (parseStopped && parseEnding) return { status: null };
+    const result = spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+    if (result.error?.code === 'ETIMEDOUT') parseStopped = true;
+    return result;
+  };
+  const read = parseOnce(config.text, process.env.PATH, parse);
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {
     const at2 = pair.indexOf('\n');

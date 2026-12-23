@@ -15,12 +15,13 @@ import test from 'node:test';
 import { isStartRow, ownIssue, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 
 import { arm, CLAIM_AGE, claimStart, dropClaim, keepClaim, MARKER_CAP, noteStarted, readFrom, readStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { forgetGitAnswers } from '../plugins/aidrian/lib/git-answers.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { DETECT_VARS, detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { indexFilesOf } from '../plugins/aidrian/lib/index-edits.mjs';
 import { recheckLines } from '../plugins/aidrian/lib/project-preflight.mjs';
-import { CEILINGS, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { CEILINGS, forgeBase, HOST_FILE_REASON, HOST_FILE_RESIDUAL, INDEX_EDITS_LINE, ISSUE_ATTEMPTS, machineStopText, POLICY_FILES_LINE, PROJECT_PARALLEL, PROJECT_STARTS, PROJECT_STARTS_PER_DAY, policyFilesAt, projectPrompt, reviewedProblem, spellingAt, startDocsAt, startGuards, teamPolicy } from '../plugins/aidrian/lib/project-run-gate.mjs';
 import { pushCheckoutProblem } from '../plugins/aidrian/lib/issue-push-checkout.mjs';
 import { stopLine } from '../plugins/aidrian/lib/project-stops.mjs';
 import { startUnreadable } from '../plugins/aidrian/lib/pr-auto-merge-docs.mjs';
@@ -1102,6 +1103,8 @@ test('policyFilesAt reads a nested project\'s pointer from the whole tree, and r
   assert.deepEqual(spellingAt(app, linked, { policyFiles: policyFiles.slice(0, 1), startLoaded: startDocsAt(app, linked, policyFiles[1], 'app/') }).problem, `the base tip ${linked.slice(0, 7)} holds "app/HARNESS" is "app/harness" in another spelling, which a disk that ignores case or Unicode form reads as the same path`);
   const blob = git('rev-parse', `${tip}:app/.aidrian.json`).trim();
   rmSync(path.join(top, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  // As a new process reads it: this one still holds what the file said.
+  forgetGitAnswers();
   assert.deepEqual(policyFilesAt(app, tip, 'app/'), { problem: `git cannot read app/.aidrian.json at the base tip ${tip.slice(0, 7)}, so where its policy lives cannot be told` });
 });
 
@@ -1807,7 +1810,15 @@ test('a forge that cannot name the default branch now retries the start, and wri
 test('a fetch of the base that fails after the forge named its head retries the start, and writes nothing', (t) => {
   const fx = runFixture(t);
   const rows = fx.rows().length;
-  const retried = fx.cmd(['start', 'launch', 'ENG-1'], { env: { ...fx.env, FIXTURE_REMOTE: path.join(fx.root, 'no-such-remote.git') } });
+  const gone = { ...fx.env, FIXTURE_REMOTE: path.join(fx.root, 'no-such-remote.git') };
+  // process-proof: the answer of a start that fetches nothing must name the commit git has here
+  const tip = fx.git('rev-parse', 'HEAD').trim();
+  assert.deepEqual(forgeBase(fx.project, fx.run().init.repository, fx.forge, gone), { tip, main: 'main' }, 'the commit is here already, so nothing is fetched');
+  // process-proof: only a commit the forge has and this repository's branch lacks makes the start fetch
+  const next = fx.git('commit-tree', '-p', 'HEAD', '-m', 'next', 'HEAD^{tree}').trim();
+  // process-proof: a real push puts that commit on the forge's branch, which the start then reads
+  fx.git('push', '-q', fx.bare, `${next}:refs/heads/main`);
+  const retried = fx.cmd(['start', 'launch', 'ENG-1'], { env: gone });
   assert.equal(retried.exitCode, 75, retried.err.join('\n'));
   assert.match(retried.out[0], /^retry: git could not fetch the default branch main from origin \(/u);
   assert.ok(fx.forge.calls.some(([kind]) => kind === 'branchHead'), 'the forge named the head');

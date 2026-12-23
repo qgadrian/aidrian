@@ -576,6 +576,11 @@ const isBareWord = (token) => token?.dynamic === false && sourceOf(token) !== nu
 // the command word as written, when it is bare (isBareWord) and nothing but shell words, parentheses, assignments, and a
 // bare `time` or `nocorrect` comes before it. Behind any other wrapper, such as `command`, `env`, or `sudo`, the shell
 // looks up no alias of it, nor of the variable's name after `for`.
+// `aidrian test run --` is a wrapper too (testRunCommand), so every rule judges the command behind it. aidrian starts that
+// command itself, with no shell, so like zsh's `command` it runs no builtin (`viaCommand`). With a word of aidrian's own
+// that the shell builds, which may name another program, the command is `uncertain`. When its `run` or `--` is such a word
+// (testRunUnread), what aidrian runs is not told: `program` is then that whole word, `dynamic`, never aidrian, and
+// `behind` the { program, args } it stands in, for a rule that refuses aidrian itself; null for any other command.
 export function readInvocation(segment, depth = 0) {
   const targets = new Set();
   for (let i = 0; i < segment.length; i += 1) {
@@ -651,9 +656,20 @@ export function readInvocation(segment, depth = 0) {
       index += 1;
       continue;
     }
+    const recorded = testRunCommand({ program: wrapper, args: usable.slice(index + 1) });
+    if (recorded) {
+      const next = usable.length - recorded.length;
+      if (usable.slice(index, next).some((token) => token.dynamic)) uncertain = true;
+      viaCommand = true;
+      aliased = false;
+      index = next;
+      continue;
+    }
     if (!WRAPPERS.has(wrapper)) break;
     if (ZSH_MODIFIERS.has(wrapper)) uncertain = true;
     if (wrapper === 'command') viaCommand = true;
+    // `command -v` runs nothing, whatever it exits with.
+    if (wrapper === 'command' && commandLooksUp(usable.slice(index + 1))) uncertain = true;
     // `time` is a reserved word only when bare; /usr/bin/time is another program.
     if (wrapper === 'time' && spelled !== wrapper) break;
     if (!RESERVED_WRAPPERS.has(spelled) || !isBareWord(usable[index])) aliased = false;
@@ -692,6 +708,8 @@ export function readInvocation(segment, depth = 0) {
         value = usable[index];
         index += 1;
       }
+      // With this exit status for a lock another process holds, flock can exit 0 with the command never run.
+      if (wrapper === 'flock' && ['-E', '--conflict-exit-code'].includes(option.name) && !(Number(value?.text) > 0)) uncertain = true;
       if (WRAPPER_CHDIR_FLAGS.get(wrapper)?.has(option.name)) chdir = composeChdir(chdir, value);
       // An unset whose name cannot be read may name any variable: read it as emptying the environment.
       if (wrapper === 'env' && ['-u', '--unset'].includes(option.name)) {
@@ -719,9 +737,28 @@ export function readInvocation(segment, depth = 0) {
     }
     peelAssignments();
   }
-  const program = usable[index]?.text ?? '';
-  const aliasWord = aliased && isBareWord(usable[index]) ? program : null;
-  return { program: program.split('/').pop() ?? '', word: program, dynamic: usable[index]?.dynamic === true, args: usable.slice(index + 1), negated, uncertain, viaCommand, aliasWord, chdir, environment };
+  const word = usable[index]?.text ?? '';
+  const program = word.split('/').pop() ?? '';
+  const args = usable.slice(index + 1);
+  const unread = testRunUnread({ program, args });
+  if (unread) {
+    // The lexer gives a backtick substitution no text, and a rule passes over a segment with no program.
+    const built = unread.text || '`';
+    return { program: built, word: built, dynamic: true, args: args.slice(args.indexOf(unread) + 1), negated, uncertain, viaCommand,
+      aliasWord: null, chdir, environment, behind: { program, args } };
+  }
+  const aliasWord = aliased && isBareWord(usable[index]) ? word : null;
+  return { program, word, dynamic: usable[index]?.dynamic === true, args, negated, uncertain, viaCommand, aliasWord, chdir, environment, behind: null };
+}
+
+// Whether `command`, given `args`, only describes a program, as with -v or -V, and runs none.
+const COMMAND_LOOKUP = /^-[pvV]*[vV][pvV]*$/u;
+export function commandLooksUp(args) {
+  for (const token of args) {
+    if (token.dynamic || !token.text.startsWith('-') || token.text === '--') return false;
+    if (COMMAND_LOOKUP.test(token.text)) return true;
+  }
+  return false;
 }
 
 // The builtins that set or export a shell variable named in their arguments.
@@ -858,6 +895,38 @@ export function aidrianArgs({ program, args }) {
   if (!SCRIPT_RUNNERS.has(program)) return null;
   const script = args.findIndex((token) => AIDRIAN_SCRIPT.test(token.text));
   return script === -1 ? null : args.slice(script + 1);
+}
+
+// The words of the command `aidrian test run -- <command>` runs (lib/test-run.mjs), from readInvocation's
+// { program, args }, or null for any other invocation: one with an option, no `--`, or no command, which aidrian refuses.
+const TEST_RUN = ['test', 'run', '--'];
+export function testRunCommand(invocation) {
+  const own = testRunnerArgs(invocation);
+  if (!own || own.length <= TEST_RUN.length) return null;
+  return TEST_RUN.every((word, at) => own[at].text === word) ? own.slice(TEST_RUN.length) : null;
+}
+
+// aidrian's own words (aidrianArgs) where `test run` may run a command, else null. A runner counts only with aidrian's
+// script as its first word, or after the one word it takes there and hands on as no option (RUNNER_LEAD): aidrian refuses
+// to run a test for a node given options, and what a script before it does with these words is unknown, so there the
+// runner stays the program a rule judges.
+const RUNNER_LEAD = new Map([['node', '--'], ['nodejs', '--'], ['bun', 'run']]);
+function testRunnerArgs({ program, args }) {
+  const own = aidrianArgs({ program, args });
+  if (!own || program === 'aidrian') return own;
+  const before = args.length - own.length - 1;
+  return before === 0 || (before === 1 && args[0].text === RUNNER_LEAD.get(program)) ? own : null;
+}
+
+// The word that hides what `aidrian test run` runs, or null: its `run` or `--` when the shell builds it, as in
+// `aidrian test run $'--' <command>`, since aidrian gets the word the shell made; or the `--` of a wrapper
+// readInvocation left in place at WRAPPER_PEEL_LIMIT.
+function testRunUnread(invocation) {
+  const own = testRunnerArgs(invocation);
+  if (!own) return null;
+  const at = TEST_RUN.findIndex((word, i) => own[i]?.text !== word);
+  if (at === -1) return own.length > TEST_RUN.length ? own[TEST_RUN.length - 1] : null;
+  return at > 0 && (own[at]?.dynamic || own[at]?.expands) ? own[at] : null;
 }
 
 // The programs that run their arguments, or a string among them, as a command: `xargs`, `find -exec`, `watch`, `script`,

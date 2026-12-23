@@ -869,10 +869,11 @@ function parkUnreconciled({ state, run, key, session, held, policy, park, pr, or
 // the commit lacks, or { failed } when git cannot read one the commit has. The tree is listed whole (`--full-tree`), so
 // a project folder below the repository's top reads the same path.
 function textAt(root, tip, file) {
-  const shown = gateGit(['cat-file', '-p', `${tip}:${file}`], root, { timeout: 30_000 });
-  if (shown.status === 0) return { text: shown.stdout };
   const known = gateGit(['ls-tree', '-z', '--full-tree', '--name-only', tip, '--', file], root, { timeout: 30_000 });
-  return known.status !== 0 || known.stdout !== '' ? { failed: file } : null;
+  if (known.status !== 0) return { failed: file };
+  if (known.stdout === '') return null;
+  const shown = gateGit(['cat-file', '-p', `${tip}:${file}`], root, { timeout: 30_000 });
+  return shown.status === 0 ? { text: shown.stdout } : { failed: file };
 }
 
 // The policy files of the commit `tip`, the pinned base the overlay copies from, as pr-auto-merge.mjs branchPolicies
@@ -1359,7 +1360,8 @@ export function forgeHead(repository, forge) {
 }
 
 // The commit issues are cut from and checked against: the head of the default branch, as the forge reports it at the
-// repository init pinned, `repository`, fetched into the default branch's remote-tracking ref under `env`. { tip, main },
+// repository init pinned, `repository`, fetched into the default branch's remote-tracking ref under `env` unless that ref
+// names it already. { tip, main },
 // `main` the default branch's name, or { problem }, with `transient` when the forge could not answer now, or git could
 // not fetch the head, as teamPolicy marks its own read: only a head that moved after a good fetch, and a local base ref
 // that names another commit, are refusals: the forge cannot say, the fetch fails, or a local base ref, which any session's git can move, names
@@ -1368,9 +1370,12 @@ export function forgeBase(project, repository, forge, env = process.env) {
   const head = forgeHead(repository, forge);
   if (head.problem) return head;
   const { main, sha } = head;
-  const fetched = gateGit(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`], project.root, { env });
-  if (fetched.status !== 0) return { problem: `git could not fetch the default branch ${main} from origin (${String(fetched.stderr ?? '').trim().split('\n').at(-1) || `exit ${fetched.status}`})`, transient: true };
-  const tracked = gateGit(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}^{commit}`], project.root, { timeout: 30_000 }).stdout?.trim();
+  const at = () => gateGit(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${main}^{commit}`], project.root, { timeout: 30_000 }).stdout?.trim();
+  // The commit the forge named, already here under that ref: a fetch would bring nothing.
+  const here = at() === sha;
+  const fetched = here ? null : gateGit(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${main}:refs/remotes/origin/${main}`], project.root, { env });
+  if (fetched && fetched.status !== 0) return { problem: `git could not fetch the default branch ${main} from origin (${String(fetched.stderr ?? '').trim().split('\n').at(-1) || `exit ${fetched.status}`})`, transient: true };
+  const tracked = here ? sha : at();
   if (tracked !== sha) return { problem: `the default branch ${main} moved while the start read it: the forge said ${sha}, and origin now gives ${tracked || 'nothing'}; start again` };
   const local = baseBranchTip(project.root);
   if (local !== sha) return { problem: `the local base ref names ${local ?? 'no commit'}, not ${sha}, the head of ${main} on the forge; a local ref such as refs/remotes/origin/HEAD was moved: run \`git remote set-head origin -a\`, then start again` };

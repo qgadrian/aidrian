@@ -25,12 +25,14 @@ export const REPEATED_DENIALS = 3;
 // Appends the signal's row and returns it; null when the project turned signals off, the inbox's lock is held, or
 // anything failed. Hooks call this before they exit, under the host's hook timeout, so it never waits: the append runs
 // under the inbox's lock, so a lesson move never reads the inbox before this row and marks the lesson moved after it,
-// and when another process holds that lock, the signal is not recorded this time.
-export function recordSignal(project, signal, { config, now = new Date() } = {}) {
+// and when another process holds that lock, the signal is not recorded this time. Nor is it when `unsure()`, asked once the
+// inbox and the project's name are found, says git did not confirm them.
+export function recordSignal(project, signal, { config, now = new Date(), unsure = () => false } = {}) {
   try {
     const settings = config ?? loadConfig(project).config;
     if (!settings.lessons.auto) return null;
     const { file, project: from } = homeInbox(project, settings, { target: signal.target });
+    if (unsure()) return null;
     const row = addRow({ ...signal, source: 'auto', now, ...(from ? { project: from } : {}) });
     withLocks([file], () => appendRow(file, row), { waitMs: 0 });
     return row;
@@ -174,7 +176,7 @@ function denialCount(input, rule, cause) {
 // one of this user counts nothing. A refusal because a time budget ran out (deadline.mjs BUDGET_CAUSES) counts nothing:
 // it is the machine's load, which its message already says how to wait out, not a way the agent was never shown, and a
 // loaded machine once filed this lesson for a session whose other refusals were all the rule doing its job. Never throws.
-export function noteDenial(input, rule, { cause = '', dir, env = process.env, now = new Date() } = {}) {
+export function noteDenial(input, rule, { cause = '', dir, env = process.env, now = new Date(), unsure } = {}) {
   try {
     if (BUDGET_CAUSES.has(cause)) return null;
     const session = input.session_id;
@@ -202,7 +204,7 @@ export function noteDenial(input, rule, { cause = '', dir, env = process.env, no
     const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
     if (!project) return null;
     const agentId = typeof input.agent_id === 'string' && input.agent_id ? input.agent_id : null;
-    const row = recordSignal(project, denialSignal({ rule, session, agent: agentOf(input, env), agentId }), { now });
+    const row = recordSignal(project, denialSignal({ rule, session, agent: agentOf(input, env), agentId }), { now, unsure });
     // Not recorded, such as when the inbox's lock was held: the next such block in this run tries again.
     if (!row) unlinkSync(`${file}.recorded`);
     return row;

@@ -75,7 +75,8 @@ const LONG = 'Long commands: Claude Code may move a command still running after 
   `expect it for a long push or test run. Then wait with \`${BY_PATH('aidrian')} wait <task id>\` in calls of at most 150 seconds each, ` +
   'with a tool timeout of 170 seconds, until its first line starts with `ended`, or the host says the task ended. ' +
   'Exit 3 means the task still runs: wait again. Exit 2 means no output was found, and repeating the command is worth one more try at most, ' +
-  'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked.';
+  'only when the output may still appear: otherwise wait with another completion check you have, or report the wait as blocked. ' +
+  `Start a long test run as \`${BY_PATH('aidrian')} test run -- <command>\`: a pull request body can then cite its result wherever it ends.`;
 const LOGS = `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${BY_PATH('aidrian')} state\` prints \`<state>\`, ` +
   'never to a shared name another agent may overwrite.';
 // In Claude Code, the last line of a subagent's start unless it hears its effort.

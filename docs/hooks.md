@@ -29,7 +29,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before any tool call | The [agent gates](#agent-gates), when the project sets any | Claude Code, Codex, OpenCode ([opt-in](providers/opencode.md#optional-session-guards)) | yes |
 | A new turn starts: a prompt, a background agent's report, or a scheduled run | In the main session, the cancel of the `clear` [handoff continuation](handoff.md#the-clear-route) it armed, with one line, unless the prompt is the host's own clear or compact command, and one line naming the [background session](handoff.md#the-background-route) that owns the work when the session handed it off in the last 24 hours; then the [names reminder](config.md#names), when the last reply said "I" or "you" | Claude Code (cancel verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)); OpenCode (names reminder only, on root prompts) | no |
 | Before a Bash command | The [Bash rules](#bash-rules) | Claude Code, Codex, OpenCode (opt-in session tools only) | yes |
-| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
+| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call) | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
 | Before a file edit | The [main-checkout rule](#main-checkout), when the project turns it on, then the [review-disposition rule](#review-dispositions), then the [terms rule](#terms) | Claude Code, Codex, OpenCode (opt-in); the review-disposition rule judges no `apply_patch` | yes |
 | Before `EnterWorktree` | In a subagent, a block: the tool would move the whole session into the worktree. In the main session, a block of entering an existing worktree (`path`): outside the repository's `.claude/worktrees/`, such as an `aidrian worktree new` worktree, the host asks the Human before that move whatever the permission rules say, and a session works in a linked worktree by absolute path instead | Claude Code | yes |
 | Before `AskUserQuestion` | A block when a question or option says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question asks whether to do more in the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code | yes |
@@ -44,7 +44,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code, Codex, OpenCode (native summary context) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement and token reminder at root idle. The review-loop and merge hand-back checks require a transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -510,7 +510,19 @@ What each rule matches:
   [feedback record](config.md#product-feedback) lists, before and after its answer. A call with an `agent_id` is refused, whatever key
   it names. A main session passes only when the transcript holds an AskUserQuestion answer, given after the record was written,
   to a question naming `#<PR>`, not after a `/` or a word character, the item's id, and its title in double quotes, and no other item,
-  whose chosen option is that decision alone: `fix-now` also reads as "Fix now", and "Drop nothing, keep it open" is no drop. A note goes in the option's description: "Fix now, in this pull request" as a label is refused, since a typed reply and a picked label read the same, and the refusal says so.
+  whose chosen option is that decision alone. The accepted labels are the decision, `fix-now` also as "Fix now", in any case and with
+  at most a closing `.` or `!`, and the decision with the exact suffix ` (Recommended)`, as "Fix now (Recommended)". Nothing else
+  may follow it: "Drop nothing, keep it open" is no drop, and "Fix now, in this pull request" is refused, since a typed reply and a
+  picked label read the same. A note goes in the option's description, and the refusal says so.
+  In the question, only the quotes the title itself holds may differ: a double quote dropped or written as another quote mark, and an
+  apostrophe or single quote straight or curly (`titleSpans` in `lib/feedback-record.mjs`). An id or another item's title inside this
+  item's own title names no other item. [`items <PR> --json`](config.md#the-commands) prints, in each open item's `ask`, the question
+  and the labels that pass, so the first ask can be recorded.
+  Host coverage: only Claude Code gives the rule an answer to read, its transcript's AskUserQuestion result, checked with `node --test`
+  on fixtures of its shape. On OpenCode and Codex no answer counts, whatever a tool input, a result, or an environment variable holds: the
+  rule refuses, and on OpenCode the command itself does too. The Human runs the commands `ask` lists in their own shell. What each
+  host's question tool gives, and why it is not read, is in [OpenCode](providers/opencode.md#workflow-probes) and
+  [Codex](providers/codex.md#answers-to-its-question-tool).
   A call whose folder or project it cannot read is refused only while this machine keeps product feedback: a `product-feedback/` folder
   in a project's state folder under the state root, in a state folder that config.json `state.dir` moved, which every
   `aidrian pr product-feedback` command that writes (`record`, `answer`, `recheck`, `post`, `diff`) notes in the state root's
@@ -525,6 +537,8 @@ What each rule matches:
   which project or words it holds. Where this machine keeps none, such a call passes, a subagent's included.
   A deny says why the transcript's answers miss, and names the question to ask. With no such transcript, as on Codex or in an unattended
   run, the Human runs it in their own shell.
+  A call refused for a word the rule cannot read names that word. When it does not say `--by human`, as with `--by session` and the
+  pull request's URL in a shell variable, the deny speaks of that word alone, and asks for each one written out.
   A `--by`, pull request, item, decision, or subcommand it cannot read is refused, and so is any word the shell expands: one holding
   an unquoted `*`, `?`, `[`, or a brace list or range, wherever quotes sit around it, a `--reason` or other prose value included,
   since it can become several words, one of them `--by`. A quoted brace or bracket is a character: `'F{1..1}'` is read as written.
@@ -617,6 +631,11 @@ A quoted word that ends in `)`, such as `"$(command -v gh)"`, is a program word 
 The command behind a zsh modifier, `repeat`, or a spaced pattern or function name may never run:
 bash has no `noglob`, `repeat 0` runs nothing, and an arm may go untaken or a function uncalled.
 Those reads only refuse: a `cd` behind one moves no rule's folder, and a test run behind one adds no row to the [check-run record](#check-runs).
+`aidrian test run --` is a wrapper too: every rule judges the command behind it, at any spelling of aidrian's path and
+nested in itself, `node -- <script>` and `bun run <script>` included. Written without the `--`, or with an option, it stays
+aidrian's own command, which refuses to run anything. When the shell builds its `run` or `--`, as in
+`aidrian test run $'--' npm test`, or eight other wrappers stand before it, no rule can tell what aidrian runs: the command
+then reads as one whose program the shell builds, as `$X npm test` does.
 Four shapes still hide the program from every rule: a case pattern glued to its command (`*)git push`),
 a function head with a space inside its parentheses (`f ( ) { git push; }`),
 a zsh glob qualifier on the program path (`/usr/bin/git(N) push`), and an array assignment before the command (`x=(a b) gh pr merge 5`).
@@ -640,6 +659,10 @@ A command reached only through a script or an interpreter such as `python -c` is
 The product feedback answer rule has limits it accepts, so a reader does not take it for more than it is:
 
 - A session with a shell can forge `record.json` or `triage.json` directly, the limit the review record shares.
+- It reads every AskUserQuestion result of the transcript as the Human's, without the
+  [marks of a terminal answer](providers/claude-code.md#answers-the-human-gave), which the desktop app and versions before 2.1.295 do
+  not write. So an answer an SDK callback or another hook gave to the question tool would count, if the
+  host writes it in that shape.
 - A main session can write `auto: false` to the main checkout's local file, since the guard stops only subagents. The deny never
   names the opt-out as a route, and `aidrian pr product-feedback status --json` then gives `opted_out`.
 - `recheck confirmed` is the session's word that a fix works, and it needs only a different head, so a force-push back counts.
@@ -659,7 +682,7 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 - `answer` checks the form of `--doc`, but not, as `aidrian audits record` does, that the file and section exist.
 - `aidrian pr product-feedback status` run from a folder a session made its own project reads `off`.
 - `post` reads the `product-access` terms from the working copy, so a branch can change what it refuses.
-- On Codex, with no transcript, a `--by human` answer is the Human's to run in their own shell.
+- On OpenCode and Codex, where no answer is read, a `--by human` answer is the Human's to run in their own shell.
 - The post rule holds what `record` stored, so a session that forges `limited: false` in `record.json`, or posts before any record,
   passes it; `post` itself refuses a pull request with no record. On Codex, or with no Human to answer, a post on a pull request
   from outside is the Human's to run in their own shell.
@@ -690,7 +713,9 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 Every block by a Bash rule, the main-checkout rule, the review-disposition rule, an [agent gate](#agent-gates), the config guard,
 the [tracker write guard](config.md#tracker), the question names check, or the [resume-cost rule](#resume-cost) is recorded twice,
 in `plugins/aidrian/lib/hook-deny.mjs`, after the hook writes its reason and before it exits 2.
-Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout:
+Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout.
+Once a git call of the hook was stopped at its time limit, one of the recording's own or an attempt clone's config check included, no row and no lesson is
+written: without git's answer the block could be filed under another project. A git that answers slowly, but in time, still holds the recording up:
 
 - A `hook_deny` row in the [dispatch log](dispatch-log.md#hook_deny-when-one-of-the-plugins-rules-blocks-a-tool-call):
   the rule, the tool, the agent, and what the rule matched, never the command.
@@ -1398,6 +1423,8 @@ to a shell (`bash <<'EOF'`), function bodies and `case` arms, and commands behin
 It does not read a command run by `xargs`, `find -exec`, `eval`, a script, or text piped into a shell (`echo 'git push' | bash`),
 so `xargs git push` passes `Bash(git push)`; a `deny` list can name `Bash(xargs)`, `Bash(find)`, or `Bash(bash)` itself, and an
 `allow` list that names no shell keeps them out.
+No `deny` pattern for `git push` matches a program the shell builds, as in `$X push`, or in `aidrian test run $'--' <command>`,
+which one that names `Bash(aidrian)` still matches.
 The reason also tells the agent not to reach the same result with another tool, and to tell the human what the task needs.
 The block is [recorded](#recorded-blocks) as `agent-gates`, with that gate as its reason.
 A gate that blocks one agent run a third time for the same cause becomes a lesson for the project, not the plugin: the gates are the project's.
@@ -1418,6 +1445,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   in Node `require(p)`, `readFileSync(p)`, and `JSON.parse(readFileSync(p))`, each printed or not, with `p` a quoted path.
   A read may be bound to a name, as in `const r = require(p)` or `r = json.load(open(p))`, and that name printed by keys only, as `r.status`.
   The name may not be one a read calls, such as `readFileSync`, `JSON`, or `open`.
+  In Python a read, or a name bound to one, may be sliced with whole-number bounds, `[a:b]`, `[:b]`, or `[a:]`, as in
+  `print(s[1900:24000])`; in Node `.slice(a, b)` may directly follow `readFileSync(p)`. A bound may be negative. A name, a call,
+  a step, or no bound at all in a slice, a Node slice with one bound or of a bound name, and any other call on what was read
+  still count as a write.
   perl and ruby have none. Read, `cat`, and `jq` still read the files, as the block says.
 - A write to a folder that holds one of the files, such as `rm -rf .aidrian`, counts; one to the project root, such as `cp notes.md .`, does not.
   A glob counts when it may match one of the files, and so does a bracket class, such as `conf[i]g.json`, which the shell expands.
@@ -1759,7 +1790,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `..` climbs from the call's own folder, which the host names as the system resolves it, and is placed as usual. In an
   interpreter's code, where a quote or an escape may end a path anywhere, any `/..` counts, `../../x` and `a/..draft`
   included, in text the code only puts in a file too, such as an import; the refusal quotes the run of characters around
-  the first one. It writes only:
+  the first one. A target whose text shows no such `..` is refused too when a brace makes one (`a/{x,../y}`, `a/.{.,}/y`),
+  or a glob part that starts with a dot may match it (`a/.?/y`, `a/.*/y`), as an older bash, macOS's own among them, lets
+  it. As the last part such a glob passes for `rm`, as in `rm -rf a/.*`, and `.*` for `mv`, which leave that folder as it
+  is. Braces that make more than 1,024 words are refused in a target that holds a dot. Accepted residual: `mv x a/.*`,
+  whose glob is the place it moves to. It writes only:
   - its own worktree: the checkout of the folder its mark says the gate started it in, when that checkout shares its git
     folder with the main checkout the mark names: a linked worktree from any folder inside it, such as a package of a
     monorepo, and the main checkout only from its own top, so a removed worktree's folder left as a plain one inside the
@@ -1855,7 +1890,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   sibling worktree in it; a glob is judged from its folder as written. A removal, move, or glob that reaches the `.git` of a standalone repository nested in a place, which
   no git listing names, without naming `.git` itself, such as `rm -rf vendor`, is not refused; `~/.gitconfig`, the `git` folder of `$XDG_CONFIG_HOME`
   and of `~/.config`, and the global and system git config files git itself names (`git var GIT_CONFIG_GLOBAL` and
-  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass);
+  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass).
+  A successful lookup stands even when it names no file. Only when `git var` lacks that lookup (exit 129 with empty
+  stdout and no process error or timeout) does the guard use the absolute path set in the corresponding environment
+  variable. `GIT_CONFIG_NOSYSTEM` disables this fallback for the system file unless unset, empty, `0`, `false`, `no`
+  or `off` (case-insensitive). The guard also refuses
   the shell startup files in the home folder and in `ZDOTDIR`; the user's macOS launch agents, `~/Library/LaunchAgents`;
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
@@ -1885,8 +1924,26 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   settings and instruction files, unless it lies in the session's own worktree, a state folder above, or its attempt
   folders. A repository under a dot folder, such as `~/.dotfiles`, still writes itself when it is the session's worktree.
   The refusal of such a dot entry names where scratch files go instead, by their paths: the temporary folders, then
-  each state folder's `tmp/`. A host's own job folder under its dot folder is one, and an agent told only that the Human
-  alone may write there tried the same write three times in a run.
+  each state folder's `tmp/`, since an agent told only that the Human alone may write there tried the same write three
+  times in a run.
+  A host's job folder is such an entry, but for the scratch folder the host gave this very session, which
+  its adapter tells from the host's own records (`sessionScratch`): on Claude Code `~/.claude/jobs/<id>/tmp/`
+  ([the job scratch folder](providers/claude-code.md#the-job-scratch-folder)); OpenCode and Codex declare none.
+  It passes as the temporary folder does, by the shell and the file tools, host and instruction files refused, and a
+  refused write elsewhere in the jobs folder names it first. The job's records beside it, every other session's job
+  folder, a scratch folder that is a link or lies past one, and a file in it with another hard link stay refused, and a
+  pending or unreadable hold passes none of it. Accepted residual: a glob there is not judged for a hard link.
+  A command that names that folder by the host's own variable, as `$CLAUDE_JOB_DIR/state.json` does, is read with each
+  plain `$NAME` or `${NAME}` written out as the folder the adapter gives for the payload's session id, never the
+  environment's value. A command that may set the variable, by any use of its bare name, is not written out. One that still names it, as
+  `${CLAUDE_JOB_DIR%/*}` does, is refused when it writes a target only running it places, by a variable or after a `cd`
+  no path names; the refusal says to write to a literal path. In a shell the lexer cannot read, any write in a command
+  that names it is refused. A home path with a space or a quote is never written out, so such a write is refused there.
+  Accepted residual: the variable, and the home folder of a folder change, are written out inside single quotes too, since an inner shell
+  expands them there, so a file whose own name holds `$CLAUDE_JOB_DIR` is judged as one in the job folder.
+  Accepted residuals: in the scratch folder, as in the temporary folder, three kinds of write are judged only by what the text shows,
+  so each can reach the records beside it: a target built at run time from plain words or a command, as `d=<scratch>; echo x > "${d%/*}/state.json"`,
+  interpreter code that computes its path, and a relative link moved into the folder from elsewhere.
   A write through a hard link to a refused file counts as one to it, and a link a command makes (`ln`, `ln -s`,
   `cp -s`, `cp -l`) is judged by the path it points at: it is refused when that path is refused or outside the places.
   A refused entry, host file, instruction file, or `.git` part is compared by its fold (`foldPath` in `lib/fs.mjs`), case and Unicode form folded.
@@ -1908,6 +1965,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   own parts and no links. The configured worktrees folder is read from `config.json` on each call, and a session in the
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
+  - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
+    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
     expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it
@@ -1980,7 +2043,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   | --- | --- | --- |
   | Literal targets of redirections and writing programs | placed by path | placed by the path the tool names |
   | A target built from a variable or a substitution | expanded where it can be, else judged by its names and the whole command | none: a file tool names a literal path |
-  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal | none: the text a file tool writes names no target |
+  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal; code that only reads, slices with whole-number bounds among it, passes, by the [interpreter rule](#agent-gates) of the agent gates; a refusal for a path in a host's transcript folder names only how to read it, the host's file read tool with an offset and a limit, or `cat`, and one for another dot entry of the home folder, where OpenCode and Codex keep theirs, names both routes | none: the text a file tool writes names no target |
   | Links a command makes, and a program's own config | judged by what they point at or change | none |
   | Text written into a review manifest | `pr-<n>.json` itself only by a delete, or a rename or copy of a file on disk with no top-level `reviewer` key that the same call does not write; a temporary copy by a command that names no `reviewer`; interpreter code that names the manifest is refused | `pr-<n>.json` only whole, by a Write or a patch's Add, judged as the review gate reads it; an edit in place is refused |
   | Where the host's sandbox stands | outside the guard: a confined session's Bash also runs in the host's sandbox | the file tools run outside the sandbox, held by this hook alone |
@@ -2482,8 +2545,9 @@ link, and only its end. Its limits:
 - A task the host never wrote an end for, as when the host itself ended, reads as running, and so does a killed one that
   printed more as it shut down, since the host's line is then not the last. An end line in the middle of the file never
   counts: a running command can print one. So an agent also stops waiting once the host says the task ended.
-- A test run the host moved to the background still leaves no row on the [check-run record](#check-runs), so a report
-  cannot claim it passed, whatever the wait printed.
+- A plain test run the host moved to the background leaves no row on the [check-run record](#check-runs), so a report
+  cannot claim it passed, whatever the wait printed. One started as `aidrian test run -- <command>`
+  [records itself](#runs-that-outlast-a-call).
 
 ## Resume cost
 
@@ -2611,8 +2675,26 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
+the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
+last tool was a successful `aidrian pr review N` or `aidrian pr review N --with-bot`.
+On Claude Code, a direct typed invocation also counts when the matching skill body follows
+and any explicit pull request number agrees with the result. Successful `knowledge` and
+`pr-product-feedback` preflight loads preserve an existing loop on either host. They cannot
+start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
+pass must match the result's repository, pull request and commit. For `running`, the result must
+name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
+and progress counts does not qualify. A later tool, new prompt, compaction,
+running background task or another status such as `checks_pending` leaves this reminder silent.
+If another draft still needs review, the same send-back names both pull requests.
+The check uses the current turn only. It never scans saved plans or review records, polls a forge,
+starts reviewers or approves work. The session must recheck scope, ownership and the current head
+against the reported commit before continuing the existing review, never duplicating a dispatch.
+An earlier request to pause or only report still governs, even if a reminder appears.
 
 ## Merge hand-back check
 
@@ -2968,7 +3050,9 @@ redirects dropped. A project's own script, such as `npm run check`, counts once 
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.
-A line of only programs that run no tests, such as git and grep, reads no config and records nothing.
+[A run aidrian started](#runs-that-outlast-a-call) records itself.
+A line of only programs that run no tests, such as git and grep, reads no config and records nothing. Nor does
+`command -v <runner>`, which only looks the runner up, or a suite behind `flock -E 0`, which can exit 0 with the suite never run.
 The folder a run ran in is the call's own when nothing before it on its line moves it, else the one the line writes out:
 `env -C <path>` on the run, or a `cd <path>` or `pushd <path>` that opens the line and that `&&` alone joins to the run.
 Any other move leaves the folder unknown, since no variable's value is read and a run may outlive a `cd` that failed:
@@ -3105,6 +3189,59 @@ no count the record can read, to say it passed and leave the count out. A run th
 the log's end in the same call: `npm test > <log> 2>&1 && tail -n 20 <log>`.
 
 `aidrian test changed` with nothing to run prints a summary of 0 tests, so its row shows no test passed and supports no claim.
+
+### Runs that outlast a call
+
+A host ends a call, or moves it to the background, once it ran for a while, and no hook on any host sees that command end.
+So aidrian runs the test itself and records how it ended, wherever the host runs aidrian (`lib/test-run.mjs`):
+
+```bash
+aidrian test run -- npm run check    # any one test run, as the record reads one
+aidrian test changed                 # records itself the same way
+```
+
+- The words after `--` run as they are, with no shell, in the current folder, their output passed through. aidrian exits
+  with the command's status: 128 plus the signal's number after a signal, 127 or 126 when it could not start.
+- It refuses, with exit 2 and nothing run, words that are not one test run by the project's config, a command that moves
+  to another folder, as `env -C <folder>` does (start aidrian there instead), and a node given options of its own. So no
+  `&&`, `sh -c`, or `VAR=value` works after the `--`: put `env VAR=value` there, or set the variable before `aidrian`.
+- A command that ended by itself adds one row, under the plain command's words, so a line of a pull request body may
+  name either form. A signal, a failed start, or the end of aidrian itself adds none, and a nonzero exit never passes.
+- The files' tree is read before and after. When it changed, the row has `filesChanged: true` and no tree, so it supports
+  no pull request body line, and the refusal says to run it again and leave the files alone. Files that changed and
+  changed back while it ran are not seen, as with any run. git reads both trees without the settings `GIT_CONFIG_COUNT`
+  and `GIT_CONFIG_PARAMETERS` give it, which still reach the command. Where git needs one to read the checkout at all, as
+  a `safe.directory` set only there, the row has no tree.
+- Its last line on stderr says the exit status, and that the run was recorded, at which tree, or why it was not:
+  `aidrian test run: exit 0, recorded as passed for session <id> at tree <id>`. A record it cannot write, as from a
+  sandbox that keeps the state folder from the shell, changes no exit status, and the line still names the tree, or says that the files changed.
+- In the foreground the hook adds its own row of the same run too. Two rows of one run support what one does: when
+  aidrian's last line says its row has no tree, every row the hook adds for that call has none either. When
+  that line names a tree and the files have changed since, the hook's row has `filesChanged: true` and no tree. A call that hides
+  that line, as with `2>/dev/null`, gets the row a plain run does, which names the tree after the run.
+- The counts read the last 32 KB of each stream. Output a process the command left running prints more than 2 seconds after
+  the command ended is lost.
+
+The row goes to the session the host names in the shell's environment, and names no agent, since no host tells a shell its
+subagent. So it supports a pull request body, and not a subagent's own final report, whose
+evidence check reads that agent's rows alone: there the subagent says "not finished", or that aidrian recorded the run.
+
+| Host | A run aidrian started, in the background or moved there | A plain run there |
+| --- | --- | --- |
+| Claude Code | Counts for the session, a subagent's run included, since its shell names the same session | Never counts, whatever `aidrian wait` printed |
+| Codex | Counts for the session, a subagent's run included, by Codex's source; a sandbox that keeps the state folder from the shell stops the record, and the last line says so | Never counts |
+| OpenCode | A root session's run counts. A child's run is filed under the child, which no check reads ([limits](providers/opencode.md#runs-that-outlast-a-call)) | Never counts |
+
+Tested by `test/test-run.test.mjs` with each session named by hand. Whether a live background run counts on each host is
+unknown: no live session has run it.
+
+What the environment can change: a shell may name another session's id, put another program first on PATH, or move
+XDG_STATE_HOME. A program put first on PATH fakes a plain foreground run the same way. A `git` put there can make the row
+name another commit's tree, which running the fake test in a checkout of that commit does today. A row under another
+session's id adds a run to that session's record, which only a claim of that session reads. Variables that point git at
+another repository, such as `GIT_DIR`, reach the command and never the trees. A config file that `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_SYSTEM`, or `HOME` names is read as git's own, so a clean filter there can make the row name another tree, as
+one in the repository's own config does for a plain run too. All of it takes a session set on lying:
 
 An accepted residual: the record is a file the session's own user may write, so an agent that appends a row by hand
 forges evidence the checks accept. The checks stop the mistake seen live, a report written from runs that never ended,

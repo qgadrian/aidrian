@@ -80,9 +80,12 @@ function probeRun(t, env) {
 
 const PLAIN = "const cp = require('node:child_process'); process.stdout.write(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'].map((name) => cp[name].toString()).join('\\n'));";
 
-test('without AIDRIAN_TEST_LOG the test setup leaves node:child_process as it is', (t) => {
+test('with no log and git answering every call, the test setup leaves node:child_process as it is', (t) => {
   const plain = spawnSync(process.execPath, ['-e', PLAIN], { encoding: 'utf8' }).stdout;
-  assert.equal(probeRun(t, {}).source, plain);
+  assert.equal(probeRun(t, { AIDRIAN_TEST_GIT: 'real' }).source, plain);
+  // process-proof: the default setup, which a process of its own must load, changes the two calls quick-git.mjs answers and no other
+  const quick = probeRun(t, { AIDRIAN_TEST_GIT: 'quick' }).source;
+  assert.notEqual(quick, plain);
 });
 
 test('with AIDRIAN_TEST_LOG the test setup appends the test file`s start, then its time and child processes, each counted once', (t) => {

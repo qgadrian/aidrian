@@ -3,7 +3,8 @@
 // State: the tests and the commands they spawn keep their state in a temporary folder, never in the developer's
 // `~/.local/state/aidrian`. A test that sets XDG_STATE_HOME itself wins.
 //
-// Git: a global config file that holds only a user identity, and no system file, so no test reads the developer's git config.
+// Git: a global config file that holds only a user identity and no automatic maintenance, and no system file, so no test
+// reads the developer's git config.
 //
 // Temporary files: TMPDIR points inside that folder, so what the tests and the hooks they spawn write to the
 // temporary folder, such as a hook's block counts, goes there too; the process that made the folder deletes it when it
@@ -17,11 +18,14 @@
 // The list lives in plugins/aidrian/lib/review/env.mjs, which local reviewers run under too. With GIT_DIR set, as a git
 // hook sets it, the tests' own `git init` calls would act on the developer's repository.
 //
+// Git calls: a test's plain fixture calls, such as an init, an add, or a commit, are answered in this process
+// (scripts/quick-git.mjs), unless AIDRIAN_TEST_GIT=real.
+//
 // Timing: with AIDRIAN_TEST_LOG set, as scripts/run-tests.mjs sets it, and a test file as the main script, the setup
 // counts the child processes the file starts, git apart from the others. It appends one JSON line { file, started: true }
 // to that file as it loads, and the file fails there when it cannot, then { file, ms, git, other } when the process exits,
 // if it can: the script fails a run in which a file that started left no row. It removes the variable, so nothing a test
-// starts inherits it; without it, node:child_process stays as it is.
+// starts inherits it; without it, it counts nothing.
 import childProcess from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -31,6 +35,7 @@ import { promisify } from 'node:util';
 
 import { DETECT_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { isolate } from '../plugins/aidrian/lib/review/env.mjs';
+import { installQuickGit } from './quick-git.mjs';
 
 export { isolate };
 
@@ -61,7 +66,9 @@ if (!process.env.AIDRIAN_TEST_STATE) {
   const gitconfig = path.join(state, 'gitconfig');
   // An identity, though: git without one guesses an email from the machine's host name to write a reflog, and on a
   // machine whose name does not resolve, each clone, checkout, or commit then waits about 5 seconds for that lookup.
-  writeFileSync(gitconfig, '[user]\n\tname = aidrian tests\n\temail = tests@aidrian.invalid\n');
+  // No automatic maintenance: git starts it in the background after each commit, merge, and fetch, which made a commit
+  // take half as long again, and it changes a repository while a test reads or copies it.
+  writeFileSync(gitconfig, '[user]\n\tname = aidrian tests\n\temail = tests@aidrian.invalid\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n');
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   process.on('exit', () => rmSync(state, { recursive: true, force: true }));
@@ -70,6 +77,8 @@ if (!process.env.AIDRIAN_TEST_STATE) {
 const testLog = process.env.AIDRIAN_TEST_LOG;
 delete process.env.AIDRIAN_TEST_LOG;
 if (testLog && process.argv[1]?.endsWith('.test.mjs')) countChildProcesses(testLog, process.argv[1]);
+// After the counter, so a call answered in process counts as no child process.
+installQuickGit(process.env.GIT_CONFIG_GLOBAL);
 
 // The program a node:child_process call starts: its file, the first word of an exec command, and node for fork.
 function programOf(name, first) {

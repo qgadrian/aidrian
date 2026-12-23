@@ -34,6 +34,12 @@ except its base branch and re-entry sections, which it cites.
    which goes back to `planning-agent`; or on a status other than `ready` or `in-progress`,
    with a recommendation to review it first with the `plan-review` skill.
    An "implement anyway" from the Human goes in the report.
+   `ready` is the author's own verdict. With two or more implementation slices and none started, go on only when a completed `plan-review`
+   of the plan's current text cleared it: `plan ready: no findings`, or `findings only` with none blocking. An apply counts only when the
+   proposed diff went in without edits, passed step 5.4, and resolves every blocking finding. No such report in this session
+   or its handoff brief: run that skill with `--findings-only` first.
+   A blocking finding, or a review that ended `blocked` or `needs_input`, stops the run, whether it is new or an earlier one of this text;
+   the other findings go to the slice reviews.
    Apply the authority contract's **Named agents** check to the plan and its slices.
 4. **Gates.** A critical flow in the project's `product_sensitive` knowledge: a `product-manager` return where every `critical_flow[].sign_off` is `approved`,
    unless the plan records one; any other `sign_off` stops the run.

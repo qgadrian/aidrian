@@ -1959,7 +1959,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   subagent ([Agents](../config.md#agents)). A start, stop, prompt, or compaction runs
   nothing for an unfinished walk.
 - A subagent's own shell names the child session in `OPENCODE_SESSION_ID`, so that command run there shows none of
-  the root session's pull requests.
+  the root session's pull requests, and a run it records is [not the root's](#runs-that-outlast-a-call).
 - A command in an OpenCode that was itself started from a Claude Code or Codex shell reads the outer host's session:
   the variables of that host stay in its environment, and detection asks OpenCode's variables last. A hook the bridge
   runs is OpenCode's by its `opencode` mark, whatever variables the process inherited. A background service that a
@@ -1975,6 +1975,24 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 - `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
   The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
   The [child guard probes](#child-guard-probes) also checked a resumed child and a grandchild.
+
+## Runs that outlast a call
+
+A shell call still running at `execute.after` gives the [check-run record](../hooks.md#check-runs) nothing, and neither does a
+plain background shell: its wake text calls every end `completed`, and the installed plugin does not collect the
+`shell.exited` event. Such a run never counts. Start it as `aidrian test run -- <command>`, which
+[records its own result](../hooks.md#runs-that-outlast-a-call) with the exit status aidrian saw:
+
+- In a root session the row lands in the record the pull request body rule reads, so the run counts, in the background too.
+- In a child session it does not count in the background. The shell names the child in `OPENCODE_SESSION_ID`, the hooks file
+  under the root, and nothing a command can read there names the root: the bridge learns it from the host's session API,
+  the shell's `create.before` event carries no session id to set a variable by, and the dispatch log gets a foreground
+  child's row only once that child ended. The last line on stderr names the child's session. Run a long suite in the root
+  session, or in the child's foreground with a timeout that covers it, where the hook files the row under the root.
+
+The [pull request body rule](../hooks.md#bash-rules) itself runs only with [session guards](#optional-session-guards).
+Verified by `node --test` (`test/test-run.test.mjs`) with a named root and child, not live: whether a background shell of
+the installed plugin leaves its row is unknown.
 
 ## Troubleshooting
 

@@ -40,6 +40,7 @@ and static code review, which is `code-reviewer`'s.
 - Run in the foreground with an explicit timeout. The run's exit code is the verdict.
 - Run in the background only after a proven timeout: a foreground attempt already timed out,
   or the suite is known to exceed the foreground limit on this machine. Name which one in the report.
+  Start that run as `aidrian test run -- <command>` when it is one test command: it records its own result.
 - After backgrounding, wait on an explicit until-condition, then report. Never go idle holding an unreported run.
 - A dispatch prompt may carry the dispatcher's half of this rule; follow it as written.
 

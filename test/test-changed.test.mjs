@@ -56,7 +56,7 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   // A configured command gets them after the touched ones, and its status is the run's.
   config(RULES, { changedCommand: 'test 3 = 4 #' });
   const ran = await changed();
-  assert.deepEqual([ran.status, ran.stderr], [1, 'aidrian test changed: exit 1\n'], 'the last line is the real exit status');
+  assert.deepEqual([ran.status, ran.stderr], [1, '\naidrian test changed: exit 1, not recorded: the host names no session to this shell\n'], 'the last line is the real exit status, and what became of the record, on a line of its own');
   assert.match(ran.stdout, /: test 3 = 4 # test\/new\.test\.mjs test\/setup\.test\.mjs test\/text\.test\.mjs$/mu);
 
   // process-proof: only git makes a commit with no parent, which shares no history with the branch.

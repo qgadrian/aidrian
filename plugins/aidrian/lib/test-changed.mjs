@@ -10,11 +10,10 @@
 // every changed file in a test folder that is a file on disk, outside a nested package, as it is, and the tests that name it. With nothing to run it prints the
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
-// files after it; its exit status is the command's. When that command ends in jest or `node --test` (testRunner), which
-// read a file as a pattern, each file goes with its pattern characters escaped as that runner reads them (literalPattern), so a path such as
-// `app/[org]/page.test.ts` runs its tests.
+// files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun).
+// When that command ends in jest or `node --test` (testRunner), which read a file as a pattern, each file goes with its
+// pattern characters escaped as that runner reads them (literalPattern), so a path such as `app/[org]/page.test.ts` runs its tests.
 
-import { spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -27,6 +26,8 @@ import { findProject } from './project.mjs';
 import { pathPattern } from './review/plan.mjs';
 import { remoteCopy } from './rules/push-first.mjs';
 import { lexPipeline, readInvocation } from './shell-lex.mjs';
+import { recordedRun, RUN_USAGE, runTest } from './test-run.mjs';
+import { usageLines } from './usage.mjs';
 
 export { TEST_FILE };
 
@@ -295,12 +296,13 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 
 export const commands = {
   test: {
-    usage: 'changed [--base <revision>] [--list]',
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds; --list prints them',
-    run(args) {
+    usage: `changed [--base <revision>] [--list] | ${RUN_USAGE}`,
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
+    async run(args) {
+      if (args[0] === 'run') return runTest(args.slice(1));
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' } } });
       if (positionals.length !== 1 || positionals[0] !== 'changed') {
-        console.error(`usage: aidrian test ${commands.test.usage}`);
+        console.error(usageLines('test', commands.test.usage, 'usage: ').join('\n'));
         return 2;
       }
       const root = currentRoot(process.cwd());
@@ -360,11 +362,7 @@ export const commands = {
       const runner = testRunner(root, command);
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}: ${line}`);
-      const ran = spawnSync(line, { cwd: root, shell: true, stdio: 'inherit' });
-      const status = ran.status ?? 1;
-      // Last, so a run read through `tail` still tells how it ended, whatever its runner's counts say.
-      console.error(`aidrian test changed: exit ${status}${ran.signal ? `, ${ran.signal} ended the command` : ''}`);
-      return status;
+      return recordedRun({ file: line, shell: true, line: ['aidrian', 'test', ...args].map(quote).join(' '), label: 'aidrian test changed', cwd: root, project, config });
     },
   },
 };

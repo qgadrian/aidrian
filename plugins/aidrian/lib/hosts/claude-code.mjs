@@ -15,6 +15,7 @@ import { pushPermission } from './claude-code-push.mjs';
 import { attended, END_SIGNAL, hasClient, hostProcess, isWrappedHost, PROGRAM } from './claude-code-terminal.mjs';
 import modelPrices from './claude-code-prices.mjs';
 import { continuedIn, transcriptFile, transcriptRoot } from './claude-code-continuation.mjs';
+import { sessionScratch } from './claude-code-jobs.mjs';
 import { transcriptLimit } from './claude-code-limit.mjs';
 import { resumeRefusal } from './claude-code-resume.mjs';
 import { accessProblem, cloneProblem, confineDomains, confineReads, forgetEnvFiles, limitContinueProblem, localBindingRisk, loopbackReach, nestedProtected, PLACEHOLDERS, PROTECTED_PATHS, sessionEnvFile, sessionNote, writeEnvFile } from './claude-code-sandbox.mjs';
@@ -413,6 +414,7 @@ export default {
   // The account home's, and the folder continuedIn reads, from the environment alone, as the command reads it
   // (claude-code-continuation.mjs transcriptRoot): a host whose HOME is not the account's home reads there.
   transcriptFolders: (home, env = process.env) => [...new Set([path.join(home, '.claude', 'projects'), transcriptRoot(env, home), transcriptRoot(env)])],
+  sessionScratch,
   sessionStart: { programs: ['claude'], starts: startsSession },
   // The npm package that installs its program, which a package runner runs as `claude` (lib/package-runner.mjs).
   packages: { '@anthropic-ai/claude-code': 'claude' },

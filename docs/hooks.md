@@ -1783,7 +1783,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `..` climbs from the call's own folder, which the host names as the system resolves it, and is placed as usual. In an
   interpreter's code, where a quote or an escape may end a path anywhere, any `/..` counts, `../../x` and `a/..draft`
   included, in text the code only puts in a file too, such as an import; the refusal quotes the run of characters around
-  the first one. It writes only:
+  the first one. A target whose text shows no such `..` is refused too when a brace makes one (`a/{x,../y}`, `a/.{.,}/y`),
+  or a glob part that starts with a dot may match it (`a/.?/y`, `a/.*/y`), as an older bash, macOS's own among them, lets
+  it. As the last part such a glob passes for `rm`, as in `rm -rf a/.*`, and `.*` for `mv`, which leave that folder as it
+  is. Braces that make more than 1,024 words are refused in a target that holds a dot. Accepted residual: `mv x a/.*`,
+  whose glob is the place it moves to. It writes only:
   - its own worktree: the checkout of the folder its mark says the gate started it in, when that checkout shares its git
     folder with the main checkout the mark names: a linked worktree from any folder inside it, such as a package of a
     monorepo, and the main checkout only from its own top, so a removed worktree's folder left as a plain one inside the
@@ -1913,8 +1917,26 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   settings and instruction files, unless it lies in the session's own worktree, a state folder above, or its attempt
   folders. A repository under a dot folder, such as `~/.dotfiles`, still writes itself when it is the session's worktree.
   The refusal of such a dot entry names where scratch files go instead, by their paths: the temporary folders, then
-  each state folder's `tmp/`. A host's own job folder under its dot folder is one, and an agent told only that the Human
-  alone may write there tried the same write three times in a run.
+  each state folder's `tmp/`, since an agent told only that the Human alone may write there tried the same write three
+  times in a run.
+  A host's job folder is such an entry, but for the scratch folder the host gave this very session, which
+  its adapter tells from the host's own records (`sessionScratch`): on Claude Code `~/.claude/jobs/<id>/tmp/`
+  ([the job scratch folder](providers/claude-code.md#the-job-scratch-folder)); OpenCode and Codex declare none.
+  It passes as the temporary folder does, by the shell and the file tools, host and instruction files refused, and a
+  refused write elsewhere in the jobs folder names it first. The job's records beside it, every other session's job
+  folder, a scratch folder that is a link or lies past one, and a file in it with another hard link stay refused, and a
+  pending or unreadable hold passes none of it. Accepted residual: a glob there is not judged for a hard link.
+  A command that names that folder by the host's own variable, as `$CLAUDE_JOB_DIR/state.json` does, is read with each
+  plain `$NAME` or `${NAME}` written out as the folder the adapter gives for the payload's session id, never the
+  environment's value. A command that may set the variable, by any use of its bare name, is not written out. One that still names it, as
+  `${CLAUDE_JOB_DIR%/*}` does, is refused when it writes a target only running it places, by a variable or after a `cd`
+  no path names; the refusal says to write to a literal path. In a shell the lexer cannot read, any write in a command
+  that names it is refused. A home path with a space or a quote is never written out, so such a write is refused there.
+  Accepted residual: the variable, and the home folder of a folder change, are written out inside single quotes too, since an inner shell
+  expands them there, so a file whose own name holds `$CLAUDE_JOB_DIR` is judged as one in the job folder.
+  Accepted residuals: in the scratch folder, as in the temporary folder, three kinds of write are judged only by what the text shows,
+  so each can reach the records beside it: a target built at run time from plain words or a command, as `d=<scratch>; echo x > "${d%/*}/state.json"`,
+  interpreter code that computes its path, and a relative link moved into the folder from elsewhere.
   A write through a hard link to a refused file counts as one to it, and a link a command makes (`ln`, `ln -s`,
   `cp -s`, `cp -l`) is judged by the path it points at: it is refused when that path is refused or outside the places.
   A refused entry, host file, instruction file, or `.git` part is compared by its fold (`foldPath` in `lib/fs.mjs`), case and Unicode form folded.
@@ -1936,6 +1958,12 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   own parts and no links. The configured worktrees folder is read from `config.json` on each call, and a session in the
   main checkout may edit that file, so renaming `git.worktrees.dir`, writing a host file in the old folder, and renaming
   it back is not refused: three deliberate steps, and the tracked edit shows until it is reverted.
+  - A folder change to the home folder (`cd`, `pushd`, a `-C`, or `--chdir`, to `~`, `$HOME`, or `${HOME}` with or without a
+    path below it, and a `cd` with no word) is followed there, by the hook's own `HOME`, so `cd ~/.ssh && echo x > config`
+    is refused and `cd ~/code/wt && echo x > a` passes in the session's worktree. A `..` from such a folder is placed when
+    no link lies on its path, and refused as a climbing path otherwise. Only this guard reads it so. A command that sets
+    `HOME`, a home path with a space or a quote, and any other folder built at run time, as `cd "$d"`, are not followed:
+    a relative target after them is judged by its names.
   - A target built from a variable is read with `$HOME`, `${HOME}`, `$XDG_CONFIG_HOME`, `$ZDOTDIR`, and `$TMPDIR`
     expanded from the hook's environment, unless the command sets that variable itself. One that still holds `$` or a
     backtick is judged by its names (a startup file, a git config, a dot entry of the home folder), by a git folder it

@@ -345,10 +345,13 @@ test('readInvocation marks an invocation it reached past a word the shell may no
   const read = (line, program) => lexCommand(line).map((segment) => readInvocation(segment)).find((each) => each.program === program);
   // The command behind these may never run: a zero count, an untaken arm, an uncalled function, or a modifier bash lacks.
   for (const line of ['repeat 0 cd /w', 'repeat $n cd /w', 'noglob cd /w', 'nocorrect cd /w', '- cd /w', 'case $x in a ) cd /w ;; esac',
-    'f () { cd /w; }', 'sudo noglob cd /w', 'env -S "noglob cd" /w']) {
+    'f () { cd /w; }', 'sudo noglob cd /w', 'env -S "noglob cd" /w',
+    // `command -v` only looks the program up, and flock can exit 0 for a lock another process holds.
+    'command -v cd /w', 'env command -pV cd /w', 'builtin command -v cd /w', 'flock -n -E 0 /l cd /w', 'flock -nE0 /l cd /w', 'flock --conflict-exit-code="$E" -n /l cd /w']) {
     assert.equal(read(line, 'cd')?.uncertain, true, line);
   }
-  for (const line of ['cd /w', 'command cd /w', 'builtin command cd /w', 'builtin exec cd /w', 'sudo cd /w', '! cd /w', '(cd /w)', 'if true; then cd /w; fi']) {
+  for (const line of ['cd /w', 'command cd /w', 'builtin command cd /w', 'builtin exec cd /w', 'sudo cd /w', '! cd /w', '(cd /w)', 'if true; then cd /w; fi',
+    'command -p cd /w', 'command -- cd -v', 'flock -n -E 9 /l cd /w', 'flock -w 5 /l cd /w']) {
     assert.equal(read(line, 'cd')?.uncertain, false, line);
   }
   assert.equal(read('builtin builtin cd /w', 'builtin')?.uncertain, false, 'the builtin peel');
@@ -451,9 +454,6 @@ test('readInvocation peels setsid, doas, flock, caffeinate, and coproc', () => {
   assert.deepEqual([shell.program, ...shell.args.map((token) => token.text)], ['sh', '-c', 'git push'], 'flock -c runs a shell string');
 });
 
-test('readInvocation lists the environment changes of assignments and env, in order', () => {
-  const changes = (line) => readInvocation(lexCommand(line)[0]).environment.map((change) => (change.clear ? 'clear' : `${change.name}=${change.value?.text ?? '<unset>'}`));
-  assert.deepEqual(changes('A=1 env -u B -iu C D=2 gh'), ['A=1', 'B=<unset>', 'clear', 'C=<unset>', 'D=2']);
 test('readInvocation peels aidrian test run -- only where aidrian would run the command, and never reads past a word the shell builds there', () => {
   const read = (line) => readInvocation(lexCommand(line).at(-1));
   for (const lead of ['aidrian', '/opt/bin/aidrian', 'node /p/cli.mjs', 'node -- /p/cli.mjs', 'bun /p/cli.mjs', 'bun run /p/cli.mjs']) {
@@ -478,6 +478,9 @@ test('readInvocation peels aidrian test run -- only where aidrian would run the 
   }
 });
 
+test('readInvocation lists the environment changes of assignments and env, in order', () => {
+  const changes = (line) => readInvocation(lexCommand(line)[0]).environment.map((change) => (change.clear ? 'clear' : `${change.name}=${change.value?.text ?? '<unset>'}`));
+  assert.deepEqual(changes('A=1 env -u B -iu C D=2 gh'), ['A=1', 'B=<unset>', 'clear', 'C=<unset>', 'D=2']);
   assert.deepEqual(changes('env --ignore-env - --unset=E gh'), ['clear', 'clear', 'E=<unset>']);
   assert.deepEqual(changes("env -S 'F=3 gh' pr"), ['F=3']);
   assert.deepEqual(changes('G=4 exec -c gh'), ['G=4', 'clear']);

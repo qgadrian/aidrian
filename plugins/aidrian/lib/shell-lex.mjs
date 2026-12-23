@@ -668,6 +668,8 @@ export function readInvocation(segment, depth = 0) {
     if (!WRAPPERS.has(wrapper)) break;
     if (ZSH_MODIFIERS.has(wrapper)) uncertain = true;
     if (wrapper === 'command') viaCommand = true;
+    // `command -v` runs nothing, whatever it exits with.
+    if (wrapper === 'command' && commandLooksUp(usable.slice(index + 1))) uncertain = true;
     // `time` is a reserved word only when bare; /usr/bin/time is another program.
     if (wrapper === 'time' && spelled !== wrapper) break;
     if (!RESERVED_WRAPPERS.has(spelled) || !isBareWord(usable[index])) aliased = false;
@@ -706,6 +708,8 @@ export function readInvocation(segment, depth = 0) {
         value = usable[index];
         index += 1;
       }
+      // With this exit status for a lock another process holds, flock can exit 0 with the command never run.
+      if (wrapper === 'flock' && ['-E', '--conflict-exit-code'].includes(option.name) && !(Number(value?.text) > 0)) uncertain = true;
       if (WRAPPER_CHDIR_FLAGS.get(wrapper)?.has(option.name)) chdir = composeChdir(chdir, value);
       // An unset whose name cannot be read may name any variable: read it as emptying the environment.
       if (wrapper === 'env' && ['-u', '--unset'].includes(option.name)) {
@@ -745,6 +749,16 @@ export function readInvocation(segment, depth = 0) {
   }
   const aliasWord = aliased && isBareWord(usable[index]) ? word : null;
   return { program, word, dynamic: usable[index]?.dynamic === true, args, negated, uncertain, viaCommand, aliasWord, chdir, environment, behind: null };
+}
+
+// Whether `command`, given `args`, only describes a program, as with -v or -V, and runs none.
+const COMMAND_LOOKUP = /^-[pvV]*[vV][pvV]*$/u;
+export function commandLooksUp(args) {
+  for (const token of args) {
+    if (token.dynamic || !token.text.startsWith('-') || token.text === '--') return false;
+    if (COMMAND_LOOKUP.test(token.text)) return true;
+  }
+  return false;
 }
 
 // The builtins that set or export a shell variable named in their arguments.

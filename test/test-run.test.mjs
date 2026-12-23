@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
-import { checkRows, claimFacts, claimProblem, unsupportedClaims } from '../plugins/aidrian/lib/check-runs.mjs';
+import { checkRows, claimFacts, claimProblem, treelessRun, unsupportedClaims, workingTree } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DETECT_VARS, IDENTITY_VARS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { runTest, runToEnd } from '../plugins/aidrian/lib/test-run.mjs';
@@ -67,7 +67,7 @@ function sink() {
 function child({ stdout = '', stderr = '', status = 0, signal = null, error = null, stays = false, during = () => {} } = {}) {
   const calls = [];
   const spawn = (file, args, options) => {
-    calls.push({ file, args, shell: options.shell, cwd: options.cwd, gitDir: options.env.GIT_DIR });
+    calls.push({ file, args, shell: options.shell, cwd: options.cwd, gitDir: options.env.GIT_DIR, filter: options.env.GIT_CONFIG_VALUE_1 });
     const made = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
     setImmediate(async () => {
       if (error) {
@@ -169,7 +169,7 @@ test('what is no single test command here is refused, and nothing runs', async (
   };
   for (const args of [[], ['--'], ['npm', 'test'], ['--quiet', '--', 'npm', 'test'], ['-n', 'npm', 'test']]) await refused(args, /usage: aidrian test run -- <command>/u);
   for (const words of [['git', 'push'], ['npm', 'run', 'build'], ['FOO=1', 'npm', 'test'], ['sh', '-c', 'npm test'], ['cd', '/x'], ['if', 'npm', 'test'],
-    ['noglob', 'npm', 'test'], ['aidrian', 'test', 'run', 'npm', 'test'], [...Array.from({ length: 9 }, () => ['aidrian', 'test', 'run', '--']).flat(), 'npm', 'test']]) {
+    ['noglob', 'npm', 'test'], ['command', '-v', 'npm', 'test'], ['flock', '-n', '-E', '0', '/l', 'npm', 'test'], ['aidrian', 'test', 'run', 'npm', 'test'], [...Array.from({ length: 9 }, () => ['aidrian', 'test', 'run', '--']).flat(), 'npm', 'test']]) {
     await refused(['--', ...words], /are not one test command/u);
   }
   for (const words of [['env', '-C', '/', 'npm', 'test'], ['sudo', '-D', 'src', 'npm', 'test'], ['aidrian', 'test', 'run', '--', 'env', '-C', '/', 'npm', 'test']]) await refused(['--', ...words], /moves to another folder/u);
@@ -209,6 +209,18 @@ test('variables that point git elsewhere reach the command and never the tree th
   // process-proof: git, asked in the project's own folder with none of those variables, names the tree the row must hold.
   const head = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: PROJECT, encoding: 'utf8' }).trim();
   assert.deepEqual(recorded('moved-git').map((row) => row.tree), [head]);
+
+  // A clean filter the environment gives git, which would make a changed file read as the committed one.
+  const [target, attributes] = [path.join(PROJECT, 'src/app.js'), path.join(ROOT, 'attributes')];
+  writeFileSync(attributes, '* filter=h\n');
+  writeFileSync(target, 'not committed\n');
+  const filter = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'core.attributesFile', GIT_CONFIG_VALUE_0: attributes, GIT_CONFIG_KEY_1: 'filter.h.clean', GIT_CONFIG_VALUE_1: 'echo x' };
+  const filtered = await run(['--', 'npm', 'run', 'check'], { env: { ...claude('filtered'), ...filter }, stdout: PASSED, tree: null });
+  assert.equal(filtered.calls[0].filter, 'echo x', 'the command still gets it');
+  const { tree } = workingTree(PROJECT);
+  writeFileSync(target, 'x\n');
+  assert.notEqual(tree, head);
+  assert.deepEqual(recorded('filtered').map((row) => row.tree), [tree]);
 });
 
 test('the counts keep the end of each stream, and a server the command leaves behind does not hold the run', async () => {
@@ -264,18 +276,6 @@ test('no rule that refuses a command lets it run behind aidrian test run', async
   for (const lead of [move, `pushd ${beside}`, `builtin ${move}`]) {
     assert.equal((await bash(`aidrian test run -- ${lead}; git switch -c other`, 'rules-shell')).status, 2, lead);
   }
-  // Not the wrapper: aidrian refuses each, so the words behind it run nothing, and it stays the command a rule judges.
-  const gates = { agents: { reviewer: { allow: ['Bash(npm test)'] } }, names: { human: 'Sam' } };
-  const allowed = (command) => gateDenial({ tool_name: 'Bash', agent_id: 'a', agent_type: 'reviewer', tool_input: { command } }, gates, { config: '.aidrian/config.json' }) === null;
-  assert.ok(allowed('aidrian test run -- npm test'));
-  for (const command of ['aidrian test run npm test', 'aidrian test run --quiet -- npm test', 'aidrian test run --', 'aidrian test changed -- npm test', 'node -r ./x.cjs aidrian test run -- npm test',
-    'node ./x.mjs aidrian test run -- npm test', 'aidrian test run -- npm run build']) assert.ok(!allowed(command), command);
-});
-
-// The payload of a finished Bash call, as Claude Code sends it.
-const post = (command, session, stdout) => hookCall(path.join(HOOKS, 'hook-bash-post.mjs'), {
-  input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', session_id: session, cwd: PROJECT, tool_input: { command }, tool_response: { stdout, stderr: '', interrupted: false } }), env: claude(session),
-});
   // aidrian gets the word the shell built, so what it runs is not told: no allow list lets it through as aidrian's own
   // command or as the one behind it, and a deny list that names aidrian still holds.
   const listed = (command, list) => gateDenial({ tool_name: 'Bash', agent_id: 'a', agent_type: 'reviewer', tool_input: { command } }, { agents: { reviewer: list }, names: { human: 'Sam' } }, { config: '.aidrian/config.json' }) === null;
@@ -288,6 +288,18 @@ const post = (command, session, stdout) => hookCall(path.join(HOOKS, 'hook-bash-
   // The delegate rule reads the code behind such a word, as behind any program word the shell builds.
   const delegate = 'node -e "require(\'child_process\').execSync(\'aidrian pr delegate 5\')" -- --test';
   for (const lead of ['', 'aidrian test run -- ', "aidrian test run $'--' ", 'aidrian test {run,--} ']) assert.equal((await bash(lead + delegate, 'rules-delegate')).status, 2, lead);
+  // Not the wrapper: aidrian refuses each, so the words behind it run nothing, and it stays the command a rule judges.
+  const gates = { agents: { reviewer: { allow: ['Bash(npm test)'] } }, names: { human: 'Sam' } };
+  const allowed = (command) => gateDenial({ tool_name: 'Bash', agent_id: 'a', agent_type: 'reviewer', tool_input: { command } }, gates, { config: '.aidrian/config.json' }) === null;
+  assert.ok(allowed('aidrian test run -- npm test'));
+  for (const command of ['aidrian test run npm test', 'aidrian test run --quiet -- npm test', 'aidrian test run --', 'aidrian test changed -- npm test', 'node -r ./x.cjs aidrian test run -- npm test',
+    'node ./x.mjs aidrian test run -- npm test', 'aidrian test run -- npm run build']) assert.ok(!allowed(command), command);
+});
+
+// The payload of a finished Bash call, as Claude Code sends it.
+const post = (command, session, stdout, stderr = '') => hookCall(path.join(HOOKS, 'hook-bash-post.mjs'), {
+  input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', session_id: session, cwd: PROJECT, tool_input: { command }, tool_response: { stdout, stderr, interrupted: false } }), env: claude(session),
+});
 
 test('a foreground run the hook records a second time backs the same claims, and a pipe hides no failure it states', async () => {
   await run(['--', 'npm', 'run', 'check'], { session: 'twice', stdout: PASSED, tree: null });
@@ -307,6 +319,24 @@ test('a foreground run the hook records a second time backs the same claims, and
   const piped = (stated) => checkRows({ command: 'aidrian test run -- npm test 2>&1 | tail', cwd: '/w', output: `${PASSED}aidrian test run: exit ${stated}, x\n`, exitZero: true, tree: () => TREE })[0].status;
   assert.deepEqual([piped(1), piped(0)], ['failed', 'passed']);
   assert.deepEqual(checkRows({ command: '$X/aidrian test run -- npm test', cwd: '/w', output: PASSED, exitZero: true, tree: () => TREE }), [], 'the shell may build another program there');
+});
+
+test('the row the hook adds for a run whose files changed under it names no tree either', async () => {
+  // The files end as the commit has them, so a row that named the tree after the run would back the claim.
+  const target = path.join(PROJECT, 'src/app.js');
+  writeFileSync(target, 'before\n');
+  const ran = await run(['--', 'npm', 'run', 'check'], { session: 'ends-clean', stdout: PASSED, tree: null, during: () => writeFileSync(target, 'x\n') });
+  await post('aidrian test run -- npm run check', 'ends-clean', ran.stdout, ran.stderr);
+  assert.deepEqual(recorded('ends-clean').map((row) => [row.status, row.tree, row.trackedTree, row.filesChanged]), [['passed', null, null, true], ['passed', null, null, true]]);
+  const body = "gh pr create --draft --title x --body-file - <<'EOF'\n## Summary\n\n- x\n\n## Tests run\n\n- `npm run check`: 7/7 pass\nEOF";
+  assert.match(prBody(body, { cwd: PROJECT, env: claude('ends-clean'), input: { session_id: 'ends-clean' }, listOpenPrs: () => [] }), /while its files changed/u);
+
+  const said = (why) => ({ output: `${PASSED}aidrian test run: exit 0, recorded as passed for session s ${why}\nmore\n` });
+  const [wrapped, changed] = ['aidrian test run -- npm test', said('at no tree, so it supports no pull request body: files changed while it ran')];
+  assert.deepEqual(treelessRun(wrapped, said('at no tree, so it supports no pull request body: git could not read the files')), {});
+  assert.deepEqual(treelessRun('aidrian test changed', changed), { filesChanged: true });
+  assert.equal(treelessRun(wrapped, said('at tree abc')), null);
+  assert.equal(treelessRun('npm test', changed), null, 'a plain run that prints the line keeps its tree');
 });
 
 test('a run counts for the session its hooks file under, on each host, and an OpenCode child\'s does not count for its root', async () => {

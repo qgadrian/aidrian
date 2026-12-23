@@ -21,7 +21,7 @@
 // A lexer cannot see into a script or an interpreter (`python -c`), so this guards against accidents, not intent.
 
 import {
-  excerpt, inlineShellCommand, isLongOption, lexCommand, lexPipeline, lexSubstitutions, readInvocation, readShortOptions,
+  commandLooksUp, excerpt, inlineShellCommand, isLongOption, lexCommand, lexPipeline, lexSubstitutions, readInvocation, readShortOptions,
   shellRedirections, shellWord, testRunCommand,
 } from '../shell-lex.mjs';
 import { asksForCount, asksForQuiet, GREP_PROGRAMS, GREP_VALUE_FLAGS, startsOrEndsGroup } from './grep-exit-chain.mjs';
@@ -196,15 +196,6 @@ const ENV_SPLIT_STRING = new Set(['-S', '--split-string']);
 const SHELL_CONTROL_WORDS = new Set(['!', '{', '(', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', 'time', 'coproc']);
 // A later `case` arm arrives as a program `b|c)`.
 const CASE_ARM_LABEL = /^[^()]*\)$/u;
-// `command -v` and `-V` only describe a program.
-const COMMAND_LOOKUP = /^-[pvV]*[vV][pvV]*$/u;
-function commandLooksUp(args) {
-  for (const token of args) {
-    if (token.dynamic || !token.text.startsWith('-') || token.text === '--') return false;
-    if (COMMAND_LOOKUP.test(token.text)) return true;
-  }
-  return false;
-}
 
 // Program and operands of a segment, with `sudo` left in place for unwrapPrefixes to read with its own grammar.
 function readCommand(segment) {

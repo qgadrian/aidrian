@@ -6,13 +6,14 @@
 // The words after `--` run as an argument list, with no shell, in the current folder. They must be one test run as the
 // hooks read the same line (testRuns), so what this command agrees to run is what every rule judged. The row is keyed as
 // the plain command, and written only when the command ends by itself: a signal, a failed start, or the end of this
-// process leaves none. The tree is read before and after, by a git no variable points elsewhere (clearLocation), as the
-// hook's is. The last line on stderr gives the exit status and what became of the record, which never changes the status.
+// process leaves none. The tree is read before and after, by a git no variable points elsewhere (clearLocation) or gives
+// settings, such as a filter (treeGit). The last line on stderr gives the exit status and what became of the record,
+// which never changes the status.
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import { constants } from 'node:os';
 
-import { appendCheckRuns, checkRows, testRuns, workingTree } from './check-runs.mjs';
+import { appendCheckRuns, checkRows, FILES_CHANGED, testRuns, workingTree } from './check-runs.mjs';
 import { commandConfig, DEFAULTS } from './config.mjs';
 import { clearLocation, gateGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
@@ -84,6 +85,13 @@ function exitStatus({ status, signal, error }) {
   return signal ? 128 + (constants.signals[signal] ?? 0) : status;
 }
 
+// gateGit without the settings the environment hands git one by one, as GIT_CONFIG_COUNT does: a clean filter among them
+// would make the tree name files other than the ones the command ran on.
+const GIVEN_CONFIG = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/u;
+const treeGit = (args, cwd, { env = process.env, ...options } = {}) => gateGit(args, cwd, {
+  ...options, env: Object.fromEntries(Object.entries(env).filter(([name]) => !GIVEN_CONFIG.test(name))),
+});
+
 // Appends the row of the command `line`, which ended as `ran`, and says what became of it. Throws nothing it can name.
 function record({ line, cwd, project, config, session, ran, before, tree }) {
   const after = tree(cwd);
@@ -99,13 +107,13 @@ function record({ line, cwd, project, config, session, ran, before, tree }) {
   if (!folder || !appendCheckRuns(folder, rows)) return `not recorded: this shell cannot write the session's folder under ${state}, as in a sandbox`;
   const recorded = `recorded as ${rows[0].status} for session ${session}`;
   if (same) return `${recorded} at tree ${after.tree.slice(0, 12)}`;
-  return `${recorded} at no tree, so it supports no pull request body: ${read ? 'files changed while it ran' : 'git could not read the files'}`;
+  return `${recorded} at no tree, so it supports no pull request body: ${read ? FILES_CHANGED : 'git could not read the files'}`;
 }
 
 // Runs a test command, records it, and gives its exit status. `line` is the command line the row is keyed by, `label`
 // what the last line on stderr opens with, `project` and `config` the current folder's, null with no project, and `env` the
 // environment the command gets.
-export async function recordedRun({ file, args, shell, line, label, cwd, project, config }, { env = process.env, tree = (dir) => workingTree(dir, gateGit), ...seams } = {}) {
+export async function recordedRun({ file, args, shell, line, label, cwd, project, config }, { env = process.env, tree = (dir) => workingTree(dir, treeGit), ...seams } = {}) {
   const { session } = sessionIdentity(env);
   const why = !session || !SESSION_ID.test(session) ? 'the host names no session to this shell' : project ? null : 'this folder is in no project aidrian knows';
   // Only this process's own git calls lose the variables that point git at another repository, never the command.

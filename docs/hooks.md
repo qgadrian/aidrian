@@ -3017,7 +3017,8 @@ A key past 300 characters keeps its first 300 and a digest of the whole, so a ru
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.
 [A run aidrian started](#runs-that-outlast-a-call) records itself.
-A line of only programs that run no tests, such as git and grep, reads no config and records nothing.
+A line of only programs that run no tests, such as git and grep, reads no config and records nothing. Nor does
+`command -v <runner>`, which only looks the runner up, or a suite behind `flock -E 0`, which can exit 0 with the suite never run.
 The folder a run ran in is the call's own when nothing before it on its line moves it, else the one the line writes out:
 `env -C <path>` on the run, or a `cd <path>` or `pushd <path>` that opens the line and that `&&` alone joins to the run.
 Any other move leaves the folder unknown, since no variable's value is read and a run may outlive a `cd` that failed:
@@ -3174,11 +3175,15 @@ aidrian test changed                 # records itself the same way
   name either form. A signal, a failed start, or the end of aidrian itself adds none, and a nonzero exit never passes.
 - The files' tree is read before and after. When it changed, the row has `filesChanged: true` and no tree, so it supports
   no pull request body line, and the refusal says to run it again and leave the files alone. Files that changed and
-  changed back while it ran are not seen, as with any run.
+  changed back while it ran are not seen, as with any run. git reads both trees without the settings `GIT_CONFIG_COUNT`
+  and `GIT_CONFIG_PARAMETERS` give it, which still reach the command. Where git needs one to read the checkout at all, as
+  a `safe.directory` set only there, the row has no tree.
 - Its last line on stderr says the exit status, and that the run was recorded, at which tree, or why it was not:
   `aidrian test run: exit 0, recorded as passed for session <id> at tree <id>`. A record it cannot write, as from a
   sandbox that keeps the state folder from the shell, changes no exit status.
-- In the foreground the hook adds its own row of the same run too. Two rows of one run support what one does.
+- In the foreground the hook adds its own row of the same run too. Two rows of one run support what one does: when
+  aidrian's last line says its row has no tree, every row the hook adds for that call has none either. A call that hides
+  that line, as with `2>/dev/null`, gets the row a plain run does, which names the tree after the run.
 - The counts read the last 32 KB of each stream. Output a process the command left running prints more than 2 seconds after
   the command ended is lost.
 
@@ -3199,7 +3204,9 @@ What the environment can change: a shell may name another session's id, put anot
 XDG_STATE_HOME. A program put first on PATH fakes a plain foreground run the same way. A `git` put there can make the row
 name another commit's tree, which running the fake test in a checkout of that commit does today. A row under another
 session's id adds a run to that session's record, which only a claim of that session reads. Variables that point git at
-another repository, such as `GIT_DIR`, reach the command and never the trees. All of it takes a session set on lying:
+another repository, such as `GIT_DIR`, reach the command and never the trees. A config file that `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_SYSTEM`, or `HOME` names is read as git's own, so a clean filter there can make the row name another tree, as
+one in the repository's own config does for a plain run too. All of it takes a session set on lying:
 
 An accepted residual: the record is a file the session's own user may write, so an agent that appends a row by hand
 forges evidence the checks accept. The checks stop the mistake seen live, a report written from runs that never ended,

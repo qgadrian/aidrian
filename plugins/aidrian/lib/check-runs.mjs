@@ -152,7 +152,7 @@ export const isFullSuite = (invocation, testing = {}) => !invocation.dynamic && 
 // function, or an alias) is not followed.
 // `carries` is whether the line's exit status of 0 says the run exited 0: no separator before or after it but `&&`. After
 // `;` or `||` the run may not have run at all, or another command's status is the line's.
-// A run the lexer marks `uncertain`, which the shell may never run, as behind `repeat 0`, is no run.
+// A run the lexer marks `uncertain`, which the shell may never run, as behind `repeat 0` or `command -v`, is no run.
 // A run inside a substitution or a nested shell is not read.
 export function testRuns(command, cwd, testing = {}) {
   const { segments, separators } = lexPipeline(command);
@@ -278,6 +278,9 @@ const unplaced = (run) => run.folder === UNKNOWN_FOLDER;
 const RUN_PLACED = 'Run it again with a literal absolute path, `env -C <path> ...`.';
 const RUN_STILL = 'Run it again and leave the files alone until it ends.';
 
+// How aidrian's last line ends for a run whose files changed under it (lib/test-run.mjs).
+export const FILES_CHANGED = 'files changed while it ran';
+
 // The most untracked code and test files a row names.
 const UNTRACKED_MAX = 20;
 
@@ -376,6 +379,18 @@ export function checkRows({
     if (typeof agentId === 'string' && agentId.trim() && validTurnId(turnId)) row.turnId = turnId;
     return [folder === null ? { ...row, folder: UNKNOWN_FOLDER } : row];
   });
+}
+
+// What the hook's row of a call must say when aidrian ran a test in that call, and its own last line says it tied the run
+// to no tree, so the files as they are after the call are not the ones it ran on: { filesChanged } or {}; null for any
+// other call. `run` is the call's { output, persisted }. The line can be faked, and that only costs a row its tree.
+const OWN_RUN = /\btest\s+(?:run\s+--|changed\b)/u;
+const NO_TREE = /^aidrian test (?:changed|run): exit \d+, recorded as \w+ for session \S+ at no tree, .*$/mu;
+export function treelessRun(command, { output, persisted = null }) {
+  if (!OWN_RUN.test(shellPlain(command))) return null;
+  const [line] = NO_TREE.exec(outputText(output, persisted) ?? '') ?? [];
+  if (!line) return null;
+  return line.endsWith(FILES_CHANGED) ? { filesChanged: true } : {};
 }
 
 // Appends `rows` to the record in `folder`, which sessionFolder gave; past CHECK_RUNS_MAX_BYTES, rewrites it with the

@@ -91,6 +91,9 @@ export PATH="${aidrian_dir}bin:$PATH"
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
   the [review-loop check](../hooks.md#review-loop-check), the [merge hand-back check](../hooks.md#merge-hand-back-check),
   and the session-length reminder read Claude Code transcripts only and stay quiet.
+- Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
+  the adapter names neither. The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
+  folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.
 - The adapter lists no [model prices](../dispatch-log.md#model-prices): no Codex transcript is read, so no cost is estimated.
   OpenAI's price page is `https://developers.openai.com/api/docs/pricing`; rows come with a transcript reader.
 - The subagent-stop and session-end inputs are not verified.

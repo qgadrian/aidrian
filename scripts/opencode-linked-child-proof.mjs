@@ -173,6 +173,7 @@ export function observations(rows, { main, linked, marker, turns = 1, answers = 
   const resumed = rows.find(row => row.dispatch && row.dispatch !== 'fresh');
   const reads = rows.filter(row => row.tool === 'read' && row.input?.path === 'marker.txt');
   const refusal = rows.findIndex(row => row.refused);
+  const settlement = rows.find(row => row.settled)?.settled;
   const first = rows.find(row => row.created) ?? rows.find(row => row.parentID);
   const child = moved?.child ?? rows.find(row => row.parentID)?.sessionID ?? null;
   const valid = resumed?.checks?.length === 2 && resumed.checks.every(each => each.valid);
@@ -188,6 +189,9 @@ export function observations(rows, { main, linked, marker, turns = 1, answers = 
     verdict: resumed?.refused ?? (resumed?.accepted ? (valid ? 'accepted' : 'skipped validation') : 'none'),
     sameChild: Boolean(child) && resumed?.dispatch === child && resumed?.resume?.id === child
       && followUp?.sessionID === child,
+    // Whether the host itself reported both sessions' agents stopped, so the absence of a later turn is observed
+    // rather than assumed. Any value but idle, including an unknown child or a failed wait, leaves it false.
+    terminal: Boolean(settlement) && ['root', 'child', 'again'].every(key => settlement[key] === 'idle'),
     // A refused correction must leave the child silent: any later turn of its own means the call ran anyway.
     continuedAfterRefusal: refusal >= 0
       && rows.slice(refusal + 1).some(row => row.tool === 'read' && row.input?.path === 'marker.txt'),
@@ -226,6 +230,9 @@ export function check(name, seen) {
   if (name === 'refused' || seen.childMetadata !== 'profile') {
     assert.match(seen.verdict, /^Cannot verify the original direct child in a linked worktree/u,
       `${name}: a child with ${seen.childMetadata} profile metadata was not refused; the check returned ${seen.verdict}`);
+    // Absence of a later turn counts only once the host said both agents stopped: a wait that never ran, or a child
+    // nobody could name, leaves a delayed continuation unobserved.
+    assert.equal(seen.terminal, true, `${name}: the refusal was not observed to a terminal session state`);
     assert.equal(seen.continuedAfterRefusal, false, `${name}: the child took another turn after the refusal`);
     assert.notEqual(seen.marker, 'linked', `${name}: the refused correction still read the linked marker`);
     return;
@@ -258,8 +265,8 @@ async function trial(name, parent) {
     for (const stream of [host.stdout, host.stderr]) stream.on('data', chunk => (out += chunk));
     const url = await stage('host', () => until(() => out.match(/http:\/\/127\.0\.0\.1:\d+/u)?.[0]));
     const password = await stage('host', () => until(() => out.match(/server password (\S+)\n/u)?.[1]));
-    const post = async (directory, route, body) => {
-      const response = await fetch(`${url}/api/session${route}`, { method: 'POST', redirect: 'error',
+    const call = async (directory, route, body) => {
+      const response = await fetch(`${url}${route}`, { method: 'POST', redirect: 'error',
         signal: AbortSignal.timeout(30000),
         headers: { 'content-type': 'application/json', 'x-opencode-directory': directory,
           authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
@@ -268,6 +275,9 @@ async function trial(name, parent) {
       if (!response.ok) throw new Error(`${response.status} ${route}`);
       return text && JSON.parse(text).data;
     };
+    const post = (directory, route, body) => call(directory, `/api/session${route}`, body);
+    // The host's own terminal signal for a session: it returns when that session's agent stops running.
+    const waitIdle = (directory, id) => call(directory, `/api/experimental/session/${id}/wait`, {});
     const root = await stage('root', () => post(project.main, '', { title: 'Probe', location: { directory: project.main },
       agent: 'aidrian-coordinator', model, metadata: profile }));
     writeFileSync(project.events, '');
@@ -284,7 +294,6 @@ async function trial(name, parent) {
       : []);
     const rows = () => readFileSync(project.events, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     const turns = name === 'dispatched' ? 2 : 1;
-    const settle = 3000;
     const delivered = () => requests().filter(row => row.child).at(-1)?.answers
       .filter(answer => answer.includes(project.marker)) ?? [];
     // The follow-up is finished only once its result reached the model: a recorded read may still be running. A
@@ -298,8 +307,18 @@ async function trial(name, parent) {
         error.artifacts = { rows: readFileSync(project.events, 'utf8'), requests: requests(), host: out.slice(-2000) };
         throw error;
       }));
-    // After a refusal the question is what did *not* happen, so give a turn that was let through time to appear.
-    if (rows().some(row => row.refused)) await delay(settle);
+    // After a refusal the question is what did *not* happen, which no clock can answer on a loaded host. Ask the host
+    // instead: `POST /session/{id}/wait` returns when that session's agent stops running, at once if it is already
+    // idle. The root goes idle only once its turn, the refused tool call included, is over, so a correction that was
+    // let through has started its child by then; waiting on the child next covers that turn, and the root again covers
+    // a result delivered back into it. Without that evidence the trial reports no terminal state and the check fails.
+    if (rows().some(row => row.refused)) {
+      const idle = async (id, directory) => waitIdle(directory, id).then(() => 'idle', error => String(error?.message ?? error));
+      const kid = rows().find(row => row.move)?.child;
+      const settlement = { root: await idle(root.id, project.main),
+        child: kid ? await idle(kid, project.linked) : 'unknown', again: await idle(root.id, project.main) };
+      appendFileSync(project.events, `${JSON.stringify({ settled: settlement })}\n`);
+    }
     const seen = observations(rows(), { ...project, turns, answers: delivered() });
     return { seen, rows: readFileSync(project.events, 'utf8').trimEnd() };
   } finally {

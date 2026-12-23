@@ -29,8 +29,10 @@ function recorded(name, changes = {}) {
   // A refused correction records the refusal and stops: the child takes no turn of its own after it.
   const refused = { dispatch: child, resume: { id: child, at: at(linked), metadata: profile },
     checks: [{ valid: true }], refused: REFUSAL };
+  // The host's own terminal evidence, which the trial appends once both agents have stopped running.
+  const idle = { settled: { root: 'idle', child: 'idle', again: 'idle' } };
   const rows = { dispatched: [...dispatched, resumed, call('read', { path: 'marker.txt' }, child, linked)],
-    refused: [...dispatched, refused],
+    refused: [...dispatched, refused, idle],
     created: [{ created: at(main), metadata: profile }, call('read', { path: 'start.txt' }, root, main), moved,
       call('subagent', { agent: 'aidrian-explorer', sessionID: child }, root, main), resumed,
       call('read', { path: 'marker.txt' }, child, linked)] }[name];
@@ -45,9 +47,9 @@ const seenFor = (name, changes, extra = {}) => observations(recorded(name, chang
 test('each scenario reads the answers the guide states out of its recorded rows', () => {
   const common = { version: '2.6.7', created: 'main', childMetadata: 'profile', move: 'accepted', relocated: 'linked',
     correction: 'linked', sameChild: true, continuedAfterRefusal: false };
-  const expected = { created: { ...common, verdict: 'accepted', followUp: 'linked', marker: 'linked' },
-    dispatched: { ...common, verdict: 'accepted', followUp: 'linked', marker: 'linked' },
-    refused: { ...common, verdict: REFUSAL, followUp: 'main', marker: 'main' } };
+  const expected = { created: { ...common, verdict: 'accepted', terminal: false, followUp: 'linked', marker: 'linked' },
+    dispatched: { ...common, verdict: 'accepted', terminal: false, followUp: 'linked', marker: 'linked' },
+    refused: { ...common, verdict: REFUSAL, terminal: true, followUp: 'main', marker: 'main' } };
   for (const name of SCENARIOS) {
     assert.deepEqual(seenFor(name), expected[name], name);
     check(name, seenFor(name));
@@ -102,13 +104,29 @@ test('a child without the coordinator profile must be refused, and the refusal m
   assert.equal(bare.childMetadata, 'absent');
   assert.throws(() => check('dispatched', bare), /a child with absent profile metadata was not refused/u);
   const refusal = { dispatch: child, resume: { id: child, at: at(linked) }, checks: [{ valid: true }], refused: REFUSAL };
-  const permitted = seenFor('dispatched', { 2: { metadata: null }, 6: refusal });
-  assert.deepEqual([permitted.childMetadata, permitted.verdict, permitted.continuedAfterRefusal],
-    ['absent', REFUSAL, true]);
+  // Even with the host reporting both agents stopped, these rows keep the child's later linked read.
+  const permitted = observations([...recorded('dispatched', { 2: { metadata: null }, 6: refusal }),
+    { settled: { root: 'idle', child: 'idle', again: 'idle' } }], context('dispatched'));
+  assert.deepEqual([permitted.childMetadata, permitted.verdict, permitted.terminal, permitted.continuedAfterRefusal],
+    ['absent', REFUSAL, true, true]);
   assert.throws(() => check('dispatched', permitted), /the child took another turn after the refusal/u);
-  const stopped = observations(recorded('dispatched', { 2: { metadata: null }, 6: refusal }).slice(0, 7),
-    { ...context('dispatched'), answers: [answer('main')] });
-  assert.deepEqual([stopped.childMetadata, stopped.continuedAfterRefusal, stopped.marker], ['absent', false, 'main']);
+  const quiet = recorded('dispatched', { 2: { metadata: null }, 6: refusal }).slice(0, 7);
+  const read = rows => observations(rows, { ...context('dispatched'), answers: [answer('main')] });
+  // R3-4: silence is only evidence once the host said both agents stopped. The same rows without that evidence,
+  // or with a wait that did not reach idle, cannot report the refusal as having stopped the work.
+  const unobserved = read(quiet);
+  assert.deepEqual([unobserved.childMetadata, unobserved.continuedAfterRefusal, unobserved.terminal],
+    ['absent', false, false]);
+  assert.throws(() => check('dispatched', unobserved), /the refusal was not observed to a terminal session state/u);
+  for (const settled of [{ root: 'idle', child: 'unknown', again: 'idle' }, { root: 'idle', child: 'idle', again: '404' },
+    { root: 'timed out', child: 'idle', again: 'idle' }]) {
+    const partial = read([...quiet, { settled }]);
+    assert.equal(partial.terminal, false, JSON.stringify(settled));
+    assert.throws(() => check('dispatched', partial), /not observed to a terminal session state/u);
+  }
+  const stopped = read([...quiet, { settled: { root: 'idle', child: 'idle', again: 'idle' } }]);
+  assert.deepEqual([stopped.childMetadata, stopped.continuedAfterRefusal, stopped.terminal, stopped.marker],
+    ['absent', false, true, 'main']);
   check('dispatched', stopped);
 });
 

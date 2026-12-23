@@ -514,7 +514,10 @@ parent's correction resolved that same session, which the probe checks by sessio
 the check accepted it after both registration checks passed; and the child's follow-up turn ran in the linked
 checkout and read its marker rather than the main one. A third scenario corrects the relocated child with a
 model override, which this check never allows: the host refused the correction and the child took no further
-turn, so a refusal stops the work rather than only being recorded. The probe fails, naming the behavior that
+turn, so a refusal stops the work rather than only being recorded. That silence is read from the host, not from
+a clock: the probe waits for the root session, the child and the root again through
+`POST /api/experimental/session/{id}/wait`, which returns once that session's agent has stopped running, and
+reports no answer at all when a wait does not reach idle. The probe fails, naming the behavior that
 moved, when a host changes any of those answers, and reads neither a correction that returned without
 validating nor a refusal the child outlived as an acceptance.
 

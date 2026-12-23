@@ -632,7 +632,10 @@ The command behind a zsh modifier, `repeat`, or a spaced pattern or function nam
 bash has no `noglob`, `repeat 0` runs nothing, and an arm may go untaken or a function uncalled.
 Those reads only refuse: a `cd` behind one moves no rule's folder, and a test run behind one adds no row to the [check-run record](#check-runs).
 `aidrian test run --` is a wrapper too: every rule judges the command behind it, at any spelling of aidrian's path and
-nested in itself. Written without the `--`, or with an option, it stays aidrian's own command, which refuses to run anything.
+nested in itself, `node -- <script>` and `bun run <script>` included. Written without the `--`, or with an option, it stays
+aidrian's own command, which refuses to run anything. When the shell builds its `run` or `--`, as in
+`aidrian test run $'--' npm test`, or eight other wrappers stand before it, no rule can tell what aidrian runs: the command
+then reads as one whose program the shell builds, as `$X npm test` does.
 Four shapes still hide the program from every rule: a case pattern glued to its command (`*)git push`),
 a function head with a space inside its parentheses (`f ( ) { git push; }`),
 a zsh glob qualifier on the program path (`/usr/bin/git(N) push`), and an array assignment before the command (`x=(a b) gh pr merge 5`).
@@ -1418,6 +1421,8 @@ to a shell (`bash <<'EOF'`), function bodies and `case` arms, and commands behin
 It does not read a command run by `xargs`, `find -exec`, `eval`, a script, or text piped into a shell (`echo 'git push' | bash`),
 so `xargs git push` passes `Bash(git push)`; a `deny` list can name `Bash(xargs)`, `Bash(find)`, or `Bash(bash)` itself, and an
 `allow` list that names no shell keeps them out.
+No `deny` pattern for `git push` matches a program the shell builds, as in `$X push`, or in `aidrian test run $'--' <command>`,
+which one that names `Bash(aidrian)` still matches.
 The reason also tells the agent not to reach the same result with another tool, and to tell the human what the task needs.
 The block is [recorded](#recorded-blocks) as `agent-gates`, with that gate as its reason.
 A gate that blocks one agent run a third time for the same cause becomes a lesson for the project, not the plugin: the gates are the project's.

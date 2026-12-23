@@ -236,7 +236,7 @@ const bash = (command, session) => hookCall(path.join(HOOKS, 'hook-bash.mjs'), {
 });
 
 test('no rule that refuses a command lets it run behind aidrian test run', async () => {
-  const wrappers = ['aidrian test run --', 'rtk /opt/aidrian/bin/aidrian test run --', `node ${CLI} test run --`, '"$PLUGIN/bin/aidrian" test run --', 'FOO=1 env aidrian "test" run -- timeout 60', 'aidrian test run -- aidrian test run --'];
+  const wrappers = ['aidrian test run --', 'rtk /opt/aidrian/bin/aidrian test run --', `node ${CLI} test run --`, `node -- ${CLI} test run --`, `bun run ${CLI} test run --`, '"$PLUGIN/bin/aidrian" test run --', 'FOO=1 env aidrian "test" run -- timeout 60', 'aidrian test run -- aidrian test run --'];
   const commands = [
     'npm run check', 'git commit --no-verify -m x', 'git commit --amend --no-edit', 'git switch -c other', 'git reset --hard HEAD^', 'git add -A',
     'cp README.md src/app.js', 'sed -i s/x/y/ src/app.js', 'pkill -f server', 'ps aux', 'ln -s ../node_modules node_modules', 'gh pr create --title x --body y',
@@ -276,6 +276,18 @@ test('no rule that refuses a command lets it run behind aidrian test run', async
 const post = (command, session, stdout) => hookCall(path.join(HOOKS, 'hook-bash-post.mjs'), {
   input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Bash', session_id: session, cwd: PROJECT, tool_input: { command }, tool_response: { stdout, stderr: '', interrupted: false } }), env: claude(session),
 });
+  // aidrian gets the word the shell built, so what it runs is not told: no allow list lets it through as aidrian's own
+  // command or as the one behind it, and a deny list that names aidrian still holds.
+  const listed = (command, list) => gateDenial({ tool_name: 'Bash', agent_id: 'a', agent_type: 'reviewer', tool_input: { command } }, { agents: { reviewer: list }, names: { human: 'Sam' } }, { config: '.aidrian/config.json' }) === null;
+  const own = { allow: ['Read', 'Bash(aidrian)', 'Bash(npm test)'] };
+  for (const command of ['aidrian test changed', 'aidrian test run -- npm test', 'node -- /p/cli.mjs test run -- npm test']) assert.ok(listed(command, own), command);
+  for (const lead of ["aidrian test run $'--'", 'aidrian test {run,--}', 'D=--; aidrian test run $D', 'aidrian test run $D/aidrian', 'aidrian test run `aidrian x`', `${'env '.repeat(8)}aidrian test run --`]) {
+    for (const command of [`${lead} node -e x -- --test`, `${lead} npm test`]) assert.ok(!listed(command, own), command);
+    assert.ok(!listed(`${lead} npm test`, { deny: ['Bash(aidrian)'] }), `${lead} under a deny list`);
+  }
+  // The delegate rule reads the code behind such a word, as behind any program word the shell builds.
+  const delegate = 'node -e "require(\'child_process\').execSync(\'aidrian pr delegate 5\')" -- --test';
+  for (const lead of ['', 'aidrian test run -- ', "aidrian test run $'--' ", 'aidrian test {run,--} ']) assert.equal((await bash(lead + delegate, 'rules-delegate')).status, 2, lead);
 
 test('a foreground run the hook records a second time backs the same claims, and a pipe hides no failure it states', async () => {
   await run(['--', 'npm', 'run', 'check'], { session: 'twice', stdout: PASSED, tree: null });

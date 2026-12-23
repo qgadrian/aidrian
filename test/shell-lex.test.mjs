@@ -454,6 +454,30 @@ test('readInvocation peels setsid, doas, flock, caffeinate, and coproc', () => {
 test('readInvocation lists the environment changes of assignments and env, in order', () => {
   const changes = (line) => readInvocation(lexCommand(line)[0]).environment.map((change) => (change.clear ? 'clear' : `${change.name}=${change.value?.text ?? '<unset>'}`));
   assert.deepEqual(changes('A=1 env -u B -iu C D=2 gh'), ['A=1', 'B=<unset>', 'clear', 'C=<unset>', 'D=2']);
+test('readInvocation peels aidrian test run -- only where aidrian would run the command, and never reads past a word the shell builds there', () => {
+  const read = (line) => readInvocation(lexCommand(line).at(-1));
+  for (const lead of ['aidrian', '/opt/bin/aidrian', 'node /p/cli.mjs', 'node -- /p/cli.mjs', 'bun /p/cli.mjs', 'bun run /p/cli.mjs']) {
+    assert.deepEqual([read(`${lead} test run -- npm test`).program, read(`${lead} test run -- npm test`).behind], ['npm', null], lead);
+    // The word itself is the program, whole and never empty, so no rule takes the command for aidrian's or for nothing.
+    for (const [words, built] of [["run $'--'", '$--'], ['{run,--}', '{run,--}'], ['run $D/', '$D/'], ['run $D/aidrian', '$D/aidrian'], ['run `x`', '`'], ['$R --', '$R']]) {
+      const found = read(`${lead} test ${words} npm test`);
+      assert.deepEqual([found.program, found.word, found.dynamic, found.aliasWord], [built, built, true, null], `${lead} test ${words}`);
+      assert.equal(found.behind.program, read(`${lead} x`).program, `${lead} test ${words}`);
+    }
+  }
+  // Any other word before the script is the runner's own, and aidrian runs nothing for it.
+  for (const lead of ['node -r ./x.cjs /p/cli.mjs', 'node -- -- /p/cli.mjs', 'node run /p/cli.mjs', 'bun -- /p/cli.mjs', 'bun run run /p/cli.mjs', 'bun x.mjs /p/cli.mjs']) {
+    for (const words of ['run --', "run $'--'"]) assert.match(read(`${lead} test ${words} npm test`).program, /^(?:node|bun)$/u, `${lead} test ${words}`);
+  }
+  for (const line of ['aidrian test run', 'aidrian test run --', 'aidrian test run npm $X', 'aidrian test changed $X', 'aidrian $T run -- npm test']) {
+    assert.deepEqual([read(line).program, read(line).dynamic], ['aidrian', false], line);
+  }
+  // Behind more wrappers than are peeled, aidrian still runs the command.
+  for (const line of [`${'env '.repeat(8)}aidrian test run -- npm test`, `${'env '.repeat(4)}${'aidrian test run -- '.repeat(5)}npm test`]) {
+    assert.deepEqual([read(line).program, read(line).dynamic], ['--', true], line);
+  }
+});
+
   assert.deepEqual(changes('env --ignore-env - --unset=E gh'), ['clear', 'clear', 'E=<unset>']);
   assert.deepEqual(changes("env -S 'F=3 gh' pr"), ['F=3']);
   assert.deepEqual(changes('G=4 exec -c gh'), ['G=4', 'clear']);

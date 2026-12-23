@@ -219,6 +219,8 @@ function readCommands(command) {
         }
         const each = words(segment);
         if (each.length > 0) found.push(each);
+        // Behind a word the shell builds, the command is still aidrian's, so a deny pattern that names aidrian holds.
+        if (invocation.behind) found.push([invocation.behind.program, ...invocation.behind.args.map((token) => token.text)]);
       }
     }
   };

@@ -2504,7 +2504,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Four skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Six skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2664,8 +2664,8 @@ one consistent host version throughout each run.
   with a space. The script checks the pinned repository and retries
   the `pr-write` body embed after a missed readback, without uploading again. This tests scripted tool
   transport, not model judgment, real confirmation or GitHub uploads.
-- A scripted model loaded `skill-writer` and `knowledge` on OpenCode 2.6.4 in a trial. The plugin leaves
-  `skill-writer` out of the installed catalog because its case runner uses Claude.
+- The `skill-writer` case runner uses Claude. A transport probe does not replace it. The plugin still offers the
+  skill, under the bounds in [Attended skills](#attended-skills).
   On macOS, `node scripts/opencode-skill-cases-proof.mjs` compares a disposable project copy with
   the skill absent (tested on 2.6.6). Each arm starts with a fresh home and the same empty Git fixture.
   Only the create and near-miss prompt bodies come from the shared evals, not their repository
@@ -2680,8 +2680,8 @@ one consistent host version throughout each run.
   from the provider request.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
-- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`
-  or `harness-setup` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+- Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`,
+  `harness-setup`, `persona-audit-triage` or `skill-writer` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
@@ -2689,14 +2689,44 @@ one consistent host version throughout each run.
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
   Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
 
+#### Attended skills
+
+The last two skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+or enforcement. Verify the installed source first: a project override can supply different instructions.
+
+- `persona-audit-triage`: never use `auto`. From the target checkout run
+  `node "<installed skill directory>/../../opencode/triage-confirm.mjs"` before even drafting an import.
+  A valid config with the default or explicit `confirm` returns `confirm` and a private fingerprint of
+  project root, resolved config path, file contents and effective triage settings. Repeat with the original
+  fingerprint as the sole argument immediately before each consequential operation, including after pauses,
+  before import writes, tracker calls, dispatch, uploads and local records. The check is read-only, not a lock.
+  The shared workflow delegates: the issue writer creates the issue and a fix owner edits, both after the
+  session's last check. So a dispatch carries the limits with it. Pass each owner the fingerprint and the
+  approved scope for that item alone, require the same check immediately before its own tracker write, upload
+  or edit, and take its result back for the record, which needs its own check. An owner that cannot re-check,
+  or whose work grew past the approved scope, publishes nothing: the item stays pending without a record.
+  Stop on missing or untrusted tools, missing, invalid or incompatible config, drift, changed evidence,
+  disagreement with `pending --json` or uncertainty. Resolve the tracker first before deciding findings.
+  Stop dependent work without the required product manager, issue writer or fix owner.
+  Keep rule verdicts and holds. Get separate Human approval for import, each item and route, exact draft or
+  batch, labels, comments and uploads. Never upload for duplicates. Keep local paths, file names and audit
+  keys private, even in searches. Declined or failed routes stay pending without a record.
+  A project `persona-audit-triage` wins over the plugin's, so it ships without these limits and without
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `skill-writer`: only report a read-only audit without saved cases, or rename or retire with the required
+  worktree, reference updates, docs, lint, generation, project and shipping checks. Stop before edits for
+  create, update, audit fixes, missing checks or required comparisons. No substitute runner or case claims.
+  A project `skill-writer` wins over the plugin's, so it ships without these limits and without
+  `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+
 #### Installed skill catalog
 
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-checks that only 29 appear initially, loads all 33 offered skills by ID, compares their bodies and base directories,
-and reads the full code style reference from `knowledge`. A second checkout supplies a project
-`knowledge` override and checks that all seven unavailable IDs fail to load.
+checks that only 29 appear initially, loads all 35 offered skills by ID, checks the two notices and compares
+shared bodies and base directories. It reads the full code style reference and skill maintenance checklist.
+A second checkout overrides `knowledge` and both restricted skills and checks that all five unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 
@@ -2706,9 +2736,9 @@ The probe does not follow skill instructions or test model selection.
   local plan change from `ready` to `open-questions`. Interactive questioning remains unverified.
 - `node scripts/opencode-persona-proof.mjs` verifies a scripted audit of a local guide. The report
   and sidecar passed `aidrian audits check` with an unavailable owner. Browser walks remain unverified.
-- Optional macOS probe: `node scripts/opencode-audit-triage-proof.mjs` offers `persona-audit-triage`
-  only in a disposable plugin copy. It lists a synthetic report before loading the skill, checks that
-  no decision exists, reads local tracker guidance and evidence, then scripts two separate deferrals
+- Optional macOS probe: `node scripts/opencode-audit-triage-proof.mjs` loads the installed `persona-audit-triage`
+  from a disposable copy. It lists a synthetic report, checks the fingerprint before actions, verifies that
+  no decision exists, reads both references, local tracker guidance and evidence, then scripts two separate deferrals
   in `confirm` mode. It checks the stored decisions and reruns `pending` and `list` outside OpenCode.
   Add `--duplicate` to search an inert local GitHub stand-in by title words, surface and update date,
   then by the clean source and tracker key from `pending`. The probe checks the exact searches exclude
@@ -2718,8 +2748,8 @@ The probe does not follow skill instructions or test model selection.
   recorder sees no calls. `--drop` records a local reason for dropping the finding and separately
   defers the access gap, also without tracker calls. These scripted loopback trials cannot verify
   human confirmation or model judgment. Live tracker operations, owner dispatch and uploads remain
-  manual checks outside the probe. It never exercises `auto` mode.
-  The installed plugin does not offer this skill.
+  manual checks outside the probe. Before seeding sidecars, `--decline` also checks that changing to `auto`
+  stops the installed check without a write or tracker call. It does not run an import or automatic triage.
 - `agent-issue-writer` makes the shared drafting **and creation** instructions available unless a definition already exists.
   Registration neither installs the named writer nor grants tracker access or enforces draft mode.
   For a draft, [export](#optional-agent-definitions) `aidrian-agent-issue-writer` and request `draft_only` without tracker access.
@@ -2841,7 +2871,7 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage` and `persona-audit-triage`, remain unavailable
+  Other skills, including `lesson-triage`, remain unavailable
   unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved

@@ -2,10 +2,18 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { decisions, duplicateRecord, localDecision, pending, searches, tracker, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
+import { checked, decisions, duplicateRecord, localDecision, pending, searches, tracker, verifySearches } from '../scripts/opencode-audit-triage-proof.mjs';
 
 const report = 'integrator-2026-12-20.md';
 const ids = ['F1', 'N1'];
+
+test('only an unchanged confirm fingerprint advances the scripted run', () => {
+  const first = 'a'.repeat(64);
+  assert.equal(checked(`confirm ${first}\n`), first);
+  for (const text of ['confirm', `auto ${first}`, `confirm ${first} extra`, `confirm ${'b'.repeat(64)}`]) {
+    assert.throws(() => checked(text, first));
+  }
+});
 
 test('declining both routes emits no record; only an allowed local drop carries a reason', () => {
   const record = `aidrian audits record '${report}' '${report}#F1'`;

@@ -467,9 +467,14 @@ choices and never rewrites a correction or starts a replacement. Packaged childr
 native model behavior. Consent checks the current live role, not files on disk or the child's
 history. Do not resume across a definition change, even after confirming a new profile.
 
-The usual location is the coordinator's directory. The experimental linked checkout check
-applies only to a packaged author already at the root of a registered linked Git worktree
-when the coordinator remains at the main checkout.
+The usual location is the coordinator's directory, and creation keeps it there: on OpenCode 2.6.7 a child
+created with an explicit linked directory starts in the coordinator's main checkout through the plugin and
+the HTTP creation API alike. A child reaches a linked worktree only through a native session move while it
+is idle, which the host allows into a directory inside a worktree the project has registered. Where the
+blocking route runs, it refuses every session move as `move`, so a child reaches its worktree only in a
+session whose guards leave the move tool alone.
+The linked checkout check applies only to a packaged author already at the root of such a registered
+linked Git worktree when the coordinator remains at the main checkout.
 Use the original role and child session ID together and omit any model override. The plugin
 checks the same local project, reciprocal Git registration, attached branches, matching named
 profile assignment and current model, and identical live role definitions including ordered
@@ -482,12 +487,11 @@ It declines configuration includes, worktree-specific configuration and relocate
 The check never moves a session, starts a replacement or grants permissions. Native permissions
 still apply. Before continuing, the owner must verify the intended checkout, branch, reviewed
 files and outstanding authorization. Git registration alone cannot establish approval to publish.
-OpenCode 2.6.6 in a standalone scripted trial created a child in the parent's main checkout
-even with an explicit linked directory, through both the plugin and HTTP creation APIs.
-A relative marker read on follow-up confirmed the main checkout. A separate root session
-honored the linked directory. This trial leaves native continuation of an already relocated
-child unverified. Keep publication on hold until a host trial verifies the original child's
-location on follow-up and the coordinator loads the reviewed server plugin.
+`node scripts/opencode-linked-child-proof.mjs` records what the host does, in a disposable project on the
+installed host. On OpenCode 2.6.7 the child was created in the main checkout, a session move relocated it to
+the linked worktree, the parent's correction resolved that same relocated child, the check accepted it, and
+the child's follow-up turn ran in the linked checkout and read its marker rather than the main one.
+The probe fails, naming the behavior that moved, when a host changes any of those answers.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.

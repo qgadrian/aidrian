@@ -1187,10 +1187,11 @@ still refuses that card. The line speaks of the bot alone: a `fix_required` besi
 `aidrian pr auto-merge` refuses the head in every session while the record holds that answer
 ([`trust`](config.md#auto-merge)). A read of the threads that fails, or that gives only part of them, settles nothing.
 The answer stays on the record for every later head a step would reuse it for, also when that step's plan has no bot,
-and `aidrian pr attest` on the bot's pass keeps it. An attest on a head the answer does not count for is refused, unless
-the step dispatched that pass there as a fallback.
+and `aidrian pr attest` on the bot's pass keeps it. An attest on a head the answer does not count for is refused,
+and names the step that asks the bot there.
 While an answer carries `holds_finding`, the next step on that head reads the bot's answer again, with no new request:
-the bot may update its card later, and resolving the last answered thread needs no push. When only the threads keep the
+the bot may update its card later, and resolving the last answered thread needs no push. Once the Human chose a
+fallback for the bot's usage limit on that head, the step acts on the choice instead. When only the threads keep the
 answer from being settled, the signal and the `open[]` entry carry `threads_open` too. An approving review with no inline comment needs none of this: it is clean, and it
 passes merge trust too.
 

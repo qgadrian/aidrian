@@ -92,10 +92,12 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   const judgments = Object.fromEntries(['files', 'verdicts', 'contracts', 'cross_notes'].filter((key) => judged[key] !== undefined).map((key) => [key, judged[key]]));
   const rulings = Object.fromEntries(['ruled', 'carried'].filter((key) => before?.[key]).map((key) => [key, listOf(before[key]).filter((finding) => isObject(finding) && !holdsMerge(finding))]));
   // What the review bot answered stays on its pass while it counts for the head: a session's word never replaces it, nor
-  // takes it to another head. Only a pass the step dispatched there, as a fallback for the bot, ends the earlier answer.
+  // takes it to another head. Only the bot ends its answer: a step asks it again, one that already finished there with
+  // `--with-bot`. A fallback for the bot records under its own pass id (quota.mjs fallbackPassId).
   const standing = before?.bot && countedFor(state, head).includes(before);
-  if (before?.bot && !standing && note?.head !== head) {
-    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.head).slice(0, 7)}, and no review step asked for that pass on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}\` on that head first`);
+  if (before?.bot && !standing) {
+    const stepped = FINISHED.has(state.outcome?.status) && state.outcome.head === head;
+    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.bot.of ?? before.head).slice(0, 7)}, which does not count on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}${stepped ? ' --with-bot' : ''}\` on that head first`);
   }
   // `of` keeps the commit the bot answered on once the attest names a later head.
   const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};

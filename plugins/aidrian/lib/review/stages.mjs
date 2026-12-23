@@ -155,10 +155,10 @@ export async function runStages(s) {
   };
   // The bot's answers on this head that its card or its open threads hold: no push is needed to resolve a thread, and the
   // bot can update its card later, so the step reads each again, with no new request, and the result on record stands
-  // until it has.
+  // until it has. Not one from before a usage limit the Human chose a fallback for: that choice is acted on instead.
   const reread = new Set(passes.filter((pass) => {
     const result = resultFor(pass);
-    return map[pass.reviewer]?.kind === 'remote' && result?.head === head && result.bot?.holds_finding === true;
+    return !pass.beforeQuota && map[pass.reviewer]?.kind === 'remote' && result?.head === head && result.bot?.holds_finding === true;
   }).map((pass) => pass.id));
   // A request a wait posted, from either call, is on record for the head it asked about (`requested_head`), never
   // the last head the wait saw: the pull request may have moved past either since. Returns whether it asked about

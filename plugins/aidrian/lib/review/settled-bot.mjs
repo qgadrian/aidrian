@@ -9,7 +9,7 @@ import { sameCommit } from './state.mjs';
 // `human_merge`, and why auto-merge refuses. It speaks of the bot's answer alone: other work may still be open.
 export function humanMerge(results) {
   const settled = results.find((each) => each?.bot?.settled_finding === true);
-  return settled ? `the review bot's status card of ${String(settled.head).slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: the bot has nothing left to fix, but a merge no Human asks for refuses this card, so the Human merges` : null;
+  return settled ? `the review bot's status card of ${String(settled.bot.of ?? settled.head).slice(0, 7)} still records an earlier finding, though nothing on it is unresolved and the bot's threads are resolved: the bot has nothing left to fix, but a merge no Human asks for refuses this card, so the Human merges` : null;
 }
 
 // Marks each settled answer among `state.passes` that the step on `head` would use, whether or not its plan names the

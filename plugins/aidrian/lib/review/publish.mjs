@@ -749,7 +749,7 @@ function allowlisted(state, post, counter) {
       open: int,
       floor: bool,
       files: (value) => (value === null ? null : paths_(head)(value)),
-      bot: (value) => object(value, { kind: word(), review_id: check((each) => each === null || isInt(each)), holds_finding: bool, threads_open: bool, settled_finding: bool, counts_for: sha }),
+      bot: (value) => object(value, { kind: word(), review_id: check((each) => each === null || isInt(each)), holds_finding: bool, threads_open: bool, settled_finding: bool, counts_for: sha, of: sha }),
       list: (value) => (value === null ? null : findings(head)(value)),
       ruled: findings(head),
       carried: findings(head),

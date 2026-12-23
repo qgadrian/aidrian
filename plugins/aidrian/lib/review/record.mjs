@@ -97,7 +97,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   if (before?.bot && !standing && note?.head !== head) {
     throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.head).slice(0, 7)}, and no review step asked for that pass on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}\` on that head first`);
   }
-  const answered = standing ? { bot: before.bot } : {};
+  // `of` keeps the commit the bot answered on once the attest names a later head.
+  const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};
   const files = note?.files ?? null;
   const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a

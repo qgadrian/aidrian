@@ -1040,7 +1040,7 @@ test('a settled bot answer stands through a later step without the bot and throu
   const line = () => humanMerge(countedFor(readLocalState(r.project, 7), later.head));
   assert.equal(line(), settled.human_merge, 'what auto-merge reads');
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: later.head, reviewer: 'pr-bot', findings: 0, fixed: 0 });
-  assert.match(line(), /so the Human merges$/u, 'an attest never replaces the bot`s answer');
+  assert.equal(line(), settled.human_merge, 'an attest never replaces the bot`s answer, nor the commit it was for');
   const elsewhere = () => recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: 'f'.repeat(40), reviewer: 'pr-bot', findings: 0, fixed: 0 });
   assert.throws(elsewhere, /holds the review bot's answer on .* no review step asked for that pass on fffffff/u);
   assert.match(line(), /so the Human merges$/u, 'nor does one on another head take it away');

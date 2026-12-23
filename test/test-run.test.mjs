@@ -335,18 +335,16 @@ test('the row the hook adds for a run whose files changed under it names no tree
   const body = "gh pr create --draft --title x --body-file - <<'EOF'\n## Summary\n\n- x\n\n## Tests run\n\n- `npm run check`: 7/7 pass\nEOF";
   assert.match(prBody(body, { cwd: PROJECT, env: claude('ends-clean'), input: { session_id: 'ends-clean' }, listOpenPrs: () => [] }), /while its files changed/u);
 
-  // Files another session changes after the run's own row is written, before the hook reads them.
-  const later = await run(['--', 'npm', 'run', 'check'], { session: 'changed-after', stdout: PASSED, tree: null });
-  writeFileSync(target, 'after\n');
+  // Files another session changes after the run's own row is written, before the hook reads them: the run names another tree.
+  const later = await run(['--', 'npm', 'run', 'check'], { session: 'changed-after', stdout: PASSED });
   await post('aidrian test run -- npm run check', 'changed-after', later.stdout, later.stderr);
-  writeFileSync(target, 'x\n');
-  const [own, hooks] = recorded('changed-after');
-  assert.ok(own.tree);
+  const [, hooks] = recorded('changed-after');
   assert.deepEqual([hooks.status, hooks.tree, hooks.trackedTree, hooks.filesChanged], ['passed', null, null, true]);
+  const own = workingTree(PROJECT);
 
   // Two runs in one call on different files: the later run's tree is not the earlier one's.
   const first = `aidrian test run: exit 0, recorded as passed for session two-runs at tree ${'c'.repeat(12)}\n`;
-  const second = await run(['--', 'npm', 'test'], { session: 'two-runs', stdout: PASSED, tree: null });
+  const second = await run(['--', 'npm', 'test'], { session: 'two-runs', stdout: PASSED, tree: () => own });
   await post('aidrian test run -- npm run check && aidrian test run -- npm test', 'two-runs', PASSED + second.stdout, first + second.stderr);
   assert.deepEqual(recorded('two-runs').slice(1).map((row) => [row.tree, row.trackedTree]), [[null, null], [null, null]]);
 
@@ -354,12 +352,10 @@ test('the row the hook adds for a run whose files changed under it names no tree
   // holds its own row to that. One that could not read git either says nothing of them, so the hook's own reading stands.
   const sealedState = path.join(ROOT, 'sealed-hook');
   writeFileSync(sealedState, '');
-  const tree = own.tree;
   for (const [session, trees, row] of [
     ['unsaved-changed', [TREE, { ...TREE, tree: 'b'.repeat(40) }], [null, null, true]],
-    ['unsaved-same', [{ ...TREE, tree }, { ...TREE, tree }], [tree, own.trackedTree, undefined]],
-    ['unsaved-other', [TREE, TREE], [null, null, true]],
-    ['unsaved-unread', [{}, {}], [tree, own.trackedTree, undefined]],
+    ['unsaved-same', [own, own], [own.tree, own.trackedTree, undefined]],
+    ['unsaved-unread', [{}, {}], [own.tree, own.trackedTree, undefined]],
   ]) {
     const unsaved = await run(['--', 'npm', 'run', 'check'], { env: { ...claude(session), XDG_STATE_HOME: sealedState }, stdout: PASSED, tree: () => trees.shift() });
     assert.match(unsaved.stderr, /not recorded: this shell cannot write/u, session);

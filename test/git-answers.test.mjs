@@ -4,7 +4,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -371,27 +371,32 @@ test('once a git was stopped, no later call waits for the lookup of the system`s
   assert.equal(looked(), true);
 });
 
-test('a refusal is recorded with no lookup, and with no git at all once one was stopped', POSIX, (t) => {
+test('a refusal is recorded with no lookup, and not at all once a git was stopped', POSIX, (t) => {
   const { base, dir } = folder(t, INIT);
-  const { PATH, GIT_CONFIG_NOSYSTEM } = process.env;
-  t.after(() => Object.assign(process.env, { PATH, GIT_CONFIG_NOSYSTEM }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const saved = ['PATH', 'GIT_CONFIG_NOSYSTEM', 'XDG_STATE_HOME'].map((key) => [key, process.env[key]]);
+  t.after(() => saved.forEach(([key, value]) => (value === undefined ? delete process.env[key] : Object.assign(process.env, { [key]: value }))));
   t.after(resetGitStall);
   delete process.env.GIT_CONFIG_NOSYSTEM;
+  process.env.XDG_STATE_HOME = path.join(base, 'state');
   process.env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
-  const calls = () => readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter(Boolean);
-  // process-proof: the log of a real git says what recording one refusal starts
-  runGit(['rev-parse', '--git-dir'], dir);
-  resetGitStall();
-  recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
-  // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
-  for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
-  assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);
-  resetGitStall();
+  const calls = () => (existsSync(path.join(base, 'log')) ? readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter(Boolean) : []);
+  const rows = () => (existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true }) : []).filter((name) => name.endsWith('dispatch-log.jsonl'))
+    .flatMap((name) => readFileSync(path.join(process.env.XDG_STATE_HOME, name), 'utf8').split('\n').filter(Boolean));
+  const refuse = () => recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
   // process-proof: only a git that does not end is stopped by the limit of the guard's own read
   assert.equal(runGit(['status'], dir, { timeout: 300 }).error?.code, 'ETIMEDOUT');
   const before = calls().length;
-  recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
-  assert.equal(calls().length, before);
+  refuse();
+  assert.deepEqual([calls().length, rows().length], [before, 0], 'no git and no row after a stopped one');
+  resetGitStall();
+  refuse();
+  assert.ok(calls().length > before, 'the project is read through git');
+  assert.equal(rows().length, 1);
+  // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
+  for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
+  assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);
 });
 
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {

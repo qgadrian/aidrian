@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -180,14 +181,14 @@ async function run(nested) {
       XDG_CACHE_HOME: path.join(dir, 'cache'), XDG_CONFIG_HOME: path.join(dir, 'config') };
     const options = { cwd: dir, env, timeout: 45000 };
     const exec = promisify(execFile);
-    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('opencode', ['--version'], options)).stdout.trim());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, server.address().port, nested);
     await exec('opencode', ['run', '--standalone', '-m', 'localprobe/probe', 'Run the probe'], options);
     verify(readFileSync(path.join(dir, 'events'), 'utf8').trim().split('\n').map(JSON.parse), nested);
     const role = nested ? 'grandchild' : 'child';
-    console.log(`OpenCode 2.6.6: verified original dispatch, correction and resume at ${role} idle; completed tool, running metadata.`);
+    console.log(`OpenCode ${version}: verified original dispatch, correction and resume at ${role} idle; completed tool, running metadata.`);
   } finally {
     server.close();
     server.closeAllConnections();

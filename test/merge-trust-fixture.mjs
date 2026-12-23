@@ -107,7 +107,8 @@ export function cliForge(config, { trail = trailOf(config), files = ['src/app.js
   const calls = [];
   const changed = files.map((each) => ({ path: each, changeType: 'MODIFIED' }));
   const forge = {
-    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: 'b'.repeat(40), author: { login: 'adrian' }, url: 'https://github.com/acme/notes/pull/7', files: changed, changedFiles: changed.length, reviewDecision: '', latestReviews: [] }),
+    change: () => ({ number: 7, headRefOid: HEAD, baseRefName: 'main', baseRefOid: 'b'.repeat(40), author: { login: 'adrian' }, url: 'https://github.com/acme/notes/pull/7', files: changed, changedFiles: changed.length, reviewDecision: '', latestReviews: [], headRefName: 'feat/x', isCrossRepository: false }),
+    changesOnto: () => [],
     repository: () => ({ default_branch: 'main' }),
     contents: (repoName, file, ref) => {
       calls.push(['contents', file]);

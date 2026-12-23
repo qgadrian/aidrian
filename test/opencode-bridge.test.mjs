@@ -18,7 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { attended, excluded, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -31,7 +31,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
-import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS } from '../plugins/aidrian/opencode/call.mjs';
+import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch } from '../plugins/aidrian/opencode/call.mjs';
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -1261,7 +1261,7 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
 const LIB_LEAVES = ['lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
-  'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs'];
+  'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1286,7 +1286,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
-  for (const half of ['agents.mjs', 'route-select.mjs', 'call.mjs']) {
+  assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'call.mjs'), 'utf8')).filter(each => !each.startsWith('node:')), ['../lib/review-dispatch.mjs']);
+  for (const half of ['agents.mjs', 'route-select.mjs']) {
     assert.deepEqual(specifiersOf(readFileSync(path.join(dir, half), 'utf8')).filter((each) => !each.startsWith('node:')), [], `${half} imports node: built-ins alone`);
   }
 });
@@ -1306,7 +1307,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [29, 8, 3]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length], [33, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1414,10 +1415,12 @@ test('the server offers knowledge with its own references, preserves existing sk
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), false, id);
+    assert.equal(manual.has(id), attended.includes(id), id);
+    assert.equal(entry.autoinvoke, manual.has(id) ? false : undefined, id);
+    const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
     assert.equal(readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n'),
-      `---\nname: ${entry.name}\ndescription: ${entry.description}\n---\n\n${entry.content}`);
+      `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n${entry.content}`);
   }
   const skill = skills.get('knowledge');
   assert.equal(skill.path, path.join(PLUGIN, 'skills/knowledge/SKILL.md'));
@@ -1939,6 +1942,20 @@ test('a blocking route skips no call for a reason its input controls: each is se
   assert.deepEqual(sent(failing.calls[0]), { ...plain, agent_id: 'ses_main' });
 });
 
+test('a guarded shell call carries when its root session was created, a child`s call too, and one whose root is not read carries none', { skip: process.platform === 'win32' }, async () => {
+  const location = { directory: GUARDED };
+  const sessions = { ses_main: { location, time: { created: 1_700_000_000_000 } }, ses_kid: { location, time: { created: 1_700_000_100_000 }, parentID: 'ses_main', agent: 'general' } };
+  const mark = async (fields, all = sessions) => {
+    const { calls, fire } = await fakeBlocking(fakeContext({ sessions: all }));
+    await fire(beforeEvent(fields));
+    return sent(calls[0]).opencode.started_at;
+  };
+  assert.equal(await mark({}), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }), 1_700_000_000_000);
+  assert.equal(await mark({ sessionID: 'ses_kid' }, { ...sessions, ses_main: new Error('read failed') }), undefined);
+  assert.equal(await mark({}, { ses_main: { location } }), undefined);
+});
+
 test('the merge guard refuses gh pr merge on what a blocking route sends, from each folder a payload names, the call rejects with its stderr, and the trace keeps none of it', { skip: process.platform === 'win32' }, async () => {
   const repo = GUARDED;
   const trace = path.join(ROOT, 'trace-blocking.jsonl');
@@ -2450,6 +2467,77 @@ test('a failed first idle read suppresses startup and Stop until the next verifi
   assert.equal(spawn.calls.length, 0);
   await idle();
   assert.deepEqual(spawn.calls.map(call => sent(call).hook_event_name), ['SessionStart', 'Stop']);
+});
+
+test('only an uninterrupted root review ending on a pending step supplies evidence to Stop', async () => {
+  const identity = { repo: 'private/repo', head: 'a'.repeat(40), pr: 42 };
+  const dispatch = [{ ...identity, agent: 'critic', pass: 'local', brief: 'private brief' }];
+  const user = { type: 'user', id: 'msg_user' };
+  const tool = (name, state) => ({ id: `msg_${name}`, type: 'assistant', finish: 'tool-calls',
+    content: [{ type: 'tool', name, state: { status: 'completed', ...state } }] });
+  const skill = tool('skill', { input: { id: 'pr-review-loop' } });
+  const metadata = { status: 'completed', exit: 0, truncated: false };
+  const shell = (fields = {}) => tool('shell', { metadata, input: { command: 'aidrian pr review 42' },
+    content: [{ type: 'text', text: JSON.stringify({ ...identity, status: 'dispatch', dispatch }) }], ...fields });
+  const done = { id: 'msg_done', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Recorded.' }] };
+  const turn = [user, skill, shell(), done];
+  const request = { kind: 'dispatch', pr: 42, head: identity.head };
+  assert.deepEqual(reviewDispatch(turn), { evidence: request, turn: user.id });
+  assert.equal(reviewDispatch([user, skill, { ...done, id: 'msg_old' }, shell(), done]), null);
+  for (const fields of [{ metadata: { ...metadata, exit: 1 } }, { metadata: { ...metadata, truncated: true } },
+    { input: { command: 'aidrian pr review 41' } }, { status: 'error' }, { content: [] }]) {
+    assert.equal(reviewDispatch([user, skill, shell(fields), done]), null);
+  }
+  for (const boundary of [tool('subagent'), tool('question'), { type: 'compaction' }, { type: 'user', id: 'msg_pause' }]) {
+    assert.equal(reviewDispatch([user, skill, boundary, shell(), done]), null);
+    assert.equal(reviewDispatch([user, skill, shell(), boundary, done]), null);
+  }
+  const context = fakeContext({ sessions: { ses_root: { location: { directory: SESSION_DIR } } }, messages: { ses_root: turn } });
+  const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+  await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const idle = async (background, expected) => {
+    await context.hooks['experimental.idle']({ sessionID: 'ses_root', background });
+    const payload = sent(spawn.calls.at(-1));
+    assert.deepEqual(payload.review_evidence, expected);
+    assert.doesNotMatch(JSON.stringify(payload), /private brief|private\/repo/);
+  };
+  await idle([{ kind: 'shell', shellID: 'active' }]);
+  await idle([], request);
+  await idle([]);
+  await idle([]);
+  const progress = { ...identity, status: 'running', stage: 'local', done: 1, total: 2 };
+  const load = (id, status = 'completed') => {
+    const message = tool('skill', { input: { id }, status });
+    message.id = `msg_${id.replaceAll('-', '')}`;
+    message.content[0].id = `call_${id}`;
+    return message;
+  };
+  for (const value of [progress, { ...identity, status: 'dispatch', dispatch }]) {
+    const content = [{ type: 'text', text: JSON.stringify(value) }];
+    const bot = shell({ content, input: { command: 'aidrian pr review 42 --with-bot' } });
+    const expected = { evidence: { ...request, kind: value.status }, turn: user.id };
+    assert.deepEqual(reviewDispatch([user, skill, bot, done]), expected);
+    for (const name of ['knowledge', 'pr-product-feedback']) {
+      const support = load(name);
+      assert.deepEqual(reviewDispatch([user, skill, support, shell({ content }), done]), expected);
+      assert.equal(reviewDispatch([user, support, bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, load(name, 'error'), bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, support, support, bot, done]), null);
+      assert.equal(reviewDispatch([user, skill, bot, support, done]), null);
+      for (const boundary of [tool('subagent'), tool('question'), load('pr-write'), { type: 'compaction' }, { type: 'user', id: 'msg_pause' }]) {
+        assert.equal(reviewDispatch([user, skill, boundary, support, bot, done]), null);
+      }
+    }
+  }
+  turn.splice(2, 1, load('knowledge'), load('pr-product-feedback'),
+    shell({ input: { command: 'aidrian pr review 42 --with-bot' }, content: [{ type: 'text', text: JSON.stringify(progress) }] }));
+  await idle([]);
+  user.id = 'msg_next';
+  await idle([], { ...request, kind: 'running' });
+  await idle([]);
+  user.id = 'msg_exit';
+  turn.at(-2).content[0].state.metadata = { ...metadata, exit: 2 };
+  await idle([]);
 });
 
 test('child evidence needs an unambiguous user message and the exact assistant tool call', () => {

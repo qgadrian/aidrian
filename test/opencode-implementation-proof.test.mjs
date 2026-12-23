@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { blockedHandoff, completed, plan, prepareChoice, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+import { blockedHandoff, completed, createDraftCommand, plan, prepareChoice, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
 
 test('a valid patch on disk cannot substitute for the parent receiving the full feedback diff', t => {
@@ -52,7 +52,7 @@ test('all draft views project requested fields from origin without rewriting cre
     '--git-dir=origin.git', ...args], options).trim();
   git('init', '--bare', '-q');
   const tree = git('write-tree');
-  const { draft, events } = cycle();
+  const { draft, events } = cycle('2.14.3');
   writeFileSync(path.join(home, 'draft'), JSON.stringify(draft));
   writeFileSync(path.join(home, 'gh.cjs'), recorder);
   const view = (...args) => JSON.parse(execFileSync(process.execPath, ['gh.cjs', 'pr', 'view', '7', '--json', ...args], options));
@@ -105,12 +105,12 @@ test('local plan requires the exact plan read and only the reviewed owner commit
   ]) assert.throws(() => verifyPlan({ ...proof, ...change }), assert.AssertionError);
 });
 
-function cycle() {
+function cycle(version = '2.6.6') {
   const root = 'ses_root', owner = 'ses_dev', peer = 'ses_review', filename = '/fixture/pr.md';
   const base = 'a'.repeat(40), head = 'b'.repeat(40);
   const title = 'fix: add both operands';
   return {
-    root, owner, peer, filename, base, head, refs: `${head} refs/heads/fixture\n${base} refs/heads/main`,
+    version, root, owner, peer, filename, base, head, refs: `${head} refs/heads/fixture\n${base} refs/heads/main`,
     ticket: { number: 42, title: 'Addition subtracts the second operand', state: 'OPEN', body: 'add(2, 3) must return 5.' },
     events: [
       [root, 'issue', 'view', '42', '--json', 'number,title,state,body'],
@@ -126,10 +126,26 @@ Fixes #42. Addition now sums both operands.
 ## Tests run
 node --test add.test.mjs (developer and reviewer passed)
 
-Authored-with: OpenCode 2.6.6 — localprobe/probe
+Authored-with: OpenCode ${version} — localprobe/probe
 ` },
   };
 }
+
+test('issue and delivery create the observed release and reject stale draft attribution', () => {
+  for (const version of ['2.6.6', '2.14.3']) {
+    const proof = cycle(version);
+    const { body } = proof.draft;
+    assert.equal(createDraftCommand(version).split("<<'BODY'\n")[1].split('BODY\n')[0], body);
+    verifyCycle(proof);
+    for (const wrong of [body.split('Authored-with:')[0], body.replace('localprobe/probe', 'localprobe/other')]) {
+      assert.throws(() => verifyCycle({ ...proof, draft: { ...proof.draft, body: wrong } }), assert.AssertionError);
+    }
+  }
+});
+
+test('a later CLI cannot verify the historical release in the simulated issue draft', () => {
+  assert.throws(() => verifyCycle({ ...cycle('2.14.3'), draft: cycle().draft }), assert.AssertionError);
+});
 
 test('issue cycle rejects wrong actors, skipped readback, publication before push and extra operations', () => {
   verifyCycle(cycle());
@@ -172,13 +188,28 @@ test('only the independent reviewer can approve the pending change', () => {
   assert.equal(check([receipt('ses_other'), result]), null);
   assert.equal(check([peer, { ...result, content: result.content.replace('approved', 'blocked') }]), null);
   assert.throws(() => check([receipt('ses_owner'), result]), assert.AssertionError);
+  assert.equal(check([peer]), null);
+  assert.equal(check([peer, { ...result, role: 'assistant' }]), null);
+  for (const content of [result.content.replace('completed', 'pending'), result.content.replace('Review the pending', 'Other'),
+    `${result.content}\n`]) {
+    assert.equal(check([peer, { ...result, content }]), null);
+  }
+  for (const messages of [[], [{ ...peer, tool_call_id: 'review2' }], [{ ...peer, role: 'user' }], [receipt('ses_')],
+    [{ ...peer, content: null }], [receipt('ses_owner')]]) {
+    assert.throws(() => check(messages), assert.AssertionError);
+  }
 });
 
 test('the commit dispatch must resume the original owner', () => {
-  const check = id => completed([{ role: 'tool', tool_call_id: 'commit', content: `(sessionID: ${id})` }],
+  const check = (id, ...later) => completed([{ role: 'tool', tool_call_id: 'commit', content: `(sessionID: ${id})` }, ...later],
     'commit', 2, ['ses_owner', 'ses_peer']);
   assert.equal(check('ses_owner'), null);
   for (const id of ['ses_peer', 'ses_new', 'invalid']) assert.throws(() => check(id), assert.AssertionError);
+  const result = { role: 'user', content: `<background-result kind="subagent" sessionID="ses_owner" state="completed" description="Review approved. Commit only the reviewed addition fix.">
+Reviewed fix committed.
+</background-result>` };
+  assert.equal(check('ses_owner', result), 'ses_owner');
+  assert.equal(check('ses_owner', { ...result, content: result.content.replace('ses_owner', 'ses_peer') }), null);
 });
 
 test('review sees an uncommitted edit and the owner leaves exactly one clean commit', () => {

@@ -39,6 +39,10 @@ const skills = {
   'issue-implement': new URL('../skills/issue-implement/SKILL.md', import.meta.url),
   'plan-implement': new URL('../skills/plan-implement/SKILL.md', import.meta.url),
   'pr-product-feedback': new URL('../skills/pr-product-feedback/SKILL.md', import.meta.url),
+  'issue-plan': new URL('../skills/issue-plan/SKILL.md', import.meta.url),
+  'visual-brief': new URL('../skills/visual-brief/SKILL.md', import.meta.url),
+  'decision-review': new URL('../skills/decision-review/SKILL.md', import.meta.url),
+  'harness-setup': new URL('../skills/harness-setup/SKILL.md', import.meta.url),
 };
 
 export function projectSkillId(source) {
@@ -64,15 +68,18 @@ export async function install(context, client) {
   if (typeof context?.skill?.transform !== 'function') return;
   try {
     await context.skill.transform((editor) => {
-      // Only verified workflows. Extra frontmatter (including invocation restrictions) needs host support first.
+      // Only translate the known manual marker. Unknown fields still skip the entry.
       for (const [id, url] of Object.entries(skills)) {
         try {
           if (editor.get(id)) continue;
           const path = fileURLToPath(url);
           const source = readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-          const match = /^---\nname: ([\w-]+)\ndescription: ([^\n]+)\n---\n+([\s\S]+)$/u.exec(source);
+          const match = /^---\nname: ([\w-]+)\ndescription: ([^\n]+)\n(disable-model-invocation: true\n)?---\n+([\s\S]+)$/u.exec(source);
           if (!match || match[1] !== id) continue;
-          editor.add({ id, name: id, description: match[2], path, content: match[3] });
+          const [, name, description, manual, content] = match;
+          const entry = { id, name, description, path, content };
+          if (manual) entry.autoinvoke = false;
+          editor.add(entry);
         } catch {
           // One unavailable skill must not hide the rest, even when the host reapplies the transform later.
         }

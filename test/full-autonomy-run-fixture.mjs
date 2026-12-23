@@ -50,13 +50,13 @@ export function openRun(t, { branch, files }) {
   });
   const text = JSON.stringify(fx.committed);
   const { forge } = cliForge(text);
-  const { viewer, conversationComments, reviews, reviewComments, compare, tree } = forge;
+  const { viewer, conversationComments, reviews, reviewComments, compare, tree, changesOnto } = forge;
   const url = `https://github.com/acme/widgets/pull/${PR}`;
   const changed = files.map((file) => ({ path: file, changeType: 'MODIFIED' }));
   const view = { ...forge.change(), number: PR, url, files: changed, changedFiles: changed.length, headRefName: branch, isCrossRepository: false, state: 'OPEN', mergedAt: null };
   fx.forge.trails[PR] = trailOf(text, { url, files: changed, filesTotal: changed.length, headRef: branch, title: 'feat: a change', body: `Fixes ${KEY}` });
   Object.assign(fx.forge, {
-    viewer, conversationComments, reviews, reviewComments, compare, tree, change: () => view,
+    viewer, conversationComments, reviews, reviewComments, compare, tree, changesOnto, change: () => view,
     pull: () => ({ head: { sha: HEAD }, commits: 1 }), changeCommits: () => [{ sha: HEAD, commit: { message: 'feat: a change' } }],
   });
   writeFileSync(path.join(fx.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ autoContinueAtUsageLimit: true }));

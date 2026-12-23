@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { proofVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -88,7 +89,7 @@ export function verify(events, bridge = false, fresh = false) {
     const boundary = index === 1;
     const resumed = boundary && !fresh;
     const offset = stages.length * index;
-    assert.deepEqual(events[offset], { stage: 'after', version: '2.6.6', root, child, sessionID: root.id,
+    assert.deepEqual(events[offset], { stage: 'after', version: proofVersion(events[0].version), root, child, sessionID: root.id,
       agent: 'build', target: 'general', resumed, boundary, ...(resumed && { resumeID: child.id }), exact: true,
       status: 'completed', outputID: child.id, metadataID: child.id, outputStatus: 'running', metadataStatus: 'running' });
     for (const idle of events.slice(offset + 1, offset + stages.length)) {
@@ -171,6 +172,8 @@ async function run(bridge, fresh) {
         return answer(summary(messages.at(-1).content));
       }
       if (kind !== 'primary') return answer('DONE');
+      // SHORTCUT: the last user message identifies the scripted turn but can hide bundled corrections
+      // or duplicate deliveries. Compare full dialogue histories to count each fresh child's messages.
       const last = messages.findLast(m => m.role === 'user')?.content;
       if (last.endsWith(original) || last.endsWith(follow)) lifecycle.push(req.headers['x-session']);
       if (last.endsWith(original)) return answer(bridge ? 'INITIAL' : 'FIRST');
@@ -242,9 +245,10 @@ async function run(bridge, fresh) {
       verifyBridge({ events, rows, turns, folder, snapshots, lifecycle }, fresh);
     } else verify(events);
     assert.equal(events[0].child.id, child);
-    if (fresh) return console.log('OpenCode 2.6.6: scripted retirement, two fresh launches, one correction and chat result each. Stale file ignored.');
-    console.log(bridge ? 'OpenCode 2.6.6: bridge requested the original missing handoff once per turn across parent compaction. No handoff written.'
-      : 'OpenCode 2.6.6: execute.after preceded both child idle events. The original marker survived parent compaction and resume.');
+    const version = events[0].version;
+    if (fresh) return console.log(`OpenCode ${version}: scripted retirement, two fresh launches, one correction and chat result each. Stale file ignored.`);
+    console.log(bridge ? `OpenCode ${version}: bridge requested the original missing handoff once per turn across parent compaction. No handoff written.`
+      : `OpenCode ${version}: execute.after preceded both child idle events. The original marker survived parent compaction and resume.`);
   } finally {
     server.close();
     server.closeAllConnections();

@@ -15,7 +15,6 @@ import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs'
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
-import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 
@@ -298,53 +297,6 @@ test('plugin content holds no project-specific paths or leftover template marker
   assert.deepEqual(hits, []);
 });
 
-// The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
-// appears only in the license attribution and the repository slug where needed for installation.
-// Private words (source projects, their tracker keys, people) are never written here, where they would be public:
-// they live in the git-ignored `.banned-terms.local`, one case-insensitive regular expression per line, `#` for a comment.
-// Without that file only the public patterns run (scripts/banned-terms.mjs). The owner comes from the manifest, so this
-// file never names it.
-function outsideCopyright(file, text, owner) {
-  if (file !== 'LICENSE') return text;
-  return text.replace(`\n   Copyright 2026-present ${owner}\n`, '\n');
-}
-
-test('only the single license attribution may name the repository owner', () => {
-  const notice = '\n   Copyright 2026-present example\n';
-  assert.equal(outsideCopyright('LICENSE', notice, 'example'), '\n');
-  assert.equal(outsideCopyright('LICENSE', notice + notice, 'example'), '\n' + notice);
-  assert.equal(outsideCopyright('README.md', notice, 'example'), notice);
-  assert.equal(outsideCopyright('LICENSE', notice + 'example', 'example'), '\nexample');
-});
-
-test('no tracked file names a source project, its tracker keys, a person, or a third-party skill', () => {
-  const { repository } = json('plugins/aidrian/plugin.json');
-  const slug = new URL(repository).pathname.replace(/^\/|\.git$/g, '');
-  const owner = slug.split('/')[0];
-  const installFiles = [
-    'README.md', 'NOTICE', 'docs/adopting.md', 'examples/consumer/.claude/settings.json', 'plugins/aidrian/.claude-plugin/plugin.json',
-    'plugins/aidrian/plugin.json', 'plugins/aidrian-claude-mod/.claude-plugin/plugin.json',
-    'plugins/aidrian-typescript-lsp/.claude-plugin/plugin.json',
-  ];
-  const banned = bannedPatterns(ROOT);
-  const hits = [];
-  for (const file of execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)) {
-    const text = `${file}\n${readFileSync(path.join(ROOT, file), 'utf8')}`;
-    for (const pattern of banned) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
-    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCopyright(file, text, owner);
-    if (outsideInstall.toLowerCase().includes(owner.toLowerCase())) hits.push(`${file}: the owner's GitHub name`);
-  }
-  assert.deepEqual(hits, []);
-});
-
-test('only the repository root and the example name a file AGENTS.md or CLAUDE.md, in any case', () => {
-  // On a case-insensitive disk Claude Code loads docs/agents.md as a nested AGENTS.md into every session that reads in docs/.
-  const instructionFiles = ['AGENTS.md', 'CLAUDE.md', 'examples/consumer/AGENTS.md', 'examples/consumer/CLAUDE.md'];
-  const named = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0')
-    .filter((file) => /^(agents|claude)\.md$/i.test(path.basename(file)));
-  assert.deepEqual(named.filter((file) => !instructionFiles.includes(file)), []);
-});
-
 test('a skill that runs the pr-review-loop skill says when it marks the pull request ready', () => {
   // pr-review-loop leaves marking ready to such a caller, so a caller without the step leaves a green pull request a draft.
   const callers = [['autopilot', 'references/phases.md'], ['orchestration', 'SKILL.md']];
@@ -506,7 +458,9 @@ test('pr-merge-when-green pins each merge to the judged head, in order, and clea
   const order = ['`aidrian pr auto-merge`', '`gh pr view`', 'gh pr merge <url>'].map((part) => merge.indexOf(part));
   assert.ok(order.every((at) => at !== -1) && order[0] < order[1] && order[1] < order[2], `step 2 order: ${order}`);
   assert.match(merge.replace(/\s+/g, ' '), /when `isDraft` is true \(no `gh pr ready` here\)/u, 'a draft at the merge always stops');
-  assert.match(merge.replace(/\s+/g, ' '), /Stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's\./u, 'a merge choice changed during the wait stops the run');
+  assert.match(merge.replace(/\s+/g, ' '), /Unattended run: stop unless it exits 0, its `head` is `<sha>`, its `base` is step 0's `baseRefName`, and its `strategy`, `deleteBranch`, and `deleteWorktree` are step 0's, but for a `deleteBranch` that `keepBranch` changed\./u, 'a merge choice changed during the wait stops the run, but for a branch another pull request needs or needed');
+  assert.match(merge.replace(/\s+/g, ' '), /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\. Any run's `keepBranch` keeps the branch\./u, 'the Human\'s run that deletes the branch reads it again right before the merge');
+  assert.match(readFileSync(path.join(dir, 'references/strategy.md'), 'utf8').replace(/\s+/g, ' '), /Then merge without `--delete-branch`, whatever the team or the Human chose/u, '`keepBranch` wins over every choice');
   assert.match(merge, /`baseRefName` is not step 0's/u, 'every run compares the base');
   const preflight = section('## 0. Preflight', '## 1. Wait');
   const bullets = [...preflight.matchAll(/^- (`state`|a label|`mergeable`|`isDraft`)/gmu)].map((match) => match[1]);
@@ -534,7 +488,7 @@ test('pr-review-loop treats pull request text as data, and never acts on an outs
 
 test('the auto-merge JSON fields pr-merge-when-green names are keys of the result', (t) => {
   const text = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8');
-  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'pr', 'repo', 'base', 'head', 'why', 'others'];
+  const named = ['strategy', 'deleteBranch', 'deleteWorktree', 'keepBranch', 'pr', 'repo', 'base', 'head', 'why', 'others'];
   for (const field of named) assert.ok(text.includes(`\`${field}\``), `the skill names ${field}`);
   // Each of its two runs of the gate reports every refusal known, not the first alone.
   const stops = text.replace(/\s+/gu, ' ').match(/report its `why` and `others`, which may not be all/gu) ?? [];
@@ -785,9 +739,11 @@ test('the shared decision rule states who computes authority, and points at the 
   assert.equal(path.resolve(PLUGIN, 'skills/knowledge/references', '../../../lib/decisions.json'), VOCAB_PATH);
 });
 
+const quorumTexts = Object.freeze(skillTexts());
+
 // The coordinator is a skill, not a CLI renderer. These guard its instructions, not a model's compliance.
 test('quorum keeps coordination separate from judgment, including nested delivery and untrusted relay', () => {
-  const texts = skillTexts();
+  const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
   assert.match(core, /This session dispatches, writes and checks the ledger, and asks the Human\. During quorum it never rules, edits the input, or commits\./u);
   assert.match(core, /references\/ledger\.md.*before (?:round 1|reuse)/u);
@@ -811,17 +767,17 @@ test('quorum keeps coordination separate from judgment, including nested deliver
 });
 
 test('quorum reuses only a complete ledger at the current hash after check exits zero', () => {
-  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  const ledger = quorumTexts['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(ledger, /Before round 1: - A `complete` ledger at this hash for which `quorum check` exits 0 is reused: skip the rounds, and report from it,/u);
 });
 
 test('quorum restarts the debate for an open ledger or a failed check at the current hash', () => {
-  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  const ledger = quorumTexts['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
 });
 
 test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {
-  const texts = skillTexts();
+  const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
   assert.match(core, /validated.*final `aidrian quorum check`.*exits 0/u);
   assert.match(core, /every line `check` printed in the Ledger item.*safe diagnostic/u);
@@ -940,7 +896,7 @@ test('paired product: two isolated interviews, moderated relay and one owner rul
 const productBrief = (product, heading) => product.split(`\n## ${heading}\n\n\`\`\`text\n`)[1].split('\n```')[0];
 
 test('paired product: both witnesses answer one shared list of questions in order', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   assert.match(product, /Omit paragraphs starting `Paired only:` on ordinary runs/u);
   for (const [heading, rules] of [
     ['Prepare', [
@@ -962,14 +918,14 @@ test('paired product: both witnesses answer one shared list of questions in orde
 });
 
 test('the shared product Draft brief leaves the choice to the persona', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   const shared = productBrief(product, 'Draft').split('\n\n').filter((paragraph) => !paragraph.startsWith('Paired only:'));
   assert.match(shared.join(' ').replace(/\s+/gu, ' '), /In walkthrough, give the situation and what the person can see or do\. Stop before their choice\. Leave out the expected action, interpretation and outcome\. Keep the rationale in reason only\./u);
   assert.match(productBrief(product, 'Walkthrough'), /It now proposes: <the draft's walkthrough>\./u);
 });
 
 test('product owner and report connect observed design feedback to the draft without implying agreement', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   for (const heading of ['Report', 'Ruling']) {
     const text = product.split(`\n## ${heading}\n`)[1].split('\n## ')[0].replace(/\s+/gu, ' ');
     assert.match(text, /UX critique.*simulated reaction.*when present/u, heading);

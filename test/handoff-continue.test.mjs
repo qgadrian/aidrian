@@ -142,6 +142,10 @@ test('a late launch waits ten seconds for an untaken clear and a day for a deliv
     const hostPid = session === 'delivered' ? 4242 : 4343;
     const ready = promote(store, session, { hostPid });
     if (session === 'delivered') assert.equal(takeReady(store, { hostPid }).session, session);
+    // Allow mtime to round down without expiring early or looking future-dated at the stale take.
+    const kind = session === 'delivered' ? 'taken' : 'ready';
+    const stamp = new Date(ready.ended_at + 1);
+    utimesSync(path.join(store.dir, `${kind}-${session}.json`), stamp, stamp);
     const now = ready.ended_at + window;
     assert.deepEqual(claimStart(store, session, { now }), { busy: 'clear' });
     assert.equal(claimStart(store, session, { now: now + 1 }).claimed, true);

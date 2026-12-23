@@ -1,5 +1,6 @@
 // Opt-in macOS transport proof. The scripted provider owns routing and state decisions.
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -184,7 +185,7 @@ async function prove(root) {
   const options = { cwd, env, encoding: 'utf8', timeout: 45000 };
   const run = (...args) => execFileSync('/usr/bin/sandbox-exec', ['-p', policy, ...args], options);
   const cli = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(cli, '--version').trim(), 'opencode v2.6.6');
+  console.log(`OpenCode ${cliVersion(run(cli, '--version').trim())}`);
   const spec = install(root, run);
   const source = file('source/plugins/aidrian/skills/specialist-review');
   const skill = read(path.join(source, 'SKILL.md')).split('\n---\n')[1].trim();

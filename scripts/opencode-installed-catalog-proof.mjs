@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
+import { attended, offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
+import { cliVersion } from './opencode-proof-version.mjs';
 
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -16,18 +17,25 @@ export function catalog(copy) {
   assert.deepEqual(shipped.map(entry => entry.name).sort(), [...offeredSkills, ...unavailableSkills].sort());
   const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
-    const [, description, content] = source.match(/^---\nname: [\w-]+\ndescription: (.+)\n---\n\n([\s\S]+)/u);
+    const [, description] = source.match(/^description: (.+)$/mu);
+    const content = source.slice(source.indexOf('\n---\n\n') + 6);
     return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];
 }
 
 export function guidance(body, entries) {
-  const request = JSON.stringify(body).replaceAll('\\n', '\n');
+  const serialized = JSON.stringify(body);
+  const request = serialized.replaceAll('\\n', '\n');
   const listed = [...request.matchAll(/<skill>\s*<id>(.*?)<\/id>\s*<name>(.*?)<\/name>\s*<description>(.*?)<\/description>/gu)];
   const shipped = new Set(entries.map(entry => entry.id));
   assert.deepEqual(listed.filter(([, id]) => shipped.has(id)).map(([, id, name, description]) => [id, name, description]).sort(),
-    entries.filter(entry => entry.base).map(({ id, description }) => [id, id, description]).sort());
+    entries.filter(entry => entry.base && !attended.includes(entry.id)).map(({ id, description }) => [id, id, description]).sort());
+  for (const entry of entries.filter(entry => attended.includes(entry.id))) {
+    for (const text of [entry.description, entry.content]) {
+      assert.ok(!serialized.includes(JSON.stringify(text).slice(1, -1)), entry.id);
+    }
+  }
 }
 
 export function loaded(result, { id, content, base }) {
@@ -46,13 +54,11 @@ export function verifyReference(result, source) {
     source.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`));
 }
 
-function prepare({ dir, file, run }, override) {
+function prepare({ dir, file }, override) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
   const config = JSON.parse(read(file('opencode.json')));
   writeFileSync(file('opencode.json'), JSON.stringify({ ...config, plugins: [copy] }));
-  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  assert.equal(run(binary, '--version').trim(), 'opencode v2.6.6');
   const entries = catalog(copy);
   const knowledge = entries.find(entry => entry.id === 'knowledge');
   assert.ok(knowledge.base && knowledge.content.includes(reference));
@@ -83,8 +89,42 @@ function prepare({ dir, file, run }, override) {
   };
 }
 
-if (process.argv[1] === import.meta.filename) {
+// The skill runner's run() echoes stderr even on success. Keep its sandbox and fixture
+// environment, but capture both streams for this check without changing other proofs.
+const policy = `(version 1)(allow default)(deny network-outbound)(allow network-outbound
+  (remote tcp "localhost:*") (remote unix-socket))`;
+const capture = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+const findBinary = () => execFileSync('/usr/bin/which', ['opencode'], capture).trim();
+
+function catalogVersion({ dir, env }, locate, execute) {
+  try {
+    const args = ['-p', policy, locate(), '--version'];
+    const line = execute('/usr/bin/sandbox-exec', args, { ...capture, cwd: dir, env });
+    return cliVersion(line.replace(/\r?\n$/u, ''));
+  } catch {
+    throw new Error('OpenCode catalog version check failed.');
+  }
+}
+
+export async function runCatalog(runProof = runSkillProof, locate = findBinary, execute = execFileSync) {
+  let version;
   for (const override of [false, true]) {
-    await runSkillProof(context => prepare(context, override), { separateCheckout: true });
+    await runProof(context => {
+      const observed = catalogVersion(context, locate, execute);
+      if (override) assert.ok(observed === version, 'OpenCode release changed between catalog checks');
+      else version = observed;
+      return prepare(context, override);
+    }, { separateCheckout: true });
+  }
+  return version;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  try {
+    const version = await runCatalog();
+    console.log(`OpenCode ${version}: installed and project override catalogs verified.`);
+  } catch {
+    console.error('OpenCode installed catalog proof failed.');
+    process.exitCode = 1;
   }
 }

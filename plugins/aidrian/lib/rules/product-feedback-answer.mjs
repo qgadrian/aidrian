@@ -212,7 +212,11 @@ const namesHumanCall = (text, words) => {
   const plain = shellPlain(text);
   return plain.includes('--by') && [/\bhuman\b/u, ...words].every((word) => word.test(plain));
 };
-const namesAnswer = (text) => namesHumanCall(text, [/\bproduct-feedback\b/u, /\banswer\b/u]);
+// The two words of `product-feedback <action>`, as a text that names the call holds them. The one word
+// `product-feedback-<action>`, as in the name of the rule's own file, is neither of them: no call takes it.
+export const feedbackCallWords = (action) => [new RegExp(`\\bproduct-feedback\\b(?!-${action}\\b)`, 'u'), new RegExp(`(?<!\\bproduct-feedback-)\\b${action}\\b`, 'u')];
+const ANSWER_WORDS = feedbackCallWords('answer');
+const namesAnswer = (text) => namesHumanCall(text, ANSWER_WORDS);
 const namesRecord = (text) => namesHumanCall(text, [/\baudits\b/u, /\brecord\b/u]);
 
 // Whether one command only handles text, by its program and arguments: its output is data, unless a pipe says otherwise.

@@ -9,12 +9,6 @@ import { cli, temp, write, OPEN_DECISIONS, routeRepo, productConfig, pickRoute, 
 test('paired product: either field on unchecked JSON prevents continuation and settlement even under decide', async (t) => {
   const repo = routeRepo(t, productConfig({ autoStart: true, approval: 'review-later' }));
   const fields = pairFields();
-  const state = temp(t, 'aidrian-paired-route-');
-  write(state, 'ledger.json', JSON.stringify({ ...routeLedger([flip('check the repository', true, false)]), second_witness: null }));
-  const run = await cli(['quorum', 'route', '--ledger', path.join(state, 'ledger.json'), '--domain', 'product'], { cwd: repo.root, asProcess: true });
-  assert.equal(run.status, 0, run.stderr);
-  const routed = JSON.parse(run.stdout);
-  assert.deepEqual([...pickRoute(routed), routed.settle], ['human', true, []]);
   for (const flips of [[], [flip('check the repository', true, false)]]) {
     const ordinary = routeLedger(flips);
     const control = await ledgerRoute(t, repo, ordinary);

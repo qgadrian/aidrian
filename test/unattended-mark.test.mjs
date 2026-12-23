@@ -387,16 +387,22 @@ test('every test call that reads the unattended marks or the user\'s own chain f
   assert.equal(controls.length, 18);
   const detected = [];
   const missing = [];
-  const files = readdirSync(import.meta.dirname).filter((each) => each.endsWith('.test.mjs')).sort();
+  const files = readdirSync(import.meta.dirname).filter((each) => each.endsWith('.mjs')).sort();
+  const fixture = 'project-drop-fixture.mjs';
+  assert.ok(files.includes(fixture), fixture);
+  let fixtureSites = 0;
   for (const name of ['controls', ...files]) {
     const lines = name === 'controls' ? controls : readFileSync(path.join(import.meta.dirname, name), 'utf8').split('\n');
     const violations = name === 'controls' ? detected : missing;
     lines.forEach((line, at) => {
-      if (reader.test(line) && !/^\s*(?:import|\/\/|\*)/u.test(line) && !/[{,]\s*home\s*[:,}]/u.test(line)) violations.push(`${name}:${at + 1}: ${line.trim()}`);
+      if (!reader.test(line) || /^\s*(?:import|\/\/|\*)/u.test(line)) return;
+      if (name === fixture) fixtureSites += 1;
+      if (!/[{,]\s*home\s*[:,}]/u.test(line)) violations.push(`${name}:${at + 1}: ${line.trim()}`);
     });
   }
   assert.deepEqual(detected, [1, 3, 5, 7, 9, 11, 13, 15, 17].map((line) => `controls:${line}: ${controls[line - 1]}`));
   assert.deepEqual(missing, [], 'pass `home`, such as TEST_HOME from test/fixtures/test-home.mjs');
+  assert.ok(fixtureSites >= 5, `expected the five direct reader sites in ${fixture}`);
 });
 
 test('a background session the Human types into is attended from then on; a peer, the start prompt, a foreign transcript, and an issue session are not', async (t) => {

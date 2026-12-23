@@ -9,6 +9,7 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { reviewStep } from '../plugins/aidrian/lib/review/run.mjs';
+import { reviewEvidence } from '../plugins/aidrian/lib/review-dispatch.mjs';
 import { escapedFixes } from '../plugins/aidrian/lib/review/bench.mjs';
 import { dedupe, packageRoots, partition, sliceKey, splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -147,6 +148,8 @@ test('a split review runs its slices in batches, then the cross pass with their 
   };
   const first = await r.step(exec);
   assert.deepEqual([first.status, first.done, first.total], ['running', 2, 5]);
+  assert.deepEqual(reviewEvidence('aidrian pr review 3', JSON.stringify(first, null, 2)),
+    { kind: 'running', pr: 3, head: first.head });
   assert.equal((await r.step(exec)).status, 'running');
   assert.equal((await r.step(exec)).status, 'received');
   assert.deepEqual(seen, ['src/a/x.js', 'src/b/x.js', 'src/c/x.js', 'src/d/x.js', 'cross']);

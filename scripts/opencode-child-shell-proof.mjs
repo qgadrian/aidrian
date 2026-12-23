@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -283,7 +284,7 @@ async function run(mode, bridge, evidence, stopMode) {
     const options = { cwd: dir, env, timeout: 45000, killSignal: 'SIGKILL' };
     const exec = promisify(execFile);
     if (evidence) await exec('git', ['init', '-q'], options);
-    assert.equal((await exec('opencode', ['--version'], options)).stdout.trim(), 'opencode v2.6.6');
+    const version = cliVersion((await exec('opencode', ['--version'], options)).stdout.trim());
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     configure(dir, `http://127.0.0.1:${server.address().port}`, bridge, evidence, stopMode);
@@ -295,17 +296,17 @@ async function run(mode, bridge, evidence, stopMode) {
         Boolean(stopMode) && stopMode !== 'matched', stopMode === 'matched' ? claim : undefined);
       if (stopMode) {
         verifyChildStop(events, stopMode);
-        if (stopMode === 'matched') console.log('The test observer restored the verified launch turn and child Stop accepted the uncounted claim.');
-        else console.log(`OpenCode 2.6.6 (${stopMode}): child Stop received a null turn after wake and corrected the claim once.`);
+        if (stopMode === 'matched') console.log(`OpenCode ${version}: the test observer restored the verified launch turn and child Stop accepted the uncounted claim.`);
+        else console.log(`OpenCode ${version} (${stopMode}): child Stop received a null turn after wake and corrected the claim once.`);
         return;
       }
-      console.log(`OpenCode 2.6.6 (${mode}): verified child turn and ${mode === 'timeout' ? 'no check row' : 'one exit-only check row'}.`);
+      console.log(`OpenCode ${version} (${mode}): verified child turn and ${mode === 'timeout' ? 'no check row' : 'one exit-only check row'}.`);
       return;
     }
     verifyShell(events, mode, bridge && { pending, rows: rows(), trace: lines('trace') });
     console.log(`Subscription (${mode}): matched shell.created and shell.exited; no session.shell.ended through 500 ms after final root idle began.`);
     if (bridge) console.log(`Bridge (${mode}): no correction; only the final child report was hashed.`);
-    console.log(`OpenCode 2.6.6 (${mode}): background shell completion woke its child owner, then the parent received the final child report.`);
+    console.log(`OpenCode ${version} (${mode}): background shell completion woke its child owner, then the parent received the final child report.`);
   } finally {
     server.close();
     server.closeAllConnections();

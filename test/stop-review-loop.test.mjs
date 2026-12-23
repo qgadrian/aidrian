@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { reviewLoopOwed } from '../plugins/aidrian/lib/stop-review-loop.mjs';
+import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
+import { reviewEvidence } from '../plugins/aidrian/lib/review-dispatch.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 
@@ -46,6 +48,152 @@ function setup(t, config = {}) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('only complete and unmixed review steps leave evidence', () => {
+  const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const running = { ...identity, status: 'running', stage: 'local', done: 0, total: 3 };
+  const dispatch = [{ ...identity, agent: 'critic', pass: 'local' }];
+  const parse = (fields, command = 'aidrian pr review 42') =>
+    reviewEvidence(command, JSON.stringify({ ...running, ...fields }));
+  assert.deepEqual(parse({}), { kind: 'running', pr: 42, head: identity.head });
+  for (const fields of [{ done: -1 }, { done: 3 }, { done: 4 }, { done: 1.5 }, { total: 0 },
+    { total: Number.MAX_SAFE_INTEGER + 1 }, { done: '1' }, { stage: ' ' }, { stage: undefined },
+    { repo: '' }, { head: 'short' }, { dispatch }, { dispatch: null }, { status: 'dispatch', dispatch },
+    { status: 'checks_pending' }, { status: 'received' }]) assert.equal(parse(fields), null);
+  assert.equal(parse({}, 'aidrian pr review 42 && true'), null);
+  assert.equal(parse({}, 'aidrian pr review 41'), null);
+});
+
+const reviewIdentity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+const reviewBody = name => ({ ...human(`Base directory for this skill: /p/skills/${name}\n\nInstructions`), isMeta: true });
+const typedReview = (args = '#42') => human(`<command-message>aidrian:pr-review-loop</command-message>\n<command-name>/aidrian:pr-review-loop</command-name>\n<command-args>${args}</command-args>`);
+const load = name => [...skillRun(name, `aidrian:${name}`), reviewBody(name)];
+for (const status of ['dispatch', 'running']) {
+  const fields = status === 'dispatch' ? { dispatch: [{ ...reviewIdentity, agent: 'critic', pass: 'local' }] }
+    : { stage: 'local', done: 1, total: 3 };
+  const output = JSON.stringify({ ...reviewIdentity, status, ...fields });
+  const plain = 'aidrian pr review 42';
+  const bot = `${plain} --with-bot`;
+  const step = (before, command = plain, failed = false) => {
+    const actions = turnActions(jsonl(...before, call('r', 'Bash', { command }), result('r', output, failed), DONE));
+    assert.equal(reviewLoopOwed({ stop_hook_active: true }, actions, { reviewLoop: 'auto' }), null);
+    return reviewLoopOwed({ stop_hook_active: false }, actions, { reviewLoop: 'auto' });
+  };
+  const loop = [human('review'), ...load('pr-review-loop')];
+  const body = reviewBody('pr-review-loop');
+  test(`direct typed ${status} requires the current command envelope and matching skill body`, () => {
+    assert.match(step([typedReview(), body]), /#42/);
+    assert.match(step([typedReview(''), body]), /#42/);
+    assert.match(step([typedReview('42 --await-codex'), body, ...load('knowledge'), ...load('pr-product-feedback')], bot), /#42/);
+    const text = typedReview().message.content;
+    for (const before of [[typedReview()], [human('review'), body], [typedReview('41'), body], [typedReview('42 43'), body], [typedReview(), reviewBody('knowledge')],
+      [human(`Example: ${text}`), body], [human(text.replaceAll('aidrian:', 'other:')), body],
+      [human(`${text}\n${text}`), body], [typedReview(), body, human('pause')], [typedReview(), { subtype: 'compact_boundary' }, body]]) {
+      assert.equal(step(before), null);
+    }
+    assert.equal(step([typedReview(), body], plain, true), null);
+    assert.equal(step([typedReview('41'), body, ...load('knowledge')], bot), null);
+  });
+  test(`only the documented direct bot command preserves ${status}`, () => {
+    assert.match(step(loop, bot), /#42/);
+    for (const command of [`${bot} --with-bot`, `${bot} --repo x/y`, `env ${bot}`, `${bot} && true`, `${bot} > out`, bot.replace('42', '41')]) {
+      assert.equal(reviewEvidence(command, output), null);
+    }
+  });
+  test(`successful preflight skills preserve but never start ${status}`, () => {
+    for (const name of ['knowledge', 'pr-product-feedback']) {
+      const support = load(name);
+      assert.match(step([...loop, ...support]), /#42/);
+      assert.equal(step([human('inspect'), ...support]), null);
+      assert.equal(step([...loop, support[0], result(name, 'failed', true), support[2]]), null);
+      assert.equal(step([...loop, ...support.slice(0, 2), reviewBody('pr-write')]), null);
+      assert.equal(step([...loop, ...skillRun('other', `other:${name}`), reviewBody(name)]), null);
+      assert.equal(step([...loop, ...support, ...support]), null);
+      const after = turnActions(jsonl(...loop, call('r', 'Bash', { command: plain }), result('r', output), ...support, DONE));
+      assert.equal(reviewLoopOwed({ stop_hook_active: false }, after, { reviewLoop: 'auto' }), null);
+      for (const boundary of [load('pr-write'), call('a', 'Agent', {}), human('pause'), { subtype: 'compact_boundary' }]) {
+        assert.equal(step([...loop, boundary, ...support]), null);
+      }
+    }
+  });
+}
+
+test('a split review reminder expires with the current successful step', () => {
+  const loop = [human('review'), skillRun('k', 'aidrian:pr-review-loop'), call('r', 'Bash', { command: 'aidrian pr review 42' })];
+  const step = JSON.stringify({ status: 'running', pr: 42, repo: 'private/repo', head: 'a'.repeat(40), stage: 'local', done: 1, total: 3 });
+  const owed = (entries, active = false) => reviewLoopOwed({ stop_hook_active: active },
+    turnActions(jsonl(...entries)), { reviewLoop: 'auto' });
+  const turn = [...loop, result('r', step), DONE];
+  assert.match(owed(turn), /split review.*#42/i);
+  const review_evidence = { kind: 'running', pr: 42, head: 'a'.repeat(40) };
+  assert.deepEqual(turnActions(jsonl(...turn)).at(-1), review_evidence);
+  assert.equal(reviewLoopOwed({ review_evidence, stop_hook_active: false }, null, { reviewLoop: 'auto' }), owed(turn));
+  assert.ok(owed(turn).includes(review_evidence.head));
+  assert.doesNotMatch(owed(turn), /private|poll/i);
+  assert.equal(owed(turn, true), null);
+  assert.equal(owed([...loop, result('r', step, true), DONE]), null);
+  for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {
+    assert.equal(owed([...turn, boundary]), null);
+  }
+});
+
+test('a review workflow stopping on an unconsumed dispatch gets one check, regardless of report wording', t => {
+  const { stop } = setup(t);
+  const identity = { pr: 40, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const pass = { ...identity, pass: 'local', agent: 'critic' };
+  const dispatch = { ...identity, status: 'dispatch', dispatch: [pass] };
+  const loop = [human('review'), skillRun('k', 'aidrian:pr-review-loop')];
+  const command = call('r', 'Bash', { command: 'aidrian pr review 40' });
+  const output = result('r', JSON.stringify(dispatch));
+  const turn = [...loop, command, output, said('Status recorded.')];
+  // process-proof: check that a real Stop hook reads the structured result and refuses the premature stop.
+  const first = stop(turn);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /reviewer.*#40/i);
+  assert.doesNotMatch(first.stderr, /acme|critic|merge/i);
+  // process-proof: the hook must recognize its dispatch feedback and still handle a later gate refusal.
+  const next = stop([...turn, sentBack(first.stderr), REFUSED, NOT_MERGED], { stop_hook_active: true });
+  assert.match(next.stderr, MERGE_SENT);
+  const owed = (entries, fields = {}, reviewLoop = 'auto') =>
+    reviewLoopOwed({ stop_hook_active: false, ...fields }, turnActions(jsonl(...entries)), { reviewLoop });
+  assert.match(owed(turn), /reviewer.*#40/i);
+  const body = { ...human('Base directory for this skill: /p/skills/pr-review-loop\n\nInstructions'), isMeta: true };
+  assert.match(owed([...loop, body, command, output, DONE]), /reviewer.*#40/i);
+  for (const boundary of [sentBack(first.stderr), { subtype: 'compact_boundary' },
+    { ...human('Base directory for this skill: /p/skills/pr-write'), isMeta: true }]) {
+    assert.equal(owed([...loop, boundary, command, output, DONE]), null);
+  }
+  const earlier = said('Earlier reply');
+  earlier.message.stop_reason = 'end_turn';
+  assert.equal(owed([...loop, earlier, command, output, DONE]), null);
+  assert.equal(owed([...loop, command, output, command, output, DONE]), null);
+  assert.equal(owed(turn, { stop_hook_active: true }), null);
+  assert.equal(owed(turn, { background_tasks: [{ id: 'a', status: 'running' }] }), null);
+  assert.equal(owed([...turn, human('pause')]), null);
+  assert.equal(owed([...turn, call('a', 'Agent', {})]), null);
+  assert.equal(owed([human('inspect'), command, output, DONE]), null);
+  assert.equal(owed(turn, {}, 'ask'), null);
+  for (const change of [{ status: 'checks_pending' }, { pr: 41 }, { repo: 'other/repo' },
+    { dispatch: [] }, { head: 'b'.repeat(40) }, { status: 'human_required' }]) {
+    assert.equal(owed([...loop, command, result('r', JSON.stringify({ ...dispatch, ...change })), DONE]), null);
+  }
+});
+
+test('one send-back covers an outstanding draft and a different review dispatch', t => {
+  const { stop } = setup(t);
+  const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
+  const turn = [human('review both'), DRAFT[0], result('d1', 'https://github.com/acme/notes/pull/41'),
+    call('k', 'Skill', { skill: 'aidrian:pr-review-loop', args: '42' }), result('k', 'Launching skill: aidrian:pr-review-loop'),
+    call('r', 'Bash', { command: 'aidrian pr review 42' }),
+    result('r', JSON.stringify({ ...identity, status: 'dispatch', dispatch: [{ ...identity, agent: 'critic', pass: 'local' }] })), DONE];
+  // process-proof: the hook must return both obligations in one blocking exit.
+  const first = stop(turn);
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /draft owed a review: #41/);
+  assert.match(first.stderr, /reviewer for #42/);
+  // process-proof: replay the emitted feedback through the active Stop entry point to verify the shared marker.
+  assert.deepEqual(stop([...turn, sentBack(first.stderr), DONE], { stop_hook_active: true }), QUIET);
+});
 
 test('a turn that opened a draft and ran no review is sent back once, and the stop the hook caused ends', (t) => {
   const { stop } = setup(t);

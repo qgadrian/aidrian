@@ -1,12 +1,12 @@
 // Logs the git calls a test's code makes: a `git` first on PATH that appends each call to a log and runs the real git.
 // factReads gives the four reads lib/git.mjs withGitFacts remembers, by name, for a call in the test's own process;
 // gitLog gives a PATH value to hand a call that reads its own environment, and every line it logged.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
+import { GATE_CONFIG, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 
 // The four reads lib/git.mjs withGitFacts remembers, by name, with their arguments as a plugin call gives them.
 export const FACT_READS = {
@@ -22,7 +22,13 @@ export const READING_MARK = 'forge reading';
 // test's PATH finds now. `path` is the PATH value with that folder first.
 function logFolder(t) {
   const bin = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-git-log-')));
-  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  // Every call reaches git for the rest of the test: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in
+  // for one, and a count of none means none was needed.
+  stubGitSpawn(spawnSync);
+  t.after(() => {
+    stubGitSpawn();
+    rmSync(bin, { recursive: true, force: true });
+  });
   const log = path.join(bin, 'calls.log');
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nprintf '%s %s\\n' "$(pwd -P)" "$*" >> "${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });

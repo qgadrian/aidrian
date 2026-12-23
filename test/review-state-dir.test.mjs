@@ -13,7 +13,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { isWithin } from '../plugins/aidrian/lib/fs.mjs';
-import { GATE_CONFIG, resetGitStall } from '../plugins/aidrian/lib/git.mjs';
+import { GATE_CONFIG, resetGitStall, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { DEFAULT_REVIEWER } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { runAwaitReview } from '../plugins/aidrian/lib/pr-await-review.mjs';
@@ -814,8 +814,13 @@ function gitLog(t, line = '"$(pwd -P)" "$*"') {
   process.env.PATH = fakeGit(t, '*', `printf '%s %s\\n' ${line} >> "${log}"`);
   // Every plugin git call runs hardened (lib/git.mjs GATE_CONFIG): the log shows each call's own arguments after it.
   const hardened = ` ${GATE_CONFIG.join(' ')}`;
+  // Every call reaches git: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
+  stubGitSpawn(spawnSync);
   return {
-    stop: () => (process.env.PATH = before),
+    stop: () => {
+      stubGitSpawn();
+      process.env.PATH = before;
+    },
     calls: () => readFileSync(log, 'utf8').trim().split('\n').map((entry) => entry.replace(hardened, '')),
   };
 }

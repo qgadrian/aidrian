@@ -708,7 +708,9 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 Every block by a Bash rule, the main-checkout rule, the review-disposition rule, an [agent gate](#agent-gates), the config guard,
 the [tracker write guard](config.md#tracker), the question names check, or the [resume-cost rule](#resume-cost) is recorded twice,
 in `plugins/aidrian/lib/hook-deny.mjs`, after the hook writes its reason and before it exits 2.
-Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout:
+Neither record waits on a lock, so a block stays well inside the host's 5-second hook timeout.
+Once a git call of the hook was stopped at its time limit, one of the recording's own or an attempt clone's config check included, no row and no lesson is
+written: without git's answer the block could be filed under another project. A git that answers slowly, but in time, still holds the recording up:
 
 - A `hook_deny` row in the [dispatch log](dispatch-log.md#hook_deny-when-one-of-the-plugins-rules-blocks-a-tool-call):
   the rule, the tool, the agent, and what the rule matched, never the command.

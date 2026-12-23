@@ -4,7 +4,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -12,6 +12,8 @@ import test from 'node:test';
 import { parseOnce, readRegular } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgetGitAnswers, keptAnswer } from '../plugins/aidrian/lib/git-answers.mjs';
 import { resetGitStall, runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { recordBlock } from '../plugins/aidrian/lib/hook-deny.mjs';
+import { noteDenial } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 
 const POSIX = { skip: process.platform === 'win32' };
@@ -351,6 +353,117 @@ test('a git that never names the system`s config holds back no other call', POSI
   const answers = Array.from({ length: 6 }, () => runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout);
   assert.deepEqual(answers, Array(6).fill(`${dir}\n`));
   assert.match(readFileSync(path.join(base, 'log'), 'utf8'), / var GIT_CONFIG_SYSTEM/u, 'it was asked');
+});
+
+test('once a git was stopped, no later call waits for the lookup of the system`s config', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  const { GIT_CONFIG_NOSYSTEM, ...env } = process.env;
+  env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
+  t.after(resetGitStall);
+  const looked = () => {
+    // process-proof: the log of a real git says whether the lookup ran after another call was stopped
+    for (let i = 0; i < 6; i += 1) assert.equal(runGit(['rev-parse', '--show-toplevel'], dir, { env }).stdout, `${dir}\n`);
+    return / var GIT_CONFIG_SYSTEM/u.test(readFileSync(path.join(base, 'log'), 'utf8'));
+  };
+  // process-proof: only a git that does not end is stopped by the limit of its own call
+  assert.equal(runGit(['status'], dir, { env, timeout: 300 }).error?.code, 'ETIMEDOUT');
+  assert.equal(looked(), false);
+  resetGitStall();
+  assert.equal(looked(), true);
+});
+
+test('a refusal is recorded with no lookup, and not at all once a git was stopped', POSIX, (t) => {
+  const { base, dir } = folder(t, INIT);
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const saved = ['PATH', 'GIT_CONFIG_NOSYSTEM', 'XDG_STATE_HOME'].map((key) => [key, process.env[key]]);
+  t.after(() => saved.forEach(([key, value]) => (value === undefined ? delete process.env[key] : Object.assign(process.env, { [key]: value }))));
+  t.after(resetGitStall);
+  delete process.env.GIT_CONFIG_NOSYSTEM;
+  process.env.XDG_STATE_HOME = path.join(base, 'state');
+  process.env.PATH = gitNoting(base, 'case "$*" in *" status"*) exec sleep 20 ;; esac\nexec "$REAL" "$@"');
+  const calls = () => (existsSync(path.join(base, 'log')) ? readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter(Boolean) : []);
+  const rows = () => (existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true }) : []).filter((name) => name.endsWith('dispatch-log.jsonl'))
+    .flatMap((name) => readFileSync(path.join(process.env.XDG_STATE_HOME, name), 'utf8').split('\n').filter(Boolean));
+  // The bytes of each denial count toward a lesson.
+  const counts = () => (existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true, withFileTypes: true }) : []).filter((entry) => entry.isFile() && entry.parentPath.includes('aidrian-denials-'))
+    .map((entry) => readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
+  const refuse = () => recordBlock({ cwd: dir, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
+  // process-proof: only a git that does not end is stopped by the limit of the guard's own read
+  assert.equal(runGit(['status'], dir, { timeout: 300 }).error?.code, 'ETIMEDOUT');
+  const before = calls().length;
+  refuse();
+  assert.deepEqual([calls().length, rows(), counts()], [before, [], []], 'no git, no row, and no count after a stopped one');
+  resetGitStall();
+  refuse();
+  assert.ok(calls().length > before, 'the project is read through git');
+  refuse();
+  assert.deepEqual([rows().length, counts()], [2, ['..']], 'a second refusal of one process, on a healthy git, is recorded too');
+  // process-proof: a question that comes back often enough to be looked up for, had the refusal not ended that
+  for (let i = 0; i < 6; i += 1) runGit(['rev-parse', '--show-toplevel'], dir);
+  assert.equal(calls().some((line) => line.includes(' var GIT_CONFIG_SYSTEM')), false);
+});
+
+test('a refusal whose own recording is the first to have git stopped leaves nothing under another project', POSIX, (t) => {
+  const { base, dir, run } = folder(t, INIT);
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const tree = path.join(base, 'tree');
+  // process-proof: only a linked worktree`s own path differs from the main checkout`s, which git alone can name
+  run([['add', '-A'], EMPTY_COMMIT, ['worktree', 'add', '-q', tree]]);
+  const { XDG_STATE_HOME } = process.env;
+  t.after(() => (XDG_STATE_HOME === undefined ? delete process.env.XDG_STATE_HOME : Object.assign(process.env, { XDG_STATE_HOME })));
+  t.after(() => stubGitSpawn());
+  t.after(resetGitStall);
+  // The third refusal of one cause, with its git call number `stop` stopped: how many calls it made, and each place a row
+  // of it landed, with the project the row names.
+  const refused = (stop) => {
+    process.env.XDG_STATE_HOME = path.join(base, `state-${stop}`);
+    const input = { cwd: tree, session_id: 's1' };
+    noteDenial(input, 'a-rule', { cause: 'a test.' });
+    noteDenial(input, 'a-rule', { cause: 'a test.' });
+    resetGitStall();
+    let made = 0;
+    stubGitSpawn((...args) => {
+      made += 1;
+      // process-proof: every call but the stopped one needs git`s own answer on the worktree
+      return made === stop ? { status: null, signal: 'SIGTERM', stdout: '', stderr: '', error: Object.assign(new Error('stopped'), { code: 'ETIMEDOUT' }) } : spawnSync(...args);
+    });
+    recordBlock(input, 'a-rule', 'Blocked: a test.');
+    stubGitSpawn();
+    const places = readdirSync(process.env.XDG_STATE_HOME, { recursive: true }).filter((name) => name.endsWith('.jsonl'))
+      .flatMap((name) => readFileSync(path.join(process.env.XDG_STATE_HOME, name), 'utf8').split('\n').filter(Boolean).map((row) => `${name} ${JSON.parse(row).project ?? ''}`));
+    return { made, places };
+  };
+  const healthy = refused(0);
+  assert.equal(healthy.places.length, 2, 'the row and the lesson');
+  for (let stop = 1; stop <= healthy.made; stop += 1) {
+    const { places } = refused(stop);
+    assert.deepEqual(places.filter((place) => !healthy.places.includes(place)), [], `git call ${stop} stopped`);
+  }
+});
+
+test('a refusal in an attempt clone whose config check is stopped waits for it once, and leaves no row', POSIX, (t) => {
+  const { base, run } = folder(t);
+  const work = path.join(base, 'runs/r1/attempts/1.1/work');
+  mkdirSync(work, { recursive: true });
+  // process-proof: the check reads the config of a clone only git lays out, with its git folder beside it
+  run([['init', '-q', '-b', 'main', '--separate-git-dir', path.join(work, '../git'), work]]);
+  mkdirSync(path.join(work, '.aidrian'));
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const saved = ['PATH', 'XDG_STATE_HOME'].map((key) => [key, process.env[key]]);
+  t.after(() => saved.forEach(([key, value]) => (value === undefined ? delete process.env[key] : Object.assign(process.env, { [key]: value }))));
+  t.after(resetGitStall);
+  process.env.XDG_STATE_HOME = path.join(base, 'state');
+  process.env.PATH = gitNoting(base, 'exec sleep 20');
+  const checks = () => readFileSync(path.join(base, 'log'), 'utf8').split('\n').filter((line) => line.startsWith('config --file -')).length;
+  const refuse = () => recordBlock({ cwd: work, session_id: 's1' }, 'a-rule', 'Blocked: a test.');
+  refuse();
+  assert.equal(checks(), 1, 'the recording`s own stopped check is its last');
+  refuse();
+  assert.equal(checks(), 1, 'and a check stopped before the recording is the only one');
+  const left = existsSync(process.env.XDG_STATE_HOME) ? readdirSync(process.env.XDG_STATE_HOME, { recursive: true }).filter((name) => name.endsWith('.jsonl')) : [];
+  assert.deepEqual(left, []);
 });
 
 test('a call held to little time, or stopped by its own signal, never waits for the lookup of the system`s config', POSIX, (t) => {

@@ -304,7 +304,7 @@ test('the run ends only once stderr took the summary, however late a pipe takes 
 
 test('a file over its budget of processes other than git fails the run, with its whole count within budget', (t) => {
   // process-proof: only a whole run shows that the second budget decides its exit status
-  const run = runTests(folder(t, { default: 300, files: {}, other: { default: 2, files: { 'trio.test.mjs': 1 } } }), ['trio.test.mjs', 'quiet.test.mjs']);
+  const run = runTests(folder(t, { default: 300, files: {}, other: { default: 1, files: {} } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /^trio\.test\.mjs started 2 child processes other than git, over its "other" budget of 1 in test\/child-process-budget\.json\.$/mu);
   assert.doesNotMatch(run.stderr, /quiet\.test\.mjs started|over its budget of/u);
@@ -312,7 +312,7 @@ test('a file over its budget of processes other than git fails the run, with its
 });
 
 test('a file at its budget passes', (t) => {
-  const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 }, other: { default: 2, files: {} } }), ['trio.test.mjs', 'quiet.test.mjs']);
+  const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 }, other: { default: 0, files: { 'trio.test.mjs': 2 } } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
   assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);

@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -11,8 +11,9 @@ import { bannedPatterns } from '../scripts/banned-terms.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const json = (rel) => JSON.parse(readFileSync(path.join(ROOT, rel), 'utf8'));
+// A file deleted and not yet staged is still in the index, and has no text to read.
 // process-proof: git's own index says which files a push would publish, ignored and untracked ones left out.
-const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
+const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter((file) => file && existsSync(path.join(ROOT, file)));
 
 // The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
 // appears only in the license attribution and the repository slug where needed for installation.

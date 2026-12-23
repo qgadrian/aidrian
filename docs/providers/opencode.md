@@ -512,9 +512,11 @@ way. On OpenCode 2.6.7 both children ran in the main checkout and carried the co
 which this check requires of the relocated child; a session move relocated each to the linked worktree; the
 parent's correction resolved that same session, which the probe checks by session ID and not by directory;
 the check accepted it after both registration checks passed; and the child's follow-up turn ran in the linked
-checkout and read its marker rather than the main one. The probe fails, naming the behavior that moved, when
-a host changes any of those answers, and refuses to read a correction that returned without validating as an
-acceptance.
+checkout and read its marker rather than the main one. A third scenario corrects the relocated child with a
+model override, which this check never allows: the host refused the correction and the child took no further
+turn, so a refusal stops the work rather than only being recorded. The probe fails, naming the behavior that
+moved, when a host changes any of those answers, and reads neither a correction that returned without
+validating nor a refusal the child outlived as an acceptance.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.

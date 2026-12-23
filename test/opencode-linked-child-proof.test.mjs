@@ -11,6 +11,7 @@ const root = 'ses_root';
 const profile = { coordinatorProfile: 'fixture', aidrianModels: { 'aidrian-explorer': { model: 'localprobe/probe' } } };
 const at = directory => ({ directory });
 const answer = text => `Read file\n1: ${text} ${marker}`;
+const REFUSAL = 'Cannot verify the original direct child in a linked worktree. Check checkout, profile and role identity.';
 
 // The rows OpenCode 2.6.7 wrote in the live trial, in their recorded order and shape. `created` hands the child its
 // location and profile at creation; `dispatched` lets the coordinator's own subagent call make it, so the child's
@@ -21,39 +22,50 @@ function recorded(name, changes = {}) {
   const moved = { move: { value: null }, child, after: at(linked), metadata: profile };
   const resumed = { dispatch: child, resume: { id: child, at: at(linked), metadata: profile },
     checks: [{ valid: true }, { valid: true }], accepted: true };
-  const rows = name === 'dispatched'
-    ? [call('subagent', { agent: 'aidrian-explorer' }, root, main), { dispatch: 'fresh', resume: null, checks: [], accepted: true },
-      call('read', { path: 'marker.txt' }, child, main), call('read', { path: 'start.txt' }, root, main),
-      moved, call('subagent', { agent: 'aidrian-explorer', sessionID: child }, root, main), resumed,
-      call('read', { path: 'marker.txt' }, child, linked)]
-    : [{ created: at(main), metadata: profile }, call('read', { path: 'start.txt' }, root, main), moved,
+  const dispatched = [call('subagent', { agent: 'aidrian-explorer' }, root, main),
+    { dispatch: 'fresh', resume: null, checks: [], accepted: true },
+    call('read', { path: 'marker.txt' }, child, main), call('read', { path: 'start.txt' }, root, main),
+    moved, call('subagent', { agent: 'aidrian-explorer', sessionID: child }, root, main)];
+  // A refused correction records the refusal and stops: the child takes no turn of its own after it.
+  const refused = { dispatch: child, resume: { id: child, at: at(linked), metadata: profile },
+    checks: [{ valid: true }], refused: REFUSAL };
+  const rows = { dispatched: [...dispatched, resumed, call('read', { path: 'marker.txt' }, child, linked)],
+    refused: [...dispatched, refused],
+    created: [{ created: at(main), metadata: profile }, call('read', { path: 'start.txt' }, root, main), moved,
       call('subagent', { agent: 'aidrian-explorer', sessionID: child }, root, main), resumed,
-      call('read', { path: 'marker.txt' }, child, linked)];
+      call('read', { path: 'marker.txt' }, child, linked)] }[name];
   return rows.map((row, index) => ({ ...row, ...changes[index] }));
 }
 
-const context = name => ({ main, linked, marker, turns: name === 'dispatched' ? 2 : 1,
-  answers: name === 'dispatched' ? [answer('main'), answer('linked')] : [answer('linked')] });
+const answers = { created: [answer('linked')], dispatched: [answer('main'), answer('linked')], refused: [answer('main')] };
+const context = name => ({ main, linked, marker, turns: name === 'dispatched' ? 2 : 1, answers: answers[name] });
 
 const seenFor = (name, changes, extra = {}) => observations(recorded(name, changes), { ...context(name), ...extra });
 
 test('each scenario reads the answers the guide states out of its recorded rows', () => {
+  const common = { version: '2.6.7', created: 'main', childMetadata: 'profile', move: 'accepted', relocated: 'linked',
+    correction: 'linked', sameChild: true, continuedAfterRefusal: false };
+  const expected = { created: { ...common, verdict: 'accepted', followUp: 'linked', marker: 'linked' },
+    dispatched: { ...common, verdict: 'accepted', followUp: 'linked', marker: 'linked' },
+    refused: { ...common, verdict: REFUSAL, followUp: 'main', marker: 'main' } };
   for (const name of SCENARIOS) {
-    assert.deepEqual(seenFor(name), { version: '2.6.7', created: 'main', childMetadata: 'profile', move: 'accepted',
-      relocated: 'linked', correction: 'linked', verdict: 'accepted', sameChild: true, followUp: 'linked', marker: 'linked' },
-    name);
+    assert.deepEqual(seenFor(name), expected[name], name);
     check(name, seenFor(name));
   }
   assert.equal(report('dispatched', seenFor('dispatched')), 'OpenCode 2.6.7, dispatched: the child ran in the main ' +
     'checkout; carrying the profile; session move accepted; child then in the linked checkout; the correction reached ' +
     'the linked checkout and the check returned accepted; the same session continued; its next turn ran in the linked ' +
     'checkout and read the linked marker');
+  assert.equal(report('refused', seenFor('refused')), 'OpenCode 2.6.7, refused: the child ran in the main checkout; ' +
+    `carrying the profile; session move accepted; child then in the linked checkout; the correction reached the ` +
+    `linked checkout and the check returned ${REFUSAL}; the child took no further turn`);
 });
 
 // R1-2: applyChoices returns without error on paths that validate nothing, so a bare return cannot read as acceptance.
 test('a correction that returned without running both registration checks is not an acceptance', () => {
   const index = { created: 4, dispatched: 6 };
-  for (const name of SCENARIOS) {
+  // `refused` records a refusal whatever the checks say, so only the accepting scenarios can read as one.
+  for (const name of ['created', 'dispatched']) {
     for (const checks of [[], [{ valid: true }], [{ valid: true }, { valid: false }], [{ valid: false }, { valid: true }]]) {
       const seen = seenFor(name, { [index[name]]: { checks } });
       assert.equal(seen.verdict, 'skipped validation', `${name}: ${JSON.stringify(checks)}`);
@@ -71,7 +83,7 @@ test('a replacement child in the linked worktree never reads as the original con
     dispatched: [{ 4: { child: other } }, { 6: { dispatch: other } },
       { 6: { resume: { id: other, at: at(linked), metadata: profile } } }, { 7: { sessionID: other } }],
   };
-  for (const name of SCENARIOS) {
+  for (const name of ['created', 'dispatched']) {
     for (const changes of cases[name]) {
       const seen = seenFor(name, changes);
       assert.equal(seen.sameChild, false, `${name}: ${JSON.stringify(changes)}`);
@@ -81,19 +93,23 @@ test('a replacement child in the linked worktree never reads as the original con
 });
 
 // R1-3: the live dispatched scenario answers whether a production child carries the profile at all.
-test('a child without the coordinator profile must be refused, never reported as continuing', () => {
-  assert.deepEqual(['absent', 'absent', 'partial', 'profile'].map((_, index) =>
-    metadataState([null, { coordinatorProfile: 'other' }, { coordinatorProfile: 'fixture' },
-      profile][index])), ['absent', 'absent', 'partial', 'profile']);
+// R2-1: a recorded refusal counts only when the child took no further turn, so the rows that keep its later
+// linked-checkout read must fail, however the refusal reads.
+test('a child without the coordinator profile must be refused, and the refusal must have stopped the turn', () => {
+  assert.deepEqual([null, { coordinatorProfile: 'other' }, { coordinatorProfile: 'fixture' }, profile].map(metadataState),
+    ['absent', 'absent', 'partial', 'profile']);
   const bare = seenFor('dispatched', { 2: { metadata: null } });
   assert.equal(bare.childMetadata, 'absent');
-  // A refusal on such a child is the recorded answer; an acceptance for it fails the probe.
   assert.throws(() => check('dispatched', bare), /a child with absent profile metadata was not refused/u);
-  const refused = seenFor('dispatched', { 2: { metadata: null },
-    6: { dispatch: child, resume: { id: child, at: at(linked) }, checks: [{ valid: true }],
-      refused: 'Cannot verify the original direct child in a linked worktree. Check checkout, profile and role identity.' } });
-  assert.equal(refused.childMetadata, 'absent');
-  check('dispatched', refused);
+  const refusal = { dispatch: child, resume: { id: child, at: at(linked) }, checks: [{ valid: true }], refused: REFUSAL };
+  const permitted = seenFor('dispatched', { 2: { metadata: null }, 6: refusal });
+  assert.deepEqual([permitted.childMetadata, permitted.verdict, permitted.continuedAfterRefusal],
+    ['absent', REFUSAL, true]);
+  assert.throws(() => check('dispatched', permitted), /the child took another turn after the refusal/u);
+  const stopped = observations(recorded('dispatched', { 2: { metadata: null }, 6: refusal }).slice(0, 7),
+    { ...context('dispatched'), answers: [answer('main')] });
+  assert.deepEqual([stopped.childMetadata, stopped.continuedAfterRefusal, stopped.marker], ['absent', false, 'main']);
+  check('dispatched', stopped);
 });
 
 test('a trial that never reached a stage reports no answer rather than a passing one', () => {

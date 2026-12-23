@@ -22,7 +22,9 @@ const agent = 'aidrian-explorer';
 const profile = { coordinatorProfile: 'fixture', aidrianModels: { [agent]: { model: 'localprobe/probe' } } };
 const model = { providerID: 'localprobe', id: 'probe', variant: 'default' };
 const FOLLOW = 'Read the marker of this checkout';
-export const SCENARIOS = ['created', 'dispatched'];
+// `refused` repeats `dispatched` but corrects with a model override, which the check never allows for a linked
+// author, so the host must refuse the correction and the child must take no further turn.
+export const SCENARIOS = ['created', 'dispatched', 'refused'];
 
 // The fixture server plugin, stringified into both checkouts. It records each call with the calling session's own id,
 // parent and metadata, names the child the first time a child session calls, moves that child once the root reads
@@ -67,17 +69,21 @@ function fixture(ctx, plugin, { events, child: childFile, linked }) {
       log({ dispatch: input.sessionID ?? 'fresh', resume, checks, accepted: true });
     } catch (error) {
       log({ dispatch: input.sessionID ?? 'fresh', resume, checks, refused: String(error?.message ?? error) });
+      // The installed path registers applyChoices as the hook itself (opencode/install.mjs, `context.tool.hook`), so its
+      // rejection reaches the host and the call never runs. Recording the refusal and returning would let the
+      // correction through, and the probe would report a refusal it did not actually impose.
+      throw error;
     }
   });
 }
 
 // One scripted reply a request. A child reads its marker; the root dispatches when the scenario asks for it, reads a
 // file until the child is known and moved, then corrects that same child session.
-function scriptedModel(base, port, dispatch) {
+function scriptedModel(base, port, name) {
   const requests = path.join(base, 'requests');
   const file = name => path.join(base, name);
   const rows = () => (existsSync(file('events')) ? readFileSync(file('events'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []);
-  let dispatched = !dispatch;
+  let dispatched = name === 'created';
   let corrected = false;
   let polls = 0;
   const rootCall = () => {
@@ -90,7 +96,8 @@ function scriptedModel(base, port, dispatch) {
     if (!existsSync(file('child')) || !rows().some(row => row.move)) return polls++ < 40 ? ['read', { path: 'start.txt' }] : null;
     corrected = true;
     const { id } = JSON.parse(readFileSync(file('child'), 'utf8'));
-    return ['subagent', { agent, sessionID: id, description: 'Check the marker again', prompt: FOLLOW }];
+    const override = name === 'refused' ? { model: `${model.providerID}/${model.id}` } : {};
+    return ['subagent', { agent, sessionID: id, description: 'Check the marker again', prompt: FOLLOW, ...override }];
   };
   return createServer(async (req, res) => {
     let raw = '';
@@ -165,6 +172,7 @@ export function observations(rows, { main, linked, marker, turns = 1, answers = 
   const moved = rows.find(row => row.move);
   const resumed = rows.find(row => row.dispatch && row.dispatch !== 'fresh');
   const reads = rows.filter(row => row.tool === 'read' && row.input?.path === 'marker.txt');
+  const refusal = rows.findIndex(row => row.refused);
   const first = rows.find(row => row.created) ?? rows.find(row => row.parentID);
   const child = moved?.child ?? rows.find(row => row.parentID)?.sessionID ?? null;
   const valid = resumed?.checks?.length === 2 && resumed.checks.every(each => each.valid);
@@ -180,6 +188,9 @@ export function observations(rows, { main, linked, marker, turns = 1, answers = 
     verdict: resumed?.refused ?? (resumed?.accepted ? (valid ? 'accepted' : 'skipped validation') : 'none'),
     sameChild: Boolean(child) && resumed?.dispatch === child && resumed?.resume?.id === child
       && followUp?.sessionID === child,
+    // A refused correction must leave the child silent: any later turn of its own means the call ran anyway.
+    continuedAfterRefusal: refusal >= 0
+      && rows.slice(refusal + 1).some(row => row.tool === 'read' && row.input?.path === 'marker.txt'),
     followUp: followUp ? where(followUp.at) : 'other',
     marker: last?.includes(`linked ${marker}`) ? 'linked' : last ? 'main' : 'none',
   };
@@ -193,23 +204,30 @@ export function metadataState(metadata) {
 }
 
 export function report(name, seen) {
+  // A refusal is reported by what did not happen next, an acceptance by the turn that followed.
+  const after = seen.verdict === 'accepted'
+    ? [`${seen.sameChild ? 'the same session continued' : 'the session could not be matched'}`,
+      `its next turn ran in the ${seen.followUp} checkout and read the ${seen.marker} marker`]
+    : [`the child ${seen.continuedAfterRefusal ? 'still took another turn' : 'took no further turn'}`];
   return [`OpenCode ${seen.version}, ${name}: the child ran in the ${seen.created} checkout`,
     `carrying ${seen.childMetadata === 'profile' ? 'the profile' : `${seen.childMetadata} profile metadata`}`,
     `session move ${seen.move}`, `child then in the ${seen.relocated} checkout`,
     `the correction reached the ${seen.correction} checkout and the check returned ${seen.verdict}`,
-    `${seen.sameChild ? 'the same session continued' : 'the session could not be matched'}`,
-    `its next turn ran in the ${seen.followUp} checkout and read the ${seen.marker} marker`].join('; ');
+    ...after].join('; ');
 }
 
 // The answers the guide states. A host that changes one fails the probe, naming the behavior that moved.
 export function check(name, seen) {
   assert.equal(seen.created, 'main', `${name}: the child no longer starts in the coordinator's checkout`);
   assert.deepEqual([seen.move, seen.relocated], ['accepted', 'linked'], `${name}: a session move no longer relocates an idle child`);
-  // A child the host leaves without the coordinator's frozen profile cannot continue, and the check must say so
-  // rather than pass: linkedAuthor requires that profile on the relocated child.
-  if (seen.childMetadata !== 'profile') {
+  // A correction the check refuses must also have been stopped: the refusal only means something if the child took
+  // no further turn. `refused` asks for one on purpose; a child without the coordinator's frozen profile earns one,
+  // because linkedAuthor requires that profile on the relocated child.
+  if (name === 'refused' || seen.childMetadata !== 'profile') {
     assert.match(seen.verdict, /^Cannot verify the original direct child in a linked worktree/u,
       `${name}: a child with ${seen.childMetadata} profile metadata was not refused; the check returned ${seen.verdict}`);
+    assert.equal(seen.continuedAfterRefusal, false, `${name}: the child took another turn after the refusal`);
+    assert.notEqual(seen.marker, 'linked', `${name}: the refused correction still read the linked marker`);
     return;
   }
   assert.equal(seen.sameChild, true, `${name}: the correction and the follow-up turn are not the moved session`);
@@ -230,7 +248,7 @@ async function until(fn, tries = 600) {
 
 async function trial(name, parent) {
   const base = mkdtempSync(path.join(parent, `aidrian-linked-${name}-`));
-  const server = scriptedModel(base, 0, name === 'dispatched');
+  const server = scriptedModel(base, 0, name);
   let host;
   try {
     await once(server, 'listening');
@@ -266,15 +284,22 @@ async function trial(name, parent) {
       : []);
     const rows = () => readFileSync(project.events, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     const turns = name === 'dispatched' ? 2 : 1;
+    const settle = 3000;
     const delivered = () => requests().filter(row => row.child).at(-1)?.answers
       .filter(answer => answer.includes(project.marker)) ?? [];
-    // The follow-up is finished only once its result reached the model: a recorded read may still be running.
-    await stage('follow-up', () => until(() => delivered().length >= turns || rows().some(row => row.refused))
+    // The follow-up is finished only once its result reached the model: a recorded read may still be running. A
+    // refusal trial instead waits for the refusal itself, since its child's first turn answers before the correction.
+    const settled = () => (name === 'refused'
+      ? rows().some(row => row.refused)
+      : delivered().length >= turns || rows().some(row => row.refused));
+    await stage('follow-up', () => until(settled)
       .catch(error => {
         // A trial that never got there says where it stopped: the calls it recorded and what the model was asked.
         error.artifacts = { rows: readFileSync(project.events, 'utf8'), requests: requests(), host: out.slice(-2000) };
         throw error;
       }));
+    // After a refusal the question is what did *not* happen, so give a turn that was let through time to appear.
+    if (rows().some(row => row.refused)) await delay(settle);
     const seen = observations(rows(), { ...project, turns, answers: delivered() });
     return { seen, rows: readFileSync(project.events, 'utf8').trimEnd() };
   } finally {

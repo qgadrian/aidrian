@@ -1930,6 +1930,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   `${CLAUDE_JOB_DIR%/*}` does, is refused when it writes a target only running it places, by a variable or after a `cd`
   no path names; the refusal says to write to a literal path. In a shell the lexer cannot read, any write in a command
   that names it is refused. A home path with a space or a quote is never written out, so such a write is refused there.
+  Accepted residual: the variable, and the home folder of a folder change, are written out inside single quotes too, since an inner shell
+  expands them there, so a file whose own name holds `$CLAUDE_JOB_DIR` is judged as one in the job folder.
   Accepted residuals: in the scratch folder, as in the temporary folder, three kinds of write are judged only by what the text shows,
   so each can reach the records beside it: a target built at run time from plain words or a command, as `d=<scratch>; echo x > "${d%/*}/state.json"`,
   interpreter code that computes its path, and a relative link moved into the folder from elsewhere.

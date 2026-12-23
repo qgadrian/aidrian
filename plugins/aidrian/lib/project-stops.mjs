@@ -32,7 +32,7 @@
 import path from 'node:path';
 
 import { forgeFor } from './forges/index.mjs';
-import { sessionIdentity, WAIT_CALL_SECONDS } from './hosts/index.mjs';
+import { detectHost, sessionIdentity, WAIT_CALL_SECONDS } from './hosts/index.mjs';
 import { changesRequested, defaultBranch, ghError, runAutoMerge } from './pr-auto-merge.mjs';
 import { computeVerdict, currentRows } from './pr-checks.mjs';
 import { CAPS, cleanText, mergeProblem } from './project-result.mjs';
@@ -266,11 +266,13 @@ function rerunProblem(forge, repository, view, branch, runs) {
 }
 
 // `aidrian pr auto-merge --check --json` on `url`, in this process, as the session `session`: { result } or { error }.
-function autoMergeOf(project, url, { forge, session, home }) {
+// The host is the one this command's own environment names, never the ambient one: the gate refuses a caller that
+// proves no host (pr-auto-merge.mjs gateVerdict), and this call stands for the session the stop action runs as.
+function autoMergeOf(project, url, { forge, session, home, env }) {
   const out = [];
   const err = [];
   const sink = { log: (line) => out.push(String(line)), error: (line) => err.push(String(line)) };
-  const code = runAutoMerge([url, '--json'], project, { forge, session, ...(home ? { home } : {}), out: sink });
+  const code = runAutoMerge([url, '--json'], project, { forge, session, ...(home ? { home } : {}), runHost: detectHost({ env }), out: sink });
   if (code === 3 || out.length !== 1) return { error: err.join(' ').slice(0, 300) || `it exited ${code}` };
   try {
     return { result: JSON.parse(out[0]) };
@@ -333,7 +335,7 @@ export function stopAction({ project, config, run, key, env = process.env, home,
   // A merged pull request is `done` only when the result command records it merged: its own check, against this start.
   const landed = view.state === 'MERGED' ? mergeProblem({ forge, repository, pr: view.number, branch, since: Date.parse(start.at) }) : null;
   if (landed?.retry) return retry(`the forge shows it merged, and the merge check could not be read: ${landed.why}`);
-  const merged = view.state === 'OPEN' ? (autoMerge ?? ((url) => autoMergeOf(project, url, { forge, session, home })))(view.url) : null;
+  const merged = view.state === 'OPEN' ? (autoMerge ?? ((url) => autoMergeOf(project, url, { forge, session, home, env })))(view.url) : null;
   const checks = merged?.result?.effective === true && merged.result.head === view.head ? readChecks(forge, repository, view, config.github) : null;
   if (checks?.error) return answer(transientWait(rows, start.attempt, checks.error), view);
   const decision = classifyStop({ view, autoMerge: merged, checks, history: rows, attempt: start.attempt, refused: landed });

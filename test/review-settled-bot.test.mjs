@@ -41,7 +41,8 @@ test('auto-merge refuses a head whose bot pass on record is a settled answer, at
     });
     const { forge, calls } = cliForge(r.text);
     const out = [];
-    const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => null, source: () => null, runIssue: () => undefined, out: { log: (line) => out.push(line), error: (line) => out.push(line) } });
+    // The host is named: the suite unsets every host variable, and the gate refuses a caller that proves no host.
+    const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), source: () => null, runIssue: () => undefined, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, out: { log: (line) => out.push(line), error: (line) => out.push(line) } });
     const result = JSON.parse(out[0]);
     return { verdict: [code, result.reason, result.trust], result, trail: calls.some(([name]) => name === 'reviewTrail') };
   };

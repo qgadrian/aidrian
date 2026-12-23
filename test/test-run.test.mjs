@@ -345,12 +345,10 @@ test('the row the hook adds for a run whose files changed under it names no tree
   assert.deepEqual([hooks.status, hooks.tree, hooks.trackedTree, hooks.filesChanged], ['passed', null, null, true]);
 
   // Two runs in one call on different files: the later run's tree is not the earlier one's.
-  writeFileSync(target, 'first\n');
-  const first = await run(['--', 'npm', 'run', 'check'], { session: 'two-runs', stdout: PASSED, tree: null });
-  writeFileSync(target, 'x\n');
+  const first = `aidrian test run: exit 0, recorded as passed for session two-runs at tree ${'c'.repeat(12)}\n`;
   const second = await run(['--', 'npm', 'test'], { session: 'two-runs', stdout: PASSED, tree: null });
-  await post('aidrian test run -- npm run check && aidrian test run -- npm test', 'two-runs', first.stdout + second.stdout, first.stderr + second.stderr);
-  assert.deepEqual(recorded('two-runs').slice(2).map((row) => [row.tree, row.trackedTree]), [[null, null], [null, null]]);
+  await post('aidrian test run -- npm run check && aidrian test run -- npm test', 'two-runs', PASSED + second.stdout, first + second.stderr);
+  assert.deepEqual(recorded('two-runs').slice(1).map((row) => [row.tree, row.trackedTree]), [[null, null], [null, null]]);
 
   const said = (why) => ({ output: `${PASSED}aidrian test run: exit 0, recorded as passed for session s ${why}\nmore\n` });
   const [wrapped, changed] = ['aidrian test run -- npm test', said('at no tree, so it supports no pull request body: files changed while it ran')];

@@ -10,6 +10,9 @@ import test from 'node:test';
 const KNOWN = path.join(import.meta.dirname, '../scripts/known-scripts');
 const OFF = { skip: process.platform !== 'darwin' || process.env.AIDRIAN_TEST_SCRIPTS === 'real' };
 
+// Each test file is a process of its own, so the mask of the shell that runs it changes no mode here.
+process.umask(0o022);
+
 function folder(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-quick-scripts-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -47,7 +50,12 @@ test('a script written again, or made one no shell may run, never touches the kn
   rmSync(file);
   writeFileSync(file, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
   chmodSync(file, 0o755);
-  writeFileSync(file, 'plain text\n');
+  const mask = process.umask(0o077);
+  try {
+    writeFileSync(file, 'plain text\n');
+  } finally {
+    process.umask(mask);
+  }
   assert.deepEqual([lstatSync(file).isFile(), lstatSync(file).mode & 0o777, readFileSync(file, 'utf8')], [true, 0o755, 'plain text\n'], 'it stays executable, as a plain file would');
   assert.equal(readFileSync(path.join(KNOWN, 'sh'), 'utf8'), known);
 });

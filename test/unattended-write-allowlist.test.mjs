@@ -1952,6 +1952,51 @@ test('mkdir of the reviews or dispatch folder itself passes; below it, with a mo
   assert.match(ask(write(reviews))?.reason ?? '', /the review and attest records/u, 'the write tool on the folder itself');
 });
 
+// An agent read a slice of its own saved tool output from Python and was refused four times in one run, told only to
+// write the file with the file tool. OpenCode keeps saved output in a `tool-output` folder and Claude Code beside its
+// transcripts; the guard knows the first, and Codex's sessions folder, only as a home dot entry. This is the write rule
+// alone: handoff-guard.mjs hostServiceDenial still refuses a shell command that names OpenCode's data folder.
+test('a session no Human attends may read a slice of its saved tool output but never write it, and a refused read names the read route', (t) => {
+  const fx = fixture(t);
+  const ask = fx.steady();
+  const reasonOf = (input) => ask(input)?.reason ?? '';
+  const python = (code) => bash(`python3 - <<'E'\n${code}\nE`);
+  const node = (code) => bash(`node - <<'E'\n${code}\nE`);
+  const read = /to read it, use the host's file read tool with an offset and a limit, or `cat`/u;
+  const transcript = /the host's session transcripts/u;
+  const dotEntry = /a dot file or folder of the user's home folder/u;
+  for (const [file, what] of [
+    [path.join(fx.home, '.local', 'share', 'opencode', 'tool-output', 'tool_f1a2'), dotEntry],
+    [path.join(fx.home, '.claude', 'projects', '-x', SESSION, 'tool-results', 'b1.txt'), transcript],
+    [path.join(fx.home, '.codex', 'sessions', 'rollout-1.jsonl'), dotEntry],
+  ]) {
+    for (const input of [
+      python(`s=open('${file}').read()\nprint(s[1900:24000])`), python(`print(open('${file}').read()[:400])`), python(`s=open('${file}').read()\nprint(s[-400:])`),
+      node(`console.log(require('fs').readFileSync('${file}', 'utf8').slice(1900, 24000))`), bash(`cat ${file}`),
+    ]) assert.equal(ask(input), null, input.tool_input.command);
+    // Interpreter code that is no plain read: the refusal names how to read the file.
+    for (const input of [
+      python(`import json\nd=json.load(open('${file}'))\nprint(json.dumps([e['id'] for e in d]))`),
+      python(`s=open('${file}').read()\nprint(s[0:9])\nopen('${file}', 'w').write(s[0:9])`),
+      python(`s=open('${file}').read()\nprint(s[len(s):9])`), python(`s=open('${file}').read()\nprint(s[n:9])`), python(`open('${file}', 'w')`),
+      node(`const s = require('fs').readFileSync('${file}', 'utf8').slice(0, 9)\nrequire('fs').writeFileSync('${file}', s)`),
+      node(`console.log(require('fs').readFileSync('${file}', 'utf8').slice(f(), 9))`),
+    ]) {
+      const reason = reasonOf(input);
+      assert.match(reason, what, input.tool_input.command);
+      assert.match(reason, read, input.tool_input.command);
+      // A home dot entry may also be a path in text a script puts in a file, so its refusal keeps that route too.
+      assert.equal(/write the file with the file tool/u.test(reason), what === dotEntry, reason);
+    }
+    // A write by the shell or the file tool stays refused, a sliced read sent to the file among them.
+    for (const input of [bash(`echo x > ${file}`), bash(`rm ${file}`), bash(`python3 -c "print(open('${file}').read()[0:9])" > ${file}`), write(file)]) {
+      assert.match(reasonOf(input), what, input.tool_input.command ?? 'Write');
+    }
+  }
+  // A startup file is neither: its refusal keeps the file tool's route alone.
+  assert.doesNotMatch(reasonOf(python(`open('${fx.home}/.zshrc', 'a')`)), read);
+});
+
 // A host's own scratch folder under the home folder, such as a job's `tmp` in a host dot folder, is refused, and an agent
 // that read only "only the Human does" tried the same write three times in a run. The refusal names where scratch work
 // goes instead: the temporary folder and the state folder's tmp, by their paths.

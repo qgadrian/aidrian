@@ -2811,6 +2811,11 @@ The probe does not follow skill instructions or test model selection.
   review sign-off rule, finds none in a transcript and refuses.
 - The optional agent gates cannot lift a session's unattended mark when the Human types, since they read
   the Human's prompt from the transcript.
+- A `tool-output` folder in OpenCode's data folder was seen on one machine that ran 2.6.7. The unattended write rule lets `cat`,
+  a whole read, or a [slice with whole-number bounds](../hooks.md#agent-gates) of a file there pass, and refuses a write.
+  With `sessionGuards`, the local service rule still refuses an unattended session every shell command that names the data
+  folder, those reads included, so there only the file read tool reads such a file. Unknown, with no live check: whether
+  OpenCode always saves long output there, whether its files can be told apart by session, and whether a session gets a scratch folder.
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.

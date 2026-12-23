@@ -1436,6 +1436,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   in Node `require(p)`, `readFileSync(p)`, and `JSON.parse(readFileSync(p))`, each printed or not, with `p` a quoted path.
   A read may be bound to a name, as in `const r = require(p)` or `r = json.load(open(p))`, and that name printed by keys only, as `r.status`.
   The name may not be one a read calls, such as `readFileSync`, `JSON`, or `open`.
+  In Python a read, or a name bound to one, may be sliced with whole-number bounds, `[a:b]`, `[:b]`, or `[a:]`, as in
+  `print(s[1900:24000])`; in Node `.slice(a, b)` may directly follow `readFileSync(p)`. A bound may be negative. A name, a call,
+  a step, or no bound at all in a slice, a Node slice with one bound or of a bound name, and any other call on what was read
+  still count as a write.
   perl and ruby have none. Read, `cat`, and `jq` still read the files, as the block says.
 - A write to a folder that holds one of the files, such as `rm -rf .aidrian`, counts; one to the project root, such as `cp notes.md .`, does not.
   A glob counts when it may match one of the files, and so does a bracket class, such as `conf[i]g.json`, which the shell expands.
@@ -2002,7 +2006,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   | --- | --- | --- |
   | Literal targets of redirections and writing programs | placed by path | placed by the path the tool names |
   | A target built from a variable or a substitution | expanded where it can be, else judged by its names and the whole command | none: a file tool names a literal path |
-  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal | none: the text a file tool writes names no target |
+  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal; code that only reads, slices with whole-number bounds among it, passes, by the [interpreter rule](#agent-gates) of the agent gates; a refusal for a path in a host's transcript folder names only how to read it, the host's file read tool with an offset and a limit, or `cat`, and one for another dot entry of the home folder, where OpenCode and Codex keep theirs, names both routes | none: the text a file tool writes names no target |
   | Links a command makes, and a program's own config | judged by what they point at or change | none |
   | Text written into a review manifest | `pr-<n>.json` itself only by a delete, or a rename or copy of a file on disk with no top-level `reviewer` key that the same call does not write; a temporary copy by a command that names no `reviewer`; interpreter code that names the manifest is refused | `pr-<n>.json` only whole, by a Write or a patch's Add, judged as the review gate reads it; an edit in place is refused |
   | Where the host's sandbox stands | outside the guard: a confined session's Bash also runs in the host's sandbox | the file tools run outside the sandbox, held by this hook alone |

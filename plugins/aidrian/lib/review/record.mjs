@@ -91,8 +91,13 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   const judged = released.size && counted && verdictsText === null ? before : {};
   const judgments = Object.fromEntries(['files', 'verdicts', 'contracts', 'cross_notes'].filter((key) => judged[key] !== undefined).map((key) => [key, judged[key]]));
   const rulings = Object.fromEntries(['ruled', 'carried'].filter((key) => before?.[key]).map((key) => [key, listOf(before[key]).filter((finding) => isObject(finding) && !holdsMerge(finding))]));
-  // What the review bot answered stays on its pass while it counts for the head: a session's word never replaces it.
-  const answered = before?.bot && (counted || countedFor(state, head).includes(before)) ? { bot: before.bot } : {};
+  // What the review bot answered stays on its pass while it counts for the head: a session's word never replaces it, nor
+  // takes it to another head. Only a pass the step dispatched there, as a fallback for the bot, ends the earlier answer.
+  const standing = before?.bot && countedFor(state, head).includes(before);
+  if (before?.bot && !standing && note?.head !== head) {
+    throw new Error(`pass ${pass} holds the review bot's answer on ${String(before.head).slice(0, 7)}, and no review step asked for that pass on ${head.slice(0, 7)}: run \`aidrian pr review ${pr}\` on that head first`);
+  }
+  const answered = standing ? { bot: before.bot } : {};
   const files = note?.files ?? null;
   const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a

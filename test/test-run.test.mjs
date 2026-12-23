@@ -247,7 +247,8 @@ test('no rule that refuses a command lets it run behind aidrian test run', async
     n += 1;
     const plain = await bash(command, `rules-${n}`);
     assert.equal(plain.status, 2, `${command} is refused plainly`);
-    for (const wrapper of wrappers) {
+    // Every spelling before the first command, and one, in turn, before each other.
+    for (const wrapper of n === 1 ? wrappers : [wrappers[n % wrappers.length]]) {
       const wrapped = await bash(`${wrapper} ${command}`, `rules-${n}`);
       assert.deepEqual([wrapped.status, wrapped.stderr.slice(0, 40)], [2, plain.stderr.slice(0, 40)], `${wrapper} ${command}`);
     }

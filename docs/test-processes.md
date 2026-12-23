@@ -16,9 +16,12 @@ it logs as the file exits, if it can. A file that started and left no row fails 
 and so does a log the script cannot read, or one removed or replaced, folder and all, after a file started: the script
 holds the log open from before the run, so it still sees the starts. A lost row never passes as a file within its budget,
 and a run that selected no test file still passes.
+Its `"other"`, of the same shape, caps the processes that are not git, such as a hook, the CLI, or a fake program: each costs
+about 135 ms against 9 ms for a git call, so one budget for both would let a file trade the cheap kind for the dear one.
 There is no budget on seconds, since one commit's time varies by more than half between runners.
 
 Each entry is 1.5 times the largest count seen for the file, rounded up to the next 50, and only a file above 300 has one.
+An `other` entry is 1.5 times that count, rounded up to the next 25, and only a file whose entry would be above the default, 100, has one.
 The counts come from one local run of the branch merged with main, since CI checks that merge, and from the pull
 request's `Tests (Node N, S/2)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,

@@ -59,5 +59,29 @@
     "unattended-write-allowlist.test.mjs": 2450,
     "version.test.mjs": 400,
     "worktree-cleanup.test.mjs": 2250
+  },
+  "other": {
+    "default": 100,
+    "files": {
+      "dispatch-log.test.mjs": 150,
+      "guard-budget.test.mjs": 125,
+      "jsonl.test.mjs": 150,
+      "lesson-inbox.test.mjs": 175,
+      "lesson-signals.test.mjs": 125,
+      "project-kept.test.mjs": 150,
+      "project-limit.test.mjs": 175,
+      "project-parallel.test.mjs": 125,
+      "project-result.test.mjs": 225,
+      "project-run-report.test.mjs": 175,
+      "project-start-codex.test.mjs": 625,
+      "project-start-gate.test.mjs": 400,
+      "project-start-sandbox.test.mjs": 125,
+      "review-settled.test.mjs": 275,
+      "session-length.test.mjs": 175,
+      "session-snapshot-links.test.mjs": 125,
+      "session-snapshot.test.mjs": 400,
+      "shell-init.test.mjs": 175,
+      "version.test.mjs": 175
+    }
   }
 }

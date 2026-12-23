@@ -13,7 +13,8 @@
 // Budget: each test file that ran may start at most its budget of child processes, its git calls and its others
 // together, as test/child-process-budget.json under the folder the run starts in sets it:
 // { "default": 300, "files": { "<name>.test.mjs": <count> } }, a file with no entry held to the default, and every
-// file to 300 when the budget file is missing. A run whose runner passed exits 1 when a file that ran is over its
+// file to 300 when the budget file is missing. Its "other", of the same shape, caps the processes that are not git, which
+// cost about fifteen times a git call each; without it they count toward the first budget alone. A run whose runner passed exits 1 when a file that ran is over its
 // budget, naming each such file and the two ways out on stderr, or when the budget file cannot be read. It exits 1 too
 // when a file that started left no row, naming the file, or when the log cannot be read, as when it was removed or
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
@@ -92,7 +93,7 @@ function formatTable(rows) {
   ].join('\n');
 }
 
-// The budget file's { default, files }, read from the folder the run starts in. Missing, every file has the default;
+// The budget file's { default, files, other }, read from the folder the run starts in. Missing, every file has the default;
 // unreadable or of the wrong shape, it throws.
 function readBudget() {
   let text;
@@ -104,9 +105,10 @@ function readBudget() {
   }
   const budget = JSON.parse(text);
   const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-  const counts = plain(budget) && plain(budget.files) ? [budget.default, ...Object.values(budget.files)] : [];
-  if (!counts.length || !counts.every((count) => Number.isInteger(count) && count >= 0)) {
-    throw new Error('it is not { "default": <count>, "files": { "<name>.test.mjs": <count> } }');
+  const whole = (count) => Number.isInteger(count) && count >= 0;
+  const holds = (part) => plain(part) && plain(part.files) && [part.default, ...Object.values(part.files)].every(whole);
+  if (!holds(budget) || (budget.other !== undefined && !holds(budget.other))) {
+    throw new Error('it is not { "default": <count>, "files": { "<name>.test.mjs": <count> } }, with an "other" of that shape or none');
   }
   return budget;
 }
@@ -126,9 +128,12 @@ function rowsLost(lines) {
 function overBudget(rows, budget) {
   return rows.filter(isRow).flatMap((row) => {
     const name = path.basename(row.file);
-    const allowed = budget.files[name] ?? budget.default;
+    const allowed = (part) => part.files[name] ?? part.default;
     const count = row.git + row.other;
-    return count > allowed ? [`${row.file} started ${count} child processes (${row.git} git, ${row.other} other), over its budget of ${allowed} in ${BUDGET_FILE}.`] : [];
+    return [
+      ...(count > allowed(budget) ? [`${row.file} started ${count} child processes (${row.git} git, ${row.other} other), over its budget of ${allowed(budget)} in ${BUDGET_FILE}.`] : []),
+      ...(budget.other && row.other > allowed(budget.other) ? [`${row.file} started ${row.other} child processes other than git, over its "other" budget of ${allowed(budget.other)} in ${BUDGET_FILE}.`] : []),
+    ];
   });
 }
 

@@ -385,7 +385,7 @@ export function checkRows({
 // to no tree, so the files as they are after the call are not the ones it ran on: { filesChanged } or {}; null for any
 // other call. `run` is the call's { output, persisted }. The line can be faked, and that only costs a row its tree.
 const OWN_RUN = /\btest\s+(?:run\s+--|changed\b)/u;
-const NO_TREE = /^aidrian test (?:changed|run): exit \d+, recorded as \w+ for session \S+ at no tree, .*$/mu;
+const NO_TREE = /^aidrian test (?:changed|run): exit \d+, (?:recorded as \w+ for session \S+|not recorded: .*) at no tree, .*$/mu;
 export function treelessRun(command, { output, persisted = null }) {
   if (!OWN_RUN.test(shellPlain(command))) return null;
   const [line] = NO_TREE.exec(outputText(output, persisted) ?? '') ?? [];
@@ -393,9 +393,9 @@ export function treelessRun(command, { output, persisted = null }) {
   return line.endsWith(FILES_CHANGED) ? { filesChanged: true } : {};
 }
 
-// The start of each tree aidrian's own last lines say it recorded the runs of that call at: the files may change again
+// The start of each tree aidrian's own last lines say the runs of that call ran at: the files may change again
 // before the hook reads them, or between two runs, and then the hook's rows name no tree.
-const AT_TREE = /^aidrian test (?:changed|run): exit \d+, recorded as \w+ for session \S+ at tree ([0-9a-f]{12})$/gmu;
+const AT_TREE = /^aidrian test (?:changed|run): exit \d+, (?:recorded as \w+ for session \S+|not recorded: .*) at tree ([0-9a-f]{12})$/gmu;
 export function statedTrees(command, { output, persisted = null }) {
   if (!OWN_RUN.test(shellPlain(command))) return [];
   return [...(outputText(output, persisted) ?? '').matchAll(AT_TREE)].map(([, tree]) => tree);

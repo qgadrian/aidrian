@@ -104,8 +104,9 @@ function record({ line, cwd, project, config, session, ran, before, tree }) {
   if (!rows.length) return 'not recorded: its words name no test run';
   const state = stateDir(project, { config });
   const folder = sessionFolder(state, session, { checkouts: projectCheckouts(project) });
-  if (!folder || !appendCheckRuns(folder, rows)) return `not recorded: this shell cannot write the session's folder under ${state}, as in a sandbox`;
-  const recorded = `recorded as ${rows[0].status} for session ${session}`;
+  // The files' tree is said either way: a hook may write its own row of a run this shell could not record.
+  const recorded = folder && appendCheckRuns(folder, rows) ? `recorded as ${rows[0].status} for session ${session}`
+    : `not recorded: this shell cannot write the session's folder under ${state}, as in a sandbox, and it ran`;
   if (same) return `${recorded} at tree ${after.tree.slice(0, 12)}`;
   return `${recorded} at no tree, so it supports no pull request body: ${read ? FILES_CHANGED : 'git could not read the files'}`;
 }

@@ -155,7 +155,7 @@ test('a run it cannot record says why, and keeps the command\'s status', async (
     [{ env: unnamed }, /not recorded: the host names no session to this shell\n$/u],
     [{ env: claude('../up') }, /not recorded: the host names no session to this shell\n$/u],
     [{ session: 'loose', cwd: loose }, /not recorded: this folder is in no project aidrian knows\n$/u],
-    [{ env: { ...claude('sealed'), XDG_STATE_HOME: sealed } }, /not recorded: this shell cannot write the session's folder under .*, as in a sandbox\n$/u],
+    [{ env: { ...claude('sealed'), XDG_STATE_HOME: sealed } }, /not recorded: this shell cannot write the session's folder under .*, as in a sandbox, and it ran at tree [0-9a-f]{12}\n$/u],
     [{ session: 'broken', tree: () => { throw new Error('no temporary folder'); } }, /not recorded: no temporary folder\n$/u],
   ]) {
     const ran = await run(['--', 'npm', 'test'], { status: 3, stdout: PASSED, ...options });
@@ -349,6 +349,11 @@ test('the row the hook adds for a run whose files changed under it names no tree
   const second = await run(['--', 'npm', 'test'], { session: 'two-runs', stdout: PASSED, tree: null });
   await post('aidrian test run -- npm run check && aidrian test run -- npm test', 'two-runs', PASSED + second.stdout, first + second.stderr);
   assert.deepEqual(recorded('two-runs').slice(1).map((row) => [row.tree, row.trackedTree]), [[null, null], [null, null]]);
+
+  // A shell that cannot write the session's folder still says the files changed, and the hook, which can, holds its row to it.
+  const unsaved = `aidrian test run: exit 0, not recorded: this shell cannot write the session's folder under /s, as in a sandbox, and it ran at no tree, so it supports no pull request body: files changed while it ran\n`;
+  await post('aidrian test run -- npm run check', 'unsaved', PASSED, unsaved);
+  assert.deepEqual(recorded('unsaved').map((row) => [row.tree, row.trackedTree, row.filesChanged]), [[null, null, true]]);
 
   const said = (why) => ({ output: `${PASSED}aidrian test run: exit 0, recorded as passed for session s ${why}\nmore\n` });
   const [wrapped, changed] = ['aidrian test run -- npm test', said('at no tree, so it supports no pull request body: files changed while it ran')];

@@ -18,7 +18,8 @@
 //      addition of its new one, and none is one that instructs an AI session or runs in CI (GUARDED_PATHS, every host's
 //      instruction files among them), or a knowledge doc the start hook loads into every session, or a file of the knowledge folder that names
 //      them, as the default branch commits its indexes (startDocs), which must be readable, unless both branches commit
-//      `github.autoMerge.includeGuardedPaths` true, which lifts those refusals alone, never for a policy
+//      `github.autoMerge.includeGuardedPaths` true, which lifts those refusals alone, never for a workflow or action
+//      path (WORKFLOW_PATHS), which no key and no branch lifts, and never for a policy
 //      file (POLICY_PATHS). None, with the key on or off, is one of the files the gate reads its policy from,
 //      including a folder the pointer file names (branchPolicies' policyFiles), unless both branches also commit
 //      `github.autoMerge.includePolicyFiles` true, which lifts those two refusals too (includesPolicyFiles). `gh pr view` lists at most 100 files,
@@ -141,7 +142,7 @@ import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
-import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
+import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, isWorkflowPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf, repoFlag } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
@@ -654,7 +655,12 @@ const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
 // startDocs read it: a doc or index file of it is guarded too, and an unreadable answer is off, as no list would be
 // whole. `pluginRepository` is whether the project is the plugin's own repository, whose release script is guarded too
 // (PLUGIN_REPOSITORY_PATHS). `includeGuardedPaths` lifts only the guarded-path refusals, these included, the team having
-// accepted that risk on both branches, and never for a policy file (POLICY_PATHS), unless `includePolicyFiles` is on as
+// accepted that risk on both branches, and never for a workflow or action path (project.mjs WORKFLOW_PATHS), which is
+// refused first and which no key, no branch, and no lift releases: the gate's whole verdict rests on the check
+// conclusions those files emit, so a pull request that rewrites one and merges on its own green would be its own
+// witness. That carve-out refuses a change under `.github/workflows` or `.github/actions`, at the repository root or at
+// the project root, and permits every other path the lift releases, a `SKILL.md` and a host's instruction file
+// included. Nor is a policy file (POLICY_PATHS) lifted, unless `includePolicyFiles` is on as
 // well (includesPolicyFiles): then neither a policy file nor one of `policyFiles` is refused. Alone it lifts nothing.
 // `holdRelease` keeps the release script and the release workflow (PLUGIN_RELEASE_WORKFLOW) refused under both lifts: a
 // merge from another project never merges them (review/from-projects.mjs), while the plugin repository's own merges keep
@@ -675,6 +681,12 @@ export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuar
     if (holdRelease && releaseLine) return releaseLine;
     const workflow = holdRelease && pluginRepository && files.find(({ path }) => PLUGIN_RELEASE_WORKFLOW.test(path));
     if (workflow) return `it changes ${JSON.stringify(workflow.path)}, the plugin repository's release workflow, which holds the write token`;
+    // Then every workflow and action, which this lift never releases: after the release hold alone, so that route keeps
+    // its own sentence about the write token, and before every other lift, so no key reaches past this one.
+    const circular = files.find(({ path: file }) => isWorkflowPath(file) || isWorkflowPath(file.slice(prefix.length)));
+    if (circular) {
+      return `it changes ${JSON.stringify(circular.path)}, a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through`;
+    }
     if (includePolicyFiles) return null;
     const policy = files.find(({ path }) => isPolicyPath(path));
     if (policy) return `it changes ${JSON.stringify(policy.path)}, a policy file of aidrian, which includeGuardedPaths never lets through`;

@@ -118,6 +118,19 @@ export const knowledgeIn = (configFile) => `${path.posix.dirname(configFile)}/kn
 // paths it read on each branch (pr-auto-merge.mjs branchPolicies). Not configurable.
 export const POLICY_PATHS = /(?:^|\/)(?:\.aidrian\/config\.json|\.aidrian\.json|\.aidrian\.local\.json|\.aidrian)$/iu;
 
+// The paths that produce CI's verdicts, from the top of the repository or from a project root: the forge's workflow
+// folder and the actions a workflow calls. A guarded path (GUARDED_PATHS) like any other, and the one kind
+// `github.autoMerge.includeGuardedPaths` never lifts, carved out exactly as POLICY_PATHS is (pr-auto-merge.mjs
+// pathsProblem, and the merge guard through it): every check conclusion the gate trusts is emitted by these files, so a
+// pull request that rewrites them and merges on the green it wrote for itself is its own witness. The carve-out refuses
+// a change to a workflow or an action under those folders, and nothing else: every other path the lift releases, such
+// as a `SKILL.md` or an instruction file, still merges under it. Not configurable, by no key and on no branch.
+export const WORKFLOW_PATHS = /^\.github\/(?:workflows|actions)(?:\/|$)/iu;
+
+// Whether `file`, from the top of the repository or from a project root, is a workflow path (WORKFLOW_PATHS), as it is
+// or by its fold, as isGuardedPath asks it of a guarded path.
+export const isWorkflowPath = (file) => WORKFLOW_PATHS.test(file) || WORKFLOW_PATHS.test(foldPath(file));
+
 // The fold every guard compares a refused path by, defined in fs.mjs, so the host adapters use it without this module.
 export { foldPath };
 

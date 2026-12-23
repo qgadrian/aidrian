@@ -201,7 +201,9 @@ test('neverMerged judges each changed file by the paths check alone, and the poi
   const files = (...paths) => paths.map((path) => ({ path, changeType: 'MODIFIED' }));
   assert.equal(neverMerged(files('src/app.js', 'docs/readme.md'), '', policies({})), null);
   assert.deepEqual(neverMerged(files('src/app.js', '.github/workflows/ci.yml'), '', policies({})), { path: '.github/workflows/ci.yml', why: 'it changes ".github/workflows/ci.yml", which instructs AI sessions, or decides CI\'s verdict or auto-merge' });
-  assert.equal(neverMerged(files('.github/workflows/ci.yml'), '', policies({ includeGuardedPaths: true })), null);
+  // This read null until the workflow carve-out: a run now knows the Human merges its workflow changes, lift or no lift.
+  assert.equal(neverMerged(files('.github/workflows/ci.yml'), '', policies({ includeGuardedPaths: true })).path, '.github/workflows/ci.yml');
+  assert.equal(neverMerged(files('SKILL.md'), '', policies({ includeGuardedPaths: true })), null, 'its other guarded paths still merge');
   assert.equal(neverMerged(files('.aidrian/config.json'), '', policies({ includeGuardedPaths: true })).path, '.aidrian/config.json');
   assert.equal(neverMerged(files('.aidrian/config.json'), '', policies({ includeGuardedPaths: true, includePolicyFiles: true })), null);
   assert.match(neverMerged(files('.AIDRIAN.json'), '', policies({ includeGuardedPaths: true, includePolicyFiles: true })).why, /the pointer file that locates the config/u);

@@ -2068,6 +2068,14 @@ the review bot, waives only this machine's reviewers' findings of `medium` sever
 bot passed the head, so a waived merge meets both checks below as any other does. The guard reads the review trail once
 for both: the waiver's read serves merge trust.
 
+Whoever attends it, a change under `.github/workflows` or `.github/actions`, at the repository root or the project root,
+never merges through `aidrian pr auto-merge` or past the merge guard while
+[`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on: those files emit the check conclusions the gate's
+whole verdict is read from, so a pull request that changes one and merges on the green it wrote for itself would be its
+own witness. Both refuse it with one sentence that names the file, before they read a single check conclusion, and no
+key, branch, or lift turns that off; the Human merges it by hand. Every other guarded path the key releases still
+merges under it.
+
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
 cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. The guard reads the

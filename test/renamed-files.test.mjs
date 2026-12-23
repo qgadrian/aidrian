@@ -103,7 +103,12 @@ judging('a file renamed out of, or into, a guarded, policy, or start-document pa
 
   // With the lift on, a guarded path passes on both sides, and a policy file on neither.
   const lifted = { text: JSON.stringify(configOf({ github: { ...CHECKS, autoMerge: LIFTED } })) };
-  bothAllow(judge(t, r, [['AGENTS.md', 'docs/a.md'], ['docs/ci.yml', '.github/workflows/ci.yml']], lifted), 'guarded paths under includeGuardedPaths');
+  bothAllow(judge(t, r, [['AGENTS.md', 'docs/a.md'], ['docs/b.md', 'SKILL.md']], lifted), 'guarded paths under includeGuardedPaths');
+  // A rename into or out of a workflow path is refused under the lift too: the carve-out no key lifts. Both halves of
+  // the rename are judged, so the deletion of the old workflow path refuses as the addition of a new one does.
+  const CIRCULAR = (file) => `it changes ${JSON.stringify(file)}, a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through`;
+  bothRefuse(judge(t, r, [['docs/ci.yml', '.github/workflows/ci.yml']], lifted), CIRCULAR('.github/workflows/ci.yml'), 'into a workflow, lifted');
+  bothRefuse(judge(t, r, [['.github/workflows/ci.yml', 'docs/ci.yml']], lifted), CIRCULAR('.github/workflows/ci.yml'), 'out of a workflow, lifted');
   const config = '.aidrian/config.json';
   bothRefuse(judge(t, r, [[config, 'docs/plain.json']], lifted), POLICY(config), 'out of a policy file, lifted');
   bothRefuse(judge(t, r, [['docs/plain.json', config]], lifted), POLICY(config), 'into one, lifted');

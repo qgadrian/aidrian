@@ -159,6 +159,24 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
   assert.deepEqual(calls, []);
 });
 
+// The circular-trust refusal (acceptance test T6), on the guard's side: the merge guard and `aidrian pr auto-merge`
+// judge paths by the one function (pr-auto-merge.mjs pathsProblem), so a workflow change that the gate refuses is
+// refused to a session's own `gh pr merge` too, with the team's lift committed on both branches.
+test('a workflow change is refused by the merge guard as by auto-merge, even under includeGuardedPaths on both branches', (t) => {
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, includeGuardedPaths: true } } }));
+  r.record(forged());
+  const CIRCULAR = /it changes "\.github\/workflows\/ci\.yml", a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through/u;
+  const workflow = trailOf(r.text, changing('.github/workflows/ci.yml'));
+  assert.match(merge(r, MERGE, { trail: workflow }) ?? '', CIRCULAR, 'the merge guard');
+  const gate = autoMerge(t, r, { trail: workflow, files: ['.github/workflows/ci.yml'] });
+  assert.deepEqual([gate.code, gate.result.reason], [1, 'paths'], 'auto-merge');
+  assert.match(gate.result.why, CIRCULAR, 'the same sentence');
+  // Narrow, for both: the lift still releases the other guarded paths it has always released.
+  const skill = trailOf(r.text, changing('SKILL.md'));
+  assert.equal(merge(r, MERGE, { trail: skill }), null, 'the merge guard lets a SKILL.md through');
+  assert.equal(autoMerge(t, r, { trail: skill, files: ['SKILL.md'] }).code, 0, 'auto-merge lets a SKILL.md through');
+});
+
 test('no record at all is no way around it: an unattended merge with none still needs the bot`s verdict', (t) => {
   const r = repo(t);
   assert.match(merge(r, MERGE, { trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);

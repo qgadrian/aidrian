@@ -90,7 +90,7 @@ Apply this authority check before the steps below:
 - Unless an active hook can verify the Human's exact answer, never run `--by human` or post a limited comment.
   A question tool, a chat reply or silence gives no such authority. For a limited comment, leave it in `tmp`,
   show it and give the Human the `post` command for their own shell. For every Human decision, list the
-  question and command for that shell. Skip those questions and commands even in an attended session.
+  question and commands of the item's `ask` in `items --json` for that shell. Skip those questions and commands even in an attended session.
 - Where a hook verifies answers, ask with the verified question tool (such as `AskUserQuestion`).
   For outside contributions, only an explicit verified `Post` permits a limited post. A refusal ends posting.
 

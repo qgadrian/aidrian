@@ -2062,6 +2062,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /only an explicit verified `Post` permits a limited post/u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
+  // The question and the labels are the ones `items` prints, so the rule takes the first answer; the command is literal.
+  assert.match(skill, /Ask with the item's `ask` from `items '<pr>' --json`: its `question` word for word, and the `label` of the `options`/u);
+  assert.match(skill, /with the URL, the id, and the decision written out: the hook refuses one it cannot read/u);
   // The command holds a placeholder, never the decisions joined with `|`, which a shell runs as a pipeline; the decisions
   // a choice takes are listed apart, each with the value it needs, so a session asks the Human for it.
   assert.ok(skill.includes("`aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`"), 'the answer command holds a placeholder');

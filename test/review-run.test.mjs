@@ -1112,6 +1112,7 @@ test('a bot answer held by its card, recorded with no word on its threads, is re
   const held = await r.step({ codex: off, awaitBot: card });
   assert.deepEqual([held.status, held.open[0].threads_open], ['fix_required', undefined]);
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });
+  assert.equal(readLocalState(r.project, 7).passes['engine:pr-bot'].open, 1, 'the record keeps the finding the bot holds');
   const still = await r.step({ codex: off, awaitBot: card });
   assert.equal(still.status, 'fix_required', 'an attest does not answer for the bot');
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: 'engine:pr-bot', head: held.head, reviewer: 'pr-bot', findings: 1, fixed: 1 });

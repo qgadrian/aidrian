@@ -103,8 +103,11 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
   }
   // `of` keeps the commit the bot answered on once the attest names a later head.
   const answered = standing ? { bot: sameCommit(before.head, head) ? before.bot : { of: before.head, ...before.bot } } : {};
+  // Nor does it close a finding the bot's answer holds: the pass keeps one open, a floor, until the bot answers again.
+  const left = findings - fixed - accepted;
+  const kept = left < 1 && answered.bot?.holds_finding === true ? { open: 1, floor: true } : { open: left };
   const files = note?.files ?? null;
-  const result = { head, reviewer, files, findings, open: findings - fixed - accepted, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
+  const result = { head, reviewer, files, findings, ...kept, verdicts, ...report, ...judgments, list: itemized?.list ?? (before?.head === head ? before.list : null), ...(itemized ? { itemized: true } : {}), ...rulings, ...answered };
   // Ids come from the one function that writes them (findings.mjs recordFindings). Attest mints one only into a record a
   // step has floored, for a pass that step dispatched: elsewhere a finding keeps the id of its match in the pass's prior
   // list, and the rest wait for the next step. A returned id counts only among the ids the dispatch note says the pass's

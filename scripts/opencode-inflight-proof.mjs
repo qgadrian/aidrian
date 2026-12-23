@@ -120,13 +120,14 @@ export async function startHost(dir, env) {
   return host;
 }
 
-export async function stopHost(host, ms = 3000) {
-  if (!host || host.exitCode !== null || host.signalCode !== null) return;
+async function terminate(host, ms) {
   for (const signal of ['SIGTERM', 'SIGKILL']) {
+    if (host.exitCode !== null || host.signalCode !== null) return;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
     try {
       if (!host.kill(signal)) break;
+      if (host.exitCode !== null || host.signalCode !== null) return;
       await once(host, 'exit', { signal: controller.signal });
       return;
     } catch (error) {
@@ -135,11 +136,27 @@ export async function stopHost(host, ms = 3000) {
       clearTimeout(timer);
     }
   }
-  host.unref();
-  host.stdin.destroy();
-  host.stdout.destroy();
-  host.stderr.destroy();
-  throw new Error('Private server shutdown failed');
+  if (host.exitCode === null && host.signalCode === null) throw new Error('Private server still running');
+}
+
+// Only the revision proof needs confirmation that the child's pipes also closed.
+export async function stopHost(host, ms = 3000, closed) {
+  if (!host) return;
+  let timer;
+  try {
+    await terminate(host, ms);
+    if (!closed) return;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Private server pipes still open')), ms);
+    });
+    await Promise.race([closed, timeout]);
+  } catch {
+    host.unref();
+    for (const pipe of [host.stdin, host.stdout, host.stderr]) pipe?.destroy();
+    throw new Error('Private server shutdown failed');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function run() {

@@ -13,7 +13,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { loaded, verifyReference } from './opencode-installed-catalog-proof.mjs';
 import { listeningURL } from './opencode-shell-create-proof.mjs';
+import { stopHost } from './opencode-inflight-proof.mjs';
 import { reminder } from './opencode-prompt-proof.mjs';
 import { idleSample, model, verifyHost, verify as verifyCompaction } from './opencode-compaction-proof.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
@@ -33,6 +35,11 @@ export const command = 'if test -f "$HOME/revisions"; then set -- "${PATH%%:*}";
 
 const references = ['brief-template.md', 'brief-reread.md'].map(name => `skills/session-handoff/references/${name}`);
 const handoffFiles = ['skills/session-handoff/SKILL.md', ...references, 'skills/session-continue/SKILL.md'];
+
+// The knowledge skill and the one reference its body names. An upgrade must reach both in the original session.
+const knowledgeBase = 'skills/knowledge';
+const knowledgeReference = 'references/code-style.md';
+const knowledgeFiles = [`${knowledgeBase}/SKILL.md`, `${knowledgeBase}/${knowledgeReference}`];
 
 const bash = 'hook-bash.mjs';
 const gate = 'hook-agent-gates.mjs';
@@ -83,7 +90,7 @@ export function verifyInstall(dir, paths, trace, results, pinnedRoot) {
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
   assert.ok(ids.length, new ProbeFailure('empty Git agent catalog'));
   verifyPackage(dir, paths, hooks, ['opencode/agents.generated.json', 'opencode/agents.mjs', 'opencode/agent-export.mjs',
-    ...ids.map(id => `opencode/agents/${id}.md`)]);
+    ...knowledgeFiles, ...ids.map(id => `opencode/agents/${id}.md`)]);
 }
 
 export function verifyDefaultAgents(tools) {
@@ -343,7 +350,7 @@ export function verifyPrompt(dir, paths, trace, turns) {
   }
 }
 
-function observePath(dir) {
+function observePath(dir, revision = false) {
   const observer = path.join(dir, 'observer');
   mkdirSync(observer);
   writeFileSync(path.join(observer, 'package.json'), JSON.stringify({ name: 'path-probe', type: 'module', exports: { '.': './server.mjs' } }));
@@ -356,8 +363,35 @@ function observePath(dir) {
           !entries.some(entry => entry.endsWith('/node_modules/aidrian/bin'));
         appendFileSync(new URL('../before', import.meta.url), valid ? 'present' : 'unexpected');
       });
+      // The session each tool call ran in, so a fresh root can never stand in for the original one.
+      if (${Boolean(revision)}) await ctx.tool.hook('execute.before', async ({ sessionID, tool }) => {
+        const session = await ctx.session.get({ sessionID });
+        appendFileSync(new URL('../roots', import.meta.url), JSON.stringify({
+          sessionID, id: session.id, parentID: session.parentID ?? null, directory: session.directory ?? null,
+          location: ctx.location.directory, version: ctx.app.version, pid: process.pid, tool,
+        }) + '\\n');
+      });
     } };`);
   return observer;
+}
+
+// The pinned turn, the turn after the update, and, on a tracking branch, the original root resumed on the same server.
+// Only the fresh turns carry the handoff sequence; the resume issues the knowledge pair alone.
+export function revisionPhases(tag) {
+  const fresh = ['call_0', 'call_1', 'call_2', 'call_3', 'call_probe'];
+  return [
+    { name: 'pinned', prompt: 'Run the pinned probe', expect: 'first', handoff: true },
+    { name: 'updated', prompt: 'Run the updated probe', expect: tag ? 'first' : 'second', handoff: true },
+    ...tag ? [] : [{ name: 'resumed', prompt: 'Resume the installed probe', expect: 'second', handoff: false }],
+  ].map(phase => ({
+    ...phase,
+    ids: [...phase.handoff ? fresh : [], `call_${phase.name}_skill`, `call_${phase.name}_reference`],
+    tools: [...phase.handoff ? ['skill', 'read', 'read', 'skill', 'shell'] : [], 'skill', 'read'],
+    call(installed, results, expected) {
+      if (phase.handoff && results.length < fresh.length) return handoffCall(installed, results);
+      return knowledgeCall(installed, results.slice(phase.handoff ? fresh.length : 0), expected);
+    },
+  }));
 }
 
 export function verifyStopCandidate(dir, paths, trace, observations) {
@@ -457,6 +491,150 @@ export function handoffReminder(messages) {
   return parts.some(part => part.type === 'text' && typeof part.text === 'string' && part.text.includes(expectedReminder));
 }
 
+// The version of the package that is actually installed, read from the observed root, never from a ref,
+// a release note, the update command's output or a directory name.
+export function packageVersion(root) {
+  const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.match(version ?? '', /^\d+\.\d+\.\d+/u, new ProbeFailure('unexpected installed package version'));
+  return version;
+}
+
+// The immutable expectation for one revision: what the original session must deliver after the host updates.
+export function expectation(root, commit) {
+  const [skill, reference] = knowledgeFiles.map(name => readFileSync(path.join(root, name), 'utf8'));
+  return { commit, version: packageVersion(root), skill, reference };
+}
+
+export function verifyUpgrade(first, second) {
+  for (const field of ['commit', 'version', 'skill', 'reference']) {
+    if (first[field] === second[field]) throw new ProbeFailure(`unchanged ${field} after the update`);
+  }
+}
+
+// Both calls of the knowledge pair, built only from the verified installed root and the relative path
+// the installed body names. A path the host returns is never followed.
+export function knowledgeCall(installed, results, expected) {
+  if (results.length) verifyKnowledge(installed, results, expected);
+  if (!results.length) return ['skill', { id: 'knowledge' }];
+  if (results.length === 1) return ['read', { path: path.join(installed, knowledgeBase, knowledgeReference) }];
+  return undefined;
+}
+
+export function verifyKnowledge(installed, results, expected, pair = false) {
+  if (pair && results.length < 2) throw new ProbeFailure('incomplete knowledge pair');
+  if (results.length > 2) throw new ProbeFailure('unexpected knowledge reply');
+  const base = path.join(installed, knowledgeBase);
+  const skill = readFileSync(path.join(base, 'SKILL.md'), 'utf8');
+  const reference = readFileSync(path.join(base, knowledgeReference), 'utf8');
+  if (packageVersion(installed) !== expected.version) throw new ProbeFailure('installed package version differs from the captured revision');
+  if (skill !== expected.skill) throw new ProbeFailure('installed knowledge skill differs from the captured revision');
+  if (reference !== expected.reference) throw new ProbeFailure('installed knowledge reference differs from the captured revision');
+  const content = skill.slice(skill.indexOf('\n---\n\n') + 6).trimEnd();
+  if (!content.includes(knowledgeReference)) throw new ProbeFailure('installed skill body names no reference');
+  // One fixed verdict per distinguishable condition, so a failed authorized run names what went wrong.
+  if (results.length) {
+    if (!results[0].includes(`\n\nBase directory for this skill: ${base}\n`)) {
+      throw new ProbeFailure('unexpected installed knowledge base');
+    }
+    try {
+      loaded(results[0], { id: 'knowledge', content, base });
+    } catch {
+      throw new ProbeFailure('unexpected installed knowledge body');
+    }
+  }
+  if (results.length < 2) return;
+  const numbered = results[1].split('\n').filter(line => /^\d+: /u.test(line));
+  if (numbered.length !== reference.trimEnd().split('\n').length) {
+    throw new ProbeFailure('unexpected installed reference line count');
+  }
+  try {
+    verifyReference(results[1], reference);
+  } catch {
+    throw new ProbeFailure('unexpected installed reference numbering');
+  }
+}
+
+// The resumed turn may not load a different package. Whether the installation was initialised again
+// is recorded for the verdict rather than assumed. On OpenCode 2.6.7 the resumed turn also runs the native
+// prompt-context names reminder; anything beyond these scripts, and any non-zero exit, stays a failure.
+const resumedScripts = [...hooks, 'names-reminder.mjs'];
+
+// What the resumed trace establishes. Only a registration (`setup` with a registered hook) or a run of the start
+// hook shows the installation initialised again. Every other outcome, including an absent trace, is inconclusive:
+// the bridge also leaves no start behind when its Node program is missing (`off`), when OpenCode refuses a hook
+// (`unregistered`), when registration produced nothing (`failed`), or when the start routes are held (`skip`).
+// No outcome may read silence as a session that kept the upgrade.
+export const restartNotes = {
+  setup: 'The resumed turn registered the bridge again, so the installation was initialised again.',
+  run: 'The resumed turn ran the session start hook again, so the bridge re-initialised the installation.',
+  skip: 'The resumed turn held its session start routes, which establishes only that initialisation was attempted: whether the original session kept the upgrade is inconclusive.',
+  failed: 'The resumed turn registered no hook at setup, so whether the original session kept the upgrade is inconclusive.',
+  unregistered: 'The resumed turn lost a hook registration, so whether the original session kept the upgrade is inconclusive.',
+  off: 'The resumed turn found no Node program for the hooks, so whether the original session kept the upgrade is inconclusive.',
+  none: 'The resumed turn left no session start trace, which does not distinguish a session that kept the upgrade from unavailable routes or a failed registration: inconclusive.',
+};
+
+export function verifyResumed(trace, paths, installed) {
+  const runs = trace.filter(row => row.step === 'run');
+  const unexpected = runs.find(row => !(resumedScripts.includes(row.script) && row.status === 0));
+  if (unexpected) throw new ProbeFailure(`unexpected resumed hook run: ${unexpected.script} exited ${unexpected.status}`);
+  if (paths.some(entry => path.dirname(path.dirname(entry)) !== installed)) {
+    throw new ProbeFailure('resumed script loaded from another package');
+  }
+  // A failure indicator outside the run rows, and an absent trace, are never evidence of a kept upgrade.
+  if (trace.some(row => row.step === 'off')) return 'off';
+  if (trace.some(row => row.step === 'unregistered')) return 'unregistered';
+  const setup = trace.find(row => row.step === 'setup');
+  if (setup) return setup.status > 0 ? 'setup' : 'failed';
+  if (runs.some(row => row.script === hooks[0])) return 'run';
+  if (trace.some(row => row.step === 'skip' && row.script === hooks[0])) return 'skip';
+  return 'none';
+}
+
+function messageText(content) {
+  if (typeof content === 'string') return content;
+  return (content ?? []).map(part => part.text ?? '').join('');
+}
+
+// Only the tool results after the newest user message belong to the current turn. A resumed session keeps the
+// original turn in its history, so an old result, a repeat, a reordered pair or a stale ID can never stand in.
+export function phaseResults(messages, prompt, ids, earlier) {
+  const boundary = messages.findLastIndex(message => message.role === 'user');
+  if (boundary < 0 || !messageText(messages[boundary].content).includes(prompt)) throw new ProbeFailure('unexpected phase prompt');
+  if (earlier && !messages.slice(0, boundary).some(message =>
+    message.role === 'user' && messageText(message.content).includes(earlier))) {
+    throw new ProbeFailure('missing original turn in the resumed history');
+  }
+  const results = messages.slice(boundary + 1).filter(message => message.role === 'tool');
+  if (results.length > ids.length) throw new ProbeFailure('unexpected phase result count');
+  for (const [i, message] of results.entries()) {
+    if (message.tool_call_id !== ids[i]) throw new ProbeFailure('unexpected phase result order');
+  }
+  return results.map(message => message.content);
+}
+
+// Every observed execution of one phase must come from the same unparented root of the same project,
+// on one live server. `same` demands the recorded root; otherwise a new one.
+export function verifyRoots(rows, { project, version, pid, tools, root, same }) {
+  assert.deepEqual(rows.map(row => row.tool), tools, new ProbeFailure('unexpected observed tools'));
+  for (const row of rows) {
+    if (row.parentID !== null || row.sessionID !== row.id) throw new ProbeFailure('tool call outside the root session');
+    // OpenCode 2.6.7's session.get carries no directory, so the project binding comes from the plugin's own
+    // location. A release that does supply one must still name the same project.
+    if (row.location !== project) throw new ProbeFailure('unexpected plugin project directory');
+    if (row.directory !== null && row.directory !== project) throw new ProbeFailure('unexpected session directory');
+    if (row.version !== version) throw new ProbeFailure('unexpected observed OpenCode version');
+    if (row.pid !== pid) throw new ProbeFailure('unexpected server process');
+  }
+  const ids = new Set(rows.map(row => row.id));
+  if (ids.size !== 1) throw new ProbeFailure('tool calls spanned sessions');
+  const [observed] = ids;
+  if (!/^ses_[a-zA-Z0-9]+$/u.test(observed)) throw new ProbeFailure('unexpected session id');
+  if (root && same && observed !== root) throw new ProbeFailure('resume reached another root');
+  if (root && !same && observed === root) throw new ProbeFailure('expected a new root after the update');
+  return observed;
+}
+
 export function verifyRevision(dir, paths, trace, results, pinnedRoot) {
   const root = path.dirname(path.dirname(paths[0]));
   const executable = path.join(root, 'bin/aidrian');
@@ -470,36 +648,115 @@ export function verifyRevision(dir, paths, trace, results, pinnedRoot) {
     new ProbeFailure('session start bytes at launch differ from Git'));
 }
 
-async function revisions({ cwd, env, opencode, local, tag, check }) {
-  const git = (...args) => execFileSync(sandbox, ['-p', policy, 'git', ...args],
-    { cwd: path.join(env.HOME, 'source'), env, timeout: 15000 });
+function revisionTrial({ cwd, env, opencode, local, tag, check, expectations }) {
+  const source = path.join(env.HOME, 'source');
+  const git = (...args) => execFileSync(sandbox, ['-p', policy, 'git', ...args], { cwd: source, env, timeout: 15000 });
   git('tag', 'v1.0.0');
   writeFileSync(path.join(env.HOME, 'revisions'), '');
   env.OPENCODE_SERVER_PASSWORD = crypto.randomUUID();
-  const host = spawn(sandbox, ['-p', local, opencode, 'serve', '--hostname', '127.0.0.1', '--port', '0'],
-    { cwd, env, timeout: 90000, stdio: ['ignore', 'pipe', 'ignore'] });
-  const closed = once(host, 'close');
-  try {
-    const url = await listeningURL(host.stdout);
-    host.stdout.resume();
-    const cli = (...args) => promisify(execFile)(sandbox, ['-p', local, opencode, ...args, '--server', url],
-      { cwd, env, timeout: 30000 });
-    const session = () => cli('run', '-m', 'localprobe/probe', 'Run the probe');
-    await session();
-    const first = check();
-    const hook = 'plugins/aidrian/scripts/hook-session-start.mjs';
-    appendFileSync(path.join(env.HOME, 'source', hook), '\n// Second revision\n');
-    git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qam', 'second');
-    await cli('plugin', 'check');
-    await cli('plugin', 'update');
-    await session();
+  const plugin = 'plugins/aidrian';
+  const hook = `${plugin}/scripts/hook-session-start.mjs`;
+  const compared = [hook, `${plugin}/package.json`, ...knowledgeFiles.map(name => `${plugin}/${name}`)];
+  const commit = () => git('rev-parse', 'HEAD').toString('utf8').trim();
+  expectations.first = expectation(path.join(source, plugin), commit());
+  return {
+    tag, check, notes: [],
+    start: signal => spawn(sandbox, ['-p', local, opencode, 'serve', '--hostname', '127.0.0.1', '--port', '0'],
+      { cwd, env, signal, stdio: ['ignore', 'pipe', 'ignore'] }),
+    cli: (url, ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, ...args, '--server', url],
+      { cwd, env, timeout: 30000 }),
+    change() {
+      appendFileSync(path.join(source, hook), '\n// Second revision\n');
+      const manifest = path.join(source, plugin, 'package.json');
+      const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+      const [major, minor, patch] = pkg.version.split('.');
+      writeFileSync(manifest, `${JSON.stringify({ ...pkg, version: `${major}.${minor}.${Number(patch) + 1}` }, null, 2)}\n`);
+      for (const [name, line] of knowledgeFiles.map((name, i) => [name, ['knowledge', 'reference'][i]])) {
+        appendFileSync(path.join(source, plugin, name), `\nSecond revision ${line} line.\n`);
+      }
+      git('-c', 'user.name=probe', '-c', 'user.email=probe@example.invalid', 'commit', '-qam', 'second');
+      expectations.second = expectation(path.join(source, plugin), commit());
+      verifyUpgrade(expectations.first, expectations.second);
+    },
     // Restore only the comparison bytes, never the branch or OpenCode's cache.
-    if (tag) git('restore', '--source=v1.0.0', hook);
-    check(tag ? first : undefined);
-    console.log(tag ? 'Tag kept the original hook and executable.' : 'Branch loaded the changed hook and matching executable.');
+    restore: () => git('restore', '--source=v1.0.0', ...compared),
+  };
+}
+
+async function revisions(host, trial) {
+  const { tag, check, cli, change, restore } = trial;
+  if (!host.stdout) {
+    // A failed spawn can return without pipes and report its error on the next tick.
+    await new Promise(resolve => process.nextTick(resolve));
+    throw new ProbeFailure('Private server failed');
+  }
+  const url = await listeningURL(host.stdout);
+  host.stdout.resume();
+  const phases = revisionPhases(tag);
+  const session = (prompt, ...args) => cli(url, 'run', ...args, '-m', 'localprobe/probe', prompt);
+  await session(phases[0].prompt);
+  const first = check({ pid: host.pid });
+  change();
+  await cli(url, 'plugin', 'check');
+  await cli(url, 'plugin', 'update');
+  await session(phases[1].prompt);
+  if (tag) restore();
+  const updated = check({ pid: host.pid, pinned: tag ? first.installed : undefined, root: first.root });
+  if (tag) return;
+  // The original root, on the same server, after a fresh root already saw the upgrade.
+  await session(phases[2].prompt, '-s', first.root);
+  const resumed = check({ pid: host.pid, installed: updated.installed, root: first.root, same: true });
+  trial.notes.push(restartNotes[resumed.restarted ?? 'none']);
+}
+
+export async function withInstallCleanup(server, removeHome, prepare) {
+  let canRemoveHome = true;
+  try {
+    const trial = await prepare();
+    if (!trial) return;
+    const limit = new AbortController();
+    const host = trial.start(limit.signal);
+    canRemoveHome = false;
+    // An error is not a close. Keep observing both through startup, the clients and shutdown.
+    let serverError = false;
+    const onError = () => { serverError = true; };
+    const { promise: closed, resolve } = Promise.withResolvers();
+    const onClose = () => { canRemoveHome = true; resolve(); };
+    host.on('error', onError).once('close', onClose);
+    // Unlike spawn's timeout, this deadline can be disarmed before bounded shutdown takes over.
+    const timer = setTimeout(() => {
+      if (!canRemoveHome && host.exitCode === null && host.signalCode === null) limit.abort();
+    }, 90000);
+    let failure;
+    try {
+      await revisions(host, trial);
+    } catch (error) {
+      failure = error instanceof ProbeFailure ? error : new ProbeFailure('Revision operation failed');
+    } finally {
+      clearTimeout(timer);
+    }
+    try {
+      if (!canRemoveHome) await stopHost(host, undefined, closed);
+    } catch {
+      canRemoveHome = false;
+      throw new ProbeFailure('Private server close unconfirmed; private home retained');
+    } finally {
+      host.off('error', onError).off('close', onClose);
+    }
+    if (serverError) throw new ProbeFailure('Private server failed');
+    if (failure) throw failure;
+    // Only the fresh roots run the executable lookup and the launch digest; the resumed root reads knowledge alone.
+    const message = trial.tag
+      ? 'Tag: both fresh roots verified the original hook digest and executable, and read the original knowledge bodies, '
+        + 'whose version came from the installed manifest.'
+      : 'Branch: the fresh root after the update verified the changed hook digest and matching executable, and read the '
+        + 'upgraded knowledge bodies. The resumed root read the same upgraded bodies, with no executable or hook digest '
+        + 'check of its own, and its version came from the installed manifest, not from the session.';
+    console.log([message, ...trial.notes ?? []].join(' '));
   } finally {
-    host.kill();
-    await closed;
+    server.close();
+    server.closeAllConnections();
+    if (canRemoveHome) removeHome();
   }
 }
 
@@ -515,8 +772,17 @@ async function run(candidate, mode, revision) {
   const dir = mkdtempSync(path.join(base, 'aidrian-install-'));
   const file = name => path.join(dir, name);
   let results;
-  const lines = name => readFileSync(file(name), 'utf8').trim().split('\n').map(JSON.parse);
+  const lines = name => {
+    const text = readFileSync(file(name), 'utf8').trim();
+    return text ? text.split('\n').map(JSON.parse) : [];
+  };
   const installed = () => path.dirname(path.dirname(lines('paths')[0]));
+  const phases = revision ? revisionPhases(revision === 'tag') : [];
+  const expectations = {};
+  let phase = 0;
+  // A resumed turn need not run the session start hook again, so its root comes from the verified previous phase.
+  let carried;
+  const current = () => (lines('paths').length ? installed() : carried);
   let failure;
   const usage = reset ? { cached: true, primaryTokens: () => handoffSettings.maxTokens } : {};
   const server = summary || reset ? model(observations, usage) : createServer(async (req, res) => {
@@ -554,6 +820,17 @@ async function run(candidate, mode, revision) {
         return stream(res, { role: 'assistant', tool_calls: [{ index: 0, id: 'call_skill', type: 'function',
           function: { name, arguments: JSON.stringify(input) } }] }, true);
       }
+      if (revision) {
+        const step = phases[phase];
+        const seen = phaseResults(messages, step.prompt, step.ids, step.handoff ? undefined : phases[0].prompt);
+        if (!seen.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
+          .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
+        const [name, input] = step.call(current(), seen, expectations[step.expect]) ?? [];
+        const call = name && tools.some(t => t.function?.name === name);
+        if (!call) results = seen;
+        return stream(res, call ? { role: 'assistant', tool_calls: [{ index: 0, id: step.ids[seen.length], type: 'function',
+          function: { name, arguments: JSON.stringify(input) } }] } : { role: 'assistant', content: 'done' }, call);
+      }
       if (!candidate && !replies.length && !['Write a handoff brief so a fresh session', 'Resume work in a fresh session from a session-handoff brief']
         .every(description => text.includes(description))) throw new ProbeFailure('missing skill descriptions');
       const [name, input] = (candidate ? [...guardedCalls, ...lookups][replies.length] : handoffCall(installed(), replies)) ?? [];
@@ -568,7 +845,7 @@ async function run(candidate, mode, revision) {
       stream(res, { role: 'assistant', content: 'done' });
     }
   });
-  try {
+  return withInstallCleanup(server, () => rmSync(dir, { recursive: true, force: true }), async () => {
     const cwd = file('project');
     mkdirSync(cwd);
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, ...isolateProject(cwd),
@@ -597,7 +874,7 @@ async function run(candidate, mode, revision) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const entry = candidate === '--blocking-candidate' ? { package: spec, options: { sessionGuards: true } } : spec;
-    const plugins = candidate ? [entry] : [observePath(dir), entry];
+    const plugins = candidate ? [entry] : [observePath(dir, Boolean(revision)), entry];
     if (summary || reset) plugins.push(summaryObserver(dir, reset));
     writeFileSync(path.join(cwd, 'opencode.json'), JSON.stringify({ plugins, model: 'localprobe/probe',
       provider: { localprobe: { npm: '@ai-sdk/openai-compatible', options: {
@@ -605,16 +882,26 @@ async function run(candidate, mode, revision) {
         models: { probe: { name: 'probe', tool_call: true } } } } }));
     const local = `${policy}(allow network-outbound (remote tcp "localhost:*") (remote unix-socket))`;
     if (revision) {
-      return await revisions({ cwd, env, opencode, local, tag: revision === 'tag', check(pinned) {
+      return revisionTrial({ cwd, env, opencode, local, tag: revision === 'tag', expectations, check(options) {
         if (failure) throw failure;
-        const root = installed();
-        verifyDelivery(root, results ?? []);
-        verifyRevision(dir, lines('paths'), lines('trace'), results.slice(4), pinned);
-        assert.equal(readFileSync(file('before'), 'utf8'), 'present', new ProbeFailure('missing PATH'));
-        assert.equal(readFileSync(file('verdict'), 'utf8'), 'verified\n', new ProbeFailure('unexpected shell payload'));
+        const step = phases[phase];
+        const seen = results ?? [];
+        const root = step.handoff ? installed() : options.installed;
+        if (step.handoff) {
+          verifyDelivery(root, seen.slice(0, 5));
+          verifyRevision(dir, lines('paths'), lines('trace'), seen.slice(4, 5), options.pinned);
+          assert.equal(readFileSync(file('before'), 'utf8'), 'present', new ProbeFailure('missing PATH'));
+          assert.equal(readFileSync(file('verdict'), 'utf8'), 'verified\n', new ProbeFailure('unexpected shell payload'));
+        }
+        const restarted = step.handoff ? undefined : verifyResumed(lines('trace'), lines('paths'), root);
+        verifyKnowledge(root, seen.slice(step.handoff ? 5 : 0), expectations[step.expect], true);
+        const observed = verifyRoots(lines('roots'), { project: cwd, version, pid: options.pid,
+          tools: step.tools, root: options.root, same: options.same });
         results = undefined;
-        for (const name of ['before', 'paths', 'trace', 'verdict', 'resolved', 'entry-digest']) writeFileSync(file(name), '');
-        return root;
+        carried = root;
+        phase += 1;
+        for (const name of ['before', 'paths', 'trace', 'verdict', 'resolved', 'entry-digest', 'roots']) writeFileSync(file(name), '');
+        return { installed: root, root: observed, restarted };
       } });
     }
     const turn = (text = 'Run the probe', ...args) => promisify(execFile)(sandbox, ['-p', local, opencode, 'run', '--standalone', ...args,
@@ -683,11 +970,7 @@ async function run(candidate, mode, revision) {
     console.log('Both handoff skills, both packaged brief references and the manual route fallback verified.');
     console.log('Shell PATH and installed aidrian lookup verified. PostToolUse command, result and completed status verified.');
     console.log('Git install verified: session start, Bash post and Stop exited 0. No tool guard ran.');
-  } finally {
-    server.close();
-    server.closeAllConnections();
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

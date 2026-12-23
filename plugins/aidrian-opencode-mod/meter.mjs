@@ -70,6 +70,10 @@ export function sessionTokenLabel(session) {
   if (tokens !== null) return `Session tokens: ${compact.format(tokens)}`;
 }
 
+export function meterVisible(context, sessionTokens, cost) {
+  return Boolean(context || sessionTokens || cost > 0);
+}
+
 export function tokenLabel({ tokens, capacity }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
   return `${compact.format(tokens)}${total} tokens`;

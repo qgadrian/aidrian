@@ -358,10 +358,15 @@ export const DECISION_NEEDS = {
   issue: '--issue <key> or --url <url>', duplicate: '--issue <key> or --url <url>', drop: "--reason '<why>'", covered: "--reason '<why>'", documented: "--doc '<path#section>'", decided: "--reason '<the decision>'",
 };
 
+// The placeholders in it, which a printed command holds: one pasted before the Human's value is in place is no value.
+const PLACEHOLDERS = new Set(Object.values(DECISION_NEEDS).flatMap((needs) => needs.match(/<[^>]+>/gu)));
+
 // The problem with a decision's fields, or null: an issue or a duplicate names the tracker issue; a drop gives a reason.
 export function decisionProblem({ decision, issue, url, reason, doc, by }) {
   if (!DECISIONS.includes(decision)) return `decision must be ${DECISIONS.join(', ')}`;
   if (by != null && !BY.test(by)) return '--by names who made the pick: human, or the role of the agent whose pick it was, such as product-manager';
+  const unfilled = [issue, url, reason, doc].find((value) => PLACEHOLDERS.has(value?.trim?.()));
+  if (unfilled) return `${unfilled.trim()} is a placeholder: put the value the Human gave in its place`;
   if ((decision === 'issue' || decision === 'duplicate') && !issue && !url) return `${decision} needs --issue KEY or --url URL`;
   if ((decision === 'drop' || decision === 'covered' || decision === 'decided') && !reason) return `${decision} needs --reason${decision === 'decided' ? ', the decision itself' : ''}`;
   if (decision === 'decided' && !by) return 'decided needs --by, who made the decision';

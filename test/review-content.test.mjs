@@ -494,13 +494,17 @@ test('the lines of a file whose name git marks with a tab or quotes are filed un
   const kept = ['plain.ts', 'a b.ts', 'ends in a space ', 'x b/y.ts', 't\tb.ts', 'a b\tc.ts', 'q"q.ts', 'back\\slash.ts', 'nl\nx.ts', 'café.ts', 'caf é".ts', 'a b.test.ts'].map((name) => `src/${name}`);
   // Names every plain object inherits.
   kept.push('constructor', '__proto__');
-  const deleted = ['src/gone b.ts', 'src/gone\tb.ts', 'toString'];
+  const deleted = ['src/gone b.ts', 'src/gone\tb.ts', 'toString', ':100644 gone'];
   const all = [...kept, ...deleted].sort();
   // The removed line `-- note` reads `--- note` in the diff, and the added `++ note` reads `+++ note`.
   const { root, base, head, git } = fixture(t, Object.fromEntries(all.map((file) => [file, 'same\n-- note\n'])),
     Object.fromEntries([...kept.map((file) => [file, 'same\n++ note\nuse(adminClient)\n']), ...deleted.map((file) => [file, null])]));
   const changes = changedFiles(root, base, head);
   assert.deepEqual(changes.map(({ file }) => file).sort(), all);
+  // Each with its own letter and counts, also a name that starts as git's raw record does.
+  const own = Object.fromEntries(changes.map(({ file, added, removed, status }) => [` ${file}`, [added, removed, status]]));
+  for (const file of kept) assert.deepEqual(own[` ${file}`], [2, 1, 'M'], file);
+  for (const file of deleted) assert.deepEqual(own[` ${file}`], [0, 2, 'D'], file);
   const lines = diffLines(root, base, head);
   for (const [key, names] of Object.entries({ addedLines: kept, addedAt: kept, removedLines: all, hunks: all })) assert.deepEqual(Object.keys(lines[key]).sort(), [...names].sort(), key);
   assert.deepEqual([...lines.removedFiles].sort(), all);

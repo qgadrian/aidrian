@@ -84,9 +84,9 @@ It gives the run its own state folder, temporary folder, and fake `gh`, so a fil
 writes no fixture lesson or state folder into this machine's own state folder.
 
 Direct test calls that read unattended marks or chain floors pass a fixture `home`, such as `home: TEST_HOME` from
-`test/fixtures/test-home.mjs`. The guard in `test/unattended-mark.test.mjs` scans only top-level `test/*.test.mjs`
-files for listed reader names followed by `(` and checks the same line for `home` shorthand or `home: value`.
-It does not follow aliases, helpers or indirect calls, join multiline calls, or check the value.
+`test/fixtures/test-home.mjs`. The guard in `test/unattended-mark.test.mjs` scans top-level `test/*.mjs` files,
+including helpers, for listed reader names followed by `(` and checks the same line for `home` shorthand or
+`home: value`. It does not follow aliases or indirect calls, join multiline calls, or check the value.
 
 Real gate and hook handlers can also read the account's own state, both in process and when spawned.
 Neither `HOME` nor `XDG_STATE_HOME` redirects that lookup. Use direct calls for reader tests and keep
@@ -145,7 +145,15 @@ returns spawnSync's `{ status, stderr, stdout }`, without starting a node proces
 time: `callHook` (`lib/hook-io.mjs`) swaps in the call's folder and environment, and each call starts with no stopped
 git call and no clone anchor, as a host's fresh process does. A hook with a time budget counts it from the call's start.
 
-A lib call outside `withGitFacts` (`lib/git.mjs`) asks git every time, so a test may change a repository between two
+`runGit` (`lib/git.mjs`) keeps the answers to the questions the plugin asks most, for as long as the process lives, a
+test file's or a host's: where a checkout's folders are, a config value, the commit a ref names, a file at a commit.
+`lib/git-answers.mjs` gives one again only after it reads every file the answer came from and finds the same text, so a
+test may still change a repository between two calls, and a new kind of question joins that module only with the files its
+answer depends on and a case in `test/git-answers.test.mjs`, which holds each kept answer against a real git after every
+kind of change. A test that counts git calls passes its own spawn, `stubGitSpawn(spawnSync)`, which every call then
+reaches, or calls `forgetGitAnswers()` where a host would start a new process.
+
+A lib call outside `withGitFacts` (`lib/git.mjs`) looks at the repository every time, so a test may change it between two
 calls, such as with `git remote add`. Inside one, a checkout's roots, its prefix, origin's URL, and the remote URLs are
 each read once per folder, until the call ends. A review step runs inside one (`lib/review/run.mjs` reviewStep), so a
 test that changes a repository's remotes or folders does it between steps, or during the bot wait: that wait runs in
@@ -158,7 +166,7 @@ Two guard reads open one for that call alone as well: the places of a session no
 stateFolders without `lazy`, whose iterator opens none), so a test changes a repository between two such calls.
 `test/git-call-log.mjs` logs the git calls a test makes: `factReads` gives the fact reads of a call in the test's process,
 and `gitLog` a PATH value for an environment the test hands a call.
-Nothing opens one for a whole process, a hook's or a command's.
+Nothing opens one for a whole process, a hook's or a command's: only an answer checked against its files lasts that long.
 
 A test still starts the script as a program where only a process shows the behaviour: its stdin reading, a `timeout`
 or signal it relies on, exit timing, or a deadline it measures. Keep at least one such run for each hook script a file

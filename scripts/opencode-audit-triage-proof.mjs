@@ -6,6 +6,7 @@ import path from 'node:path';
 import { recorder } from './opencode-gh-recorder.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { guide, outputs, personaFixture, readCall } from './opencode-persona-proof.mjs';
+import { catalog, loaded } from './opencode-installed-catalog-proof.mjs';
 
 const skill = 'persona-audit-triage';
 export const tracker = `# Tracker
@@ -38,6 +39,13 @@ export function verifySearches(received, report, date) {
 }
 const ids = ['F1', 'N1'];
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+
+export function checked(text, previous) {
+  const [, fingerprint] = /^confirm ([a-f0-9]{64})\n?$/u.exec(text) ?? [];
+  assert.ok(fingerprint);
+  if (previous !== undefined) assert.equal(fingerprint, previous);
+  return fingerprint;
+}
 
 function listed(text, report, left) {
   const rows = JSON.parse(text);
@@ -89,16 +97,30 @@ function prepare(project, mode) {
     console.log(JSON.stringify(db.issue.title.includes(query) ? [db.issue] : []));
   });
   const { copy, audits, date, cli, checkCheckout } = personaFixture(project, {
-    settings: { audits: { triage: { issueCreation: 'confirm' } } },
+    settings: mode ? { audits: { triage: { issueCreation: 'confirm' } } } : {},
     docs: { 'tracker.md': { text: tracker, index: { tags: ['issue_tracker'], summary: 'Synthetic GitHub Issues for fixture/guide.' } } },
   });
-  const install = path.join(copy, 'opencode/install.mjs');
-  const anchor = 'const skills = {';
-  const source = read(install);
-  assert.ok(source.includes(anchor) && !source.includes(skill));
-  writeFileSync(install, source.replace(anchor, `${anchor}\n  '${skill}': new URL('../skills/${skill}/SKILL.md', import.meta.url),`));
-  const base = path.join(copy, 'skills', skill);
-  const [, description, content] = read(path.join(base, 'SKILL.md')).match(/description: (.+)\n---\n\n([\s\S]+)/u);
+  const entry = catalog(copy).find(item => item.id === skill);
+  const { base, description } = entry;
+  const resolver = path.join(copy, 'opencode/triage-confirm.mjs');
+  const check = `node '${resolver}'`;
+  let fingerprint;
+  if (decline) {
+    // No sidecar exists. Simulate a pause after the draft and refuse the write on mode drift.
+    const config = file('.aidrian/config.json');
+    const original = read(config);
+    const initial = checked(run('node', resolver));
+    const changed = original.replace('"confirm"', '"auto"');
+    assert.notEqual(changed, original);
+    writeFileSync(config, changed);
+    assert.throws(() => run('node', resolver, initial), error =>
+      error.status === 1 && error.stdout === '' && error.stderr.trim() === 'Stop: unchanged confirm mode could not be verified.');
+    assert.equal(read(config), changed);
+    assert.deepEqual(readdirSync(audits), []);
+    assert.deepEqual(JSON.parse(read(file('issue.json'))), { calls: [], issue });
+    writeFileSync(config, original);
+    checkCheckout();
+  }
   const files = outputs(date);
   const [report] = Object.keys(files);
   const audit = name => path.join(audits, name);
@@ -118,12 +140,13 @@ function prepare(project, mode) {
   const calls = [['shell', { command: list }, result => {
     listed(result, report, 2);
     checkFiles([]);
-  }], ['skill', { id: skill }, result => {
-    assert.ok(result.includes(content.trimEnd()) && result.includes(`Base directory for this skill: ${base}`));
-  }]];
+  }], ['skill', { id: skill }, result => loaded(result, entry)],
+  ['shell', { command: check }, result => { fingerprint = checked(result); }]];
   calls.push(readCall(file('personas/tracker.md'), tracker));
-  const reference = path.join(base, 'references/deciding.md');
-  calls.push(readCall(reference, read(reference)));
+  for (const name of ['deciding.md', 'issues.md']) {
+    const reference = path.join(base, 'references', name);
+    calls.push(readCall(reference, read(reference)));
+  }
   let finding;
   const matches = [];
   calls.push(['shell', { command: batch }, result => {
@@ -164,8 +187,13 @@ function prepare(project, mode) {
     call(body, step) {
       const results = body.messages.filter(message => message.role === 'tool');
       assert.equal(results.length, step);
-      if (!step) assert.ok(JSON.stringify(body).includes(description));
+      if (!step) assert.ok(!JSON.stringify(body).includes(description));
       else calls[step - 1][2](results.at(-1).content);
+      const next = calls[step]?.[1].command;
+      if (/^(?:aidrian audits record |\.\/bin\/gh )/u.test(next) && !calls[step - 1][1].command?.startsWith(check)) {
+        assert.ok(fingerprint);
+        calls.splice(step, 0, ['shell', { command: `${check} ${fingerprint}` }, result => checked(result, fingerprint)]);
+      }
       const call = calls[step]?.slice(0, 2) ?? null;
       if (call?.[1].command?.startsWith('aidrian audits record ')) {
         if (duplicate && !completed) {

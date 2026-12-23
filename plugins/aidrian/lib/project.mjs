@@ -67,13 +67,13 @@ const GUARDED_LIB = [
   'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'brief-markers', 'check-runs',
   'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'deadline', 'decisions',
-  'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git',
+  'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
   'git-push', 'glob-links', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
   'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
   'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-await-review', 'pr-checks', 'pr-diff', 'pr-product-feedback',
   'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report', 'project-runners',
   'project-result', 'project-run', 'project-run-cli', 'project-run-gate', 'project-run-guard', 'project-setup-doc', 'project-start', 'project-stops', 'project-token', 'project-tree', 'project-trust', 'project-unattended-start', 'push-preflight',
-  'remotes', 'resume-tokens', 'review-gate', 'run-driver', 'session-folder', 'session-length', 'session-links', 'session-links-writer', 'session-origins',
+  'remotes', 'resume-tokens', 'review-dispatch', 'review-gate', 'run-driver', 'session-folder', 'session-length', 'session-links', 'session-links-writer', 'session-origins',
   'session-prs', 'session-rows', 'session-start-gate', 'shell-init', 'shell-lex', 'solo', 'stop-announce', 'stop-handback', 'stop-history', 'stop-review-loop',
   'summary-context', 'terminal-replace', 'terms', 'test-changed', 'tracker-check', 'tracker-guard', 'transcript', 'transcript-guard', 'unattended-mark', 'unattended-shell',
   'unattended-write', 'usage', 'wait-advice', 'worktree',
@@ -327,10 +327,16 @@ export function configFiles(project) {
 // The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
 // folder's when that commit has none; null when its `.aidrian.json` cannot be read or names no usable folder. What a
 // working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
-// git itself fails, stopped by a timeout or the like. 128 is git saying the commit has no such file.
-export function committedConfigFile(project, commit, options) {
-  const shown = runGit(['show', `${commit}:./${OVERRIDE}`], project.root, options);
-  if (shown.status === 128) return `${DEFAULT_DIR}/config.json`;
+// git does not answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is
+// git saying there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's two
+// reads end inside the time it has.
+// Most commits have none, so the commit's own list is asked first: git's answer that a list lacks a name is one this
+// process keeps (git-answers.mjs), and its failure to show a missing file is not.
+export function committedConfigFile(project, commit, git = () => undefined) {
+  const listed = runGit(['ls-tree', '-z', '--name-only', commit, '--', OVERRIDE], project.root, git());
+  if (listed.status === 128 || (listed.status === 0 && listed.stdout === '')) return `${DEFAULT_DIR}/config.json`;
+  if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${OVERRIDE} failed`);
+  const shown = runGit(['show', `${commit}:./${OVERRIDE}`, '--'], project.root, git());
   if (shown.status !== 0) throw new Error(`git show ${commit}:./${OVERRIDE} failed`);
   let raw;
   try {
@@ -346,7 +352,7 @@ export function committedConfigFile(project, commit, options) {
 // The config path, from the repository top, that the `.aidrian.json` at `<ref>:<prefix>` names, or null when the ref holds
 // none or it names no folder inside the project. Read from the ref alone, for a project the working tree no longer has.
 export function relocatedConfigAt(ref, prefix, cwd) {
-  const shown = runGit(['show', `${ref}:${prefix}${OVERRIDE}`], cwd);
+  const shown = runGit(['show', `${ref}:${prefix}${OVERRIDE}`, '--'], cwd);
   if (shown.status !== 0) return null;
   try {
     const dir = joinedInside('', JSON.parse(shown.stdout)?.dir);

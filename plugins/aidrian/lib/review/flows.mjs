@@ -259,7 +259,7 @@ export function citationProblem(evidence, { root, head, captures = new Set() }) 
   if (!place) return `"${evidence}" is not path:line, test:<name>, or capture:<key>`;
   // From the project root, as the reviewer cites it. Not `./` in front of every path: that would also resolve `/src/a.js`.
   const named = /^\.\.?\//u.test(place[1]) ? place[1] : `${showPrefix(root)}${place[1]}`;
-  const shown = runGit(['show', `${head}:${named}`], root, { timeout: 15_000 });
+  const shown = runGit(['show', `${head}:${named}`, '--'], root, { timeout: 15_000 });
   if (shown.status !== 0) return `${place[1]} is not in ${head.slice(0, 7)}`;
   // `git show` also prints a folder, and a citation names a file.
   if (runGit(['cat-file', '-t', `${head}:${named}`], root, { timeout: 15_000 }).stdout.trim() !== 'blob') return `${place[1]} is a folder, not a file, in ${head.slice(0, 7)}`;

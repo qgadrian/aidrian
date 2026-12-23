@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,11 +11,357 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
-import { command, handoffCall, handoffReminder, installLauncher, observeHook, postVerdict, verifyMode, verifyReset, verifyRevision,
+import { command, expectation, handoffCall, handoffReminder, installLauncher, knowledgeCall, observeHook, packageVersion, phaseResults,
+  postVerdict, restartNotes, revisionPhases, verifyKnowledge, verifyMode, verifyReset, verifyResumed, verifyRevision, verifyRoots, verifyUpgrade, withInstallCleanup,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
+
+const knowledgeFiles = ['skills/knowledge/SKILL.md', 'skills/knowledge/references/code-style.md'];
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const retained = 'Private server close unconfirmed; private home retained';
+
+function revisionFixture(t, tag, { signal, startup, change, noPipes } = {}) {
+  const timers = new Map();
+  t.mock.method(globalThis, 'setTimeout', (fire, ms) => { timers.set(fire, ms); return fire; });
+  t.mock.method(globalThis, 'clearTimeout', timer => timers.delete(timer));
+  const actions = [];
+  const stdout = Object.assign(new EventEmitter(), { resume() {}, destroy: () => actions.push('destroy') });
+  const host = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, stdin: null, stdout: noPipes ? null : stdout, stderr: null,
+    unref: () => actions.push('unref'),
+    kill(name) {
+      actions.push(name);
+      if (signal) return signal(host, name);
+      queueMicrotask(() => { host.signalCode = name; host.emit('exit'); host.emit('close'); });
+      return true;
+    },
+  });
+  const server = { close: () => actions.push('loopback'), closeAllConnections: () => actions.push('connections') };
+  let runtime;
+  const notes = [];
+  const done = withInstallCleanup(server, () => actions.push('remove'), () => ({
+    tag, notes,
+    start(limit) {
+      runtime = limit;
+      queueMicrotask(() => {
+        assert.ok(host.listenerCount('close') && host.listenerCount('error'));
+        assert.ok([...timers.values()].includes(90000));
+        if (startup) return startup(host);
+        stdout.emit('data', 'server listening on http://127.0.0.1:1234\n');
+      });
+      return host;
+    },
+    cli: (url, name, verb) => {
+      assert.equal(url, 'http://127.0.0.1:1234');
+      const step = name === 'plugin' ? verb : name;
+      actions.push(step);
+    },
+    check({ pinned }) { actions.push(pinned ?? 'verify'); return { installed: 'pinned', root: 'ses_first' }; },
+    change: () => { actions.push('change'); change?.(host); },
+    restore: () => actions.push('restore'),
+  }));
+  async function deadline() {
+    assert.deepEqual([...timers.values()], [3000]);
+    const [fire] = timers.keys();
+    timers.delete(fire);
+    fire();
+    await settle();
+  }
+  function finish(expected) {
+    assert.deepEqual(actions, expected);
+    assert.equal(runtime.aborted, false);
+    assert.equal(timers.size, 0);
+    assert.deepEqual(host.eventNames(), []);
+    assert.deepEqual(stdout.eventNames(), []);
+  }
+  return { host, actions, notes, done, deadline, finish };
+}
+
+const cleanup = ['loopback', 'connections', 'remove'];
+const release = ['unref', 'destroy', 'loopback', 'connections'];
+const beforeChange = ['run', 'verify', 'change'];
+for (const tag of [true, false]) {
+  const ref = tag ? 'tag' : 'branch';
+  // Only the tracking branch resumes its first root on the same server after the update.
+  const afterUpdate = tag ? ['restore', 'pinned'] : ['verify', 'run', 'verify'];
+  const operations = [...beforeChange, 'check', 'update', 'run', ...afterUpdate];
+
+  test(`${ref} cleans up after normal close and checks the updated session against the right revision`, async t => {
+    const fixture = revisionFixture(t, tag);
+    await fixture.done;
+    fixture.finish([...operations, 'SIGTERM', ...cleanup]);
+    // Only the branch resumes, and its verdict states what the resumed turn did rather than assuming it.
+    assert.deepEqual(fixture.notes.map(note => note.includes('inconclusive')), tag ? [] : [true]);
+  });
+
+  test(`${ref} observes a startup error and early close before any client and never signals again`, async t => {
+    const fixture = revisionFixture(t, tag, { startup(host) {
+      host.emit('error', new Error('private password and path'));
+      host.stdout.emit('end');
+      host.emit('close');
+    } });
+    await assert.rejects(fixture.done, { message: 'Private server failed' });
+    fixture.finish(cleanup);
+  });
+
+  test(`${ref} observes a next-tick startup error without pipes or close and retains the private home`, async t => {
+    let observed = false;
+    const fixture = revisionFixture(t, tag, {
+      noPipes: true,
+      startup(host) {
+        process.nextTick(() => {
+          observed = host.listenerCount('error') > 0;
+          if (observed) host.emit('error', new Error('private command'));
+        });
+      },
+      signal: () => false,
+    });
+    await assert.rejects(fixture.done, { message: retained });
+    await settle();
+    assert.ok(observed, 'startup error had no listener on the next tick');
+    fixture.finish(['SIGTERM', 'unref', 'loopback', 'connections']);
+  });
+
+  test(`${ref} still shuts down after an operation fails and TERM is ignored`, async t => {
+    const fixture = revisionFixture(t, tag, {
+      change() { throw new Error('private output'); },
+      signal(host, name) {
+        if (name === 'SIGKILL') queueMicrotask(() => { host.signalCode = name; host.emit('exit'); host.emit('close'); });
+        return true;
+      },
+    });
+    const rejected = assert.rejects(fixture.done, { message: 'Revision operation failed' });
+    await settle();
+    await fixture.deadline();
+    await rejected;
+    fixture.finish([...beforeChange, 'SIGTERM', 'SIGKILL', ...cleanup]);
+  });
+
+  test(`${ref} waits for delayed pipe closure without signalling an exited child`, async t => {
+    const fixture = revisionFixture(t, tag, { signal: () => true });
+    await settle();
+    fixture.host.exitCode = 0;
+    await fixture.deadline();
+    assert.deepEqual(fixture.actions, [...operations, 'SIGTERM']);
+    fixture.host.emit('close');
+    await fixture.done;
+    fixture.finish([...operations, 'SIGTERM', ...cleanup]);
+  });
+
+  test(`${ref} retains the private home after exit without close, even on an earlier failure`, async t => {
+    const fixture = revisionFixture(t, tag, { change(host) {
+      host.exitCode = 1;
+      host.emit('exit');
+      throw new Error('/private/path: secret output');
+    } });
+    const rejected = assert.rejects(fixture.done, { message: retained });
+    await settle();
+    await fixture.deadline();
+    await rejected;
+    fixture.host.emit('close');
+    fixture.finish([...beforeChange, ...release]);
+  });
+
+  test(`${ref} retains the home and closes loopback when neither signal works`, async t => {
+    const fixture = revisionFixture(t, tag, { signal: () => true });
+    const rejected = assert.rejects(fixture.done, { message: retained });
+    await settle();
+    await fixture.deadline();
+    await fixture.deadline();
+    await rejected;
+    fixture.finish([...operations, 'SIGTERM', 'SIGKILL', ...release]);
+  });
+
+  test(`${ref} retains the private home on a failed signal`, async t => {
+    const fixture = revisionFixture(t, tag, { signal() {
+      if (tag) return false;
+      throw new Error('private password');
+    } });
+    await assert.rejects(fixture.done, { message: retained });
+    fixture.finish([...operations, 'SIGTERM', ...release]);
+  });
+}
+
+const knowledgeReference = 'references/code-style.md';
+
+function knowledgeFixture(t, { version = '1.0.0', revision = 'First' } = {}) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'installed-knowledge-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base = path.join(dir, 'skills/knowledge');
+  mkdirSync(path.join(base, 'references'), { recursive: true });
+  const body = `# Project knowledge\n\n${revision} revision. Read ${knowledgeReference} before you edit.`;
+  writeFileSync(path.join(base, 'SKILL.md'), `---\nname: knowledge\ndescription: probe\n---\n\n${body}\n`);
+  const reference = `${revision} reference line\nSecond reference line\n`;
+  writeFileSync(path.join(base, knowledgeReference), reference);
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'aidrian', version }));
+  const numbered = reference.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
+  return { dir, base, body, reference,
+    skillResult: `<skill_content name="knowledge">\n# Skill: knowledge\n\n${body}\n\nBase directory for this skill: ${base}\n`,
+    referenceResult: `Read file code-style.md, lines 1-2\n${numbered}` };
+}
+
+test('the revision expectation pins the source commit, the installed version and both knowledge bodies', t => {
+  const first = knowledgeFixture(t);
+  const second = knowledgeFixture(t, { version: '1.0.1', revision: 'Second' });
+  const before = expectation(first.dir, 'commit-one');
+  const after = expectation(second.dir, 'commit-two');
+  assert.equal(packageVersion(first.dir), '1.0.0');
+  assert.deepEqual([before.commit, before.version, before.skill, before.reference],
+    ['commit-one', '1.0.0', readFileSync(path.join(first.base, 'SKILL.md'), 'utf8'), first.reference]);
+  verifyUpgrade(before, after);
+  for (const field of ['commit', 'version', 'skill', 'reference']) {
+    assert.throws(() => verifyUpgrade(before, { ...after, [field]: before[field] }), /unchanged/u);
+  }
+  writeFileSync(path.join(first.dir, 'package.json'), JSON.stringify({ name: 'aidrian' }));
+  assert.throws(() => packageVersion(first.dir), /package version/u);
+});
+
+test('installed knowledge delivery binds the skill body, its base and the reference to the captured revision', t => {
+  const { dir, base, body, skillResult, referenceResult } = knowledgeFixture(t);
+  const expected = expectation(dir, 'commit-one');
+  const results = [skillResult, referenceResult];
+  // The read path comes from the verified root and the fixed relative path, never from the returned body.
+  assert.deepEqual(knowledgeCall(dir, [], expected), ['skill', { id: 'knowledge' }]);
+  assert.deepEqual(knowledgeCall(dir, [skillResult], expected), ['read', { path: path.join(base, knowledgeReference) }]);
+  assert.equal(knowledgeCall(dir, results, expected), undefined);
+  verifyKnowledge(dir, results, expected, true);
+  assert.throws(() => verifyKnowledge(dir, [skillResult], expected, true), /incomplete knowledge pair/u);
+  assert.throws(() => verifyKnowledge(dir, [...results, 'extra'], expected, true), /unexpected knowledge reply/u);
+  // Each distinguishable condition keeps its own fixed verdict, so one authorized run names the failure.
+  assert.throws(() => verifyKnowledge(dir, [skillResult.replace(base, '/other/knowledge')], expected), /knowledge base/u);
+  assert.throws(() => verifyKnowledge(dir, [skillResult.replace(body, body.split('\n')[0])], expected), /knowledge body/u);
+  assert.throws(() => verifyKnowledge(dir, [skillResult, referenceResult.replace('1: ', '9: ')], expected),
+    /reference numbering/u);
+  assert.throws(() => verifyKnowledge(dir, [skillResult, referenceResult.split('\n').slice(0, -1).join('\n')], expected),
+    /reference line count/u);
+  // A stale installation fails even when the host returns a well-formed pair for the bytes it still holds.
+  const stale = [[path.join(dir, 'package.json'), JSON.stringify({ name: 'aidrian', version: '1.0.1' }), /package version differs/u],
+    [path.join(base, 'SKILL.md'), `${expected.skill}Later line\n`, /knowledge skill differs/u],
+    [path.join(base, knowledgeReference), `${expected.reference}Later line\n`, /knowledge reference differs/u]];
+  for (const [name, text, message] of stale) {
+    const original = readFileSync(name, 'utf8');
+    writeFileSync(name, text);
+    assert.throws(() => verifyKnowledge(dir, results, expected, true), message);
+    assert.throws(() => verifyKnowledge(dir, [skillResult], expected), message);
+    writeFileSync(name, original);
+  }
+  verifyKnowledge(dir, results, expected, true);
+  writeFileSync(path.join(base, 'SKILL.md'), '---\nname: knowledge\n---\n\n# Project knowledge\n');
+  assert.throws(() => verifyKnowledge(dir, results, expectation(dir, 'commit-one'), true), /names no reference/u);
+});
+
+test('revision phases keep distinct prompts, expectations and resumed call IDs per ref', t => {
+  const { dir, base, skillResult } = knowledgeFixture(t);
+  for (const tag of [true, false]) {
+    const list = revisionPhases(tag);
+    assert.deepEqual(list.map(phase => phase.name), tag ? ['pinned', 'updated'] : ['pinned', 'updated', 'resumed']);
+    assert.deepEqual(list.map(phase => phase.expect), tag ? ['first', 'first'] : ['first', 'second', 'second']);
+    assert.equal(new Set(list.map(phase => phase.prompt)).size, list.length);
+    for (const phase of list) assert.equal(phase.ids.length, phase.tools.length);
+  }
+  const [pinned, updated, resumed] = revisionPhases(false);
+  // The resumed turn shares its session with the pinned turn, so no old call ID can match a new result.
+  assert.deepEqual(pinned.ids.filter(id => resumed.ids.includes(id)), []);
+  assert.deepEqual(pinned.ids, updated.ids.map(id => id.replace('updated', 'pinned')));
+  assert.deepEqual(resumed.tools, ['skill', 'read']);
+  const expected = expectation(dir, 'commit-one');
+  assert.deepEqual(pinned.call(dir, [], expected), ['skill', { id: 'session-handoff' }]);
+  assert.deepEqual(pinned.call(dir, Array(5).fill('x'), expected), ['skill', { id: 'knowledge' }]);
+  assert.deepEqual(resumed.call(dir, [], expected), ['skill', { id: 'knowledge' }]);
+  assert.deepEqual(resumed.call(dir, [skillResult], expected), ['read', { path: path.join(base, knowledgeReference) }]);
+});
+
+test('a resumed revision phase counts only the tool results of its own turn', () => {
+  const ids = ['call_resumed_skill', 'call_resumed_reference'];
+  const tool = (id, content) => ({ role: 'tool', tool_call_id: id, content });
+  const earlier = 'Run the pinned probe';
+  const prompt = 'Resume the installed probe';
+  const history = [{ role: 'user', content: earlier }, tool('call_pinned_skill', 'first skill'),
+    tool('call_pinned_reference', 'first reference'), { role: 'assistant', content: 'done' }];
+  const turn = [...history, { role: 'user', content: [{ type: 'text', text: prompt }] }];
+  assert.deepEqual(phaseResults(turn, prompt, ids, earlier), []);
+  const full = [...turn, tool(ids[0], 'second skill'), tool(ids[1], 'second reference')];
+  assert.deepEqual(phaseResults(full, prompt, ids, earlier), ['second skill', 'second reference']);
+  assert.deepEqual(phaseResults([...turn, tool(ids[0], 'second skill')], prompt, ids, earlier), ['second skill']);
+  for (const rows of [[tool('call_pinned_skill', 'first skill')], [tool(ids[1], 'second reference')],
+    [tool(ids[0], 'a'), tool(ids[0], 'b')], [tool(ids[1], 'b'), tool(ids[0], 'a')],
+    [tool(ids[0], 'a'), tool(ids[1], 'b'), tool(ids[1], 'c')]]) {
+    assert.throws(() => phaseResults([...turn, ...rows], prompt, ids, earlier), /phase result/u);
+  }
+  assert.throws(() => phaseResults(full, 'Run the updated probe', ids, earlier), /phase prompt/u);
+  assert.throws(() => phaseResults(full.slice(1), prompt, ids, earlier), /resumed history/u);
+  assert.throws(() => phaseResults([tool(ids[0], 'a')], prompt, ids), /phase prompt/u);
+});
+
+test('a resumed turn records a repeated session start and rejects another package', () => {
+  const installed = '/cache/opencode/npm/git-source-abc123/123/node_modules/aidrian';
+  const paths = [path.join(installed, 'scripts/hook-session-start.mjs')];
+  const run = (script, status = 0) => ({ step: 'run', script, status });
+  const helper = [path.join(installed, 'scripts/names-reminder.mjs')];
+  const setup = { step: 'setup', status: 5 };
+  // Only a registration or a run of the start hook shows the installation initialised again.
+  assert.equal(verifyResumed([setup], [], installed), 'setup');
+  assert.equal(verifyResumed([setup, run('hook-session-start.mjs')], paths, installed), 'setup');
+  assert.equal(verifyResumed([run('hook-session-start.mjs')], paths, installed), 'run');
+  // OpenCode 2.6.7 runs the names reminder in a resumed turn. It is not a repeated start.
+  assert.equal(verifyResumed([run('hook-session-start.mjs'), run('names-reminder.mjs')], [...paths, ...helper], installed), 'run');
+  // Everything else is inconclusive: the bridge also leaves no start behind when it could not run one.
+  // An absent trace, unavailable routes and a failed registration are never evidence of a kept upgrade.
+  assert.equal(verifyResumed([], [], installed), 'none');
+  assert.equal(verifyResumed([run('names-reminder.mjs'), run('hook-stop.mjs')], helper, installed), 'none');
+  assert.equal(verifyResumed([{ step: 'off', status: 'node' }], [], installed), 'off');
+  assert.equal(verifyResumed([{ step: 'unregistered', status: 'context' }], [], installed), 'unregistered');
+  assert.equal(verifyResumed([{ step: 'unregistered', script: 'hook-session-start.mjs', status: 'context' }, setup], [], installed), 'unregistered');
+  assert.equal(verifyResumed([{ step: 'setup', status: 0 }], [], installed), 'failed');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-session-start.mjs', status: 'cwd' }], [], installed), 'skip');
+  assert.equal(verifyResumed([{ step: 'skip', script: 'hook-subagent-start.mjs', status: 'cwd' }], [], installed), 'none');
+  // Every outcome names itself, no two share a sentence, and none reads silence as a kept upgrade.
+  assert.equal(new Set(Object.values(restartNotes)).size, 7);
+  for (const [outcome, note] of Object.entries(restartNotes)) {
+    assert.doesNotMatch(note, /already held|kept the upgrade\./u, outcome);
+    if (['setup', 'run'].includes(outcome)) assert.match(note, /initialis/u, outcome);
+    else assert.match(note, /inconclusive/u, outcome);
+  }
+  assert.match(restartNotes.skip, /only that initialisation was attempted/u);
+  for (const rows of [[run('hook-session-start.mjs', 1)], [run('names-reminder.mjs', 2)], [run('hook-prompt.mjs')]]) {
+    assert.throws(() => verifyResumed(rows, paths, installed), /unexpected resumed hook run/u);
+  }
+  const other = '/cache/opencode/npm/git-source-def456/456/node_modules/aidrian';
+  const stale = path.join(other, 'scripts/hook-session-start.mjs');
+  assert.throws(() => verifyResumed([run('hook-session-start.mjs')], [stale], installed), /another package/u);
+  assert.throws(() => verifyResumed([], [stale], installed), /another package/u);
+  assert.throws(() => verifyResumed([run('hook-session-start.mjs')], [...paths, stale], installed), /another package/u);
+});
+
+test('revision tool calls must all come from one live root in the unchanged project directory', () => {
+  const project = '/synthetic/project';
+  const row = { sessionID: 'ses_first', id: 'ses_first', parentID: null, directory: null,
+    location: project, version: '2.6.7', pid: 4242 };
+  const rows = [{ ...row, tool: 'skill' }, { ...row, tool: 'read' }];
+  const options = { project, version: '2.6.7', pid: 4242, tools: ['skill', 'read'] };
+  assert.equal(verifyRoots(rows, options), 'ses_first');
+  assert.equal(verifyRoots(rows, { ...options, root: 'ses_first', same: true }), 'ses_first');
+  assert.equal(verifyRoots(rows, { ...options, root: 'ses_other' }), 'ses_first');
+  assert.throws(() => verifyRoots(rows, { ...options, root: 'ses_other', same: true }), /resume reached another root/u);
+  assert.throws(() => verifyRoots(rows, { ...options, root: 'ses_first' }), /expected a new root/u);
+  for (const observed of [[], [rows[0]], [rows[1], rows[0]], [...rows, { ...row, tool: 'shell' }]]) {
+    assert.throws(() => verifyRoots(observed, options), /observed tools/u);
+  }
+  // 2.6.7 reports no per-session directory, so null passes and any other value must still name the project.
+  assert.equal(verifyRoots(rows.map(entry => ({ ...entry, directory: project })), options), 'ses_first');
+  for (const [change, message] of [[{ parentID: 'ses_parent' }, /root session/u], [{ id: 'ses_child' }, /root session/u],
+    [{ location: '/other' }, /plugin project directory/u], [{ location: null }, /plugin project directory/u],
+    [{ directory: '/other' }, /unexpected session directory/u],
+    [{ version: '2.6.6' }, /OpenCode version/u], [{ pid: 1 }, /server process/u]]) {
+    assert.throws(() => verifyRoots([{ ...rows[0], ...change }, rows[1]], options), message);
+  }
+  assert.throws(() => verifyRoots([rows[0], { ...rows[1], sessionID: 'ses_second', id: 'ses_second' }], options), /spanned sessions/u);
+  const named = { ...row, sessionID: 'root', id: 'root' };
+  assert.throws(() => verifyRoots([{ ...named, tool: 'skill' }, { ...named, tool: 'read' }], options), /session id/u);
+});
 
 test('installed reset needs two clean corrections around a silent repeat and completed summary in one root', () => {
   const reason = sampleReminder({ tokens: 10000, boundary: null }, { mode: 'auto', maxTokens: 10000 }, null).reason;
@@ -411,7 +757,8 @@ test('Git install requires successful production runs from one unmodified cached
     'opencode/agents/aidrian-one.md': '---\nname: one\n---\nFirst prompt\n',
     'opencode/agents/aidrian-two.md': '---\nname: two\n---\nSecond prompt\n',
   };
-  const { dir, source, installed, paths, files } = packagePair(t, scripts, [...Object.keys(catalog), 'bin/aidrian']);
+  const { dir, source, installed, paths, files } = packagePair(t, scripts,
+    [...Object.keys(catalog), 'bin/aidrian', ...knowledgeFiles]);
   for (const root of [source, installed]) {
     for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
   }
@@ -444,7 +791,7 @@ test('Git install requires successful production runs from one unmodified cached
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));
-  for (const name of ['opencode/embedded.mjs', 'opencode/install.mjs', ...skills, ...Object.keys(catalog)]) {
+  for (const name of ['opencode/embedded.mjs', 'opencode/install.mjs', ...skills, ...knowledgeFiles, ...Object.keys(catalog)]) {
     const original = readFileSync(path.join(source, name));
     writeFileSync(path.join(installed, name), original.subarray(0, -1));
     assert.throws(() => check(), { message: `installed ${name} differs from Git` });

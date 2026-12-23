@@ -19,11 +19,26 @@ const argv = ['7', '--head', HEAD, '--json'];
 const clear = { ...identity, signoffs: 'clear' };
 const pending = { ...identity, signoffs: 'pending', flow: 'payments', unsigned: ['payments'], signoffClass: 'product' };
 
+function requested(view, fields) {
+  if (!view) return view;
+  const names = fields.split(',');
+  return Object.fromEntries(Object.entries(view).filter(([name]) => names.includes(name)));
+}
+
+// SHORTCUT: direct calls prove provenance, not CLI dispatch. A short head stops before the forge;
+// proving dispatch would need a separate process through the command entry point.
 function check(r, forge, code, { args = argv, held = () => null } = {}) {
   const lines = [];
-  const exit = runSignoffStatus(args, r.project, { forge, held, out: { log: (line) => lines.push(line) } });
+  let reads = 0;
+  const change = (ref, fields, options) => {
+    reads++;
+    return requested(forge.change(ref, fields, options), fields);
+  };
+  const exit = runSignoffStatus(args, r.project, { forge: { ...forge, change }, held, out: { log: (line) => lines.push(line) } });
   assert.equal(lines.length, 1);
   assert.equal(exit, code, lines[0]);
+  if (code !== 3) assert.equal(reads, 2, 'both identity reads completed');
+  if (args[2].length < HEAD.length) assert.equal(reads, 0);
   const answer = JSON.parse(lines[0]);
   assert.ok(!('effective' in answer || 'route' in answer));
   if (code === 3) assert.equal(answer.signoffs, 'unverified');
@@ -89,35 +104,6 @@ test('signoff-status never counts legacy or other-host approvals for identical o
   assert.deepEqual(check(r, other, 0), { ...clear, host: 'other.example' });
 });
 
-test('signoff-status provenance comes only from the forge URL for the signed pull request and full head', async (t) => {
-  const r = repo(t, configOf({ review: { record: 'local', flows: { payments: PAYMENTS } } }));
-  r.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-  t.mock.method(console, 'log', () => {});
-  const { config } = loadConfig(r.project);
-  const sign = async (over, last = false, flows = ['payments']) => {
-    r.record((state) => {
-      state.signoffable = { head: r.commit, flows };
-      state.outcome = { status: 'human_required', head: r.commit, at: 'x' };
-    });
-    const trail = trailOf(r.text, { head: r.commit, ...over });
-    const forge = { change: () => ({ url: trail.url, headRefOid: trail.head, baseRefName: 'main' }), reviewTrail: () => trail };
-    const flags = last ? ['--last'] : ['--flow', 'payments', '--head', r.commit];
-    assert.equal(await runSignoff(['7', '--repo', identity.repo, ...flags], r.project, config, { forge, session: null }), 0);
-    return JSON.parse(readFileSync(signoffFile(identity.repo, 7), 'utf8')).flows.payments.host;
-  };
-  assert.equal(await sign({}), 'github.com');
-  assert.equal(await sign({ head: OLD }), undefined);
-  const alternate = { name: 'main', pointer: JSON.stringify({ dir: 'alternate' }), config: null };
-  const branches = { default: alternate, base: alternate };
-  assert.equal(await sign({ branches }), 'github.com', 'an alternate policy folder does not hide the matching forge URL');
-  assert.equal(await sign({ branches, head: OLD }), undefined, 'a stale trail still binds no host');
-  await assert.rejects(sign({ branches, files: [{ path: 'src/pay/charge.js', changeType: 'MODIFIED' }] }, false, []),
-    /flow payments takes no Human sign-off/u, 'the URL alone cannot make a flow eligible');
-  assert.equal(await sign({ url: 'https://github.com/acme/other/pull/7' }), undefined);
-  assert.equal(await sign({ url: 'https://github.com/acme/notes/pull/8' }, true), undefined);
-  assert.equal(await sign({}, true), 'github.com');
-});
-
 test('signoff-status discards pending and clear results when the final forge read moves, retargets or fails', (t) => {
   const r = repo(t);
   const { forge } = cliForge(r.text);
@@ -163,22 +149,8 @@ test('signoff-status rejects uncertain identity, moved heads, incomplete records
   assert.match(check(nested, scoped, 3).why, /out-of-project/u);
 });
 
-test('signoff-status treats a security reviewer required only on the target branch as a security decision', (t) => {
-  const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS } } }));
-  r.record(forged([]));
-  const { forge } = cliForge(r.text, { files: ['src/pay/charge.js'] });
-  assert.deepEqual(check(r, forge, 1), pending);
-  const payments = { ...PAYMENTS, require: ['agent:security-engineer'] };
-  const target = cliForge(JSON.stringify(configOf({ review: { flows: { payments } } }))).forge;
-  const release = {
-    ...forge,
-    change: () => ({ ...forge.change(), baseRefName: 'release' }),
-    contents: (name, file, ref) => (ref === 'refs/heads/release' ? target : forge).contents(name, file, ref),
-  };
-  assert.deepEqual(check(r, release, 1), { ...pending, base: 'release', signoffClass: 'security' });
-});
-
 test('signoff-status includes the base policy and both sides of a rename, rejecting an incomplete or moving comparison', (t) => {
+  // process-proof: the rename must resolve against the pinned checkout and its own review record.
   const r = repo(t);
   r.record(forged([]));
   const { forge } = cliForge(r.text);
@@ -193,4 +165,53 @@ test('signoff-status includes the base policy and both sides of a rename, reject
   assert.deepEqual(check(r, renamed, 1), { ...pending, base: 'release' });
   check(r, { ...renamed, compareFiles: () => [{ filename: 'src/new.js', status: 'renamed' }] }, 3);
   check(r, { ...renamed, pull: () => ({ ...renamed.pull(), head: { sha: OLD } }) }, 3);
+});
+
+// Keep custom seeds after the default copies: repo retains only the last pristine configuration.
+test('signoff-status treats a security reviewer required only on the target branch as a security decision', (t) => {
+  // process-proof: compare the checkout's committed product policy with the target's security requirement.
+  const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS } } }));
+  r.record(forged([]));
+  const { forge } = cliForge(r.text, { files: ['src/pay/charge.js'] });
+  assert.deepEqual(check(r, forge, 1), pending);
+  const payments = { ...PAYMENTS, require: ['agent:security-engineer'] };
+  const target = cliForge(JSON.stringify(configOf({ review: { flows: { payments } } }))).forge;
+  const release = {
+    ...forge,
+    change: () => ({ ...forge.change(), baseRefName: 'release' }),
+    contents: (name, file, ref) => (ref === 'refs/heads/release' ? target : forge).contents(name, file, ref),
+  };
+  assert.deepEqual(check(r, release, 1), { ...pending, base: 'release', signoffClass: 'security' });
+});
+
+test('signoff-status provenance comes only from the forge URL for the signed pull request and full head', async (t) => {
+  // process-proof: the typed head must resolve to a local commit in the repository whose approval is stored.
+  const r = repo(t, configOf({ review: { record: 'local', flows: { payments: PAYMENTS } } }));
+  // process-proof: sign-off reads the named base policy from the remote-tracking ref.
+  r.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(r.project);
+  const sign = async (over, last = false, flows = ['payments']) => {
+    r.record((state) => {
+      state.signoffable = { head: r.commit, flows };
+      state.outcome = { status: 'human_required', head: r.commit, at: 'x' };
+    });
+    const trail = trailOf(r.text, { head: r.commit, ...over });
+    const view = { url: trail.url, headRefOid: trail.head, baseRefName: 'main' };
+    const forge = { change: (_, fields) => requested(view, fields), reviewTrail: () => trail };
+    const flags = last ? ['--last'] : ['--flow', 'payments', '--head', r.commit];
+    assert.equal(await runSignoff(['7', '--repo', identity.repo, ...flags], r.project, config, { forge, session: null }), 0);
+    return JSON.parse(readFileSync(signoffFile(identity.repo, 7), 'utf8')).flows.payments.host;
+  };
+  assert.equal(await sign({}), 'github.com');
+  assert.equal(await sign({ head: OLD }), undefined);
+  const alternate = { name: 'main', pointer: JSON.stringify({ dir: 'alternate' }), config: null };
+  const branches = { default: alternate, base: alternate };
+  assert.equal(await sign({ branches }), 'github.com', 'an alternate policy folder does not hide the matching forge URL');
+  assert.equal(await sign({ branches, head: OLD }), undefined, 'a stale trail still binds no host');
+  await assert.rejects(sign({ branches, files: [{ path: 'src/pay/charge.js', changeType: 'MODIFIED' }] }, false, []),
+    /flow payments takes no Human sign-off/u, 'the URL alone cannot make a flow eligible');
+  assert.equal(await sign({ url: 'https://github.com/acme/other/pull/7' }), undefined);
+  assert.equal(await sign({ url: 'https://github.com/acme/notes/pull/8' }, true), undefined);
+  assert.equal(await sign({}, true), 'github.com');
 });

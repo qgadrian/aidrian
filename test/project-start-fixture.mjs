@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -297,7 +297,8 @@ export function runFixture(t, { projectRun = { allow: true, unverifiedHosts: tru
   // URL stays the pinned one and no git config of the repository names a program, which the start gate refuses
   // (lib/project-trust.mjs repositoryProblem).
   const bare = path.join(root, 'remote.git');
-  execFileSync('git', ['clone', '-q', '--bare', dir, bare], { stdio: 'pipe' });
+  for (const each of ['HEAD', 'objects', 'refs/heads', 'refs/tags']) cpSync(path.join(dir, '.git', each), path.join(bare, each), { recursive: true });
+  writeFileSync(path.join(bare, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n');
   if (local) writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify(local));
   writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   // The programs the host's sandbox needs on Linux, which the start looks for on PATH.

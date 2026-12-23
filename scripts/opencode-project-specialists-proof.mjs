@@ -4,6 +4,7 @@ import { proofVersion } from './opencode-proof-version.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { dispatch, run } from './opencode-identity-proof.mjs';
 
 const editor = 'synthetic-editor';
@@ -51,7 +52,26 @@ Body-${id}-marker`);
   `);
 }
 
-for (const agent of [editor, reviewer]) {
+export function verifyOffer(version, agent, offered, result) {
+  proofVersion(version);
+  assert.ok(offered.text.includes(`Role-${agent}`));
+  assert.ok(offered.text.includes('Synthetic-knowledge-marker'));
+  assert.equal(offered.text.includes('Synthetic-local-guide-marker'), agent === editor);
+  if (agent === reviewer) {
+    assert.deepEqual(offered.tools.toSorted(), ['glob', 'grep', 'read', 'skill']);
+    assert.match(result, /permission\.rejected/);
+    assert.match(result, /non-interactive run cannot ask/);
+    assert.doesNotMatch(result, /Body-knowledge-marker/);
+    return;
+  }
+  assert.equal(agent, editor);
+  for (const tool of ['skill', 'edit', 'write', 'read', 'shell', 'question', 'glob', 'grep', 'opencode_worktree_remove']) {
+    assert.ok(offered.tools.includes(tool), `Missing ${tool}`);
+  }
+  assert.ok(!offered.tools.includes('subagent'));
+}
+
+async function trial(agent) {
   let offered;
   let result;
   await run({
@@ -69,7 +89,7 @@ for (const agent of [editor, reviewer]) {
       offered = { tools: body.tools.map(t => t.function.name), text: JSON.stringify(body) };
     },
     verify(_, [{ version, agents }], read) {
-      proofVersion(version);
+      verifyOffer(version, agent, offered, result);
       const expected = JSON.parse(read('.opencode/opencode.json')).agents[agent];
       const actual = agents.find(a => a.id === agent);
       assert.equal(actual.mode, 'subagent');
@@ -78,23 +98,15 @@ for (const agent of [editor, reviewer]) {
         const rule = actual.permissions.findLast(p => ['skill', '*'].includes(p.action) && [id, '*'].includes(p.resource));
         assert.equal(rule.effect, agent === reviewer && id === 'local-guide' ? 'deny' : 'ask');
       }
-      assert.ok(offered.text.includes(`Role-${agent}`));
-      assert.ok(offered.text.includes('Synthetic-knowledge-marker'));
-      assert.equal(offered.text.includes('Synthetic-local-guide-marker'), agent === editor);
-      assert.ok(offered.tools.includes('skill'));
       if (agent === reviewer) {
-        assert.deepEqual(offered.tools.sort(), ['glob', 'grep', 'read', 'skill']);
-        assert.match(result, /permission\.rejected/);
-        assert.match(result, /non-interactive run cannot ask/);
-        assert.doesNotMatch(result, /Body-knowledge-marker/);
         console.log(version, agent, 'only knowledge discovered; unattended load rejected');
       } else {
-        for (const tool of ['edit', 'write', 'read', 'shell', 'question', 'glob', 'grep']) {
-          assert.ok(offered.tools.includes(tool));
-        }
-        assert.ok(!offered.tools.includes('subagent'));
         console.log(version, agent, 'both skills discovered; editor tools retained');
       }
     },
   });
+}
+
+if (isProofEntry(import.meta)) {
+  for (const agent of [editor, reviewer]) await trial(agent);
 }

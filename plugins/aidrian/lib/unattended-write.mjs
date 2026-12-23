@@ -54,6 +54,8 @@ const ZSH_STARTUP = Object.freeze(['.zshrc', '.zshenv', '.zprofile', '.zlogin', 
 // A text from a folder no path gives that names a file always refused: a startup file, the user's git config, or a
 // repository's git config or hooks.
 const REFUSED_NAME = new RegExp(String.raw`(?<![\w.-])(?:${[...STARTUP, ...ZSH_STARTUP, '.gitconfig'].map((name) => name.replace('.', '\\.')).join('|')}|\.git/(?:config|hooks)|\.config/git|git/config)(?![\w.-])`, 'iu');
+// A host's transcripts, beside which it may keep a session's saved tool output.
+const TRANSCRIPTS = 'the host\'s session transcripts, the proof that a Human typed into a session';
 // A text that names a dot entry of the home folder.
 // A home dot entry no other entry names, such as a host's own job folder: an agent told its scratch folder is there
 // writes it again, so its refusal names the places scratch work goes instead (sayer scratch).
@@ -174,7 +176,7 @@ function userRefused(refuse, user, env) {
   refuse(path.join(user, 'Library', 'LaunchAgents'), 'the user\'s launch agents, which macOS runs at every login', true);
   // Whatever the session's places, as a checkout at the home folder's own root: a host's transcripts there are its proof
   // that the Human typed into a session (lib/unattended-mark.mjs liftAttended), which no unattended session may write.
-  for (const folder of transcriptFolders(user, { env })) refuse(folder, 'the host\'s session transcripts, the proof that a Human typed into a session', true, null, true);
+  for (const folder of transcriptFolders(user, { env })) refuse(folder, TRANSCRIPTS, true, null, true);
 }
 
 // The user's and the system's git config files git names under `env`: a git call each, so read only when needed.
@@ -890,6 +892,14 @@ function pushRoots(places) {
   return [...worktree, ...(places.nested ?? []).map(({ root, common }) => ({ root, common }))].filter((each) => each.root && each.common);
 }
 
+// What a refusal of a path read from an interpreter's code (sayer named) says to do instead, by the refused `entry`.
+const READ_ROUTE = 'to read it, use the host\'s file read tool with an offset and a limit, or `cat`';
+const TEXT_ROUTE = 'when that text only goes in a file, write the file with the file tool instead, which writes only the file it names';
+function namedRoute({ what }) {
+  if (what === TRANSCRIPTS) return READ_ROUTE;
+  return what === HOME_DOT_ENTRY ? `${READ_ROUTE}; ${TEXT_ROUTE}` : TEXT_ROUTE;
+}
+
 // The denials of unattendedWriteDenial, which say what the call does, to whom (`mark` names an issue session), and why.
 function sayer(input, human, opaque, mark) {
   const verb = opaque ? 'may change' : 'writes';
@@ -913,8 +923,10 @@ function sayer(input, human, opaque, mark) {
     refused: (entry, shown) => deny(`unattended write to ${entry.what}`, refusedWhy(entry, shown)),
     // A refused path read from an interpreter's code, input, or words (nameDenial), which the code may only put in a
     // file: a session told only where scratch files go built the path at run time instead. It names the file tool,
-    // which writes only the file it names, whatever its text says.
-    named: (entry, shown) => deny(`unattended write to ${entry.what}`, `it names ${shown} in an interpreter's code, input, or words, which may write it, and that is ${entry.what}, which a session no Human attends never changes; only ${human} does; when that text only goes in a file, write the file with the file tool instead, which writes only the file it names`),
+    // which writes only the file it names, whatever its text says. Code that only meant to read a transcript or saved
+    // output, in a shape config-guard.mjs READS does not know, is told how to read it: a transcript folder's entry names
+    // that route alone, and a home dot entry, where a host with no `transcriptFolders` keeps both, names it first.
+    named: (entry, shown) => deny(`unattended write to ${entry.what}`, `it names ${shown} in an interpreter's code, input, or words, which may write it, and that is ${entry.what}, which a session no Human attends never changes; only ${human} does; ${namedRoute(entry)}`),
     outside: (shown) => deny('unattended write outside its places', `it ${verb} ${shown}, outside the places a session no Human attends may write: ${list}`),
     meets(met, shown) {
       if (met?.refused) return deny(`unattended write to ${met.refused.what}`, refusedWhy(met.refused, shown));

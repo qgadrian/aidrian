@@ -8,6 +8,7 @@ import path from 'node:path';
 
 import { attemptClone, cloneGitProblem, systemReal } from './attempt-clone.mjs';
 import { isDirectory, isEntry, isFile } from './fs.mjs';
+import { keptAnswer } from './git-answers.mjs';
 
 // The clone check every git call of the plugin asks first, for the modules that spawn git themselves.
 export { cloneGitProblem };
@@ -80,6 +81,8 @@ export function hardenedEnv(env = process.env) {
 // runs hardened (hardenedArgs), with GIT_NO_REPLACE_OBJECTS=1. A call in a project run's attempt clone whose git folder
 // holds a `commondir`, or whose own config sets a key that runs a program (attempt-clone.mjs cloneGitProblem), runs no
 // git: it answers `status` null with the reason on stderr and an `error` whose code is EREFUSED, as git not answering.
+// A question asked before in this process is answered without git while every file its answer came from is unchanged
+// (git-answers.mjs), after the refusals above. A call with a `spawnSync` option KEPT_OPTIONS does not name always runs git.
 // The -c settings override core.fsmonitor and core.hooksPath, but not a config a commondir leads git to.
 // A test's stand-in for spawnSync (stubGitSpawn), or null for node's own, read at each call, so a test that patches
 // node's own still sees every call.
@@ -94,7 +97,42 @@ export function stubGitSpawn(fake = null) {
 export function runGit(args, cwd, options = {}) {
   const held = heldBack(cwd, options);
   if (held) return held;
-  const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env: { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' } });
+  const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
+  const plain = !spawnGit && spawnSync === nodeSpawn && Object.keys(options).every((name) => KEPT_OPTIONS.includes(name));
+  const form = plain && (Object.hasOwn(options, 'encoding') ? options.encoding : 'utf8') === 'utf8' ? `maxBuffer ${options.maxBuffer}` : null;
+  let spent = 0;
+  const look = () => {
+    const from = performance.now();
+    const files = systemConfig(env);
+    spent = performance.now() - from;
+    return files;
+  };
+  // The lookup's time comes off a limit the caller set, so both together keep it.
+  const left = () => (spent && options.timeout ? { ...options, timeout: Math.max(1, Math.floor(options.timeout - spent)) } : options);
+  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, left(), env), mayLook(options) ? look : null);
+}
+
+// The options of a call whose answer may be kept: none of them changes what git answers, only how long it may take and
+// how much of it is read.
+const KEPT_OPTIONS = ['timeout', 'env', 'encoding', 'maxBuffer', 'killSignal'];
+// Node's own spawnSync, as this module loaded it: a test that replaces it sees every call.
+const nodeSpawn = spawnSync;
+
+// Whether a call with `options` may wait for the lookup below first: not one whose limit would leave it less than git's
+// usual time after a lookup that is stopped, as a hook's read with little time left, nor one with a signal of its own.
+const mayLook = ({ timeout, killSignal: signal }) => !signal && (!timeout || timeout >= 2 * GIT_TIMEOUT_MS);
+
+// The system's config files as the git on `env`'s PATH names them, or null when it does not say. With a timeout of its own,
+// so that this extra call, when it is stopped, holds back no other one (startGit).
+function systemConfig(env) {
+  const { status, stdout, error } = startGit(['var', 'GIT_CONFIG_SYSTEM'], path.parse(process.cwd()).root, { timeout: GIT_TIMEOUT_MS }, env);
+  const files = status === 0 && !error ? stdout.split('\n').filter((line) => path.isAbsolute(line)) : [];
+  return files.length > 0 ? files : null;
+}
+
+// runGit's spawn, with no refusal and no kept answer.
+function startGit(args, cwd, options, env) {
+  const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env });
   if (result.error?.code === 'ETIMEDOUT' && options.timeout === undefined) stalled = { status: null, stdout: '', stderr: '', error: result.error };
   // A call that gives its own maxBuffer reads a whole list: an error on the result, as output cut at that buffer
   // (ENOBUFS), whatever status git exited with, is no answer, never a list.
@@ -137,8 +175,9 @@ function thenDone(run, done) {
 
 // `body()`, with each answer of the four repository-fact reads below (readFact) remembered until it returns, or until
 // the promise it returns settles: the facts a review step reads many times, which nothing in the step changes. With a
-// call already open, `body` runs in that one. A read outside any call asks git every time, so a test may change a
-// repository between two calls; nothing opens one for a whole process. A long wait inside one runs in withoutGitFacts.
+// call already open, `body` runs in that one. A read outside any call goes through runGit every time, which gives a kept
+// answer only after it checks the files it came from, so a test may change a repository between two calls; nothing opens
+// one for a whole process. A long wait inside one runs in withoutGitFacts.
 export function withGitFacts(body) {
   if (gitFacts.getStore()?.open) return body();
   const scope = { answers: new Map(), open: true };
@@ -297,12 +336,17 @@ export function gitFolders(cwd, options) {
 
 // The config files git reads beside a repository's own, as git itself resolves them under `env`: the user's
 // (`git var GIT_CONFIG_GLOBAL`, one a line) and the system's (`git var GIT_CONFIG_SYSTEM`, wherever git was built to
-// keep it, such as a package manager's prefix), each an absolute path. Neither is read. None of a kind git cannot name,
-// as with GIT_CONFIG_NOSYSTEM set. `options` are runGit's.
+// keep it, such as a package manager's prefix), each an absolute path. Neither is read. When git var lacks a lookup,
+// only an explicit path is known. `options` are runGit's.
 export function gitConfigFiles({ env = process.env, ...options } = {}) {
   const named = (name) => {
-    const { status, stdout } = runGit(['var', name], path.parse(process.cwd()).root, { ...options, env });
-    return status === 0 ? stdout.split('\n').map((line) => line.trim()).filter((line) => path.isAbsolute(line)) : [];
+    const { status, stdout, error } = runGit(['var', name], path.parse(process.cwd()).root, { ...options, env });
+    if (status === 0) return stdout.split('\n').map((line) => line.trim()).filter((line) => path.isAbsolute(line));
+    if (status !== 129 || stdout !== '' || error) return [];
+    const noSystem = env.GIT_CONFIG_NOSYSTEM;
+    if (name === 'GIT_CONFIG_SYSTEM' && noSystem && !/^(?:0|false|no|off)$/iu.test(noSystem)) return [];
+    const file = env[name];
+    return typeof file === 'string' && path.isAbsolute(file) ? [file] : [];
   };
   return { user: named('GIT_CONFIG_GLOBAL'), system: named('GIT_CONFIG_SYSTEM') };
 }

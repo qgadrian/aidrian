@@ -739,9 +739,11 @@ test('the shared decision rule states who computes authority, and points at the 
   assert.equal(path.resolve(PLUGIN, 'skills/knowledge/references', '../../../lib/decisions.json'), VOCAB_PATH);
 });
 
+const quorumTexts = Object.freeze(skillTexts());
+
 // The coordinator is a skill, not a CLI renderer. These guard its instructions, not a model's compliance.
 test('quorum keeps coordination separate from judgment, including nested delivery and untrusted relay', () => {
-  const texts = skillTexts();
+  const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
   assert.match(core, /This session dispatches, writes and checks the ledger, and asks the Human\. During quorum it never rules, edits the input, or commits\./u);
   assert.match(core, /references\/ledger\.md.*before (?:round 1|reuse)/u);
@@ -765,17 +767,17 @@ test('quorum keeps coordination separate from judgment, including nested deliver
 });
 
 test('quorum reuses only a complete ledger at the current hash after check exits zero', () => {
-  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  const ledger = quorumTexts['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(ledger, /Before round 1: - A `complete` ledger at this hash for which `quorum check` exits 0 is reused: skip the rounds, and report from it,/u);
 });
 
 test('quorum restarts the debate for an open ledger or a failed check at the current hash', () => {
-  const ledger = skillTexts()['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  const ledger = quorumTexts['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
 });
 
 test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {
-  const texts = skillTexts();
+  const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
   assert.match(core, /validated.*final `aidrian quorum check`.*exits 0/u);
   assert.match(core, /every line `check` printed in the Ledger item.*safe diagnostic/u);
@@ -894,7 +896,7 @@ test('paired product: two isolated interviews, moderated relay and one owner rul
 const productBrief = (product, heading) => product.split(`\n## ${heading}\n\n\`\`\`text\n`)[1].split('\n```')[0];
 
 test('paired product: both witnesses answer one shared list of questions in order', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   assert.match(product, /Omit paragraphs starting `Paired only:` on ordinary runs/u);
   for (const [heading, rules] of [
     ['Prepare', [
@@ -916,14 +918,14 @@ test('paired product: both witnesses answer one shared list of questions in orde
 });
 
 test('the shared product Draft brief leaves the choice to the persona', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   const shared = productBrief(product, 'Draft').split('\n\n').filter((paragraph) => !paragraph.startsWith('Paired only:'));
   assert.match(shared.join(' ').replace(/\s+/gu, ' '), /In walkthrough, give the situation and what the person can see or do\. Stop before their choice\. Leave out the expected action, interpretation and outcome\. Keep the rationale in reason only\./u);
   assert.match(productBrief(product, 'Walkthrough'), /It now proposes: <the draft's walkthrough>\./u);
 });
 
 test('product owner and report connect observed design feedback to the draft without implying agreement', () => {
-  const product = skillTexts()['modes/product.md'];
+  const product = quorumTexts['modes/product.md'];
   for (const heading of ['Report', 'Ruling']) {
     const text = product.split(`\n## ${heading}\n`)[1].split('\n## ')[0].replace(/\s+/gu, ' ');
     assert.match(text, /UX critique.*simulated reaction.*when present/u, heading);
@@ -2060,6 +2062,9 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /only an explicit verified `Post` permits a limited post/u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);
+  // The question and the labels are the ones `items` prints, so the rule takes the first answer; the command is literal.
+  assert.match(skill, /Ask with the item's `ask` from `items '<pr>' --json`: its `question` word for word, and the `label` of the `options`/u);
+  assert.match(skill, /with the URL, the id, and the decision written out: the hook refuses one it cannot read/u);
   // The command holds a placeholder, never the decisions joined with `|`, which a shell runs as a pipeline; the decisions
   // a choice takes are listed apart, each with the value it needs, so a session asks the Human for it.
   assert.ok(skill.includes("`aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`"), 'the answer command holds a placeholder');

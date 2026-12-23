@@ -12,6 +12,7 @@ import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mj
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { forgetGateSnapshot, saveGateSnapshot } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { configFiles, findProject, LOCAL_FILE as LOCAL_NAME, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
@@ -147,6 +148,14 @@ test('a subagent may still read those files and write anything else, and the mai
       "node - <<'EOF'\nconst r =\n  require('./.aidrian/config.json');\nconsole.log(r.agents)\nEOF",
       "node - <<'EOF'\nconst r = require('./.aidrian/config.json')\n  .agents\nconsole.log(r)\nEOF",
       "python3 - <<'EOF'\nimport json\nr = json.load(\n  open('.aidrian/config.json'))\nprint(r['agents'])\nEOF",
+      // A slice of a read, or of the name one is bound to, with integer bounds.
+      "python3 - <<'EOF'\ns=open('.aidrian/config.json').read()\nprint(s[1900:24000])\nEOF",
+      "python3 -c \"print(open('.aidrian/config.json').read()[:400])\"",
+      "python3 -c \"s = open('.aidrian/config.json').read()[ 10 : ]; print(s[-400:])\"",
+      "python3 -c \"import json; r = json.load(open('.aidrian/config.json')); print(json.dumps(r['agents'][0:5], indent=2))\"",
+      "node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(1900, 24000))\"",
+      "node -e \"const s = require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(0, -1); console.log(s)\"",
+      "node -p \"require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(0, 400)\"",
     ].map((command) => ['Bash', { command }]),
   ];
   for (const [tool, toolInput] of allowed) assert.equal(verdict(dir, subagent(dir, tool, toolInput)), null, `${tool} ${JSON.stringify(toolInput)}`);
@@ -226,6 +235,23 @@ test('a write to an unknown folder, or code an interpreter runs, is judged by th
     ["python3 -c \"import json; open = json.load(open('x.json')); print(open('.aidrian/config.json').read())\"", '.aidrian/config.json'],
     ["node -e \"require('fs').readFileSync('.aidrian/config.json', { flag: 'w' })\"", '.aidrian/config.json'],
     ["python3 -c \"print(open('.aidrian/config.json').read())\" .aidrian.json", '.aidrian.json'],
+    // A slice beside a write, or one whose bounds hold a call, a name, or anything but whole numbers.
+    ["python3 - <<'EOF'\ns=open('.aidrian/config.json').read()\nprint(s[0:9])\nopen('.aidrian/config.json', 'w').write(s[0:9])\nEOF", '.aidrian/config.json'],
+    ["python3 -c \"print(open('.aidrian/config.json', 'w').read()[0:9])\"", '.aidrian/config.json'],
+    ["python3 -c \"print(open('.aidrian/config.json').read()[0:9].replace('a', 'b'))\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); print(s[__import__('os').remove('.aidrian/config.json'):9])\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); print(s[0:n])\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); print(s[0:9.5])\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); print(s[:])\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); print(s[0:9:2])\"", '.aidrian/config.json'],
+    ["python3 -c \"s = open('.aidrian/config.json').read(); s[0:9] = open('.aidrian/config.json', 'w')\"", '.aidrian/config.json'],
+    ["node -e \"const s = require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(0, 9); require('fs').writeFileSync('.aidrian/config.json', s)\"", '.aidrian/config.json'],
+    ["node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(require('fs').unlinkSync('.aidrian/config.json'), 9))\"", '.aidrian/config.json'],
+    ["node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(0, n))\"", '.aidrian/config.json'],
+    ["node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(9))\"", '.aidrian/config.json'],
+    ["node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8').slice(0, 9).at(0))\"", '.aidrian/config.json'],
+    ["node -e \"const s = require('fs').readFileSync('.aidrian/config.json', 'utf8'); console.log(s.slice(0, 9))\"", '.aidrian/config.json'],
+    ["node -e \"console.log(require('.aidrian/config.json').slice(0, 9))\"", '.aidrian/config.json'],
     ["ruby -e \"puts File.read('.aidrian/config.json')\"", '.aidrian/config.json'],
     ["ruby -e \"open('|rm .aidrian/config.json').read\"", '.aidrian/config.json'],
     ["perl -ne 'print' .aidrian/config.json", '.aidrian/config.json'],
@@ -1908,6 +1934,9 @@ test('a gated subagent`s Read in the project its session started in runs one git
   const log = path.join(bin, 'calls.log');
   const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   writeFileSync(path.join(bin, 'git'), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nexec ${JSON.stringify(realGit)} "$@"\n`, { mode: 0o755 });
+  // Every call reaches git: with a spawn of its own, no answer lib/git-answers.mjs keeps stands in for one.
+  stubGitSpawn(spawnSync);
+  t.after(() => stubGitSpawn());
   const calls = async (toolName, toolInput) => {
     rmSync(log, { force: true });
     const ran = await inHook({

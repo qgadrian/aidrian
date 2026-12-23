@@ -1,9 +1,9 @@
-// Opt-in macOS proof. Only fixed skill lookups and one reference read reach the host.
+// Opt-in macOS proof. Only fixed skill lookups and reference reads reach the host.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { attended, offeredSkills, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
+import { attended, checkNotice, limited, offeredSkills, opening, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { cliVersion } from './opencode-proof-version.mjs';
 
@@ -30,15 +30,19 @@ export function guidance(body, entries) {
   const listed = [...request.matchAll(/<skill>\s*<id>(.*?)<\/id>\s*<name>(.*?)<\/name>\s*<description>(.*?)<\/description>/gu)];
   const shipped = new Set(entries.map(entry => entry.id));
   assert.deepEqual(listed.filter(([, id]) => shipped.has(id)).map(([, id, name, description]) => [id, name, description]).sort(),
-    entries.filter(entry => entry.base && !attended.includes(entry.id)).map(({ id, description }) => [id, id, description]).sort());
-  for (const entry of entries.filter(entry => attended.includes(entry.id))) {
-    for (const text of [entry.description, entry.content]) {
+    entries.filter(entry => entry.base && (entry.override || !attended.includes(entry.id))).map(({ id, description }) => [id, id, description]).sort());
+  assert.ok(!serialized.includes(opening));
+  // JSON escapes can put a letter immediately before an ID at the start of a line.
+  const words = new Set(serialized.replaceAll(/\\(?:[bfnrt]|u[\da-f]{4})/gu, ' ').split(/[^\w-]+/u));
+  for (const entry of entries.filter(entry => attended.includes(entry.id) && !entry.override)) {
+    if (limited.includes(entry.id)) assert.ok(!words.has(entry.id), entry.id);
+    for (const text of [entry.description, entry.content, `<id>${entry.id}</id>`]) {
       assert.ok(!serialized.includes(JSON.stringify(text).slice(1, -1)), entry.id);
     }
   }
 }
 
-export function loaded(result, { id, content, base }) {
+export function loaded(result, { id, content, base, override }) {
   if (!base) {
     assert.deepEqual(JSON.parse(result), {
       error: { type: 'tool.execution', message: `Unable to load skill ${id}` }, content: [],
@@ -46,7 +50,12 @@ export function loaded(result, { id, content, base }) {
     return;
   }
   const header = `<skill_content name="${id}">\n# Skill: ${id}\n\n`;
-  assert.ok(result.startsWith(`${header}${content}\n\nBase directory for this skill: ${base}\n`), id);
+  assert.ok(result.startsWith(header), id);
+  const suffix = `${content}\n\nBase directory for this skill: ${base}\n`;
+  const offset = result.indexOf(suffix, header.length);
+  assert.ok(offset >= header.length, id);
+  if (!override && limited.includes(id)) checkNotice(id, result.slice(header.length, offset));
+  else assert.equal(offset, header.length);
 }
 
 export function verifyReference(result, source) {
@@ -54,7 +63,7 @@ export function verifyReference(result, source) {
     source.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`));
 }
 
-function prepare({ dir, file }, override) {
+function prepare({ dir, file, run }, override) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
   const config = JSON.parse(read(file('opencode.json')));
@@ -62,29 +71,43 @@ function prepare({ dir, file }, override) {
   const entries = catalog(copy);
   const knowledge = entries.find(entry => entry.id === 'knowledge');
   assert.ok(knowledge.base && knowledge.content.includes(reference));
+  const writer = entries.find(entry => entry.id === 'skill-writer');
+  const checklist = 'references/checklist.md';
+  assert.ok(writer.content.includes(checklist));
   if (override) {
-    Object.assign(knowledge, { base: file('.opencode/skills/knowledge'),
-      description: 'Project catalog control', content: 'PROJECT_CONTROL' });
-    mkdirSync(knowledge.base, { recursive: true });
-    writeFileSync(path.join(knowledge.base, 'SKILL.md'),
-      `---\nname: knowledge\ndescription: ${knowledge.description}\n---\n\n${knowledge.content}\n`);
+    for (const entry of entries.filter(item => item === knowledge || limited.includes(item.id))) {
+      Object.assign(entry, { override, base: file(`.opencode/skills/${entry.id}`),
+        description: `Project catalog control ${entry.id}`, content: `PROJECT_CONTROL ${entry.id}` });
+      mkdirSync(entry.base, { recursive: true });
+      writeFileSync(path.join(entry.base, 'SKILL.md'),
+        `---\nname: ${entry.id}\ndescription: ${entry.description}\n---\n\n${entry.content}\n`);
+    }
   }
-  const calls = entries.filter(entry => override ? !entry.base || entry === knowledge : entry.base);
+  const calls = entries.filter(entry => override ? !entry.base || entry.override : entry.base);
+  const refs = override ? [] : [[knowledge, reference], [writer, checklist]];
+  const snapshot = () => [run('git', 'status', '--porcelain', '-uall', '--', '.', ':!cache/', ':!data/', ':!state/',
+    ':!.bun-*.node', ':!.bun-*.dylib'), read(path.join(writer.base, 'SKILL.md')), read(path.join(copy, 'skills/skill-writer', checklist))];
+  const before = snapshot();
   return {
-    expectedSteps: calls.length + (override ? 1 : 2),
+    expectedSteps: calls.length + refs.length + 1,
     call(body, step) {
       const results = body.messages.filter(message => message.role === 'tool');
       assert.equal(results.length, step);
       if (!step) guidance(body, entries);
       else if (step <= calls.length) loaded(results.at(-1).content, calls[step - 1]);
-      else verifyReference(results.at(-1).content, read(path.join(plugin, 'skills/knowledge', reference)));
+      else {
+        const [entry, ref] = refs[step - calls.length - 1];
+        verifyReference(results.at(-1).content, read(path.join(plugin, 'skills', entry.id, ref)));
+      }
       if (step < calls.length) return ['skill', { id: calls[step].id }];
-      if (!override && step === calls.length) return ['read', { path: path.join(knowledge.base, reference) }];
+      const next = refs[step - calls.length];
+      if (next) return ['read', { path: path.join(next[0].base, next[1]) }];
       return null;
     },
     verify() {
-      console.log(override ? `Project override and ${calls.length - 1} missing IDs verified.` :
-        `${calls.length} installed skills and full knowledge reference verified.`);
+      assert.deepEqual(snapshot(), before);
+      console.log(override ? `Three project overrides and ${unavailableSkills.length} missing IDs verified.` :
+        `${calls.length} installed skills, knowledge reference and maintenance checklist verified.`);
     },
   };
 }

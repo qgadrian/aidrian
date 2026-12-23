@@ -91,6 +91,9 @@ export PATH="${aidrian_dir}bin:$PATH"
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
   the [review-loop check](../hooks.md#review-loop-check), the [merge hand-back check](../hooks.md#merge-hand-back-check),
   and the session-length reminder read Claude Code transcripts only and stay quiet.
+- Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
+  the adapter names neither. The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
+  folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.
 - The adapter lists no [model prices](../dispatch-log.md#model-prices): no Codex transcript is read, so no cost is estimated.
   OpenAI's price page is `https://developers.openai.com/api/docs/pricing`; rows come with a transcript reader.
 - The subagent-stop and session-end inputs are not verified.
@@ -103,6 +106,21 @@ export PATH="${aidrian_dir}bin:$PATH"
   That list has not been checked against a live Codex; a subcommand it does not name counts as a start.
 
 To check that the hooks run, open a session, run `git commit --amend --dry-run`, and check that the Bash hook blocks it.
+
+## Answers to its question tool
+
+No Codex answer counts as the Human's for the [product feedback answer rule](../hooks.md#bash-rules): the adapter has no
+`humanAnswer`, and nothing reads its transcripts. An agent's `aidrian pr product-feedback answer ... --by human` is refused by
+the Bash hook, so only where the plugin's hooks are trusted and run; the command itself refuses nothing here. The Human runs
+the commands that `aidrian pr product-feedback items <PR> --json` lists in each item's `ask` in their own shell, where they run as printed
+once each value they need is filled in.
+
+Read in the source at `rust-v0.179.0` on 2026-12-23, not checked live:
+[`request_user_input`](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/request_user_input.rs)
+returns the answers as JSON, keyed by each question's id, and it keeps the default hook payloads of
+[`registry.rs`](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/registry.rs), so a `PostToolUse` hook
+should receive them with the questions. No live session has shown that it does, or that only the Human's client can answer.
+A hook would also have to keep the answer where the session's shell cannot write, and no such record exists. So the refusal stays.
 
 ## Prove the tracker guard
 

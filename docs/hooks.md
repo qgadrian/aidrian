@@ -44,7 +44,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code, Codex, OpenCode (native summary context) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement and token reminder at root idle. The review-loop and merge hand-back checks require a transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -510,7 +510,19 @@ What each rule matches:
   [feedback record](config.md#product-feedback) lists, before and after its answer. A call with an `agent_id` is refused, whatever key
   it names. A main session passes only when the transcript holds an AskUserQuestion answer, given after the record was written,
   to a question naming `#<PR>`, not after a `/` or a word character, the item's id, and its title in double quotes, and no other item,
-  whose chosen option is that decision alone: `fix-now` also reads as "Fix now", and "Drop nothing, keep it open" is no drop. A note goes in the option's description: "Fix now, in this pull request" as a label is refused, since a typed reply and a picked label read the same, and the refusal says so.
+  whose chosen option is that decision alone. The accepted labels are the decision, `fix-now` also as "Fix now", in any case and with
+  at most a closing `.` or `!`, and the decision with the exact suffix ` (Recommended)`, as "Fix now (Recommended)". Nothing else
+  may follow it: "Drop nothing, keep it open" is no drop, and "Fix now, in this pull request" is refused, since a typed reply and a
+  picked label read the same. A note goes in the option's description, and the refusal says so.
+  In the question, only the quotes the title itself holds may differ: a double quote dropped or written as another quote mark, and an
+  apostrophe or single quote straight or curly (`titleSpans` in `lib/feedback-record.mjs`). An id or another item's title inside this
+  item's own title names no other item. [`items <PR> --json`](config.md#the-commands) prints, in each open item's `ask`, the question
+  and the labels that pass, so the first ask can be recorded.
+  Host coverage: only Claude Code gives the rule an answer to read, its transcript's AskUserQuestion result, checked with `node --test`
+  on fixtures of its shape. On OpenCode and Codex no answer counts, whatever a tool input, a result, or an environment variable holds: the
+  rule refuses, and on OpenCode the command itself does too. The Human runs the commands `ask` lists in their own shell. What each
+  host's question tool gives, and why it is not read, is in [OpenCode](providers/opencode.md#workflow-probes) and
+  [Codex](providers/codex.md#answers-to-its-question-tool).
   A call whose folder or project it cannot read is refused only while this machine keeps product feedback: a `product-feedback/` folder
   in a project's state folder under the state root, in a state folder that config.json `state.dir` moved, which every
   `aidrian pr product-feedback` command that writes (`record`, `answer`, `recheck`, `post`, `diff`) notes in the state root's
@@ -525,6 +537,8 @@ What each rule matches:
   which project or words it holds. Where this machine keeps none, such a call passes, a subagent's included.
   A deny says why the transcript's answers miss, and names the question to ask. With no such transcript, as on Codex or in an unattended
   run, the Human runs it in their own shell.
+  A call refused for a word the rule cannot read names that word. When it does not say `--by human`, as with `--by session` and the
+  pull request's URL in a shell variable, the deny speaks of that word alone, and asks for each one written out.
   A `--by`, pull request, item, decision, or subcommand it cannot read is refused, and so is any word the shell expands: one holding
   an unquoted `*`, `?`, `[`, or a brace list or range, wherever quotes sit around it, a `--reason` or other prose value included,
   since it can become several words, one of them `--by`. A quoted brace or bracket is a character: `'F{1..1}'` is read as written.
@@ -640,6 +654,10 @@ A command reached only through a script or an interpreter such as `python -c` is
 The product feedback answer rule has limits it accepts, so a reader does not take it for more than it is:
 
 - A session with a shell can forge `record.json` or `triage.json` directly, the limit the review record shares.
+- It reads every AskUserQuestion result of the transcript as the Human's, without the
+  [marks of a terminal answer](providers/claude-code.md#answers-the-human-gave), which the desktop app and versions before 2.1.295 do
+  not write. So an answer an SDK callback or another hook gave to the question tool would count, if the
+  host writes it in that shape.
 - A main session can write `auto: false` to the main checkout's local file, since the guard stops only subagents. The deny never
   names the opt-out as a route, and `aidrian pr product-feedback status --json` then gives `opted_out`.
 - `recheck confirmed` is the session's word that a fix works, and it needs only a different head, so a force-push back counts.
@@ -659,7 +677,7 @@ The product feedback answer rule has limits it accepts, so a reader does not tak
 - `answer` checks the form of `--doc`, but not, as `aidrian audits record` does, that the file and section exist.
 - `aidrian pr product-feedback status` run from a folder a session made its own project reads `off`.
 - `post` reads the `product-access` terms from the working copy, so a branch can change what it refuses.
-- On Codex, with no transcript, a `--by human` answer is the Human's to run in their own shell.
+- On OpenCode and Codex, where no answer is read, a `--by human` answer is the Human's to run in their own shell.
 - The post rule holds what `record` stored, so a session that forges `limited: false` in `record.json`, or posts before any record,
   passes it; `post` itself refuses a pull request with no record. On Codex, or with no Human to answer, a post on a pull request
   from outside is the Human's to run in their own shell.
@@ -1418,6 +1436,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   in Node `require(p)`, `readFileSync(p)`, and `JSON.parse(readFileSync(p))`, each printed or not, with `p` a quoted path.
   A read may be bound to a name, as in `const r = require(p)` or `r = json.load(open(p))`, and that name printed by keys only, as `r.status`.
   The name may not be one a read calls, such as `readFileSync`, `JSON`, or `open`.
+  In Python a read, or a name bound to one, may be sliced with whole-number bounds, `[a:b]`, `[:b]`, or `[a:]`, as in
+  `print(s[1900:24000])`; in Node `.slice(a, b)` may directly follow `readFileSync(p)`. A bound may be negative. A name, a call,
+  a step, or no bound at all in a slice, a Node slice with one bound or of a bound name, and any other call on what was read
+  still count as a write.
   perl and ruby have none. Read, `cat`, and `jq` still read the files, as the block says.
 - A write to a folder that holds one of the files, such as `rm -rf .aidrian`, counts; one to the project root, such as `cp notes.md .`, does not.
   A glob counts when it may match one of the files, and so does a bracket class, such as `conf[i]g.json`, which the shell expands.
@@ -1855,7 +1877,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   sibling worktree in it; a glob is judged from its folder as written. A removal, move, or glob that reaches the `.git` of a standalone repository nested in a place, which
   no git listing names, without naming `.git` itself, such as `rm -rf vendor`, is not refused; `~/.gitconfig`, the `git` folder of `$XDG_CONFIG_HOME`
   and of `~/.config`, and the global and system git config files git itself names (`git var GIT_CONFIG_GLOBAL` and
-  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass);
+  `GIT_CONFIG_SYSTEM`, such as a package manager's `etc/gitconfig`, asked only for a write that would otherwise pass).
+  A successful lookup stands even when it names no file. Only when `git var` lacks that lookup (exit 129 with empty
+  stdout and no process error or timeout) does the guard use the absolute path set in the corresponding environment
+  variable. `GIT_CONFIG_NOSYSTEM` disables this fallback for the system file unless unset, empty, `0`, `false`, `no`
+  or `off` (case-insensitive). The guard also refuses
   the shell startup files in the home folder and in `ZDOTDIR`; the user's macOS launch agents, `~/Library/LaunchAgents`;
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
@@ -1980,7 +2006,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   | --- | --- | --- |
   | Literal targets of redirections and writing programs | placed by path | placed by the path the tool names |
   | A target built from a variable or a substitution | expanded where it can be, else judged by its names and the whole command | none: a file tool names a literal path |
-  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal | none: the text a file tool writes names no target |
+  | Code an interpreter runs, such as `python3 -c` | judged by the paths and names in its code, input, and words; a refusal for a path there that the guard places among the refused entries says so and names the file tool, for text that only goes in a file, while a refused name, such as `.gitconfig`, gets the plain refusal; code that only reads, slices with whole-number bounds among it, passes, by the [interpreter rule](#agent-gates) of the agent gates; a refusal for a path in a host's transcript folder names only how to read it, the host's file read tool with an offset and a limit, or `cat`, and one for another dot entry of the home folder, where OpenCode and Codex keep theirs, names both routes | none: the text a file tool writes names no target |
   | Links a command makes, and a program's own config | judged by what they point at or change | none |
   | Text written into a review manifest | `pr-<n>.json` itself only by a delete, or a rename or copy of a file on disk with no top-level `reviewer` key that the same call does not write; a temporary copy by a command that names no `reviewer`; interpreter code that names the manifest is refused | `pr-<n>.json` only whole, by a Write or a patch's Add, judged as the review gate reads it; an edit in place is refused |
   | Where the host's sandbox stands | outside the guard: a confined session's Bash also runs in the host's sandbox | the file tools run outside the sandbox, held by this hook alone |
@@ -2611,8 +2637,26 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
+the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
+last tool was a successful `aidrian pr review N` or `aidrian pr review N --with-bot`.
+On Claude Code, a direct typed invocation also counts when the matching skill body follows
+and any explicit pull request number agrees with the result. Successful `knowledge` and
+`pr-product-feedback` preflight loads preserve an existing loop on either host. They cannot
+start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
+pass must match the result's repository, pull request and commit. For `running`, the result must
+name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
+and progress counts does not qualify. A later tool, new prompt, compaction,
+running background task or another status such as `checks_pending` leaves this reminder silent.
+If another draft still needs review, the same send-back names both pull requests.
+The check uses the current turn only. It never scans saved plans or review records, polls a forge,
+starts reviewers or approves work. The session must recheck scope, ownership and the current head
+against the reported commit before continuing the existing review, never duplicating a dispatch.
+An earlier request to pause or only report still governs, even if a reminder appears.
 
 ## Merge hand-back check
 

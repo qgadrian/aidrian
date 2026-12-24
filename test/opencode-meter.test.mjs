@@ -42,7 +42,7 @@ test('context or positive spend alone shows the meter without adding session tok
 
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);
-  assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: false });
+  assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: null });
   assert.equal(tokenLabel(usage), '1K / 10K tokens');
   assert.equal(contextUsage([reply], []).percent, undefined);
   const cold = { ...reply, tokens: { ...reply.tokens, cache: { read: 0, write: 0 } } };
@@ -61,6 +61,10 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
     { family: 'gpt-sol', limit: { context: 600_000, input: 500_000, output: 128_000 } },
     // The ceiling can come from the provider and the credential alone, with no family on the model.
     { providerID: 'openai', id: 'gpt-6.3-astra', limit: { context: 400_000, input: 272_000, output: 128_000 } },
+    // A claude family does not rule an OpenAI listing out: the Claude non-match falls through to the OpenAI check.
+    { providerID: 'openai', family: 'claude-proxy', limit: { context: 628_000, input: 500_000, output: 128_000 } },
+    // A price-tier cap that lands on a recognised ceiling matches too, as an OpenRouter Sol listing does at 272,000.
+    { providerID: 'openrouter', family: 'gpt-sol', limit: { context: 400_000, input: 272_000, output: 128_000 } },
     // A value match is not provenance: these two are labelled though no plugin touched them.
     { family: 'claude-opus', limit: { context: 432_000, output: 64_000 } },
     { providerID: 'openai', id: 'overridden', limit: { context: 628_000, input: 500_000, output: 128_000 } },
@@ -75,21 +79,30 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
     // The uncapped GPT catalog window satisfies the equation too, so the ceiling itself has to match.
     { family: 'gpt-astra', limit: { context: 1_050_000, input: 922_000, output: 128_000 } },
     { family: 'gpt-astra', limit: { context: 400_000, output: 128_000 } },
-    // A gpt model held to a smaller cost tier gets an arbitrary size, which matches nothing by design.
+    // A gpt model held to a cost tier away from both ceilings gets an arbitrary size, which matches nothing.
     { family: 'gpt-4', providerID: 'openrouter', limit: { context: 128_000, input: 100_000, output: 28_000 } },
     // A context above input + output is no figure this plugin writes.
     { family: 'gpt-sol', limit: { context: 700_000, input: 500_000, output: 128_000 } },
   ];
-  for (const model of matches) assert.equal(matchesContextCap(model), true, model.family ?? model.id);
-  for (const model of free) assert.equal(matchesContextCap(model), false, model?.family ?? model?.id ?? 'no family');
+  for (const model of matches) assert.ok(matchesContextCap(model), model.family ?? model.id);
+  for (const model of free) assert.equal(matchesContextCap(model), null, model?.family ?? model?.id ?? 'no family');
 
-  const model = { providerID: 'provider', id: 'm', family: 'claude-opus', limit: { context: 432_000, output: 0 } };
-  const usage = contextUsage([{ ...reply, model }], [model]);
-  assert.equal(usage.capMatch, true);
+  // Claude matches on the context figure the row already shows, so the badge names no other number.
+  const claude = { providerID: 'provider', id: 'm', family: 'claude-opus', limit: { context: 432_000, output: 0 } };
+  const onClaude = contextUsage([{ ...reply, model: claude }], [claude]);
+  assert.deepEqual(onClaude.capMatch, { input: null });
   // The label states the match and never the cause.
-  assert.equal(tokenLabel(usage), "1K / 432K tokens · matches OpenCode's cap");
+  assert.equal(tokenLabel(onClaude), "1K / 432K tokens · matches OpenCode's cap");
+
+  // An OpenAI cap matches on limit.input, which the row never shows, so the badge carries that figure instead.
+  const gpt = { providerID: 'openai', id: 'gpt-6.3-astra', family: 'gpt-astra', limit: { context: 400_000, input: 272_000, output: 128_000 } };
+  const at = { ...reply, model: gpt, tokens: { input: 231_200, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+  const onGpt = contextUsage([at], [gpt]);
+  assert.deepEqual(onGpt.capMatch, { input: 272_000 });
+  assert.equal(onGpt.capacity, 400_000, 'the denominator stays the context limit');
+  assert.equal(tokenLabel(onGpt), "231.2K / 400K tokens · matches OpenCode's 272K input cap");
   // An unknown capacity has no window to compare.
-  assert.equal(tokenLabel({ tokens: 1023, capacity: undefined, capMatch: true }), '1K tokens');
+  assert.equal(tokenLabel({ tokens: 1023, capacity: undefined, capMatch: { input: 272_000 } }), '1K tokens');
 });
 
 test('completed compaction and unknown revert boundaries suppress obsolete usage', () => {

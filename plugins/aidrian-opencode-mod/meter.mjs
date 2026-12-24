@@ -44,17 +44,22 @@ export function promptCache(messages, session, lifetimes, now) {
 // holds for a model whose own catalog window is already exactly 432,000, which the plugin skips, and for an operator
 // override that happens to use these figures with the plugin removed. The label says "matches" for that reason.
 //
-// Conversely a cap OpenCode applied from a smaller cost tier writes an arbitrary size, so it matches nothing here and
-// goes unlabelled. docs/providers/opencode.md#built-in-context-caps.
+// A cap OpenCode applied from a smaller cost tier writes that tier's size, which matches only when the tier happens to
+// land on one of the two ceilings. docs/providers/opencode.md#built-in-context-caps.
+//
+// Returns null for no match, or { input }: the input ceiling the match is on, or null when the match is on the context
+// figure the row already shows. The caller names that figure, because for an OpenAI cap it is not the one on display.
 export const CLAUDE_CONTEXT_CAP = 432_000;
 export const OPENAI_INPUT_CAPS = [272_000, 500_000];
 export function matchesContextCap(model) {
   const { context, input = 0, output = 0 } = model?.limit ?? {};
   const family = model?.family;
-  if (typeof family === 'string' && family.startsWith('claude')) return context === CLAUDE_CONTEXT_CAP;
-  // The ceiling can come from the provider and credential alone, so a missing family is not a reason to skip it.
+  if (typeof family === 'string' && family.startsWith('claude') && context === CLAUDE_CONTEXT_CAP) return { input: null };
+  // OpenCode picks the Codex ceiling from the provider and the credential alone, so neither a missing family nor a
+  // `claude` one rules an OpenAI listing out. A Claude non-match falls through to here rather than ending the check.
   const openai = model?.providerID === 'openai' || (typeof family === 'string' && family.startsWith('gpt'));
-  return openai && OPENAI_INPUT_CAPS.includes(input) && context > 0 && context <= input + output;
+  if (openai && OPENAI_INPUT_CAPS.includes(input) && context > 0 && context <= input + output) return { input };
+  return null;
 }
 
 // Match OpenCode's current turn, including completed compactions and reverts.
@@ -97,10 +102,13 @@ export function meterVisible(context, sessionTokens, cost) {
   return Boolean(context || sessionTokens || cost > 0);
 }
 
-// A capacity matching one of OpenCode's context caps says so, rather than passing for the model's own window. It
-// states the match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
+// A window matching one of OpenCode's context caps says so, rather than passing for the model's own. It states the
+// match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
+// It also names the figure that matched whenever that is not the capacity on display: an OpenAI cap matches on
+// `limit.input`, which the row never shows, so the badge carries it and the capacity stays as it is.
 export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
-  const cap = capacity && capMatch ? " · matches OpenCode's cap" : '';
+  const which = capMatch?.input ? `${compact.format(capMatch.input)} input ` : '';
+  const cap = capacity && capMatch ? ` · matches OpenCode's ${which}cap` : '';
   return `${compact.format(tokens)}${total} tokens${cap}`;
 }

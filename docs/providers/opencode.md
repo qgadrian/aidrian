@@ -1035,12 +1035,12 @@ alone. Both plugins compare against that window, and a model already at or below
   600,000 context and 128,000 output keeps its 600,000 while gaining a 500,000 input ceiling. A catalog with no context
   at all counts as unbounded, so the context becomes the input plus the output.
 
-Because the window is `min(input, context)`, the two limits are not interchangeable. Auto-compaction then keeps the
-`compaction.buffer` share of that window free, 15% by default, and starts at the rest. On 2.6.7 that reserve is the
-larger of the share and 16,000 tokens, and the floor applies only to a window of 32,000 or more: a 1M window compacts
-at 850,000, a 64,000 one at 48,000 on the floor, and a 16,000 one at 13,600 on the share alone. So capping Claude to
-432,000 is what puts a Claude session's compaction at 367,200, and a 272,000 input ceiling puts a GPT session's at
-231,200.
+Because the window is `min(input, context)`, the two limits are not interchangeable. Auto-compaction then keeps part of
+that window free and starts at the rest. Under the default `compaction.buffer` of 15%, the reserve on 2.6.7 is the
+larger of that share and 16,000 tokens, with the floor applying only to a window of 32,000 or more: a 1M window
+compacts at 850,000, a 64,000 one at 48,000 on the floor, and a 16,000 one at 13,600 on the share alone. So capping
+Claude to 432,000 is what puts a Claude session's compaction at 367,200, and a 272,000 input ceiling puts a GPT
+session's at 231,200. Every figure here assumes that default; a `compaction.buffer` set in config does not follow it.
 
 The `plugins` entry that removes a server plugin belongs in the server's own `opencode.json` or `opencode.jsonc`, user
 or project scope, not in the cockpit's `cli.json`: `"-opencode.provider.claude-context-caps"`. A per-model override

@@ -42,6 +42,8 @@ function keep(output, name, original) {
 
 // Swaps in what the call `output` runs under, and gives what it replaced, for restore.
 function swapIn(output, input) {
+  // Before anything is swapped, so an input it refuses leaves the process as it was.
+  const stdin = input === undefined ? null : stdinReader(input);
   const saved = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode, stdout: process.stdout.write, stderr: process.stderr.write, exit: process.exit, readFileSync: fs.readFileSync };
   const mine = () => call.getStore() === output;
   process.stdout.write = keep(output, 'stdout', saved.stdout);
@@ -51,7 +53,6 @@ function swapIn(output, input) {
     if (!mine()) return saved.exit.call(process, code);
     throw new Error(`the command called process.exit(${code ?? ''}): run it as a process`);
   };
-  const stdin = input === undefined ? null : stdinReader(input);
   // The runner's stdin never closes, so a command reading it would hang the file: it reads the call's `input`, or throws.
   fs.readFileSync = function readFileSync(file, ...rest) {
     if (mine() && (file === 0 || file === '/dev/stdin')) {

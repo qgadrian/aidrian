@@ -75,12 +75,13 @@ test('a command that reads stdin throws to the test instead of waiting on the te
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
 });
 
-test('a command reads the call\'s `input` as its stdin, as text or bytes, once, whichever helper runs it', async (t) => {
+test('a command reads the call\'s `input` as its stdin, once, as text or bytes, whichever helper runs it', async (t) => {
   const input = 'title: é\nnote\n';
   const bytes = Buffer.from(input);
   const seen = [];
   let encoding;
   t.mock.method(commands.state, 'run', () => {
+    assert.throws(() => fs.readFileSync(0, 'no-such-encoding'));
     seen.push(fs.readFileSync(0, encoding), fs.readFileSync('/dev/stdin', encoding));
     return 0;
   });
@@ -105,16 +106,18 @@ test('commandCall gives what cliCall gives, at once, leaves the process as it wa
   assert.deepEqual(processState(), before);
 });
 
-test('commandCall never starts an async command, so none of it runs later in the test\'s own folder and environment', async () => {
+test('an `input` that is no text, and a command commandCall does not name, are refused before anything runs or is swapped', async (t) => {
+  const before = processState();
+  const { mock } = t.mock.method(commands.state, 'run', () => 0);
+  await assert.rejects(cliCall(['state'], { input: null }), /`input` is text/u);
+  assert.throws(() => commandCall(commands, ['state'], { input: null }), /`input` is text/u);
   let started = false;
-  const run = async () => {
+  const run = () => {
     started = true;
-    await null;
-    process.env.CLI_CALL_LATE = '1';
   };
-  assert.throws(() => commandCall({ late: { run } }, ['late']), /runs asynchronously: call it with cliCall/u);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual([started, 'CLI_CALL_LATE' in process.env], [false, false]);
+  assert.throws(() => commandCall({ late: { run } }, ['late']), /session and state alone: call aidrian late with cliCall/u);
+  assert.deepEqual([mock.callCount(), started], [0, false]);
+  assert.deepEqual(processState(), before);
 });
 
 test('a write from outside the call goes to the stream, and the call keeps only its own', async (t) => {

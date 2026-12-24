@@ -99,7 +99,7 @@ runner's stdin never closes, so the read would hang the file until CI stops it. 
 
 A helper many tests call without `await`, such as one that gives a project's state folder, uses
 `commandCall(commands, args, { cwd, env, input })` (`test/command-call.mjs`): it calls the `run` of the `commands` a module
-exports and returns the same result at once. It throws for a command that runs asynchronously, and it is not `runCli`, so
+exports and returns the same result at once. It takes only the synchronous commands it names, and it is not `runCli`, so
 a test of bad arguments or of the command table uses `cliCall`.
 
 Each command's module is imported once per test file, so a cache it keeps lasts across calls, where each process run

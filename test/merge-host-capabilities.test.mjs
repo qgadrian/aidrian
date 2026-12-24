@@ -68,8 +68,7 @@ test('a recognised host that delivers the guard is still refused when the sessio
 // operator then reads a path refusal beside a sentence that claimed the gate stopped at the host row. The sentence now
 // states which verification was skipped and leaves `reason` to name what stopped the merge.
 test('the host row\'s sentence never claims to be what stopped the merge, and says which verification was skipped', (t) => {
-  // process-proof: a real project whose committed config and origin the gate reads, so the reason it lands on is the
-  // one a session would see rather than one a stub arranged.
+  // process-proof: the reason the gate lands on is read over a real project's committed config and origin, so a secondary sentence is observed where a session would see it rather than where a stub arranged it.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };

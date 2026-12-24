@@ -192,15 +192,16 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
     'test/z.test.mjs': '',
   });
   const ranks = ranked(['lib/call.mjs', 'test/z.test.mjs']);
-  assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/aa.test.mjs': 3, 'test/call-setup.mjs': 4, 'test/helper.mjs': 5 });
+  assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/aa.test.mjs': 3, 'test/call-setup.mjs': 1, 'test/helper.mjs': 6 }, 'a file no other names may be a test, whatever its name');
   const kept = (limit, also = []) => closestTests(ranks, also, limit);
-  assert.deepEqual(kept(2), { tests: ['test/call-args.test.mjs', 'test/z.test.mjs'], total: 7 });
-  assert.deepEqual(kept(3).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', 'test/z.test.mjs']);
+  assert.deepEqual(kept(3), { tests: ['test/call-args.test.mjs', 'test/call-setup.mjs', 'test/z.test.mjs'], total: 7 });
+  assert.deepEqual(kept(4).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', 'test/call-setup.mjs', 'test/z.test.mjs']);
   assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', 'test/rule.test.mjs', 'test/z.test.mjs'], total: 8 }, 'past the limit too');
-  assert.ok(!kept(5).tests.some((file) => !file.endsWith('.test.mjs')), 'a helper never takes the place of a test');
+  assert.ok(!kept(6).tests.includes('test/helper.mjs'), 'a helper never takes the place of a test');
+  assert.deepEqual(closestTests(ranked(['test/helper.mjs']), [], 1), { tests: ['test/aa.test.mjs'], total: 2 }, 'an edited one neither');
   for (const limit of [0, 7, 50]) assert.equal(kept(limit).tests.length, 7, `limit ${limit}`);
-  const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_order.py': 'from factories import order\n' }).ranked(['app/models.py']);
-  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/test_order.py'], total: 2 }, 'in any language');
+  const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_support.py': 'from app.models import User\n', 'tests/test_order.py': 'from factories import order\nfrom test_support import user\n' }).ranked(['app/models.py']);
+  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/test_order.py'], total: 3 }, 'in any language');
 });
 
 test('a name is matched as each language writes it', () => {

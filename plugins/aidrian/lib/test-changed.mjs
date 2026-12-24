@@ -75,9 +75,6 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
-// A file named as a test in any language: `a.test.ts`, `a_spec.rb`, `test_a.py`, `OrderTest.java`.
-const LIKE_TEST = /[._-](?:test|spec)\.\w+$|^test_|(?:Tests?|Spec)\.\w+$/u;
-
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
 // test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
@@ -129,7 +126,7 @@ export const touchedTests = (root, files, git, options) => [...rankedTests(root,
 
 // The same files, each with how far it is from the change: 0 one it edits, 1 one named after a changed file, such as
 // `call-args.test.mjs` for `call.mjs`, or beside it in Go, 2 one that names a changed file, 3 one that reaches it through a helper.
-// A file not named as a test in its language is likely a helper with no test in it, so it stands 3 further than a test would.
+// A helper, a file another one of a test folder names, may hold no test, so it stands 4 further, after every test, an edited one too.
 export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
   const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
   if (!all) throw new Error('git could not list the files');
@@ -177,14 +174,20 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
   // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
   const stems = files.filter((file) => CODE_FILE.test(file)).map((file) => path.posix.basename(file).replace(/\.[^.]+$/u, ''));
   const namesake = (file) => stems.some((stem) => path.posix.basename(file).startsWith(stem) && /^[-_.]/u.test(path.posix.basename(file).slice(stem.length)));
+  const users = [...reached].map((file) => [file, readFileSync(path.join(root, file), 'utf8')]);
+  const helper = (file) => {
+    if (NAMED_TEST.test(file)) return false;
+    const names = new RegExp(patternsOf(file).join('|'), 'u');
+    return users.some(([user, text]) => user !== file && names.test(text));
+  };
   const ranks = new Map();
   for (const [rank, group] of [own, [...beside, ...[...direct, ...through].filter(namesake)], direct, through].entries()) {
-    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, rank === 0 || LIKE_TEST.test(path.posix.basename(file)) ? rank : rank + 3);
+    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, helper(file) ? rank + 4 : rank);
   }
   return ranks;
 }
 
-// The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then by name. The ones the
+// The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then by name. The tests the
 // change edits and the `also` ones of `testing.changedAlso` always run, past the limit too.
 export function closestTests(ranks, also, limit) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);

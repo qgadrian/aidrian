@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 const SETUP = path.join(import.meta.dirname, '../scripts/test-state.mjs');
+// With AIDRIAN_TEST_GIT=real, as CI's Node 22 job runs, no call is answered in process.
+const QUICK = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
 
 // The variables a Claude session or a git hook sets around `npm test`. Every one changes what some test sees:
 // the agent name ends up in the hook_deny rows, and GIT_DIR sends a test's `git init --separate-git-dir` to the
@@ -36,11 +38,33 @@ test('the test setup clears the session, override, and git variables from every 
 });
 
 test('the test setup keeps the variables that are not the session`s, an override, or git`s', () => {
-  const run = spawnSync(process.execPath, ['--import', SETUP, '-e', 'process.stdout.write(process.env.GIT_EDITOR ?? "")'], {
+  const run = spawnSync(process.execPath, ['--import', SETUP, '-e', 'process.stdout.write(process.env.EDITOR ?? "")'], {
     encoding: 'utf8',
-    env: { ...process.env, GIT_EDITOR: 'true' },
+    env: { ...process.env, EDITOR: 'true' },
   });
   assert.equal(run.stdout, 'true');
+});
+
+// A developer's shell carries git variables beyond the ones isolate() names, such as GIT_SEQUENCE_EDITOR: each makes
+// scripts/quick-git.mjs hand every plain fixture call to git, so a file's child-process count would follow the shell
+// it ran in and a budget would fail here and pass on a runner. The probe makes one plain call and says who answered it.
+test('the test setup clears a git variable the quick calls do not know, so a fixture call still costs no child process', QUICK, (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-test-state-git-env-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'probe.test.mjs'), [
+    "import childProcess from 'node:child_process';",
+    "const run = childProcess.spawnSync('git', ['init', '-q', '-b', 'main'], { encoding: 'utf8' });",
+    // process-proof: the pid of the answer says whether a real git ran, as test/quick-git.test.mjs reads it.
+    "const left = Object.keys(process.env).filter((name) => name.startsWith('GIT_')).sort();",
+    'process.stdout.write(JSON.stringify({ quick: run.pid === process.pid, status: run.status, left }));',
+  ].join('\n'));
+  const run = spawnSync(process.execPath, ['--import', SETUP, 'probe.test.mjs'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_SEQUENCE_EDITOR: 'false', GIT_OPTIONAL_LOCKS: '1', GIT_EXEC_PATH: path.join(dir, 'nonexistent') },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { quick: true, status: 0, left: ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'] });
 });
 
 test('the test setup keeps the temporary files of a run in its own folder, and deletes that folder when the run ends', (t) => {

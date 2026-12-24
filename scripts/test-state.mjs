@@ -16,7 +16,11 @@
 // Environment: a test sees none of the variables that change what the code under test does, so the suite gives
 // the same result in a plain shell, a Claude session, or a git hook. A test that needs one sets it itself.
 // The list lives in plugins/aidrian/lib/review/env.mjs, which local reviewers run under too. With GIT_DIR set, as a git
-// hook sets it, the tests' own `git init` calls would act on the developer's repository.
+// hook sets it, the tests' own `git init` calls would act on the developer's repository. Every other `GIT_` variable
+// goes too, beyond that list: one a shell carries, such as GIT_SEQUENCE_EDITOR or GIT_EXEC_PATH, changes what a
+// fixture's own `git` call does, and scripts/quick-git.mjs hands every call to git while one is set, so the same file
+// would start hundreds of child processes here and few on a runner, and its budget would follow the shell.
+// Only GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM stay: this file sets them below, and a nested run inherits them.
 //
 // Git calls: a test's plain fixture calls, such as an init, an add, or a commit, are answered in this process
 // (scripts/quick-git.mjs), unless AIDRIAN_TEST_GIT=real.
@@ -43,9 +47,16 @@ import { installQuickScripts } from './quick-scripts.mjs';
 
 export { isolate };
 
+// The git variables this file sets itself, below; a nested run, which finds AIDRIAN_TEST_STATE set, inherits them.
+const GIT_SET_HERE = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'];
+
 isolate(process.env);
 // Which host runs the suite changes no answer, so a test that needs a host names it.
 for (const name of DETECT_VARS) delete process.env[name];
+// Nor does any other git variable the shell carries, and one of them makes every plain fixture call start git.
+for (const name of Object.keys(process.env)) {
+  if (name.startsWith('GIT_') && !GIT_SET_HERE.includes(name)) delete process.env[name];
+}
 // Before the first script is written, the fakes below included.
 installQuickScripts();
 

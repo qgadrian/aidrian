@@ -39,8 +39,13 @@ answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`,
 holds the two to the same ids, index, refs, logs, and config. They count as no child process.
 
 Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
-from a subfolder, a set date, or a fake `git` on `PATH`. So write fixture calls in the plain shape, and add a shape to the helper only with
-its case in that test.
+from a subfolder, a set date, or a fake `git` on `PATH`.
+A `GIT_` variable the helper does not know starts git too, so the preload deletes every one the shell carries,
+such as the `GIT_SEQUENCE_EDITOR` a developer's shell often sets (`scripts/test-state.mjs`).
+Without that, every plain call in the file would start git, and a count taken in that shell would be hundreds
+above the same file's count on a runner.
+A test that needs such a variable sets it itself, and pays the git calls of the calls it covers.
+So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
 
 The code under test has its own reads, known by the settings each of them carries (`lib/git.mjs` `GATE_CONFIG`), and
 `scripts/quick-reads.mjs` answers the plain ones at the top of a plain repository: where the repository is, what a full ref name or commit id

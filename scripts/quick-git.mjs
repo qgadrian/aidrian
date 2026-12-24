@@ -395,10 +395,9 @@ function quick(args, options, own) {
     need([options.stdio ?? 'pipe'].flat().every((each) => each === 'pipe' || each === 'ignore'));
     const env = options.env ?? process.env;
     need(env.GIT_CONFIG_NOSYSTEM === '1' && env.TZ === process.env.TZ && Object.keys(env).every((name) => !name.startsWith('GIT_') || KNOWN_ENV.test(name)));
-    // Only what a test put before the PATH it started with can hold another git: the rest is not looked through again.
+    // The git this call would start, looked up each time: a test may have put another one in any folder since.
     const search = env.PATH ?? '';
-    const added = search === own.path ? null : search.endsWith(`${path.delimiter}${own.path}`) ? search.slice(0, -own.path.length - 1) : search;
-    need(added === null || (added === search ? programIn(search, 'git') === own.git : added.split(path.delimiter).every((each) => path.isAbsolute(each)) && !programIn(added, 'git')));
+    need(search.split(path.delimiter).every((each) => path.isAbsolute(each)) && programIn(search, 'git') === own.git);
     const global = env.GIT_CONFIG_GLOBAL === '/dev/null' ? '' : textOf(env.GIT_CONFIG_GLOBAL ?? '');
     need(global === '' || global === own.global);
     // The system follows a link before the `..` after it, and path.resolve does not.
@@ -431,7 +430,7 @@ function quick(args, options, own) {
 // Makes spawnSync and execFileSync answer the plain fixture calls of this process. `gitconfig` is the tests' own global config.
 export function installQuickGit(gitconfig) {
   if (process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32') return;
-  const own = { path: process.env.PATH ?? '', git: programIn(process.env.PATH, 'git'), global: readFileSync(gitconfig, 'utf8') };
+  const own = { git: programIn(process.env.PATH, 'git'), global: readFileSync(gitconfig, 'utf8') };
   const { spawnSync, execFileSync } = childProcess;
   const shaped = (out, { encoding, stdio }, i) => {
     if ((Array.isArray(stdio) ? stdio[i] : stdio) === 'ignore') return null;

@@ -209,6 +209,20 @@ test('a fake git that a relative or an empty PATH entry finds from the call`s fo
   }
 });
 
+test('a fake git put into a folder already on PATH runs', OFF, (t) => {
+  const dir = folder(t);
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const kept = process.env.PATH;
+  t.after(() => { process.env.PATH = kept; });
+  process.env.PATH = `${bin}${path.delimiter}${kept}`;
+  assert.equal(start(['init', '-q', 'one'], dir).quick, true);
+  write(dir, { 'fake.sh': '#!/bin/sh\necho fake\n' });
+  chmodSync(path.join(dir, 'fake.sh'), 0o755);
+  symlinkSync(path.join(dir, 'fake.sh'), path.join(bin, 'git'));
+  assert.deepEqual(start(['init', '-q', 'two'], dir), { quick: false, status: 0, out: 'fake\n', err: '' });
+});
+
 test('a setting with more space than git writes goes to git, which drops it', () => {
   const url = 'https://example.com/o/r.git';
   const text = (value) => `[remote "origin"]\n\turl =${value}\n`;

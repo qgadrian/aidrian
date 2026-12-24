@@ -81,6 +81,7 @@ test('signoff-status reads the store on a manual host and with both switches off
 // names no checkout before the store is read. The helper above supplies its own hold reader, which hid that, so this
 // case takes the command's own default instead.
 test('signoff-status keeps its answer for a caller with no session id, reading the hold its own default reads', (t) => {
+  // process-proof: the command's own hold reader is asked over a real checkout and sign-off store, which is the pair the regression needed: a stubbed hold reader is exactly what hid it.
   const r = repo(t);
   r.record(forged(['payments']));
   const { forge } = cliForge(r.text);

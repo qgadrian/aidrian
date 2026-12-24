@@ -15,8 +15,8 @@ npm run check    # npm run check:static && npm test, what CI runs on the pushed 
 
 `npm run check:static` is everything but the tests: the generated-files check, `aidrian check` on the example and on
 this repository, `npm run lint`, the version check, and the code-shape scan. For each of Node 22, 24, and 26, CI runs it
-as `Static checks (Node N)` and the tests as `Tests (Node N, 1/2)` and `Tests (Node N, 2/2)`, half the test files each,
-every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
+as `Static checks (Node N)` and the tests as `Tests (Node N, 1/6)` to `Tests (Node N, 6/6)`, a sixth of the test files
+each, every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
 that passes uploads a record of it, `passed-tests-nodeN-shardS` or `passed-static-nodeN`. `Check (Node N)`, the required
 check, passes only when every one of those jobs passed and it finds every one's record: a matrix job's result can read
 success when one of its jobs was cancelled before a runner took it, so a missing record fails the check instead.
@@ -24,7 +24,7 @@ A record is kept 30 days, the time GitHub allows a rerun in, so a partial rerun 
 the jobs that passed earlier left. `test/ci-workflow.test.mjs` holds the list the check looks for to the jobs' matrices,
 and each record's retention to those 30 days.
 
-Before recording success, `Tests (Node 24, 1/2)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
+Before recording success, `Tests (Node 24, 1/6)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
 checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
 CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
 as a pass when no test matches, so the pass count alone cannot prove registration.

@@ -62,6 +62,40 @@ test('a recognised host that delivers the guard is still refused when the sessio
     out: { log: (line) => named.push(line), error: assert.fail } }), 0, named[0]);
 });
 
+// R4-9: this row's sentence is shared, and it is not always the row that stopped the merge. The gate declines for
+// `team` before the host decision is taken at all, and after a host refusal it still runs the checkout and path checks,
+// which replace the primary reason with `checks` or `paths` (pr-auto-merge.mjs, the `reason !== 'team'` block). An
+// operator then reads a path refusal beside a sentence that claimed the gate stopped at the host row. The sentence now
+// states which verification was skipped and leaves `reason` to name what stopped the merge.
+test('the host row\'s sentence never claims to be what stopped the merge, and says which verification was skipped', (t) => {
+  // process-proof: a real project whose committed config and origin the gate reads, so the reason it lands on is the
+  // one a session would see rather than one a stub arranged.
+  const r = repo(t);
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  const gate = (options) => {
+    const lines = [];
+    const code = runAutoMergeCommand(['7', '--check', '--json'], r.project, { ...options, out: { log: (line) => lines.push(line), error: assert.fail } });
+    return { code, result: JSON.parse(lines[0]) };
+  };
+  // A changed workflow with no host: the host row refuses first and the paths check then replaces the primary reason.
+  const secondary = gate({ forge: cliForge(r.text, { files: ['.github/workflows/ci.yml'] }).forge });
+  assert.equal(secondary.result.reason, 'paths', `the path refusal is primary: ${secondary.result.why}`);
+  const hostWhy = (secondary.result.others ?? []).filter((each) => each.reason === 'host').map((each) => each.why);
+  assert.equal(hostWhy.length, 1, `the host row is listed among the others: ${JSON.stringify(secondary.result.others)}`);
+  for (const why of [...hostWhy, secondary.result.why]) {
+    assert.doesNotMatch(why, /stopped at this row|stopped here|the gate stopped/u, `no sentence claims to be the stop: ${why}`);
+  }
+  // It still says what was skipped, and points at the field that names the stop.
+  assert.match(hostWhy[0], /did not run/u, 'the sentence names the verification that was skipped');
+  assert.match(hostWhy[0], /`reason` names what stopped this merge/u, 'and leaves the stop to the primary reason');
+  // And the same sentence reads the same way when this row is the primary one.
+  const primary = gate({ forge: cliForge(r.text).forge });
+  assert.equal(primary.result.reason, 'host', primary.result.why);
+  assert.match(primary.result.why, /`reason` names what stopped this merge/u, 'one sentence, true either way');
+});
+
 // Acceptance test T7, on the environment the suite itself runs in: scripts/test-state.mjs unsets every host variable,
 // so `sessionIdentity` gives no session id and `detectHost` gives UNKNOWN_HOST, which is exactly an OpenCode session
 // that ran the gate with OPENCODE and OPENCODE_SESSION_ID unset. Two unset variables used to drop the strongest check
@@ -108,7 +142,7 @@ test('a caller with no host and no session id is refused and judged unattended, 
   assert.match(flagged.result.why, /no clearance to merge/u, 'the answer is not a remedy');
   assert.match(flagged.result.why, /the author, the outsiders and the review record/u, 'and names what did not run');
   assert.match(flagged.result.why, /without further forge reads/u, 'and why its list is partial');
-  assert.match(flagged.result.why, /verifies those checks and the head independently/u, 'and asks for independent verification, not a recheck of the SHA alone');
+  assert.match(flagged.result.why, /verifies the checks that did not run, and the head, independently of it/u, 'and asks for independent verification, not a recheck of the SHA alone');
   assert.equal(flagged.result.othersComplete, false, 'and the answer says its list may not be all');
   assert.doesNotMatch(flagged.result.why, /--standalone/u, 'and stops telling a caller that already passed it to pass it');
   assert.equal(flagged.result.command, undefined, 'and no merge command of its own');

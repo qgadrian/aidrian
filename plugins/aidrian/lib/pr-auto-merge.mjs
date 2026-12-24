@@ -1153,19 +1153,21 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // this is a bounded residual, not a closed hole (docs/review.md#merge-trust).
   const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
   const hostDelivers = runHost?.capabilities?.mergeGuard === true;
-  // What this answer did not check, and why it settles nothing beyond its own row. The gate refuses at the first row that
-  // holds, so the rows after it never ran, and the refusals it lists are only those it could reach without further forge
-  // reads. It names no command and no shell: a stop that needs the Human is asked in the session, and this gate has no
-  // such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what is missing and stops. The
-  // Human's own route to a merge is the working agreement's, not a line of output here.
-  const stoppedHere = 'the gate stopped at this row, so the checks after it, the author, the outsiders and the review record among them, did not run, and the refusals this answer lists are only those it could reach without further forge reads: it is no clearance to merge, and whoever merges verifies those checks and the head independently of it';
+  // What this answer did not check. The sentence is shared by both refusals of this row and is read in three places: as
+  // the verdict's `why` when this row is the primary reason, among the `others` when another row is, and after a host
+  // refusal that the checkout and path checks then replaced as the primary reason (the `reason !== 'team'` block
+  // below). So it never claims to be what stopped the merge: it names the verification that was skipped and leaves
+  // `reason` to name the stop. It names no command and no shell either: a stop that needs the Human is asked in the
+  // session, and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what
+  // is missing and stops. The Human's own route to a merge is the working agreement's, not a line of output here.
+  const notVerified = 'the checks that follow this row, the author, the outsiders and the review record among them, did not run on this answer, and the refusals it lists are only those reachable without further forge reads: `reason` names what stopped this merge, this answer is no clearance to merge, and whoever merges verifies the checks that did not run, and the head, independently of it';
   const hostLine = unproven
-    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${stoppedHere}`
-    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${stoppedHere}`;
+    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${notVerified}`
+    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${notVerified}`;
   // The identity refusal, which holds whatever the host is: a missing or malformed session id (unattended-mark.mjs
   // provesSession, read through the hold this gate takes) leaves no way to tell this session's authorized repository
   // apart from any other's, and no way to ask its host whether the guard ran for it.
-  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${stoppedHere}`;
+  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${notVerified}`;
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;

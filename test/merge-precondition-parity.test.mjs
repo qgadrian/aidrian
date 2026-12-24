@@ -25,6 +25,15 @@
 // Evidence is what each decision calls: the entry function and the local functions it reaches, with comments and quoted
 // text blanked, through test/merge-precondition-reach.mjs. Evidence is kept per entry point, never unioned, because an
 // intact route otherwise conceals one that lost its decision entirely (bot 5048963942).
+//
+// THE ACCEPTED RESIDUAL, which is the honest boundary of this test: textual evidence catches **inadvertent** divergence
+// and not a deliberate rewrite. The drift this exists to catch is someone adding a precondition to one authority and
+// forgetting the other, or dropping a call while refactoring: both change the text and both fail here. What it cannot
+// catch is a rewrite by someone editing its own subject — renaming a variable a row pins, restructuring a call into an
+// equivalent form, or passing the same value by another spelling, as `hostGiven: true` and a shorthand `hostGiven` do.
+// No rule over source text separates those from a removal, because the subject and the evidence are the same file. What
+// closes it is a behavioural harness that drives both authorities over fixtures and asserts each refuses, which is the
+// only thing that establishes enforcement rather than presence; it is owned by S5b and is larger than this slice.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -32,7 +41,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { decisionOf } from './merge-precondition-reach.mjs';
+import { codeOf, decisionOf } from './merge-precondition-reach.mjs';
 
 const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const CLI = 'lib/pr-auto-merge.mjs';
@@ -47,6 +56,10 @@ const ROUTES = {
 };
 
 const read = (file) => readFileSync(path.join(PLUGIN, file), 'utf8');
+// A module's code, with comments and quoted text blanked. A route check that read the raw text counted a statement
+// someone moved into a trailing comment as evidence (finding R3-12, second round on the same mint), the defect the
+// inline inventory had before R3-19. decisionOf blanks what it walks itself, so only the direct reads need this.
+const codeIn = (file) => codeOf(read(file));
 
 // Each authority's routes, as route name → { calls, text }, plus what its module imports.
 function authority({ file, entries }) {
@@ -347,13 +360,14 @@ test('a gap reads as stale the moment the missing side gains the call it names (
 });
 
 test('each branch of the CLI command consults the gate (finding cab06d6e)', () => {
-  const command = read(CLI);
+  // Read as code: the shapes below cannot be satisfied by a statement someone moved into a comment.
+  const command = codeIn(CLI);
   // `--check` delegates to runAutoMerge, and the merge branch calls the gate itself. Either branch losing its decision is
   // a route that merges, or answers ready, without asking: the reviewer replaced the `--check` branch with `return 0`
   // and every row stayed green, because the other branch still reached the gate.
   assert.match(command, /if \(check\) return runAutoMerge\(argv, project, options\);/u, 'the --check branch delegates to the gate');
   assert.match(command, /const verdict = gateVerdict\(argv, project, \{ \.\.\.options, forge \}\);/u, 'the merge branch consults the gate itself');
-  assert.match(read(CLI), /const verdict = gateVerdict\(argv, project, options\);/u, 'and runAutoMerge consults it for the --check branch');
+  assert.match(command, /const verdict = gateVerdict\(argv, project, options\);/u, 'and runAutoMerge consults it for the --check branch');
   // The same mutation over synthetic sources, so it stays caught however the real command is written later.
   const source = [
     'export function command(argv, project) {',
@@ -365,19 +379,25 @@ test('each branch of the CLI command consults the gate (finding cab06d6e)', () =
     'export function runAutoMerge(argv, project) { return gateVerdict(argv, project).code; }',
   ].join('\n');
   const branches = (text) => ({
-    checkFlag: /if \(check\) return runAutoMerge\(/u.test(text),
-    merge: /const verdict = gateVerdict\(/u.test(text),
+    checkFlag: /if \(check\) return runAutoMerge\(/u.test(codeOf(text)),
+    merge: /const verdict = gateVerdict\(/u.test(codeOf(text)),
   });
   assert.deepEqual(branches(source), { checkFlag: true, merge: true });
   const lost = source.replace('  if (check) return runAutoMerge(argv, project);', '  if (check) return 0;');
   assert.deepEqual(branches(lost), { checkFlag: false, merge: true }, 'the --check branch is judged on its own, so the merge branch cannot cover for it');
+  // The reviewer's own mutation: the delegation replaced, the statement it replaced left behind in a trailing comment.
+  const hidden = source.replace('  if (check) return runAutoMerge(argv, project);', '  if (check) return 0; // if (check) return runAutoMerge(argv, project);');
+  assert.deepEqual(branches(hidden), { checkFlag: false, merge: true }, 'a statement moved into a comment is prose, not a branch that consults the gate');
+  const blocked = source.replace('  if (check) return runAutoMerge(argv, project);', '  if (check) return 0; /* if (check) return runAutoMerge(argv, project); */');
+  assert.deepEqual(branches(blocked), { checkFlag: false, merge: true }, 'and neither is a block comment');
 });
 
 test('the MCP rule refuses a merge that does not name its host, before the shared policy (finding cab06d6e)', () => {
-  const hook = read(HOOK);
+  const hook = codeIn(HOOK);
   // checkMcp passes no hostGiven, so an unattended MCP call stops here, before the policy stage the rows credit to the
   // Bash route. The rows are routed to `check` for that reason, and this holds the earlier refusal instead.
   assert.match(hook, /if \(merge\.hostGiven !== true\) \{/u, 'the host refusal is there');
+  assert.doesNotMatch(codeOf('// if (merge.hostGiven !== true) {'), /hostGiven/u, 'and a commented one would not count');
   const { routes } = authority(ROUTES.hook);
   assert.ok(/merge\.hostGiven !== true/u.test(routes.checkMcp.text), 'and the MCP route reaches it');
   assert.ok(!/hostGiven: true/u.test(routes.checkMcp.text), 'while nothing on that route supplies hostGiven');

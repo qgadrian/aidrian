@@ -14,20 +14,120 @@
 import { lex, matchBrackets } from '../scripts/code-shape-lex.mjs';
 
 const DECLARES = new Set(['function', 'const', 'let', 'var', 'class']);
-// A line's trailing comment, and a whole comment line: inline evidence must not match prose (residual R2-10). A block
-// comment is blanked before either, since it holds prose a shape could match too (finding R3-19).
-const LINE_COMMENT = /(^|[^:'"`\\])\/\/.*$/u;
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//gu;
-// A quoted span, so inline evidence does not match a word inside a message either. Template text is blanked too, which
-// costs a `${}` expression inside one; no precondition of a merge is written there.
-const QUOTED = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/gsu;
 
-// `source` with its comments and quoted text blanked, keeping every line and every newline, so a line range still lines
-// up with the file and a shape can only match code.
+// `source` with its comments and its quoted text blanked, keeping every line and every newline, so a line range still
+// lines up with the file and a shape can only match code. One pass over the characters, because regular expressions
+// cannot pair the backticks of a template nested inside another template's `${ }` and so blank real code with the prose
+// (found while fixing finding R3-12's comment half). The code inside `${ }` is kept: a real call lives in one —
+// merge-review.mjs returns a refusal whose sentence interpolates `recourse(problem, base)`.
 export function codeOf(source) {
-  const unblocked = source.replace(BLOCK_COMMENT, (text) => text.replace(/[^\n]/gu, ' '));
-  const blanked = unblocked.replace(QUOTED, (text) => text.replace(/[^\n]/gu, ' '));
-  return blanked.split('\n').map((line) => (/^\s*(?:\/\/|\*|\/\*)/u.test(line) ? '' : line.replace(LINE_COMMENT, '$1'))).join('\n');
+  const text = String(source ?? '');
+  let out = '';
+  // 'code', 'line', 'block', 'regex', '\'', '"', or '`'; a template pushes 'code' again for each `${ }` it opens.
+  const stack = ['code'];
+  // What may precede a regular-expression literal rather than a division: an operator, an opener, or a keyword. A regex
+  // holding a quote would otherwise open a string and blank the code after it.
+  const BEFORE_REGEX = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '>', '+', '-', '*', '%', '~', '^', undefined]);
+  let prev;
+  let inClass = false;
+  const keep = (at) => {
+    out += text[at];
+  };
+  const blank = (at) => {
+    out += text[at] === '\n' ? '\n' : ' ';
+  };
+  for (let at = 0; at < text.length; at += 1) {
+    const state = stack.at(-1);
+    const two = text.slice(at, at + 2);
+    if (state === 'line') {
+      blank(at);
+      if (text[at] === '\n') stack.pop();
+      continue;
+    }
+    if (state === 'block') {
+      if (two === '*/') {
+        blank(at);
+        blank(at + 1);
+        at += 1;
+        stack.pop();
+        continue;
+      }
+      blank(at);
+      continue;
+    }
+    if (state === 'regex') {
+      if (text[at] === '\\') {
+        blank(at);
+        blank(at + 1);
+        at += 1;
+        continue;
+      }
+      if (text[at] === '[') inClass = true;
+      else if (text[at] === ']') inClass = false;
+      else if (text[at] === '/' && !inClass) {
+        blank(at);
+        stack.pop();
+        prev = '/';
+        continue;
+      }
+      blank(at);
+      continue;
+    }
+    if (state === '\'' || state === '"' || state === '`') {
+      if (text[at] === '\\') {
+        blank(at);
+        blank(at + 1);
+        at += 1;
+        continue;
+      }
+      if (text[at] === state) {
+        blank(at);
+        stack.pop();
+        continue;
+      }
+      if (state === '`' && two === '${') {
+        keep(at);
+        keep(at + 1);
+        at += 1;
+        stack.push('code');
+        continue;
+      }
+      blank(at);
+      continue;
+    }
+    if (two === '//') {
+      blank(at);
+      stack.push('line');
+      continue;
+    }
+    if (two === '/*') {
+      blank(at);
+      blank(at + 1);
+      at += 1;
+      stack.push('block');
+      continue;
+    }
+    if (text[at] === '\'' || text[at] === '"' || text[at] === '`') {
+      blank(at);
+      stack.push(text[at]);
+      continue;
+    }
+    if (text[at] === '/' && BEFORE_REGEX.has(prev)) {
+      blank(at);
+      inClass = false;
+      stack.push('regex');
+      continue;
+    }
+    // A `}` that closes a template's `${ }` returns to the template's text.
+    if (text[at] === '}' && stack.length > 1 && stack.at(-2) === '`') {
+      keep(at);
+      stack.pop();
+      continue;
+    }
+    keep(at);
+    if (!/\s/u.test(text[at])) prev = text[at];
+  }
+  return out;
 }
 
 // Every function `text` declares, as name → [body start, body end, declaration] token indexes.

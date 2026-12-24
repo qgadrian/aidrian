@@ -64,10 +64,15 @@ function lowerPause(team, local) {
 // is "unset" under the team's `default` "on". A machine can lower the team's choice but never pass `allow`. `reason` names the
 // side that keeps it off, "team" or "local", and is null when it is on. A pure function of its inputs, so a caller may
 // pass the github config of any commit, such as committedConfig's, instead of the working copy's.
-export function resolveAutoMerge(github, local) {
+// With `unattended`, for a merge no Human asks for, the machine's switch must be exactly "on" and the team's `default`
+// stands in for nothing: a committed `default` of "on" is the team's permission for every machine, never one machine's
+// consent to merge with nobody there, and consent that an absent file can supply cannot be withdrawn by removing the
+// file. So on that path the local file is the only word that counts, and deleting it withdraws it
+// (docs/config.md#auto-merge, docs/review.md#merge-trust).
+export function resolveAutoMerge(github, local, { unattended = false } = {}) {
   if (github?.autoMerge?.allow !== true) return { effective: false, reason: 'team' };
-  const on = local === 'on' || (local === 'unset' && github.autoMerge.default === 'on');
-  if (!on) return { effective: false, reason: 'local' };
+  const follows = !unattended && local === 'unset' && github.autoMerge.default === 'on';
+  if (local !== 'on' && !follows) return { effective: false, reason: 'local' };
   return { effective: true, reason: null };
 }
 

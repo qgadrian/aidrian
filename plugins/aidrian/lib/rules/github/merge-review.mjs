@@ -988,7 +988,16 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   const team = { ...policies.policy.github.autoMerge, allow: true };
   const local = mergeSwitch(home, team, from);
   // A merge from another project names the run's main checkout, whose switch it reads, apart from the repository it merges in.
-  if (!resolveAutoMerge({ autoMerge: team }, local).effective) return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)})`;
+  // `unattended`: a merge no Human asks for needs this machine's own "on", so an absent local file is off here whatever
+  // the team's `default` says, and deleting that file withdraws the machine's consent on this path (config-local.mjs
+  // resolveAutoMerge). The refusal names the team's default where that is what the machine was leaning on, so the
+  // sentence says which file to write rather than which key the team already set.
+  if (!resolveAutoMerge({ autoMerge: team }, local, { unattended: true }).effective) {
+    const leaned = local === 'unset' && team.default === 'on'
+      ? ', which a merge no Human asks for needs set on: the team\'s github.autoMerge.default of "on" is the team\'s permission for every machine, not this machine\'s consent to merge with nobody there'
+      : '';
+    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)}${leaned})`;
+  }
   const github = policies.policy.github;
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
   const pluginRepository = from !== null && isPluginTarget(from);

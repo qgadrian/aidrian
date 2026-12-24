@@ -163,6 +163,19 @@ test('github.autoMerge: on only when the team allows it and the machine opts in;
   assert.equal(Object.hasOwn(config, 'autoMerge'), false);
 });
 
+test('github.autoMerge: a merge no Human asks for needs this machine\'s own word, and the team default never stands in for it', () => {
+  const byDefault = { ...DEFAULTS.github, autoMerge: { ...DEFAULTS.github.autoMerge, allow: true, default: 'on' } };
+  const alone = { unattended: true };
+  // The withdrawability half of the finding: an absent local file read as consent whenever the team committed "on", so
+  // deleting the file withdrew nothing. Unattended, only this machine's own "on" counts.
+  assert.deepEqual(resolveAutoMerge(byDefault, 'unset', alone), { effective: false, reason: 'local' }, 'no local file is no consent');
+  assert.deepEqual(resolveAutoMerge(byDefault, 'unset'), { effective: true, reason: null }, 'the attended path is unchanged');
+  assert.deepEqual(resolveAutoMerge(byDefault, 'on', alone), { effective: true, reason: null }, 'this machine opted in');
+  assert.deepEqual(resolveAutoMerge(byDefault, 'off', alone), { effective: false, reason: 'local' }, 'and opts back out');
+  // A machine's word never passes the team's ceiling, attended or not.
+  assert.deepEqual(resolveAutoMerge({ autoMerge: { allow: false, default: 'on' } }, 'on', alone), { effective: false, reason: 'team' }, 'allow still decides first');
+});
+
 test('github.autoMerge: aidrian check warns, and still passes, when the machine opts in and the team does not allow it', (t) => {
   const team = project(t, { version: 1 });
   // A temporary repository of its own, so git can say the local file is untracked: never GIT_DIR.

@@ -18,11 +18,12 @@ const SETUP = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/harness-setup
 const names = readdirSync(RECIPES).map((file) => file.replace(/\.json$/u, '')).sort();
 // The machine switches each recipe needs, as the doc shows them: the ones that only .aidrian.local.json may hold.
 const MACHINE = {
-  'full-autonomy': '{ "github": { "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }',
-  autopilot: '{ "handoff": { "background": "on" } }',
+  'full-autonomy': '{ "github": { "autoMerge": { "enabled": true }, "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }',
+  autopilot: '{ "github": { "autoMerge": { "enabled": true } }, "handoff": { "background": "on" } }',
   'hands-on': null,
-  // `solo: true` turns the three unattended switches on for a machine that leaves them unset, so it needs no local file.
-  'full-autonomy-solo': null,
+  // `solo: true` turns the three unattended switches on for a machine that leaves them unset, but not auto-merge's: a
+  // merge no Human asks for rests on this machine's own word, which no committed key supplies (docs/review.md, Merge trust).
+  'full-autonomy-solo': '{ "github": { "autoMerge": { "enabled": true } } }',
 };
 // The projectRun keys that open a confined session's sandbox further: a team sets each after reading its risk.
 const SANDBOX_OPT_INS = ['registries', 'unverifiedHosts', 'outsideSandbox', 'mcpServers', 'localBinding'];

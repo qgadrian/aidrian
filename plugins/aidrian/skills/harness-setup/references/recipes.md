@@ -61,7 +61,7 @@ also run whole tracker projects with no one watching? Two choices, in this order
 Switches only `.aidrian.local.json` holds, so a pull request alone never turns them on: `solo`, committed on the
 default branch, turns the unset ones on, and only the Human merges the change that adds it.
 
-- `full-autonomy`: `{ "github": { "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }`
-- `autopilot`: `{ "handoff": { "background": "on" } }`
+- `full-autonomy`: `{ "github": { "autoMerge": { "enabled": true }, "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }`
+- `autopilot`: `{ "github": { "autoMerge": { "enabled": true } }, "handoff": { "background": "on" } }`
 - `hands-on`: none.
-- `full-autonomy-solo`: none.
+- `full-autonomy-solo`: `{ "github": { "autoMerge": { "enabled": true } } }`

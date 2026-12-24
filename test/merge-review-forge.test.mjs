@@ -421,6 +421,24 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   off({}, /this machine has not opted in to auto-merge/u);
 });
 
+test('for a session no Human attends, a committed github.autoMerge.default of "on" is no consent from this machine', (t) => {
+  // The team commits the default that opts a machine in, and this machine holds no local file at all: before this, the
+  // absent file read as consent, so deleting it withdrew nothing. A merge no Human asks for needs this machine's word.
+  const config = configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } });
+  const r = repo(t, config);
+  r.record(forged());
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  const why = merge(r, MERGE, { trail: trailOf(r.text) }) ?? '';
+  assert.match(why, /this machine has not opted in to auto-merge \(github\.autoMerge in \.aidrian\.local\.json/u, why);
+  assert.match(why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, why);
+  // A machine that opted in merges, so the refusal is the absent word and nothing else of this configuration.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+  // The Human's own attended run under the same team default and no local file is unchanged: the gate is on for it.
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  assert.equal(autoMerge(t, r, { unattended: false }).code, 0);
+});
+
 test('a project run`s issue session merges only in the repository its run pinned, read from the run`s ledger', (t) => {
   const fx = runFixture(t, { local: { handoff: { background: 'on' }, github: { autoMerge: 'on' } } });
   t.after(() => rmSync(signoffFolder(), { recursive: true, force: true }));

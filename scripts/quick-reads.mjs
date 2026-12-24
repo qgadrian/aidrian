@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
-import { head, ID, need, NONE, object, open, readRef, REF, textOf, treeOf } from './quick-repository.mjs';
+import { head, ID, need, NONE, object, open, readRef, REF, treeOf } from './quick-repository.mjs';
 
 // The repository at the call's folder with its real place and HEAD: { dir, git, config, top, at }.
 function plain(call) {
@@ -22,7 +22,7 @@ function plain(call) {
 function refId(git, name) {
   need(name.startsWith('refs/') && REF.test(name) && !name.endsWith('.lock') && !/-g[0-9a-f]+$/iu.test(name));
   const id = readRef(git, name);
-  if (id === null) need(['refs', 'refs/tags', 'refs/heads', 'refs/remotes'].every((at) => readRef(git, `${at}/${name}`) === null && !existsSync(path.join(git, at, name, 'HEAD'))));
+  if (id === null) need(['refs', 'refs/tags', 'refs/heads', 'refs/remotes'].every((at) => readRef(git, `${at}/${name}`) === null && readRef(git, `${at}/${name}/HEAD`) === null));
   return id;
 }
 
@@ -190,7 +190,7 @@ function symbolicRef(call, args) {
   const { git, at } = plain(call);
   if (args[1] === 'HEAD') return at.ref ? [0, `${at.ref}\n`] : [1, ''];
   need(/^refs\/remotes\/[\w-]+\/HEAD$/u.test(args[1]));
-  need(textOf(path.join(git, args[1])) === null);
+  need(readRef(git, args[1]) === null);
   return [1, ''];
 }
 

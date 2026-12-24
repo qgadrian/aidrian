@@ -401,6 +401,8 @@ function quick(args, options, own) {
     need(added === null || (added === search ? programIn(search, 'git') === own.git : !programIn(added, 'git')));
     const global = env.GIT_CONFIG_GLOBAL === '/dev/null' ? '' : textOf(env.GIT_CONFIG_GLOBAL ?? '');
     need(global === '' || global === own.global);
+    // The system follows a link before the `..` after it, and path.resolve does not.
+    need(!String(options.cwd ?? '').split(path.sep).includes('..'));
     const call = { env, dir: path.resolve(String(options.cwd ?? '.')), config: new Map(), global: settings(global), now: Date.now() };
     const plugin = PLUGIN.every((each, i) => args[i] === each);
     let at = plugin ? PLUGIN.length : 0;

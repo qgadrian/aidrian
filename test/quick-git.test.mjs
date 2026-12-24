@@ -197,7 +197,6 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
 test('each read of the plugin answered in process gives what git itself gives', OFF, (t) => {
   const base = folder(t);
   const dir = path.join(base, 'one');
-  const git = (...args) => truth(dir, ...args);
   const commit = (files, message) => {
     write(dir, files);
     start(['add', '.'], dir);
@@ -224,7 +223,7 @@ test('each read of the plugin answered in process gives what git itself gives', 
   start(['remote', 'add', 'origin', 'https://github.com/acme/notes.git'], dir);
   start(['update-ref', 'refs/remotes/origin/main', 'HEAD'], dir);
   const second = commit({ 'a.txt': 'two\n' }, 'second\n\nparent of nothing');
-  git('switch', '-q', '-c', 'side', first);
+  truth(dir, 'switch', '-q', '-c', 'side', first);
   const side = commit({ side: 's' }, 'side');
   for (const args of PLACE) same(args);
   for (const name of [first, `${first}^{commit}`, `${first}^{tree}`, 'HEAD', 'HEAD^{tree}', 'refs/heads/main', 'refs/heads/gone', 'refs/heads/gone^{commit}']) same(['rev-parse', '--verify', '--quiet', name]);
@@ -239,32 +238,38 @@ test('each read of the plugin answered in process gives what git itself gives', 
     same(['merge-base', '--is-ancestor', one, other]);
   }
   for (const flags of [[], ['--all'], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
-  git('config', 'remote.origin.pushurl', 'https://github.com/acme/push.git');
+  truth(dir, 'config', 'remote.origin.pushurl', 'https://github.com/acme/push.git');
   for (const flags of [[], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
 
   // Git's own to answer, whatever it says.
   mkdirSync(path.join(dir, 'in'));
   same(['rev-parse', '--show-prefix'], false, path.join(dir, 'in'));
+  // The `..` after a link is the folder above what the link leads to, here another repository.
+  start(['init', '-q', path.join(base, 'far')], base);
+  mkdirSync(path.join(base, 'far/deep'));
+  symlinkSync(path.join(base, 'far/deep'), path.join(dir, 'link'));
+  same(['rev-parse', '--show-toplevel'], false, `${dir}/link/..`);
+  rmSync(path.join(dir, 'link'));
   for (const args of [['show', `${first}:gone`, '--'], ['show', `${first}:a`, '--'], ['show', `${first}:../a.txt`, '--'], ['cat-file', '-e', `${first}:gone`], ['remote', 'get-url', 'gone'],
     ['rev-parse', '--verify', '--quiet', `${'1'.repeat(40)}^{commit}`], ['rev-parse', '--verify', '--quiet', 'main'], ['ls-tree', '-z', '--name-only', first, '--', 'a/'], ['config', '--get', 'core.hooksPath'],
     ['merge-base', 'main', 'HEAD']]) same(args, false);
-  git('tag', '-a', '-m', 'note', 'v1', first);
+  truth(dir, 'tag', '-a', '-m', 'note', 'v1', first);
   same(['rev-parse', '--verify', '--quiet', 'refs/tags/v1^{commit}'], false);
-  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  truth(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   for (const args of [['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}']]) same(args, false);
-  git('merge', '-q', '-m', 'merge', 'main');
+  truth(dir, 'merge', '-q', '-m', 'merge', 'main');
   same(['merge-base', 'HEAD', second], false);
-  git('worktree', 'add', '-q', '--detach', path.join(base, 'two'));
+  truth(dir, 'worktree', 'add', '-q', '--detach', path.join(base, 'two'));
   same(['worktree', 'list', '--porcelain'], false);
   same(['rev-parse', '--show-toplevel'], false, path.join(base, 'two'));
-  git('config', '--add', 'remote.origin.url', 'https://github.com/acme/second.git');
+  truth(dir, 'config', '--add', 'remote.origin.url', 'https://github.com/acme/second.git');
   same(['remote', 'get-url', '--all', 'origin'], false);
   // An answer longer than the call takes is cut by git's own run.
   assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer: 1 }).quick, false);
-  git('config', '--unset-all', 'remote.origin.url');
-  git('switch', '-q', '--detach', second);
-  git('worktree', 'remove', path.join(base, 'two'));
+  truth(dir, 'config', '--unset-all', 'remote.origin.url');
+  truth(dir, 'switch', '-q', '--detach', second);
+  truth(dir, 'worktree', 'remove', path.join(base, 'two'));
   for (const args of [['worktree', 'list', '--porcelain'], ['symbolic-ref', '--quiet', 'HEAD']]) same(args);
-  git('gc', '-q');
+  truth(dir, 'gc', '-q');
   same(['show', `${first}:a.txt`, '--'], false);
 });

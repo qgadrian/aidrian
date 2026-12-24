@@ -3299,7 +3299,7 @@ that name none of the files they read, by changed path.
 A file that much of a suite uses can bring half of its tests. `testing.changedLimit` above 0 caps how many run, the
 closest to the change first: the test files it edits and the ones `testing.changedAlso` adds, which run past the limit too; then the ones named
 after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
-reach it through a helper. The command says how many it left to CI, and `--all` runs every one.
+reach it through a helper; and last the files not named as a test, such as the helper itself. The command says how many it left to CI, and `--all` runs every one.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

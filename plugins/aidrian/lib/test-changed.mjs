@@ -10,7 +10,8 @@
 // every changed file in a test folder that is a file on disk, outside a nested package, as it is, and the tests that name it. With nothing to run it prints the
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // A common file is named by half the tests of a big suite, so config.json `testing.changedLimit` caps how many run: the
-// closest to the change (closestTests), with a line that says how many are left to CI. `--all` runs every one.
+// closest to the change (closestTests), with a line that says how many are left to CI. The test files the change edits and
+// the ones `testing.changedAlso` adds run past it too. `--all` runs every one.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
 // files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun).
 // When that command ends in jest or `node --test` (testRunner), which read a file as a pattern, each file goes with its
@@ -74,6 +75,9 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
+// A file named as a test in any language: `a.test.ts`, `a_spec.rb`, `test_a.py`, `OrderTest.java`.
+const LIKE_TEST = /[._-](?:test|spec)\.\w+$|^test_|(?:Tests?|Spec)\.\w+$/u;
+
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
 // test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
@@ -125,6 +129,7 @@ export const touchedTests = (root, files, git, options) => [...rankedTests(root,
 
 // The same files, each with how far it is from the change: 0 one it edits, 1 one named after a changed file, such as
 // `call-args.test.mjs` for `call.mjs`, or beside it in Go, 2 one that names a changed file, 3 one that reaches it through a helper.
+// A file not named as a test in its language is likely a helper with no test in it, so it stands 3 further than a test would.
 export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
   const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
   if (!all) throw new Error('git could not list the files');
@@ -174,7 +179,7 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
   const namesake = (file) => stems.some((stem) => path.posix.basename(file).startsWith(stem) && /^[-_.]/u.test(path.posix.basename(file).slice(stem.length)));
   const ranks = new Map();
   for (const [rank, group] of [own, [...beside, ...[...direct, ...through].filter(namesake)], direct, through].entries()) {
-    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, rank);
+    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, rank === 0 || LIKE_TEST.test(path.posix.basename(file)) ? rank : rank + 3);
   }
   return ranks;
 }
@@ -319,7 +324,7 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 export const commands = {
   test: {
     usage: `changed [--base <revision>] [--all] [--list] | ${RUN_USAGE}`,
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
     async run(args) {
       if (args[0] === 'run') return runTest(args.slice(1));
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' }, all: { type: 'boolean' } } });

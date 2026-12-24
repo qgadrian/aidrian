@@ -69,7 +69,7 @@ const GUARDED_LIB = [
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'deadline', 'decisions',
   'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
   'git-push', 'glob-links', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
-  'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
+  'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'linked-checkout', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
   'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-await-review', 'pr-checks', 'pr-diff', 'pr-product-feedback',
   'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report', 'project-runners',
   'project-result', 'project-run', 'project-run-cli', 'project-run-gate', 'project-run-guard', 'project-setup-doc', 'project-start', 'project-stops', 'project-token', 'project-tree', 'project-trust', 'project-unattended-start', 'push-preflight',

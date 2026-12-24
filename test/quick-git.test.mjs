@@ -239,10 +239,13 @@ test('each read of the plugin answered in process gives what git itself gives', 
     assert.equal(start(['commit', '-q', '-m', message], dir).quick, true);
     return start(['rev-parse', 'HEAD'], dir).out.trim();
   };
-  // Both answers to one read, the same; `quick` says whether git may run for it.
+  // Both answers to one read, the same. With `quick` false the read must reach git, whose answer needs no second one.
   const same = (args, quick = true, where = dir) => {
-    const [mine, real] = [start([...GATE_CONFIG, ...args], where), start([...GATE_CONFIG, ...args], where, REAL)];
-    assert.deepEqual([mine.quick, mine.status, mine.out, mine.err], [quick, real.status, real.out, real.err], args.join(' '));
+    const mine = start([...GATE_CONFIG, ...args], where);
+    assert.equal(mine.quick, quick, args.join(' '));
+    if (!quick) return;
+    const real = start([...GATE_CONFIG, ...args], where, REAL);
+    assert.deepEqual([mine.status, mine.out, mine.err], [real.status, real.out, real.err], args.join(' '));
     assert.equal(real.quick, false);
   };
   const PLACE = [

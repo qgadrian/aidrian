@@ -1036,9 +1036,11 @@ alone. Both plugins compare against that window, and a model already at or below
   at all counts as unbounded, so the context becomes the input plus the output.
 
 Because the window is `min(input, context)`, the two limits are not interchangeable. Auto-compaction then keeps the
-`compaction.buffer` share of that window free, 15% by default, and starts at the rest: capping Claude to 432,000 is
-what puts a Claude session's compaction at 367,200, and a 272,000 input ceiling puts a GPT session's at 231,200.
-OpenCode's [compaction settings](https://opencode.ai/docs/compaction) give the buffer's own floor and its exceptions.
+`compaction.buffer` share of that window free, 15% by default, and starts at the rest. On 2.6.7 that reserve is the
+larger of the share and 16,000 tokens, and the floor applies only to a window of 32,000 or more: a 1M window compacts
+at 850,000, a 64,000 one at 48,000 on the floor, and a 16,000 one at 13,600 on the share alone. So capping Claude to
+432,000 is what puts a Claude session's compaction at 367,200, and a 272,000 input ceiling puts a GPT session's at
+231,200.
 
 The `plugins` entry that removes a server plugin belongs in the server's own `opencode.json` or `opencode.jsonc`, user
 or project scope, not in the cockpit's `cli.json`: `"-opencode.provider.claude-context-caps"`. A per-model override
@@ -1051,8 +1053,9 @@ move.
 A user-scope removal is a **default, not a guarantee**. Plugin arrays from every applicable config file apply from
 lowest to highest precedence, user then project then `.opencode`, and the entries are processed in order, so a later ID
 re-enables a plugin: a project that names `opencode.provider.claude-context-caps` after the user-scope `-` entry gets
-the cap back. Where it does hold, it holds for the whole account rather than one project, which makes it a spending
-decision at that scope. How far it moves a given model then depends on that model's own window: from 367,200 to 850,000
+the cap back. Where it does hold, it holds for every project that configuration serves, which is wider than one project
+and narrower than the account: it lives in one machine's OpenCode configuration, so another machine signed in to the
+same account keeps its own setting. How far it moves a given model then depends on that model's own window: from 367,200 to 850,000
 for a model whose window is 1M, with `compaction.auto` on and the default buffer, and not at all for a model the plugin
 never capped, such as Opus 4.6 at 200,000.
 

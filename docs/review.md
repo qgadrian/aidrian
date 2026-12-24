@@ -2111,8 +2111,9 @@ to name, so it says what is missing and stops. Its sentence describes the answer
 and it points at the refusal the answer opens with, which is the one that stopped the merge in every reading: the gate
 refuses at the first row that holds, but it goes on to run the checkout and path checks even after a host refusal, which
 replace the primary reason with `checks` or `paths`; the same sentence is read among `others` when another row refused
-first; and the plain answer prints no field names at all, so no field is named in it. The rest of the answer lists
-refusals rather than results. An entry's absence is therefore no evidence either way: a check that ran and found nothing
+first; and the plain answer prints no field names at all, so no field is named in it. The additional refusals it lists are
+refusals and not results, and the claim is scoped to that list rather than to the answer, which also carries the
+strategy, the head and the paths a lift let through. An entry's absence there is therefore no evidence either way: a check that ran and found nothing
 is absent from the list, as the review record is on a passing record, while a check that cannot tell is left out as
 well, which is why the list says of itself that it may not be all (`othersComplete: false`, and "which may not be all"
 in the plain answer). Every listed refusal can be resolved while an outsider's comment is still unread or the review of

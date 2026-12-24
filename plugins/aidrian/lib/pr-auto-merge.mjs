@@ -1162,11 +1162,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // named check had been skipped, and that an omission meant a check had not run. That last one is false in both
   // directions: `others` lists refusals and not results, so a check that ran and found nothing is absent from it, as
   // the review record is on a passing record; and a check that cannot tell is left out too, which is why the list says
-  // of itself that it may not be all (othersComplete). The sentence therefore describes the shape of the answer and
-  // nothing about what ran. It names no command and no shell either: a stop that needs the Human is asked in the
+  // of itself that it may not be all (othersComplete). Each of those claims is scoped to that list of additional
+  // refusals, not to the answer as a whole, which carries the strategy, the head and the lifted paths besides: the
+  // sentence describes the shape of that list and nothing about what ran. It names no command and no shell either: a stop that needs the Human is asked in the
   // session, and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what
   // is missing and stops. The Human's own route to a merge is the working agreement's, not a line of output here.
-  const notVerified = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the rest of the answer lists refusals rather than results, so it does not say which checks ran, and the list it gives says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
+  const notVerified = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the additional refusals it lists are refusals and not results, so they say nothing about which checks ran, and that list says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
   const hostLine = unproven
     ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${notVerified}`
     : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${notVerified}`;

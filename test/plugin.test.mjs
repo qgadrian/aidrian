@@ -502,7 +502,7 @@ test('the auto-merge JSON fields pr-merge-when-green names are keys of the resul
     repository: (repo) => (repo === 'o/r' ? { default_branch: 'main' } : assert.fail(repo)),
     contents: () => { throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)' }); },
   };
-  assert.equal(runAutoMerge(['7', '--json'], projectAt(dir), { forge, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, unattended: () => false }), 1);
+  assert.equal(runAutoMerge(['7', '--json'], projectAt(dir), { forge, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, session: 'session-1' }), 1);
   t.mock.restoreAll();
   const keys = Object.keys(JSON.parse(out[0]));
   for (const field of named) assert.ok(keys.includes(field), `the result has ${field}`);

@@ -124,7 +124,11 @@ export const POLICY_PATHS = /(?:^|\/)(?:\.aidrian\/config\.json|\.aidrian\.json|
 // pathsProblem, and the merge guard through it): every check conclusion the gate trusts is emitted by these files, so a
 // pull request that rewrites them and merges on the green it wrote for itself is its own witness. The carve-out refuses
 // a change to a workflow or an action under those folders, and nothing else: every other path the lift releases, such
-// as a `SKILL.md` or an instruction file, still merges under it. Not configurable, by no key and on no branch.
+// as a `SKILL.md` or an instruction file, still merges under it. It covers the files that define the checks, never the
+// commands those checks run: a workflow job that executes the repository root's `package.json` scripts or `scripts/`
+// files leaves those paths outside both this carve-out and GUARDED_PATHS, which holds the plugin folder's own `scripts/`
+// and `package.json` alone, so no setting of `includeGuardedPaths` protects that chain (docs/config.md#auto-merge).
+// Not configurable, by no key and on no branch.
 export const WORKFLOW_PATHS = /^\.github\/(?:workflows|actions)(?:\/|$)/iu;
 
 // Whether `file`, from the top of the repository or from a project root, is a workflow path (WORKFLOW_PATHS), as it is

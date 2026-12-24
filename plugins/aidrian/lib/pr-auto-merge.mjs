@@ -676,7 +676,9 @@ const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
 // conclusions those files emit, so a pull request that rewrites one and merges on its own green would be its own
 // witness. That carve-out refuses a change under `.github/workflows` or `.github/actions`, at the repository root or at
 // the project root, and permits every other path the lift releases, a `SKILL.md` and a host's instruction file
-// included. Nor is a policy file (POLICY_PATHS) lifted, unless `includePolicyFiles` is on as
+// included. It refuses the files that define the checks, never the commands those checks run: a change to the
+// repository root's `package.json` or `scripts/`, which a workflow job executes, passes this check with the key on or
+// off, so neither setting closes that chain (docs/config.md#auto-merge). Nor is a policy file (POLICY_PATHS) lifted, unless `includePolicyFiles` is on as
 // well (includesPolicyFiles): then neither a policy file nor one of `policyFiles` is refused. Alone it lifts nothing.
 // `holdRelease` keeps the release script and the release workflow (PLUGIN_RELEASE_WORKFLOW) refused under both lifts: a
 // merge from another project never merges them (review/from-projects.mjs), while the plugin repository's own merges keep
@@ -1136,16 +1138,25 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return fail(error.message);
   }
 
-  // Whether this caller's host delivers the merge guard, and the sentence when it does not. Only an affirmative
-  // capability counts. `--standalone` says the caller is no agent session; it changes this sentence and nothing else,
-  // since such a caller proves no session id either and no local grant exists yet to stand for one (S9 of the full-auto
-  // plan). The sentence names what a person does instead, so a refusal a plain shell reads is one it can act on.
+  // Two refusals of this row, each on its own. A host delivers the merge guard only by an affirmative capability, and a
+  // session proves who it is only by an id a mark can be filed under. Neither stands in for the other: an adapter that
+  // supports the guard says nothing about whether the guard ran for this process, and a caller with no id leaves the
+  // harness unable to tell which repository the session is authorized to merge in, whatever its host. `--standalone`
+  // says the caller is no agent session; it changes the sentence and nothing else, since such a caller proves no
+  // session id either and no local grant exists yet to stand for one (S9 of the full-auto plan).
   const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
   const hostDelivers = runHost?.capabilities?.mergeGuard === true;
-  const byHand = `a person merges it in their own shell with \`gh pr merge ${pr.number} --repo ${pr.host}/${pr.repo}${team.strategy ? ` --${team.strategy}` : ''} --match-head-commit ${pr.head}\`${team.strategy ? '' : ', with the merge-strategy flag they choose, since the team sets none'}`;
+  // What a person does instead, and what this answer did not check. The gate refuses at the first row that holds, so
+  // the rows after it, such as the author, the outsiders and the review record, never ran: the command is what the
+  // Human runs once they have resolved every refusal this answer lists, never a clearance the answer grants.
+  const byHand = `the gate stopped here, before the checks that follow it, such as the author, the outsiders and the review record, so this is no clearance to merge: once the Human has resolved every refusal this answer lists and checked the head is still ${pr.head.slice(0, 7)}, they merge it in their own shell with \`gh pr merge ${pr.number} --repo ${pr.host}/${pr.repo}${team.strategy ? ` --${team.strategy}` : ''} --match-head-commit ${pr.head}\`${team.strategy ? '' : ', with the merge-strategy flag they choose, since the team sets none'}`;
   const hostLine = unproven
     ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${byHand}`
     : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${byHand}`;
+  // The identity refusal, which holds whatever the host is: a missing or malformed session id (unattended-mark.mjs
+  // provesSession, read through the hold this gate takes) leaves no way to tell this session's authorized repository
+  // apart from any other's, and no way to ask its host whether the guard ran for it.
+  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${byHand}`;
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;
@@ -1181,7 +1192,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // delivers no guard rather than read as a Human at a terminal. Only `--standalone` reaches the standalone path, and
   // it grants nothing: such a caller proves no session id either, so it is judged as a session no Human attends
   // (holdOf) and every check of merge trust applies to it.
-  if (effective && !hostDelivers) [effective, reason, why] = [false, 'host', hostLine];
+  if (effective && (!hostDelivers || unprovableHold())) [effective, reason, why] = [false, 'host', hostDelivers ? identityLine : hostLine];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
@@ -1519,6 +1530,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
     ['host', () => (hostDelivers ? null : hostLine)],
+    ['host', () => (hostDelivers && unprovableHold() ? identityLine : null)],
     ['team', () => (unattended() && unprovableHold() ? 'no Human attends this session, since it proves no session id, so every check that needs the session\'s own hold refuses it' : null)],
     ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],

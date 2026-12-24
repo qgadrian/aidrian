@@ -161,6 +161,10 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
 // The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
 // refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
 const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
+// A session id a mark can be filed under, as every real session of a host has. The gate refuses a caller whose id it
+// cannot read whatever its host (its own case in test/merge-host-capabilities.test.mjs), and with no mark filed under
+// this one the gate reads the session as one a Human attends, which is what these cases mean.
+const SESSION = 'session-1';
 
 // Runs the command and returns { code, out, err, calls }. A Human attends it unless a case says otherwise: these are
 // the gate's own checks, and a case about a session no Human attends passes `unattended` itself.
@@ -170,7 +174,7 @@ function run(t, r, argv, ghOptions) {
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', (line) => err.push(line));
   const { forge, calls } = fakeForge(ghOptions);
-  const code = runAutoMerge(argv, r.project, { forge, runHost: DELIVERS, unattended: () => false });
+  const code = runAutoMerge(argv, r.project, { forge, runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   return { code, out, err, calls };
 }
@@ -250,7 +254,7 @@ function runCommand(t, r, argv, status, ghOptions = {}) {
     calls.push(['mergeStatus', repo, n, host]);
     return typeof status === 'function' ? status() : status;
   };
-  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, runHost: DELIVERS, unattended: () => false, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, runHost: DELIVERS, session: SESSION, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   return { code, out, err, calls };
 }
 const OPEN = { state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false };
@@ -2043,7 +2047,7 @@ test('closes: a session no mark names an issue for, and an attended one, read no
   r.record((state) => finished(state));
   const { forge, calls } = fakeForge();
   const out = [];
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => false, runHost: DELIVERS, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, session: SESSION, runHost: DELIVERS, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
   assert.ok(!calls.some((call) => call[0] === 'pull'), 'an attended session reads no closing words');
 });
 

@@ -20,13 +20,47 @@ test('registered hosts get the expected merge verdict, and a caller that proves 
     assert.ok(runHost, label);
     const { forge } = cliForge(r.text);
     const lines = [];
-    const code = runAutoMergeCommand(['7', '--check', '--json'], r.project, { forge, runHost, unattended: () => false,
+    // A session id a mark can be filed under, as a real session of that host has: a caller with none is refused for its
+    // identity whatever its host, which the case above this one covers.
+    const code = runAutoMergeCommand(['7', '--check', '--json'], r.project, { forge, runHost, session: 'session-1', unattended: () => false,
       out: { log: line => lines.push(line), error: assert.fail } });
     const result = JSON.parse(lines[0]);
     assert.equal(result.reason, allowed ? null : 'host', `${label}: ${result.why}`);
     assert.equal(result.effective, allowed, label);
     assert.equal(code, allowed ? 0 : 1, label);
   }
+});
+
+// R2-7: the missing-id case below removes the host as well, so it never covered a host that is recognised and declares
+// the merge guard while the session id is missing. Claude Code's detection can succeed from a variable that carries no
+// session id, and after R1-4 that combination reached the checks: `mergeHoldOf` gives the unprovable hold, the host
+// capability passes, and R1-5 had stopped asking `heldElsewhere`, whose refusal used to stand in for an identity check.
+// Nothing then established which repository the session is authorized to merge in. The identity refusal is now its own,
+// and does not depend on the host being unrecognised.
+test('a recognised host that delivers the guard is still refused when the session id is missing or malformed', (t) => {
+  // process-proof: the gate is asked over a real project whose record, config and origin all pass, so the only thing
+  // left to refuse the merge is the identity itself.
+  const r = repo(t);
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  for (const host of HOSTS.filter((each) => each.capabilities?.mergeGuard === true)) {
+    for (const session of [null, undefined, '', 'not a session id', 'a'.repeat(200)]) {
+      const label = `${host.id}: ${JSON.stringify(session)}`;
+      const lines = [];
+      const { forge } = cliForge(r.text);
+      const code = runAutoMergeCommand(['7', '--check', '--json'], r.project, { forge, runHost: host, session,
+        out: { log: (line) => lines.push(line), error: assert.fail } });
+      const result = JSON.parse(lines[0]);
+      assert.deepEqual([code, result.effective, result.reason], [1, false, 'host'], `${label}: ${result.why}`);
+      assert.match(result.why, /proves no session id/u, label);
+      assert.equal(result.command, undefined, label);
+    }
+  }
+  // The same host with a session id it can read is not refused for its identity.
+  const named = [];
+  assert.equal(runAutoMergeCommand(['7', '--check', '--json'], r.project, { forge: cliForge(r.text).forge, runHost: HOSTS.find((each) => each.id === 'claude-code'), session: 'session-1', unattended: () => false,
+    out: { log: (line) => named.push(line), error: assert.fail } }), 0, named[0]);
 });
 
 // Acceptance test T7, on the environment the suite itself runs in: scripts/test-state.mjs unsets every host variable,
@@ -61,7 +95,12 @@ test('a caller with no host and no session id is refused and judged unattended, 
   assert.equal(flagged.result.effective, false);
   assert.equal(flagged.result.reason, 'host', 'the identity refusal stands, with or without the flag');
   assert.match(flagged.result.why, /proves no host and no session id/u);
-  assert.match(flagged.result.why, /a person merges it in their own shell with `gh pr merge 7 --repo github\.com\/acme\/notes --squash --match-head-commit abcdef1234567890abcdef1234567890abcdef12`/u, 'the refusal names the by-hand command');
+  assert.match(flagged.result.why, /they merge it in their own shell with `gh pr merge 7 --repo github\.com\/acme\/notes --squash --match-head-commit abcdef1234567890abcdef1234567890abcdef12`/u, 'the refusal names the by-hand command');
+  // R2-8: and never as a clearance. The gate stopped at this row, before the author, the outsiders and the review
+  // record, so the command is conditional on the Human resolving what the answer lists and checking the head.
+  assert.match(flagged.result.why, /this is no clearance to merge/u, 'the command is not offered as the remedy');
+  assert.match(flagged.result.why, /the author, the outsiders and the review record/u, 'and names what it did not check');
+  assert.match(flagged.result.why, /checked the head is still abcdef1/u, 'and asks the Human to check the head');
   assert.doesNotMatch(flagged.result.why, /--standalone/u, 'and stops telling a caller that already passed it to pass it');
   assert.equal(flagged.result.command, undefined, 'and no merge command of its own');
   // Both ways the answer still says it is judged as a session no Human attends, in words a plain shell can read.
@@ -74,7 +113,7 @@ test('a caller with no host and no session id is refused and judged unattended, 
   const openCode = HOSTS.find((host) => host.id === 'opencode');
   const lines = [];
   const claimed = runAutoMergeCommand(['7', '--check', '--json', '--standalone'], r.project,
-    { forge: cliForge(r.text).forge, runHost: openCode, unattended: () => false, out: { log: (line) => lines.push(line), error: assert.fail } });
+    { forge: cliForge(r.text).forge, runHost: openCode, session: 'session-1', unattended: () => false, out: { log: (line) => lines.push(line), error: assert.fail } });
   assert.deepEqual([claimed, JSON.parse(lines[0]).reason], [1, 'host'], 'a claimed host keeps its own host refusal');
   assert.match(JSON.parse(lines[0]).why, /does not deliver the merge guard/u);
 });
@@ -91,7 +130,7 @@ test('every host is told to keep a head branch an open pull request is based on,
     const forge = { ...cliForge(r.text).forge, mergeStatus, changesOnto: () => [8] };
     // `unattended` is named: this case is about each host's capability, and the suite's own stripped environment proves
     // no session id, which the gate reads as a session no Human attends.
-    runAutoMergeCommand(['7', '--json'], r.project, { forge, runHost, unattended: () => false, out: { log: (line) => lines.push(line), error: assert.fail } });
+    runAutoMergeCommand(['7', '--json'], r.project, { forge, runHost, session: 'session-1', unattended: () => false, out: { log: (line) => lines.push(line), error: assert.fail } });
     const result = JSON.parse(lines[0]);
     const label = runHost.id ?? 'standalone';
     assert.equal(result.deleteBranch, false, label);

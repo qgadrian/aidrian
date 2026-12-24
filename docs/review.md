@@ -2106,7 +2106,11 @@ refuses it for its host, since nothing can deliver the merge guard to a host tha
 Human's sign-offs, so the gate says what it knows and stops, which is the strictest answer available to it.
 `aidrian pr auto-merge --standalone` is how a caller that is no agent session says so. It authorizes no merge and lifts
 no refusal; it changes the sentence, which then names the `gh pr merge` a person runs in their own shell, and it is the
-seam a later local grant would attach to.
+seam a later local grant would attach to. That command is never a clearance: the gate stops at the first row that
+refuses, so the rows after it, the author, the outsiders and the review record among them, did not run, and the sentence
+says so. A person runs it once they have resolved every refusal the answer lists and checked that the head is still the
+one it names. The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among
+the others.
 
 A change under `.github/workflows` or `.github/actions`, at the repository root or the project root, never merges
 through `aidrian pr auto-merge` while [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on, whoever
@@ -2116,8 +2120,11 @@ sentence that names the file, before it reads a single check conclusion, and no 
 The merge guard refuses the same change through the same function, for a session no Human attends; an attended
 session's own merge reaches no path check there, since an attended merge is answered with no file list read, so for it
 the gate is the only check and a Human is present to see the refusal. Every other guarded path the key releases still
-merges under it. What this closes is the two folders that define the checks: the commands those checks run, such as this
-repository's npm scripts, are not covered, and a project that wants the whole chain closed holds those paths itself.
+merges under it. What this closes is the two folders that define the checks, not the commands those checks run: a change
+to the repository root's `package.json` or `scripts/`, which the required jobs execute, passes the `paths` check with
+[`includeGuardedPaths`](config.md#auto-merge) on or off, since the guarded set holds the plugin folder's own `scripts/`
+and `package.json` and not the repository root's. Neither setting protects that chain; a forge-side rule over those
+paths does, and a local check of the validation entry points is a later change.
 
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it

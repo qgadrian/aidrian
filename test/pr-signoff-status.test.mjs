@@ -57,7 +57,7 @@ test('signoff-status reads the store on a manual host and with both switches off
   r.record(forged(['payments']));
   const { forge } = cliForge(r.text);
   const manual = { name: 'manual', capabilities: { mergeGuard: false } };
-  assert.equal(gateVerdict(['7', '--check'], r.project, { forge, runHost: manual, unattended: () => false }).result.reason, 'host');
+  assert.equal(gateVerdict(['7', '--check'], r.project, { forge, runHost: manual, session: 'session-1' }).result.reason, 'host');
   assert.deepEqual(check(r, forge, 1), pending);
   const off = cliForge(JSON.stringify(configOf({ github: { ...CHECKS, autoMerge: { allow: false } } }))).forge;
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'off' } }));

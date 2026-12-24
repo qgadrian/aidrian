@@ -282,7 +282,18 @@ test('each read of the plugin answered in process gives what git itself gives', 
   };
   for (const [what, id] of Object.entries(broken)) assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', id], dir).quick, false, what);
   assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', holding(put('tree', record))], dir).quick, true, 'the same record, whole');
+  // A commit whose tree is not there, and a HEAD and a ref that are links.
+  same(['rev-parse', '--verify', '--quiet', `${holding('1'.repeat(40))}^{tree}`], false);
   for (const file of made) rmSync(file, { force: true });
+  symlinkSync('main', path.join(dir, '.git/refs/heads/linked'));
+  same(['rev-parse', '--verify', '--quiet', 'refs/heads/linked^{commit}'], false);
+  rmSync(path.join(dir, '.git/refs/heads/linked'));
+  const headText = readFileSync(path.join(dir, '.git/HEAD'), 'utf8');
+  rmSync(path.join(dir, '.git/HEAD'));
+  symlinkSync('refs/heads/main', path.join(dir, '.git/HEAD'));
+  for (const args of [['symbolic-ref', '--quiet', 'HEAD'], ['worktree', 'list', '--porcelain']]) same(args, false);
+  rmSync(path.join(dir, '.git/HEAD'));
+  writeFileSync(path.join(dir, '.git/HEAD'), headText);
   // An answer longer than the call takes is cut by git's own run.
   for (const [maxBuffer, quick] of [[3, true], [2, false]]) assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer }).quick, quick);
   // A git folder that names another one for what they share.

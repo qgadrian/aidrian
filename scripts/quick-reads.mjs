@@ -34,7 +34,9 @@ function resolve({ git, at }, revision) {
   const id = ID.test(name) ? name : name === 'HEAD' ? at.id : refId(git, name);
   if (!id || !peel) return id;
   const tree = treeOf(git, id);
-  return peel === 'tree' ? tree : id;
+  if (peel === 'commit') return id;
+  need(object(git, tree).type === 'tree');
+  return tree;
 }
 
 // The entries of the tree `id`, in git's order: [{ name, mode, id }].

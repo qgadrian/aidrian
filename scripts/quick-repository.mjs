@@ -85,7 +85,10 @@ export function treeOf(git, id) {
 // The commit the full ref name `ref` holds, or null.
 export function readRef(git, ref) {
   const file = path.join(git, ref);
-  if (lstatSync(file, { throwIfNoEntry: false })?.isDirectory()) return null;
+  const at = lstatSync(file, { throwIfNoEntry: false });
+  if (at?.isDirectory()) return null;
+  // A link stands for the ref it leads to, as `ref: ` does.
+  need(!at?.isSymbolicLink());
   const text = textOf(file)?.trim();
   if (text !== undefined) {
     need(ID.test(text));
@@ -97,6 +100,7 @@ export function readRef(git, ref) {
 
 // { ref, id } of HEAD: the branch it names, null when it is at a commit, and that commit, null before the first one.
 export function head(git) {
+  need(!lstatSync(path.join(git, 'HEAD'), { throwIfNoEntry: false })?.isSymbolicLink());
   const text = (textOf(path.join(git, 'HEAD')) ?? '').trim();
   if (ID.test(text)) return { ref: null, id: text };
   const ref = /^ref: (refs\/heads\/(.+))$/u.exec(text);

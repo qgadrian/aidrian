@@ -19,6 +19,12 @@
       "Check (Node 22)",
       "Check (Node 24)",
       "Check (Node 26)",
+      "Tests (Node 22, 1/2)",
+      "Tests (Node 22, 2/2)",
+      "Tests (Node 24, 1/2)",
+      "Tests (Node 24, 2/2)",
+      "Tests (Node 26, 1/2)",
+      "Tests (Node 26, 2/2)",
       "Conventional Commit title"
     ],
     "autoMerge": { "allow": true, "strategy": "squash", "deleteBranch": true, "includeGuardedPaths": true, "fromProjects": ["sha256:8241788784462aff1032e9a363ff71fff1b18a153465577d47b779c4ebf68663"] }

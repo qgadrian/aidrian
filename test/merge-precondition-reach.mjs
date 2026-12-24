@@ -14,8 +14,10 @@
 import { lex, matchBrackets } from '../scripts/code-shape-lex.mjs';
 
 const DECLARES = new Set(['function', 'const', 'let', 'var', 'class']);
-// A line's trailing comment, and a whole comment line: inline evidence must not match prose (residual R2-10).
+// A line's trailing comment, and a whole comment line: inline evidence must not match prose (residual R2-10). A block
+// comment is blanked before either, since it holds prose a shape could match too (finding R3-19).
 const LINE_COMMENT = /(^|[^:'"`\\])\/\/.*$/u;
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//gu;
 // A quoted span, so inline evidence does not match a word inside a message either. Template text is blanked too, which
 // costs a `${}` expression inside one; no precondition of a merge is written there.
 const QUOTED = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/gsu;
@@ -23,7 +25,8 @@ const QUOTED = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/gsu;
 // `source` with its comments and quoted text blanked, keeping every line and every newline, so a line range still lines
 // up with the file and a shape can only match code.
 export function codeOf(source) {
-  const blanked = source.replace(QUOTED, (text) => text.replace(/[^\n]/gu, ' '));
+  const unblocked = source.replace(BLOCK_COMMENT, (text) => text.replace(/[^\n]/gu, ' '));
+  const blanked = unblocked.replace(QUOTED, (text) => text.replace(/[^\n]/gu, ' '));
   return blanked.split('\n').map((line) => (/^\s*(?:\/\/|\*|\/\*)/u.test(line) ? '' : line.replace(LINE_COMMENT, '$1'))).join('\n');
 }
 
@@ -48,15 +51,38 @@ function declarations(tokens, match) {
         if (end !== undefined) found.set(token.value, [at, end, index]);
         break;
       }
-      if (value === ';' || (value === '=>' && tokens[at + 1]?.value !== '{')) break;
+      // An arrow with an expression body: its body runs to the end of the statement or of the collection holding it, so
+      // a helper written `const of = () => pathsProblem(x)` still has its call read (finding R3-16).
+      if (value === '=>' && tokens[at + 1]?.value !== '{') {
+        let depth = 0;
+        let end = at + 1;
+        for (; end < tokens.length; end += 1) {
+          const token = tokens[end].value;
+          if (token === '(' || token === '[' || token === '{') depth += 1;
+          else if (token === ')' || token === ']' || token === '}') {
+            if (depth === 0) break;
+            depth -= 1;
+          } else if ((token === ';' || token === ',') && depth === 0) break;
+        }
+        found.set(token.value, [at + 1, Math.max(at + 1, end - 1), index]);
+        break;
+      }
+      if (value === ';') break;
     }
   });
   return found;
 }
 
-function callsIn(tokens, from, to) {
+function callsIn(tokens, from, to, nested = []) {
   const names = new Set();
   for (let at = from; at <= to && at < tokens.length; at += 1) {
+    // A nested named function is walked only when something calls it, so its calls are not the enclosing body's
+    // (finding R3-17). An anonymous callback runs as part of the statement that passes it, and stays.
+    const inside = nested.find(([start, end]) => at >= start && at <= end);
+    if (inside) {
+      at = inside[1];
+      continue;
+    }
     const token = tokens[at];
     if (token.type !== 'word' || tokens[at + 1]?.value !== '(') continue;
     const before = tokens[at - 1]?.value;
@@ -90,23 +116,11 @@ export function decisionOf(source, entry) {
     const first = tokens[at].line - 1;
     const body = lines.slice(first, tokens[to].line);
     parts.push(body.join('\n'));
-    for (const called of callsIn(tokens, at, to)) {
+    const nested = [...declared].filter(([other, [start, end]]) => other !== name && start > at && end <= to).map(([, span]) => [span[2], span[1]]);
+    for (const called of callsIn(tokens, at, to, nested)) {
       calls.add(called);
       if (declared.has(called) && !seen.has(called)) queue.push(called);
     }
   }
   return { calls, text: parts.join('\n'), reached: [...seen] };
-}
-
-// Every name `source` imports from the plugin's own modules: name → specifier.
-export function importsOf(source) {
-  const found = new Map();
-  for (const [, inside, from] of codeOf(source).matchAll(/import\s+\{([^}]*)\}\s+from\s+'([^']+)'/gu)) {
-    if (from.startsWith('node:')) continue;
-    for (const part of inside.split(',')) {
-      const name = part.trim().split(/\s+as\s+/u).pop()?.trim();
-      if (name) found.set(name, from);
-    }
-  }
-  return found;
 }

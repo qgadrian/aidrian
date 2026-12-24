@@ -32,15 +32,17 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { decisionOf, importsOf } from './merge-precondition-reach.mjs';
+import { decisionOf } from './merge-precondition-reach.mjs';
 
 const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const CLI = 'lib/pr-auto-merge.mjs';
 const HOOK = 'lib/rules/github/merge-review.mjs';
 // Every route each authority answers on. The CLI's command wrapper is part of its decision, since it is what merges; the
 // hook answers on the Bash rule and on the MCP tool rule, and each must hold what it is the route for.
+// The CLI's command has two branches and they are not the same route: `--check` delegates to runAutoMerge, and the merge
+// branch calls the gate itself, so a branch that loses its decision must not be covered by the other (finding R3-12).
 const ROUTES = {
-  cli: { file: CLI, entries: ['gateVerdict', 'runAutoMergeCommand'] },
+  cli: { file: CLI, entries: ['gateVerdict', 'runAutoMerge', 'runAutoMergeCommand'] },
   hook: { file: HOOK, entries: ['check', 'checkMcp'] },
 };
 
@@ -49,10 +51,9 @@ const read = (file) => readFileSync(path.join(PLUGIN, file), 'utf8');
 // Each authority's routes, as route name → { calls, text }, plus what its module imports.
 function authority({ file, entries }) {
   const source = read(file);
-  const imports = importsOf(source);
   const routes = Object.fromEntries(entries.map((entry) => [entry, decisionOf(source, entry)]));
   const calls = new Set(Object.values(routes).flatMap((route) => [...route.calls]));
-  return { routes, calls, imports };
+  return { routes, calls };
 }
 
 // Whether one route satisfies `want`: a bare name is a call it makes, a regular expression is a shape in the code it
@@ -62,7 +63,11 @@ function holds(route, want) {
   if (typeof want === 'string') return route.calls.has(want);
   if (want instanceof RegExp) return want.test(route.text);
   const declares = new RegExp(String.raw`(?:function\*?|const|let|var)\s+${want.call}\b`, 'u');
-  const lines = route.text.split('\n').filter((line) => new RegExp(String.raw`\b${want.call}\s*\(`, 'u').test(line) && !declares.test(line));
+  const all = route.text.split('\n');
+  // The guard may sit on the line above the call, as a `??` chain writes it, so a call carries its previous line with it
+  // (finding R3-20).
+  const lines = all.map((line, index) => `${all[index - 1] ?? ''}\n${line}`)
+    .filter((pair) => new RegExp(String.raw`\b${want.call}\s*\(`, 'u').test(pair.split('\n')[1]) && !declares.test(pair.split('\n')[1]));
   // Guarded means the call sits behind `<guard> ?`, not merely that the guard's name appears: the same name is usually
   // passed to the call as well, and reading that as a guard would hide the day an unguarded call arrives.
   return lines.length > 0 && lines.some((line) => !new RegExp(String.raw`\b${want.unguarded}\s*\?`, 'u').test(line));
@@ -75,32 +80,35 @@ function satisfies(side, wants, entries) {
 }
 
 const PRECONDITIONS = [
-  { id: 'team-allows', what: 'both branches allow auto-merge', cli: ['refusingBranches'], hook: ['refusingBranches'] },
-  { id: 'machine-opted-in', what: 'this machine opted in, and a committed team default is not its consent', cli: ['resolveAutoMerge', 'mergeSwitch'], hook: ['resolveAutoMerge', 'mergeSwitch'] },
-  { id: 'required-checks-named', what: 'the default branch names github.requiredChecks', cli: [/requiredChecks\.length/u], hook: [/requiredChecks\.length/u], routes: { cli: ['gateVerdict'] } },
-  { id: 'check-lists-equal', what: 'the working copy\'s three check lists are the default branch\'s, since aidrian pr checks reads the working copy', cli: [/const problem = checksProblem\(policy, loadConfig\(project\)/u], hook: [], routes: { cli: ['gateVerdict'] } },
-  { id: 'state-dir-equal', what: 'the working copy\'s state.dir is the default branch\'s, since the review record is read from it', cli: ['stateDirProblem'], hook: ['baseProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'checks-rows-judged', what: 'the check rows of the pinned head are read and judged inside the decision', cli: [], hook: ['computeVerdict'] },
+  { id: 'team-allows', what: 'both branches allow auto-merge', cli: ['refusingBranches'], hook: ['refusingBranches'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'machine-opted-in', what: 'this machine opted in, and a committed team default is not its consent', cli: ['resolveAutoMerge', 'mergeSwitch'], hook: ['resolveAutoMerge', 'mergeSwitch'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'required-checks-named', what: 'the default branch names github.requiredChecks', cli: [/requiredChecks\.length/u], hook: [/requiredChecks\.length/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'check-lists-equal', what: 'the working copy\'s three check lists are the default branch\'s, since aidrian pr checks reads the working copy', cli: [/const problem = checksProblem\(policy, loadConfig\(project\)/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'state-dir-equal', what: 'the working copy\'s state.dir is the default branch\'s, since the review record is read from it', cli: ['stateDirProblem'], hook: ['baseProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'checks-rows-judged', what: 'the check rows of the pinned head are read and judged inside the decision', cli: [], hook: ['computeVerdict'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  // The hook refuses these inline, before it judges a row; the CLI verdict has no counterpart for either (finding R3-14).
+  { id: 'not-a-draft', what: 'the pull request is not a draft', cli: [], hook: [/trail\.draft/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'checks-complete-at-the-head', what: 'the forge gave every check of the named head, not part of them', cli: [], hook: [/trail\.checks\.complete !== true/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   // The deciding call is pinned by its arguments: `pathsProblem` is also called for the advisory list and for the
   // guarded-paths report, and removing only the deciding one left an earlier version of this test green.
-  { id: 'guarded-paths', what: 'no changed file instructs an AI session or runs in CI, past the lifts', cli: [/pathsProblem\(listed, prefix,/u], hook: [/pathsProblem\(\{ files: listed\.files/u], routes: { cli: ['gateVerdict'] } },
-  { id: 'head-policy', what: 'the head commits no ceiling key of its own and is not behind its base', cli: ['headPolicyProblem'], hook: ['headPolicyProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'author-is-viewer', what: 'the pull request is the gh user\'s own', cli: [/author\.toLowerCase\(\) !== user\.toLowerCase\(\)/u], hook: [/author\.toLowerCase\(\) !== trail\.viewer\.toLowerCase\(\)/u], routes: { cli: ['gateVerdict'] } },
-  { id: 'outsider-conversation', what: 'every issue comment and review author is a member of the repository or the reviewer bot', cli: [/outsiders = outsidersOn\(forge, pr,/u], hook: [/const outsider = \[\.\.\.\(trail\.comments/u], routes: { cli: ['gateVerdict'] } },
-  { id: 'outsider-inline', what: 'every inline review comment is by a member too, so a reply in an existing thread is seen', cli: [/reviewComments/u], hook: [], routes: { cli: ['gateVerdict'] } },
-  { id: 'no-changes-requested', what: 'nobody\'s latest review requests changes', cli: ['changesRequested'], hook: ['changesRequested'], routes: { cli: ['gateVerdict'] } },
-  { id: 'review-record-cross-project', what: 'a merge from another project rests on this machine\'s review record', cli: ['reviewProblem'], hook: ['routeReviewProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'review-record-same-project', what: 'a merge in this project rests on this machine\'s review record too', cli: [{ call: 'reviewProblem', unguarded: 'from' }], hook: [{ call: 'routeReviewProblem', unguarded: 'from' }], routes: { cli: ['gateVerdict'] } },
-  { id: 'body-acceptance', what: 'no finding a residual line of the body accepted still holds the merge for the Human', cli: ['bodyProblems', 'acceptanceProblem'], hook: [], routes: { cli: ['gateVerdict'] } },
+  { id: 'guarded-paths', what: 'no changed file instructs an AI session or runs in CI, past the lifts', cli: [/pathsProblem\(listed, prefix,/u], hook: [/pathsProblem\(\{ files: listed\.files/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'head-policy', what: 'the head commits no ceiling key of its own and is not behind its base', cli: ['headPolicyProblem'], hook: ['headPolicyProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'author-is-viewer', what: 'the pull request is the gh user\'s own', cli: [/author\.toLowerCase\(\) !== user\.toLowerCase\(\)/u], hook: [/author\.toLowerCase\(\) !== trail\.viewer\.toLowerCase\(\)/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'outsider-conversation', what: 'every issue comment and review author is a member of the repository or the reviewer bot', cli: [/outsiders = outsidersOn\(forge, pr,/u], hook: [/const outsider = \[\.\.\.\(trail\.comments/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'outsider-inline', what: 'every inline review comment is by a member too, so a reply in an existing thread is seen', cli: [/reviewComments/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'no-changes-requested', what: 'nobody\'s latest review requests changes', cli: ['changesRequested'], hook: ['changesRequested'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'review-record-cross-project', what: 'a merge from another project rests on this machine\'s review record', cli: ['reviewProblem'], hook: ['routeReviewProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'review-record-same-project', what: 'a merge in this project rests on this machine\'s review record too', cli: [{ call: 'reviewProblem', unguarded: 'from' }], hook: [{ call: 'routeReviewProblem', unguarded: 'from' }], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'body-acceptance', what: 'no finding a residual line of the body accepted still holds the merge for the Human', cli: ['bodyProblems', 'acceptanceProblem'], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'unattended-mark', what: 'whether a Human attends is read from the mark, never inferred', cli: ['holdOf'], hook: ['heldMark'], routes: { cli: ['runAutoMergeCommand'] } },
-  { id: 'merge-trust', what: 'the base has not moved, no merge queue entry, and the review bot passed this head', cli: [/const queued = baseMovedProblem\(trail, pr\.base\) \?\? mergeQueueProblem/u, /trustVerdict\(\{ trail, reviewer:/u], hook: ['trustProblem', 'mergeQueueProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'human-signoff', what: 'no sign-off the Human owes on this head', cli: [/owedLines = verdict\.whys/u], hook: [/signoffs: readHumanSignoffs/u], routes: { cli: ['gateVerdict'] } },
-  { id: 'closing-words', what: 'the merge closes no issue other than the run\'s own', cli: ['closingTextsProblems', 'forgeClosingProblems'], hook: ['closingTextsProblem', 'forgeClosingProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'product-feedback', what: 'no product feedback is owed on the head', cli: ['feedbackOwed'], hook: ['feedbackHold'], routes: { cli: ['gateVerdict'] } },
-  { id: 'from-projects', what: 'a merge from another project is listed by both branches', cli: ['fromProjectsProblems'], hook: ['fromProjectsProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'policy-link', what: 'the pinned policy link of a cross-project merge', cli: ['policyLinkProblem'], hook: ['policyLinkProblem'], routes: { cli: ['gateVerdict'] } },
-  { id: 'host-merge-guard', what: 'the session\'s host delivers the merge guard at all', cli: [/capabilities\?\.mergeGuard/u], hook: [], routes: { cli: ['gateVerdict'] } },
-  { id: 'record-readable', what: 'a review record the process cannot read denies rather than reading as none', cli: ['scopedReview'], hook: ['recordProblem'] },
+  { id: 'merge-trust', what: 'the base has not moved, no merge queue entry, and the review bot passed this head', cli: [/const queued = baseMovedProblem\(trail, pr\.base\) \?\? mergeQueueProblem/u, /trustVerdict\(\{ trail, reviewer:/u], hook: ['trustProblem', 'mergeQueueProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'human-signoff', what: 'no sign-off the Human owes on this head', cli: [/owedLines = verdict\.whys/u], hook: [/signoffs: readHumanSignoffs/u], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'closing-words', what: 'the merge closes no issue other than the run\'s own', cli: ['closingTextsProblems', 'forgeClosingProblems'], hook: ['closingTextsProblem', 'forgeClosingProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'product-feedback', what: 'no product feedback is owed on the head', cli: ['feedbackOwed'], hook: ['feedbackHold'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'from-projects', what: 'a merge from another project is listed by both branches', cli: ['fromProjectsProblems'], hook: ['fromProjectsProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'policy-link', what: 'the pinned policy link of a cross-project merge', cli: ['policyLinkProblem'], hook: ['policyLinkProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'host-merge-guard', what: 'the session\'s host delivers the merge guard at all', cli: [/capabilities\?\.mergeGuard/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'record-readable', what: 'a review record the process cannot read denies rather than reading as none', cli: ['scopedReview'], hook: ['recordProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
 ];
 
 const GAPS = {
@@ -114,15 +122,23 @@ const GAPS = {
   },
   'review-record-same-project': {
     side: 'hook', closedBy: 'routeReviewProblem', slice: 'S5b',
-    why: 'the hook\'s only review-record call sits behind `from ?`, the cross-project route, so for a merge in this project an absent or unfinished local review record passes the hook and is refused by the CLI alone',
+    why: 'the hook\'s only review-record call sits behind `from ?`, the cross-project route. judgeMerge runs before it on both routes and already refuses an owed review and an unfinished or stale outcome, so what passes the hook on a same-project merge is an absent record, and a finished one that the CLI\'s fuller reviewProblem assessment would still refuse',
   },
   'body-acceptance': {
     side: 'hook', closedBy: 'bodyProblems', slice: 'S5b',
-    why: 'the hook weighs the body\'s residual lines only inside the cross-project route, so for a same-project merge an accepted finding that holds the merge for the Human is weighed by the CLI alone',
+    why: 'the hook weighs the body\'s residual lines only inside the cross-project route. On the same-project route guardResidual already holds a body-accepted finding recorded as security, so what the CLI weighs and the hook does not is the rest: a fix_now finding of medium or higher that a residual line accepted, and a low one the body no longer names',
   },
   'check-lists-equal': {
     side: 'hook', closedBy: 'checksProblem', slice: 'S5b',
     why: 'the hook judges the forge\'s rows with the default branch\'s policy and never compares the working copy\'s three check lists against it, so a checkout whose lists were relaxed meets the weaker authority by calling gh pr merge directly',
+  },
+  'not-a-draft': {
+    side: 'cli', closedBy: 'isDraft', slice: 'S5b',
+    why: 'the hook refuses a draft inline, before it judges any check row; gateVerdict judges no draft of its own, because `aidrian pr checks` reads the draft state when a check skipped and the row judgement lives in that command, which the CLI route does not run',
+  },
+  'checks-complete-at-the-head': {
+    side: 'cli', closedBy: 'checks.complete', slice: 'S5b',
+    why: 'the hook requires the forge to have given every check of the head it names, and refuses a partial answer; the CLI verdict reads no check rows at all, so it has nothing to require completeness of, which is the same difference the checks-rows-judged gap records',
   },
   'host-merge-guard': {
     side: 'hook', closedBy: 'mergeGuard', slice: 'S14',
@@ -131,7 +147,6 @@ const GAPS = {
 };
 
 const IGNORED = {
-  planProblem: 'the review plan\'s own shape, inside the CLI\'s review-record judgement',
   noneNeededProblems: 'the none_needed route\'s file rules, inside that same judgement',
   startLoadProblem: 'why the start hook\'s knowledge could not be read, a read the hook performs through startDocs',
   stepAcceptedHeld: 'a finding\'s acceptance on its reviewer\'s own axes, part of the body-acceptance row\'s judgement',
@@ -161,6 +176,9 @@ const IGNORED = {
   mergeClosesProblem: 'the hook\'s wrapper over the same two, which that row names',
   noVerdict: 'the CLI\'s wording when a judge left no verdict',
   printVerdict: 'what the command prints',
+  bodyAccepts: 'the body matcher each side builds for its own record judgement, named by the body-acceptance row through the predicates that read it',
+  driverHold: 'why a project run\'s driver holds, read by both before any precondition of a merge is asked',
+  reviewProblem: 'the CLI\'s record judgement, which the hook reaches through routeReviewProblem, the name the review-record rows give on that side',
   botProblem: 'the bot sentence the CLI reports; the bot check that decides sits inside trustVerdict, which the merge-trust row names',
   signoffVerdict: 'the sign-off sentences the CLI reports; the owed sign-off that decides is the owedLines the human-signoff row pins',
   baseMovedProblem: 'named by the merge-trust row through its deciding call shape, and reported separately in the advisory list',
@@ -171,14 +189,32 @@ const IGNORED = {
 const INLINE = [/capabilities\?\.mergeGuard/u, /requiredChecks\.length/u, /author\.toLowerCase\(\)/u, /reviewComments/u];
 const GATE_SHAPE = /(?:Problems?|Hold|Owed|Verdict|Held|Stands|Accepts)$/u;
 
+// The routes no row covers, and the test that holds each instead: a branch of the CLI command, and the MCP rule, which
+// refuses earlier than the policy stage the rows name (finding R3-12).
+const ROUTE_TESTS = {
+  'cli:runAutoMerge': 'each branch of the CLI command consults the gate',
+  'cli:runAutoMergeCommand': 'each branch of the CLI command consults the gate',
+  'hook:checkMcp': 'the MCP rule refuses a merge that does not name its host, before the shared policy',
+};
+
 const routesOf = (entry, side) => entry.routes?.[side] ?? ROUTES[side].entries;
-// Every predicate the table names: a bare name, the call of a route-aware satisfier, and the identifiers inside a
-// pinned call shape, so pinning a call site still counts as placing its predicate.
-function wantNames() {
+// What each route holds that no row and no ignore line accounts for, read per side: a name the other authority also calls
+// is still unaccounted for here, because the same name can carry an unrelated condition in the other module (R3-13).
+function unregistered(side, named) {
+  return [...side.calls].filter((name) => GATE_SHAPE.test(name) && !named.has(name) && !Object.hasOwn(IGNORED, name)).sort();
+}
+// Every predicate the table names on `side`: a bare name, the call of a route-aware satisfier, and the identifiers inside
+// a pinned call shape, so pinning a call site still counts as placing its predicate.
+function wantNames(side = null) {
   const names = new Set();
-  for (const want of PRECONDITIONS.flatMap(({ cli, hook }) => [...cli, ...hook])) {
+  for (const want of PRECONDITIONS.flatMap((row) => (side ? row[side] : [...row.cli, ...row.hook]))) {
     if (typeof want === 'string') names.add(want);
-    else if (want instanceof RegExp) for (const [, name] of want.source.matchAll(/([A-Za-z_$][\w$]*)\\\(/gu)) names.add(name);
+    else if (want instanceof RegExp) {
+      // A pinned shape names its predicate with or without the escaped parenthesis: `mergeQueueProblem` at the end of a
+      // chain counts as placed too.
+      for (const [, name] of want.source.matchAll(/([A-Za-z_$][\w$]*)\\\(/gu)) names.add(name);
+      for (const [name] of want.source.matchAll(/[A-Za-z_$][\w$]*/gu)) if (GATE_SHAPE.test(name)) names.add(name);
+    }
     else if (want?.call) names.add(want.call);
   }
   return names;
@@ -222,16 +258,21 @@ test('the gap list only shrinks: an asymmetry that no longer holds comes off it'
   assert.deepEqual(stale, [], 'both authorities hold this precondition now: take its entry out of GAPS');
 });
 
-test('every gate-shaped predicate one decision calls and the other does not is placed in a row or in IGNORED', () => {
+test('every gate-shaped predicate each decision calls is placed in a row or in IGNORED, each side read on its own', () => {
   const { cli, hook } = sides();
-  const named = wantNames();
-  const oneSided = (side, other) => [...side.calls]
-    .filter((name) => GATE_SHAPE.test(name) && !other.calls.has(name))
-    .filter((name) => !named.has(name) && !Object.hasOwn(IGNORED, name));
-  assert.deepEqual([...oneSided(cli, hook), ...oneSided(hook, cli)].sort(), [], 'add a PRECONDITIONS row naming what satisfies it on each authority, and wire the other authority too; or record in IGNORED why it is no precondition');
-  const stale = Object.keys(IGNORED).filter((name) => (cli.calls.has(name) && hook.calls.has(name)) || (!cli.calls.has(name) && !hook.calls.has(name)));
-  assert.deepEqual(stale, [], 'this name is no longer a one-sided gate-shaped call: take it off IGNORED');
+  // Read per side: an earlier version excused a predicate as soon as its name appeared on both sides, so adding an
+  // unregistered call to both sources bypassed the registry entirely (finding R3-13).
+  assert.deepEqual(unregistered(cli, wantNames('cli')), [], 'the CLI decision calls this and no row or ignore line accounts for it');
+  assert.deepEqual(unregistered(hook, wantNames('hook')), [], 'the hook decision calls this and no row or ignore line accounts for it');
+  const stale = Object.keys(IGNORED).filter((name) => !cli.calls.has(name) && !hook.calls.has(name));
+  assert.deepEqual(stale, [], 'neither decision calls this any more: take it off IGNORED');
   for (const why of Object.values(IGNORED)) assert.ok(why.length > 20, why);
+});
+
+test('an unregistered predicate added to both authorities at once is still caught (finding edb4b85b)', () => {
+  const both = 'export function entry(a) { return extraProblem(a); }';
+  const side = { calls: decisionOf(both, 'entry').calls, routes: { entry: decisionOf(both, 'entry') } };
+  assert.deepEqual(unregistered(side, wantNames('cli')), ['extraProblem'], 'a shared name is no excuse: each side is read on its own');
 });
 
 test('every inline precondition is placed in a row, and every route of both authorities is covered by one', () => {
@@ -242,10 +283,12 @@ test('every inline precondition is placed in a row, and every route of both auth
     const anywhere = Object.values(found).some((side) => Object.values(side.routes).some((route) => inline.test(route.text)));
     assert.ok(anywhere, `${inline.source} matches neither authority any more`);
   }
-  // Every route is named by a row, so a route cannot lose its decision while another conceals it.
+  // Every route is held by a row or by one of the two tests below, so a route cannot lose its decision while another
+  // conceals it. ROUTE_TESTS names which test holds the routes no row covers.
   for (const side of ['cli', 'hook']) {
     for (const entry of ROUTES[side].entries) {
-      assert.ok(PRECONDITIONS.some((row) => routesOf(row, side).includes(entry)), `no row holds ${side} route ${entry} to anything`);
+      const held = PRECONDITIONS.some((row) => routesOf(row, side).includes(entry)) || Object.hasOwn(ROUTE_TESTS, `${side}:${entry}`);
+      assert.ok(held, `no row and no test holds ${side} route ${entry} to anything`);
       assert.ok(found[side].routes[entry].calls.size > 0, `${side} route ${entry} calls nothing`);
     }
   }
@@ -301,6 +344,51 @@ test('a gap reads as stale the moment the missing side gains the call it names (
   const side = (text) => ({ routes: { check: decisionOf(text, 'check'), checkMcp: decisionOf(text.replace('check(', 'checkMcp('), 'checkMcp') } });
   assert.equal(satisfies(side(guarded), row.hook, ['check', 'checkMcp']), false, 'the cross-project route alone does not satisfy it');
   assert.equal(satisfies(side(unguarded), row.hook, ['check', 'checkMcp']), true, 'an unguarded call does, so the gap entry becomes stale and must come off');
+});
+
+test('each branch of the CLI command consults the gate (finding cab06d6e)', () => {
+  const command = read(CLI);
+  // `--check` delegates to runAutoMerge, and the merge branch calls the gate itself. Either branch losing its decision is
+  // a route that merges, or answers ready, without asking: the reviewer replaced the `--check` branch with `return 0`
+  // and every row stayed green, because the other branch still reached the gate.
+  assert.match(command, /if \(check\) return runAutoMerge\(argv, project, options\);/u, 'the --check branch delegates to the gate');
+  assert.match(command, /const verdict = gateVerdict\(argv, project, \{ \.\.\.options, forge \}\);/u, 'the merge branch consults the gate itself');
+  assert.match(read(CLI), /const verdict = gateVerdict\(argv, project, options\);/u, 'and runAutoMerge consults it for the --check branch');
+  // The same mutation over synthetic sources, so it stays caught however the real command is written later.
+  const source = [
+    'export function command(argv, project) {',
+    '  const { check } = parseArgs(argv);',
+    '  if (check) return runAutoMerge(argv, project);',
+    '  const verdict = gateVerdict(argv, project);',
+    '  return verdict.code;',
+    '}',
+    'export function runAutoMerge(argv, project) { return gateVerdict(argv, project).code; }',
+  ].join('\n');
+  const branches = (text) => ({
+    checkFlag: /if \(check\) return runAutoMerge\(/u.test(text),
+    merge: /const verdict = gateVerdict\(/u.test(text),
+  });
+  assert.deepEqual(branches(source), { checkFlag: true, merge: true });
+  const lost = source.replace('  if (check) return runAutoMerge(argv, project);', '  if (check) return 0;');
+  assert.deepEqual(branches(lost), { checkFlag: false, merge: true }, 'the --check branch is judged on its own, so the merge branch cannot cover for it');
+});
+
+test('the MCP rule refuses a merge that does not name its host, before the shared policy (finding cab06d6e)', () => {
+  const hook = read(HOOK);
+  // checkMcp passes no hostGiven, so an unattended MCP call stops here, before the policy stage the rows credit to the
+  // Bash route. The rows are routed to `check` for that reason, and this holds the earlier refusal instead.
+  assert.match(hook, /if \(merge\.hostGiven !== true\) \{/u, 'the host refusal is there');
+  const { routes } = authority(ROUTES.hook);
+  assert.ok(/merge\.hostGiven !== true/u.test(routes.checkMcp.text), 'and the MCP route reaches it');
+  assert.ok(!/hostGiven: true/u.test(routes.checkMcp.text), 'while nothing on that route supplies hostGiven');
+  // Over synthetic sources: dropping the refusal leaves the route with nothing of its own.
+  const source = [
+    'export function checkMcp(tool) { return judge({ merge: readTool(tool) }); }',
+    'function judge({ merge }) { if (merge.hostGiven !== true) return deny(1); return policy(merge); }',
+  ].join('\n');
+  assert.ok(/merge\.hostGiven !== true/u.test(decisionOf(source, 'checkMcp').text));
+  const lost = source.replace('if (merge.hostGiven !== true) return deny(1); ', '');
+  assert.ok(!/merge\.hostGiven !== true/u.test(decisionOf(lost, 'checkMcp').text), 'and the refusal going missing is visible');
 });
 
 test('the evidence is a call the decision makes, not a declaration, not code it never reaches, and not a comment or a string', () => {

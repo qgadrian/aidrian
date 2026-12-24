@@ -388,6 +388,12 @@ Read in Codex's source at `rust-v0.166.0` on 2026-11-18, and again at `rust-v0.1
   session its hooks file theirs. A project start drops both variables from the session it starts, which gets its own.
   Verified by `node --test` (`test/host-detect.test.mjs`, `test/project-start-codex.test.mjs`); no live Codex
   subagent has run it.
+- `aidrian test run -- <command>` files its [row](../hooks.md#runs-that-outlast-a-call) under that same id, so a run in the
+  background, a subagent's included, counts for the session's pull request body. That is how a run that outlasts a call
+  counts here: by the source at `rust-v0.169.0`, a call still running sends no `PostToolUse`, and a finished one no exit
+  status, while aidrian saw the command exit. The shell must be able to write the state folder, `~/.local/state/aidrian`
+  by default: where the sandbox refuses it, the run's last line says it was not recorded, and the claim stays refused. Not
+  run live: whether `workspace-write` with that folder added lets the row through is unknown.
 - A session id is a UUID of version 7, whose first 48 bits are the time it was made in milliseconds. In the 153 rollouts
   of one machine, read on 2026-12-22, that time was within a second of the start the rollout records. The adapter reads the session's
   start from it (`capabilities.sessionStartedAt`), for the [stale body rule](../hooks.md#bash-rules), and an id of another

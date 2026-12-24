@@ -222,6 +222,7 @@ Run `aidrian` or `aidrian-knowledge` with no arguments to list every subcommand 
 | `aidrian pr auto-merge` | Says whether a session may merge a pull request unasked (`--check`), or whether it merged. | [Auto-merge](docs/config.md#auto-merge) |
 | `aidrian pr disposition` | Decides what to do with one review finding. | [`pr-review`](plugins/aidrian/skills/pr-review/SKILL.md) |
 | `aidrian test changed` | Runs only the test files a change touches, the local check before a push; CI runs the full suite. | [Push first](docs/hooks.md#push-first) |
+| `aidrian test run` | Runs one test command, in the background too, and records how it ended, so a pull request body can cite it. | [Check runs](docs/hooks.md#runs-that-outlast-a-call) |
 | `aidrian wait` | Waits in one call for a command the host moved to the background, and prints its exit code and the end of its output. | [Waiting for a long command](docs/hooks.md#waiting-for-a-long-command) |
 | `aidrian commit-msg` | Checks a commit message. | [Commit messages](docs/hooks.md#commit-messages) |
 | `aidrian pre-commit` | Refuses a commit in the main checkout, one that newly stages a git-ignored file, or one that adds a conflict marker, while `git.mainCheckout.guard` is on. | [Commit guard](docs/hooks.md#commit-guard) |

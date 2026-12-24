@@ -604,7 +604,7 @@ test('a Tests run deny states the nearest recorded run, and a claim written from
 
   // Runs that support no pass claim: the facts, and no instruction to cite them.
   for (const [runs, said] of [
-    [[], 'the record holds no finished run of it: a run in the background, inside `sh -c` or `$( )`, or in another session leaves no row.'],
+    [[], 'the record holds no finished run of it: a run in the background with no `aidrian test run --` before it, inside `sh -c` or `$( )`, or in another session leaves no row.'],
     [[run({ pass: 0 })], `passed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 0 })], `failed, 0 pass, 0 fail; at commit ${head}; it recorded zero passes, which supports no pass.`],
     [[run({ status: 'failed', pass: 11, fail: 1 })], `failed, 11 pass, 1 fail; at commit ${head}.`],

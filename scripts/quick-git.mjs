@@ -3,8 +3,8 @@
 //
 // It knows only the shapes below, in a plain repository. Anything else goes to git: another option or setting, a hook, an
 // ignore rule past plain names, an attributes file, a linked worktree, a fake git on PATH, and every call whose result is
-// an error. The plugin's own calls carry settings no shape here takes (lib/git.mjs GATE_CONFIG), and its few
-// direct ones ask what no shape here answers, so the code under test always runs git.
+// an error. The plugin's own calls, known by the settings they all carry (lib/git.mjs GATE_CONFIG), are answered only
+// where quick-reads.mjs knows the read; every write and every other read of the code under test runs git.
 // With AIDRIAN_TEST_GIT=real every call goes to git: CI runs one of its Node versions that way.
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,67 +12,16 @@ import { accessSync, appendFileSync, constants, cpSync, existsSync, lstatSync, m
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { deflateSync, inflateSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
 
-const ID = /^[0-9a-f]{40}$/u;
-const NONE = '0'.repeat(40);
-// A name or email git writes as it is, a ref name with no special part, and a value a config file holds unquoted.
+import { READS } from './quick-reads.mjs';
+import { head, ID, lines, loose, need, NONE, open, PASS, readRef, REF, settings, textOf, treeOf } from './quick-repository.mjs';
+
+// A name or email git writes as it is, and a value a config file holds unquoted.
 const PERSON = /^[A-Za-z0-9](?:[A-Za-z0-9 @.+_-]*[A-Za-z0-9])?$/u;
-const REF = /^[A-Za-z0-9_][A-Za-z0-9_-]*(?:[./][A-Za-z0-9_-]+)*$/u;
 const VALUE = /^[A-Za-z0-9/][A-Za-z0-9@:/._+-]*$/u;
-// The settings of a repository that change nothing here.
-const PLAIN = new RegExp(`^(?:${[
-  'core\\.(?:repositoryformatversion=0|filemode=true|bare=false|logallrefupdates=true|ignorecase=(?:true|false)|precomposeunicode=(?:true|false))',
-  'user\\.(?:name|email)=.*', 'commit\\.gpgsign=false', 'remote\\.[\\w-]+\\.(?:url|fetch|pushurl)=.*', 'branch\\.[\\w/-]+\\.(?:remote|merge)=.*',
-  'maintenance\\.auto=false', 'gc\\.auto=0',
-].join('|')})$`, 'u');
-const BUSY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'rebase-merge', 'rebase-apply', 'shallow', 'index.lock', 'HEAD.lock', 'info/sparse-checkout', 'info/attributes', 'objects/info/alternates'];
-
-// Thrown for a call git must answer. No ref, index, or config has changed when it is, only an object git would write too.
-const PASS = Symbol('git answers');
 // Whether the call under way has begun to change what git reads. An object stored early changes nothing: git stores it again.
 let changed = false;
-const need = (holds) => {
-  if (!holds) throw PASS;
-};
-const textOf = (file) => {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch (error) {
-    need(error.code === 'ENOENT');
-    return null;
-  }
-};
-const lines = (text) => (text ?? '').split('\n').filter(Boolean);
-
-// A config text as { 'section.sub.key': value }, or git's when a line is not `[section]`, `[section "sub"]`, or `key = value`.
-function settings(text) {
-  const out = new Map();
-  let section = null;
-  for (const line of lines(text)) {
-    const head = /^\[([a-z]+)(?: "([\w/-]+)")?\]$/u.exec(line);
-    if (head) section = head[2] === undefined ? head[1] : `${head[1]}.${head[2]}`;
-    else {
-      const pair = /^\t([A-Za-z]+) = ([^"\\#;]*[^"\\#;\s])$/u.exec(line);
-      need(pair && section);
-      out.set(`${section}.${pair[1].toLowerCase()}`, pair[2]);
-      need(PLAIN.test(`${section}.${pair[1].toLowerCase()}=${pair[2]}`));
-    }
-  }
-  return out;
-}
-
-// The repository whose top is `dir`, or git's: a plain one, with no other call in the middle of a change.
-function open(dir) {
-  const git = path.join(dir, '.git');
-  need(lstatSync(git, { throwIfNoEntry: false })?.isDirectory());
-  need(!BUSY.some((name) => existsSync(path.join(git, name))));
-  const config = settings(textOf(path.join(git, 'config')));
-  need(config.get('core.bare') === 'false');
-  return { dir, git, config };
-}
-
-const loose = (git, id) => path.join(git, 'objects', id.slice(0, 2), id.slice(2));
 
 function idOf(type, body) {
   const bytes = Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
@@ -88,38 +37,6 @@ function store(git, type, body) {
   writeFileSync(temp, deflateSync(bytes, { level: 1 }), { mode: 0o444 });
   renameSync(temp, file);
   return id;
-}
-
-// The tree of the commit `id`, or git's when that object is not one file.
-function treeOf(git, id) {
-  const file = loose(git, id);
-  need(existsSync(file));
-  const text = inflateSync(readFileSync(file)).toString('latin1');
-  const tree = /^commit \d+\0tree ([0-9a-f]{40})\n/u.exec(text);
-  need(tree);
-  return tree[1];
-}
-
-// The commit the full ref name `ref` holds, or null.
-function readRef(git, ref) {
-  const file = path.join(git, ref);
-  if (lstatSync(file, { throwIfNoEntry: false })?.isDirectory()) return null;
-  const text = textOf(file)?.trim();
-  if (text !== undefined) {
-    need(ID.test(text));
-    return text;
-  }
-  const packed = lines(textOf(path.join(git, 'packed-refs'))).find((line) => line.endsWith(` ${ref}`));
-  return packed ? packed.slice(0, 40) : null;
-}
-
-// { ref, id } of HEAD: the branch it names, null when it is at a commit, and that commit, null before the first one.
-function head(git) {
-  const text = (textOf(path.join(git, 'HEAD')) ?? '').trim();
-  if (ID.test(text)) return { ref: null, id: text };
-  const ref = /^ref: (refs\/heads\/(.+))$/u.exec(text);
-  need(ref && REF.test(ref[2]));
-  return { ref: ref[1], id: readRef(git, ref[1]) };
 }
 
 function writeRef(git, ref, id) {
@@ -451,6 +368,12 @@ function updateRef(call, args) {
 const VERBS = { add, commit, config, init, remote, 'rev-parse': revParse, 'update-ref': updateRef };
 // The `-c` settings of a call that this file follows.
 const GIVEN = /^(?:user\.name=|user\.email=|commit\.gpgsign=false$|core\.hooksPath=\/dev\/null$)/u;
+// The settings before each of the plugin's own calls. quick-git.test.mjs holds them to lib/git.mjs GATE_CONFIG, which this
+// cannot import: that module keeps node's own spawnSync as it loads.
+const PLUGIN = [
+  'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'submodule.recurse=false', 'diff.ignoreSubmodules=dirty',
+  'protocol.ext.allow=never', 'log.showSignature=false', 'core.useReplaceRefs=false',
+].flatMap((each) => ['-c', each]);
 const OPTIONS = ['cwd', 'encoding', 'stdio', 'env', 'timeout', 'maxBuffer', 'killSignal', 'windowsHide'];
 const KNOWN_ENV = /^GIT_(?:CONFIG_GLOBAL|CONFIG_NOSYSTEM|(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)|EDITOR|PAGER|TERMINAL_PROMPT|NO_REPLACE_OBJECTS)$/u;
 
@@ -464,7 +387,7 @@ const programIn = (search, name) => (search ?? '').split(path.delimiter).map((di
   }
 });
 
-// What git would print for `git <args>` with `options`, done here, or null when git must run.
+// What git would answer to `git <args>` with `options`, done here, as { status, out }, or null when git must run.
 function quick(args, options, own) {
   changed = false;
   try {
@@ -472,12 +395,17 @@ function quick(args, options, own) {
     need([options.stdio ?? 'pipe'].flat().every((each) => each === 'pipe' || each === 'ignore'));
     const env = options.env ?? process.env;
     need(env.GIT_CONFIG_NOSYSTEM === '1' && env.TZ === process.env.TZ && Object.keys(env).every((name) => !name.startsWith('GIT_') || KNOWN_ENV.test(name)));
-    need(programIn(env.PATH, 'git') === own.git);
+    // The git this call would start, looked up each time: a test may have put another one in any folder since.
+    const search = env.PATH ?? '';
+    need(search.split(path.delimiter).every((each) => path.isAbsolute(each)) && programIn(search, 'git') === own.git);
     const global = env.GIT_CONFIG_GLOBAL === '/dev/null' ? '' : textOf(env.GIT_CONFIG_GLOBAL ?? '');
     need(global === '' || global === own.global);
+    // The system follows a link before the `..` after it, and path.resolve does not.
+    need(!String(options.cwd ?? '').split(path.sep).includes('..'));
     const call = { env, dir: path.resolve(String(options.cwd ?? '.')), config: new Map(), global: settings(global), now: Date.now() };
-    let at = 0;
-    for (; args[at] === '-C' || args[at] === '-c'; at += 2) {
+    const plugin = PLUGIN.every((each, i) => args[i] === each);
+    let at = plugin ? PLUGIN.length : 0;
+    for (; !plugin && (args[at] === '-C' || args[at] === '-c'); at += 2) {
       if (args[at] === '-C') call.dir = path.resolve(call.dir, args[at + 1]);
       else {
         need(GIVEN.test(args[at + 1] ?? ''));
@@ -485,8 +413,13 @@ function quick(args, options, own) {
         call.config.set(key.toLowerCase(), value.join('='));
       }
     }
-    need(Object.hasOwn(VERBS, args[at] ?? '') && statSync(options.cwd ?? '.', { throwIfNoEntry: false })?.isDirectory());
-    return VERBS[args[at]](call, args.slice(at + 1));
+    const verbs = plugin ? READS : VERBS;
+    need(Object.hasOwn(verbs, args[at] ?? '') && statSync(options.cwd ?? '.', { throwIfNoEntry: false })?.isDirectory());
+    if (!plugin) return { status: 0, out: VERBS[args[at]](call, args.slice(at + 1)) };
+    const [status, out] = READS[args[at]](call, args.slice(at + 1));
+    // Past its limit spawnSync gives a cut answer and an error.
+    need(Buffer.byteLength(out) <= (options.maxBuffer ?? 1024 * 1024));
+    return { status, out };
   } catch (error) {
     // A file this cannot read, or an object it cannot unpack, is git's to judge while nothing has changed.
     if (error === PASS || (!changed && (error.syscall || /^Z_/u.test(error.code ?? '')))) return null;
@@ -499,22 +432,23 @@ export function installQuickGit(gitconfig) {
   if (process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32') return;
   const own = { git: programIn(process.env.PATH, 'git'), global: readFileSync(gitconfig, 'utf8') };
   const { spawnSync, execFileSync } = childProcess;
-  const shaped = (text, { encoding, stdio }, i) => {
+  const shaped = (out, { encoding, stdio }, i) => {
     if ((Array.isArray(stdio) ? stdio[i] : stdio) === 'ignore') return null;
-    return encoding && encoding !== 'buffer' ? text : Buffer.from(text);
+    const bytes = Buffer.from(out);
+    return encoding && encoding !== 'buffer' ? bytes.toString(encoding) : bytes;
   };
   const split = (args, options) => (Array.isArray(args) ? [args, options ?? {}] : [[], args ?? {}]);
   childProcess.spawnSync = function (file, ...rest) {
     const [args, options] = split(...rest);
-    const text = file === 'git' ? quick(args, options, own) : null;
-    if (text === null) return spawnSync.call(this, file, ...rest);
-    const [stdout, stderr] = [shaped(text, options, 1), shaped('', options, 2)];
-    return { pid: process.pid, output: [null, stdout, stderr], stdout, stderr, status: 0, signal: null };
+    const answer = file === 'git' ? quick(args, options, own) : null;
+    if (answer === null) return spawnSync.call(this, file, ...rest);
+    const [stdout, stderr] = [shaped(answer.out, options, 1), shaped('', options, 2)];
+    return { pid: process.pid, output: [null, stdout, stderr], stdout, stderr, status: answer.status, signal: null };
   };
   childProcess.execFileSync = function (file, ...rest) {
     const [args, options] = split(...rest);
-    const text = file === 'git' ? quick(args, options, own) : null;
-    return text === null ? execFileSync.call(this, file, ...rest) : shaped(text, options, 1);
+    const answer = file === 'git' ? quick(args, options, own) : null;
+    return answer?.status === 0 ? shaped(answer.out, options, 1) : execFileSync.call(this, file, ...rest);
   };
   syncBuiltinESMExports();
 }

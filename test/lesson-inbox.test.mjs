@@ -20,7 +20,7 @@ const NOW = Date.parse('2026-10-29T12:00:00Z');
 const at = (daysAgo) => new Date(NOW - daysAgo * DAY).toISOString();
 
 // A git repository with an `origin`, and an empty state folder for it. `run` runs a lesson command in the test's process
-// (test/cli-call.mjs); `pipe` runs one as a process, since only a process reads the text it is given on stdin, and
+// (test/cli-call.mjs), `pipe` gives it text on stdin, and
 // `runProcess` runs one as a process where only a process shows the behaviour,
 // docs/test-processes.md#commands-in-the-tests-process, each with why.
 function setup(t) {
@@ -31,12 +31,12 @@ function setup(t) {
   spawnSync('git', ['-C', repo, 'remote', 'add', 'origin', 'git@example.test:acme/notes.git']);
   const env = { ...process.env, XDG_STATE_HOME: path.join(base, 'state'), CLAUDE_CODE_AGENT: 'planner', CLAUDE_CODE_SESSION_ID: 'session-1' };
   const run = (args) => cliCall(['lesson', ...args], { cwd: repo, env });
-  const pipe = (args, input) => spawnSync(CLI, ['lesson', ...args], { cwd: repo, input, encoding: 'utf8', env });
+  const pipe = (args, input) => cliCall(['lesson', ...args], { cwd: repo, input, env });
   const runProcess = (args) => spawnSync(CLI, ['lesson', ...args], { cwd: repo, encoding: 'utf8', env });
   const inbox = async () => path.join((await cliCall(['state'], { cwd: repo, env })).stdout.trim(), 'lessons/inbox.jsonl');
   const rows = async () => readFileSync(await inbox(), 'utf8').trim().split('\n').filter((line) => line.startsWith('{"')).map((line) => JSON.parse(line));
   const json = async (args) => JSON.parse((await run([...args, '--json'])).stdout);
-  const add = (note, args = []) => pipe(['add', ...args], note).stdout.split('\n')[0];
+  const add = async (note, args = []) => (await pipe(['add', ...args], note)).stdout.split('\n')[0];
   return { base, repo, env, run, pipe, runProcess, inbox, rows, json, add };
 }
 
@@ -47,10 +47,9 @@ async function checkout({ base, env }, name, remote) {
   spawnSync('git', ['init', '-q', '-b', 'main', repo]);
   spawnSync('git', ['-C', repo, 'remote', 'add', 'origin', remote]);
   const run = (args) => cliCall(['lesson', ...args], { cwd: repo, env });
-  // As a process: only a process reads the text it is given on stdin.
-  const pipe = (args, input) => spawnSync(CLI, ['lesson', ...args], { cwd: repo, input, encoding: 'utf8', env });
+  const pipe = (args, input) => cliCall(['lesson', ...args], { cwd: repo, input, env });
   const json = async (args) => JSON.parse((await run([...args, '--json'])).stdout);
-  const add = (note, args = []) => pipe(['add', ...args], note).stdout.split('\n')[0];
+  const add = async (note, args = []) => (await pipe(['add', ...args], note)).stdout.split('\n')[0];
   const inbox = async () => path.join((await cliCall(['state'], { cwd: repo, env })).stdout.trim(), 'lessons/inbox.jsonl');
   const id = path.basename(path.dirname(path.dirname(await inbox())));
   return { repo, run, pipe, json, add, inbox, id };
@@ -74,7 +73,7 @@ test('parseCapture takes leading evidence lines, blank lines between them, then 
 
 test('add takes a leading title line as the title, never as part of the note', async (t) => {
   const { json, add } = setup(t);
-  add('title: plugin lessons never reach the plugin triage\nevidence: x.jsonl\nThe longer story.');
+  await add('title: plugin lessons never reach the plugin triage\nevidence: x.jsonl\nThe longer story.');
   assert.deepEqual((await json(['list'])).map((row) => [row.title, row.note, row.evidence]), [['plugin lessons never reach the plugin triage', 'The longer story.', ['x.jsonl']]]);
 });
 
@@ -84,8 +83,8 @@ test('a plugin lesson lands in the plugin\'s inbox, names its project, and the p
   const other = await checkout(consumer, 'other', 'git@example.test:acme/other.git');
   const notes = path.basename(path.dirname(path.dirname(await consumer.inbox())));
   assert.equal(plugin.id, pluginProjectId(), 'the plugin\'s checkout has the id its manifest gives, so every project finds its inbox');
-  const id = consumer.add('the worktree hook blocked a branch switch in a linked worktree', ['--target', 'plugin', '--kind', 'bug']);
-  const local = consumer.add('our docs miss the deploy step', ['--target', 'project']);
+  const id = await consumer.add('the worktree hook blocked a branch switch in a linked worktree', ['--target', 'plugin', '--kind', 'bug']);
+  const local = await consumer.add('our docs miss the deploy step', ['--target', 'project']);
   assert.deepEqual((await consumer.rows()).map((row) => row.id), [local], 'only the project lesson is in the project\'s inbox');
   assert.deepEqual(readRowsOf(await plugin.inbox()).map((row) => [row.id, row.target, row.project]), [[id, 'plugin', notes]]);
   assert.deepEqual((await consumer.json(['list'])).map((row) => row.id), [local]);
@@ -94,12 +93,12 @@ test('a plugin lesson lands in the plugin\'s inbox, names its project, and the p
   assert.match((await plugin.run(['list', id])).stdout, new RegExp(`\\n {10}project: ${notes}\\n`));
   assert.deepEqual((await consumer.json(['list', '--target', 'plugin'])).map((row) => row.id), [id], '--target plugin reads the plugin\'s inbox from any project');
   // --same, the similar names, and a key all match against the plugin's inbox, where the lesson is.
-  assert.equal(consumer.pipe(['add', '--same', id], 'evidence: log.txt\nagain\n').stdout, `${id}\nSeen 2 times.\n`);
+  assert.equal((await consumer.pipe(['add', '--same', id], 'evidence: log.txt\nagain\n')).stdout, `${id}\nSeen 2 times.\n`);
   assert.deepEqual(readRowsOf(await plugin.inbox()).at(-1).project, notes);
-  const similar = other.pipe(['add', '--target', 'plugin'], 'the worktree hook blocked a branch switch inside a linked worktree again').stdout;
+  const similar = (await other.pipe(['add', '--target', 'plugin'], 'the worktree hook blocked a branch switch inside a linked worktree again')).stdout;
   assert.match(similar, new RegExp(`Similar lessons\\. .*\\n  ${id}  `), 'a lesson from another project is compared with the plugin\'s inbox');
-  const keyed = consumer.add('first', ['--target', 'plugin', '--key', 'hook-deny:x']);
-  assert.equal(other.pipe(['add', '--target', 'plugin', '--key', 'hook-deny:x'], 'second').stdout, `${keyed}\nSeen 2 times.\n`, 'one key is one lesson across projects');
+  const keyed = await consumer.add('first', ['--target', 'plugin', '--key', 'hook-deny:x']);
+  assert.equal((await other.pipe(['add', '--target', 'plugin', '--key', 'hook-deny:x'], 'second')).stdout, `${keyed}\nSeen 2 times.\n`, 'one key is one lesson across projects');
   assert.equal((await consumer.run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234'])).stdout, `${id} -> mechanism\n`, 'an id resolves in the inbox that holds it');
   assert.deepEqual((await plugin.json(['list', id])).map((row) => [row.status, row.seen]), [['resolved', 2]]);
   assert.equal(existsSync(await other.inbox()), false, 'a project that only captured plugin lessons has no inbox of its own');
@@ -109,8 +108,8 @@ test('update moves a lesson whose target changes: into the plugin\'s inbox, and 
   const consumer = setup(t);
   const plugin = await checkout(consumer, 'plugin', pluginRepository());
   const notes = path.basename(path.dirname(path.dirname(await consumer.inbox())));
-  const id = consumer.add('evidence: a.txt\nthe review agent missed a finding', ['--tier', 'P3']);
-  consumer.pipe(['add', '--same', id], 'again');
+  const id = await consumer.add('evidence: a.txt\nthe review agent missed a finding', ['--tier', 'P3']);
+  await consumer.pipe(['add', '--same', id], 'again');
   const moved = await consumer.run(['update', id, '--target', 'plugin']);
   assert.match(moved.stdout, new RegExp(`^${id}  .*\\[P3 open x2 plugin/- from ${notes}\\]  the review agent missed a finding\\nMoved to ${await plugin.inbox()}\\n$`));
   assert.deepEqual(await consumer.json(['list']), []);
@@ -131,7 +130,7 @@ test('a project with state.dir gets its lesson back in that folder when the move
   mkdirSync(path.join(consumer.repo, '.aidrian'));
   writeFileSync(path.join(consumer.repo, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: own } }));
   assert.equal(await consumer.inbox(), path.join(own, 'lessons/inbox.jsonl'));
-  const id = consumer.add('the planner skipped a step', ['--target', 'plugin']);
+  const id = await consumer.add('the planner skipped a step', ['--target', 'plugin']);
   assert.deepEqual((await plugin.json(['list'])).map((row) => row.id), [id]);
   const back = await consumer.run(['update', id, '--target', 'project']);
   assert.match(back.stdout, new RegExp(`\\nMoved to ${await consumer.inbox()}\\n$`));
@@ -150,11 +149,11 @@ test('a state.dir that reaches the plugin\'s inbox through a symlink is one inbo
   writeFileSync(path.join(plugin.repo, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: link } }));
   assert.equal(await plugin.inbox(), path.join(link, 'lessons/inbox.jsonl'), 'its own inbox is the plugin\'s, spelled through the link');
   const started = Date.now();
-  const added = plugin.pipe(['add', '--target', 'plugin'], 'a plugin lesson');
+  const added = await plugin.pipe(['add', '--target', 'plugin'], 'a plugin lesson');
   assert.deepEqual([added.status, added.stderr], [0, '']);
   assert.ok(Date.now() - started < 3000, `add took ${Date.now() - started} ms`);
   assert.deepEqual(readdirSync(path.join(real, 'lessons')).filter((name) => name.includes('.lock')).sort(), ['inbox.jsonl.lock.1', 'inbox.jsonl.lock.1.released'], 'one lock, taken once');
-  const id = plugin.add('a project lesson', ['--target', 'project']);
+  const id = await plugin.add('a project lesson', ['--target', 'project']);
   const moved = await plugin.run(['update', id, '--target', 'plugin']);
   assert.deepEqual([moved.status, /Moved to/.test(moved.stdout)], [0, false], 'the lesson is already in the inbox its target names');
   assert.deepEqual((await plugin.json(['list', id])).map((row) => [row.id, row.target]), [[id, 'plugin']], 'and it is still there');
@@ -167,13 +166,13 @@ test('only a new target moves a lesson; list shows a lesson once for two of its 
   appendRow(await consumer.inbox(), { event: 'add', id: 'cccc0001', at: new Date().toISOString(), tier: 'P2', target: 'plugin', note: 'left behind', evidence: [] });
   assert.doesNotMatch((await consumer.run(['update', 'cccc0001', '--tier', 'P1'])).stdout, /Moved to/);
   assert.deepEqual((await consumer.json(['list'])).map((row) => [row.id, row.tier]), [['cccc0001', 'P1']]);
-  const kept = consumer.add('kept lesson about the review agent');
-  const dup = consumer.add('a duplicate of the review agent lesson');
+  const kept = await consumer.add('kept lesson about the review agent');
+  const dup = await consumer.add('a duplicate of the review agent lesson');
   await consumer.run(['resolve', dup, '--outcome', 'merged', '--link', kept]);
   assert.deepEqual((await consumer.json(['list', kept, dup])).map((row) => row.id), [kept], 'a lesson and the one merged into it list once');
-  const keyed = plugin.add('blocked', ['--target', 'plugin', '--key', 'hook-deny:y']);
+  const keyed = await plugin.add('blocked', ['--target', 'plugin', '--key', 'hook-deny:y']);
   const before = readFileSync(await consumer.inbox(), 'utf8');
-  assert.equal(consumer.pipe(['add', '--key', 'hook-deny:y'], 'blocked again').stdout, `${keyed}\nSeen 2 times.\n`, 'with no --target, the key finds the plugin\'s lesson');
+  assert.equal((await consumer.pipe(['add', '--key', 'hook-deny:y'], 'blocked again')).stdout, `${keyed}\nSeen 2 times.\n`, 'with no --target, the key finds the plugin\'s lesson');
   assert.equal(readFileSync(await consumer.inbox(), 'utf8'), before);
 });
 
@@ -201,7 +200,7 @@ test('migrate moves every plugin lesson out of each project inbox, whole, and a 
   write({ event: 'update', id: 'aaaa0008', at: old(2), target: 'plugin' });
   appendRow(await other.inbox(), { event: 'add', id: 'bbbb0001', at: old(2), tier: 'P2', target: 'plugin', note: 'from the other project', evidence: [] });
   // The plugin's inbox already holds the key of one of them.
-  const holder = plugin.add('blocked here too', ['--target', 'plugin', '--key', 'hook-deny:pr-body']);
+  const holder = await plugin.add('blocked here too', ['--target', 'plugin', '--key', 'hook-deny:pr-body']);
   const before = readFileSync(own, 'utf8');
 
   // As a process, so the migrate command stays tested through bin/aidrian's own entry.
@@ -243,15 +242,15 @@ test('a project key never joins a lesson in the plugin\'s inbox, and a plugin-in
   const consumer = setup(t);
   const plugin = await checkout(consumer, 'plugin', pluginRepository());
   // The plugin's checkout keeps its own project lessons in the plugin's inbox.
-  const theirs = plugin.add('their project lesson', ['--target', 'project', '--key', 'docs-gap']);
-  const mine = consumer.add('our project lesson', ['--target', 'project', '--key', 'docs-gap']);
+  const theirs = await plugin.add('their project lesson', ['--target', 'project', '--key', 'docs-gap']);
+  const mine = await consumer.add('our project lesson', ['--target', 'project', '--key', 'docs-gap']);
   assert.notEqual(mine, theirs);
   assert.deepEqual((await consumer.json(['list'])).map((row) => [row.id, row.key]), [[mine, 'docs-gap']], 'it lands in the consumer\'s own inbox');
   assert.deepEqual((await plugin.json(['list', theirs])).map((row) => row.seen), [1]);
-  const untargeted = consumer.add('again, with no target', ['--key', 'docs-gap']);
+  const untargeted = await consumer.add('again, with no target', ['--key', 'docs-gap']);
   assert.equal(untargeted, mine, 'with no target, the project\'s own lesson holds the key');
   rmSync(await consumer.inbox());
-  assert.notEqual(consumer.add('with no target and no lesson here', ['--key', 'docs-gap']), theirs, 'a project lesson in the plugin\'s inbox never holds it');
+  assert.notEqual(await consumer.add('with no target and no lesson here', ['--key', 'docs-gap']), theirs, 'a project lesson in the plugin\'s inbox never holds it');
   // A lesson in the plugin's inbox that names no project is the plugin repository's own: a move to `project` keeps it there.
   appendRow(await plugin.inbox(), { event: 'add', id: 'ffff0001', at: new Date().toISOString(), tier: 'P2', target: 'plugin', note: 'unstamped', evidence: [] });
   const kept = await consumer.run(['update', 'ffff0001', '--target', 'project']);
@@ -383,7 +382,7 @@ test('a row another process appends while a move runs reaches the destination, n
 
 test('every lesson command that writes waits for the inbox lock: resolve, add --same, and update', async (t) => {
   const consumer = setup(t);
-  const id = consumer.add('to resolve');
+  const id = await consumer.add('to resolve');
   const inbox = await consumer.inbox();
   // As processes: each starts while the lock holder runs, and waits on its lock beside this test, and add --same reads stdin.
   const later = (args, input = '') => new Promise((resolve) => {
@@ -442,7 +441,7 @@ async function assertLocked(consumer, run, cliArgs) {
 
 test('a writer whose lock stays held fails with one line and writes nothing', async (t) => {
   const consumer = setup(t);
-  const id = consumer.add('to resolve');
+  const id = await consumer.add('to resolve');
   const file = await consumer.inbox();
   const before = readFileSync(file);
   await assertLocked(consumer, consumer.run, ['resolve', id, '--outcome', 'rejected', '--link', 'x']);
@@ -453,7 +452,7 @@ test('a writer whose lock stays held fails with one line and writes nothing', as
 test('update writes nothing when it cannot lock the inbox a new target moves the lesson to', async (t) => {
   const consumer = setup(t);
   const plugin = await checkout(consumer, 'plugin', pluginRepository());
-  const id = consumer.add('a plugin lesson', ['--target', 'plugin']);
+  const id = await consumer.add('a plugin lesson', ['--target', 'plugin']);
   const before = readFileSync(await plugin.inbox());
   // The move back goes to the consumer's inbox, which the plugin's checkout neither reads nor writes otherwise.
   await assertLocked(consumer, plugin.run, ['update', id, '--target', 'project']);
@@ -465,10 +464,10 @@ test('update writes nothing when it cannot lock the inbox a new target moves the
 test('add appends one add row with tier, kind, target, and where it was captured, and prints its id', async (t) => {
   const { pipe, rows } = setup(t);
   const note = 'ran `git rev-parse` and $(false) with "$HOME" & saw: Error: ENOENT\nmore detail';
-  const added = pipe(['add', '--tier', 'P1', '--kind', 'bug', '--target', 'project'], `evidence: scripts/it's.mjs\n${note}\n`);
+  const added = await pipe(['add', '--tier', 'P1', '--kind', 'bug', '--target', 'project'], `evidence: scripts/it's.mjs\n${note}\n`);
   assert.equal(added.status, 0, added.stderr);
   assert.match(added.stdout, /^[0-9a-f]{8}\n$/);
-  assert.equal(pipe(['add'], 'second').status, 0);
+  assert.equal((await pipe(['add'], 'second')).status, 0);
   const [first, second] = await rows();
   assert.deepEqual(
     { ...first, at: undefined, worktree: undefined },
@@ -484,47 +483,47 @@ test('add appends one add row with tier, kind, target, and where it was captured
 
 test('add refuses an empty note and a bad tier, kind, or target, and writes nothing', async (t) => {
   const { run, pipe } = setup(t);
-  assert.deepEqual([pipe(['add'], 'evidence: x\n\n').status, pipe(['add'], 'evidence: x\n').stderr], [1, 'the lesson needs a note on stdin, after any "title:" or "evidence: <ref>" lines\n']);
-  assert.equal(pipe(['add', '--tier', 'P0'], 'note').stderr, '--tier must be one of P1, P2, P3\n');
-  assert.equal(pipe(['add', '--kind', 'harness'], 'note').stderr, '--kind must be one of bug, gap, improvement, rule\n');
-  assert.equal(pipe(['add', '--target', 'other'], 'note').stderr, '--target must be one of plugin, project\n');
-  assert.equal(pipe(['add', 'extra'], 'note').stderr, 'unexpected argument: extra\n');
+  assert.deepEqual([(await pipe(['add'], 'evidence: x\n\n')).status, (await pipe(['add'], 'evidence: x\n')).stderr], [1, 'the lesson needs a note on stdin, after any "title:" or "evidence: <ref>" lines\n']);
+  assert.equal((await pipe(['add', '--tier', 'P0'], 'note')).stderr, '--tier must be one of P1, P2, P3\n');
+  assert.equal((await pipe(['add', '--kind', 'harness'], 'note')).stderr, '--kind must be one of bug, gap, improvement, rule\n');
+  assert.equal((await pipe(['add', '--target', 'other'], 'note')).stderr, '--target must be one of plugin, project\n');
+  assert.equal((await pipe(['add', 'extra'], 'note')).stderr, 'unexpected argument: extra\n');
   assert.equal((await run(['list'])).stdout.startsWith('no open lessons in '), true);
 });
 
 test('add --same records the lesson again; --key does the same for a row that names a known key', async (t) => {
   const { pipe, rows, json, add } = setup(t);
-  const id = add('the push hung', ['--key', 'push-hang']);
-  const again = pipe(['add', '--same', id], 'evidence: log.txt\nhung again\n');
+  const id = await add('the push hung', ['--key', 'push-hang']);
+  const again = await pipe(['add', '--same', id], 'evidence: log.txt\nhung again\n');
   assert.deepEqual([again.status, again.stdout], [0, `${id}\nSeen 2 times.\n`]);
-  assert.equal(pipe(['add', '--same', id], '').status, 0, 'a recurrence needs no note');
+  assert.equal((await pipe(['add', '--same', id], '')).status, 0, 'a recurrence needs no note');
   assert.equal((await rows()).at(-1).event, 'seen');
-  const keyed = pipe(['add', '--key', 'push-hang', '--tier', 'P1'], 'third time');
+  const keyed = await pipe(['add', '--key', 'push-hang', '--tier', 'P1'], 'third time');
   assert.equal(keyed.stdout, `${id}\nSeen 4 times.\n`, 'the row lands on the lesson that holds the key');
   const [only] = await json(['list']);
   assert.deepEqual([only.id, only.seen, only.tier, only.occurrences.map((item) => item.note)], [id, 4, 'P2', ['hung again', null, 'third time']]);
   assert.deepEqual(only.occurrences[0].evidence, ['log.txt']);
-  assert.equal(pipe(['add', '--same', 'ffffffff'], 'x').stderr, 'no lesson with id ffffffff\n');
-  assert.match(pipe(['add', '--same', id, '--tier', 'P1'], 'x').stderr, /^--same records the lesson again and takes no --tier/);
+  assert.equal((await pipe(['add', '--same', 'ffffffff'], 'x')).stderr, 'no lesson with id ffffffff\n');
+  assert.match((await pipe(['add', '--same', id, '--tier', 'P1'], 'x')).stderr, /^--same records the lesson again and takes no --tier/);
 });
 
-test('add names similar lessons and the command that merges into one; an unrelated note gets no hint', (t) => {
+test('add names similar lessons and the command that merges into one; an unrelated note gets no hint', async (t) => {
   const { pipe, add } = setup(t);
-  const push = add('git push exited 141 after the pre-push hook passed, and the remote branch did not move');
-  add('the markdown line-length hook reported a table row');
-  const similar = pipe(['add'], 'git push exits 141 once the pre-push hook passes; the remote branch is not updated');
+  const push = await add('git push exited 141 after the pre-push hook passed, and the remote branch did not move');
+  await add('the markdown line-length hook reported a table row');
+  const similar = await pipe(['add'], 'git push exits 141 once the pre-push hook passes; the remote branch is not updated');
   const [id, hint, candidate, rest] = similar.stdout.split('\n');
   assert.equal(hint, `Similar lessons. If one is the same problem, merge this one into it: aidrian lesson resolve ${id} --outcome merged --link <id>`);
   assert.match(candidate, new RegExp(`^  ${push}  \\d{4}-\\d\\d-\\d\\d  \\[P2 open\\]  git push exited 141`));
   assert.equal(rest, '');
-  assert.equal(pipe(['add'], 'session handoff brief lost its worktree path').stdout.split('\n').length, 2, 'only the id, then the final newline');
+  assert.equal((await pipe(['add'], 'session handoff brief lost its worktree path')).stdout.split('\n').length, 2, 'only the id, then the final newline');
 });
 
 test('list shows open lessons by tier then age, filters them, and shows one in full by id', async (t) => {
   const { run, inbox, json, add } = setup(t);
-  const old = add('old polish', ['--tier', 'P3', '--target', 'project', '--kind', 'improvement']);
-  const mid = add('costly retry', ['--kind', 'gap']);
-  const urgent = add('lost a commit', ['--tier', 'P1', '--kind', 'bug']);
+  const old = await add('old polish', ['--tier', 'P3', '--target', 'project', '--kind', 'improvement']);
+  const mid = await add('costly retry', ['--kind', 'gap']);
+  const urgent = await add('lost a commit', ['--tier', 'P1', '--kind', 'bug']);
   appendFileSync(await inbox(), '{"torn": \n{"no":"id"}\n');
   assert.deepEqual((await json(['list'])).map((row) => row.id), [urgent, mid, old]);
   assert.deepEqual((await json(['list', '--tier', 'P3'])).map((row) => row.id), [old]);
@@ -545,13 +544,13 @@ test('list shows open lessons by tier then age, filters them, and shows one in f
 
 test('resolve appends the resolution, needs a link, reads it from stdin, and records what a fix should move', async (t) => {
   const { run, pipe, inbox, rows, json, add } = setup(t);
-  const first = add('first');
-  const second = add('second');
+  const first = await add('first');
+  const second = await add('second');
   appendFileSync(await inbox(), 'not json\n');
   const before = readFileSync(await inbox(), 'utf8');
   assert.equal((await run(['resolve', second, '--outcome', 'rule'])).stderr, 'resolve needs --link: the commit, pull request, issue, lesson id, or reason it ends in\n');
-  assert.equal(pipe(['resolve', second, '--outcome', 'rule', '--link', '-'], ' \n').stderr, '--link - read nothing from stdin; pipe the link in or pass --link <ref>\n');
-  const resolved = pipe(['resolve', second, '--outcome', 'rule', '--link', '-', '--expect', 'report: planner re-dispatched under 10%'], "the reason's $(here)\n");
+  assert.equal((await pipe(['resolve', second, '--outcome', 'rule', '--link', '-'], ' \n')).stderr, '--link - read nothing from stdin; pipe the link in or pass --link <ref>\n');
+  const resolved = await pipe(['resolve', second, '--outcome', 'rule', '--link', '-', '--expect', 'report: planner re-dispatched under 10%'], "the reason's $(here)\n");
   assert.deepEqual([resolved.status, resolved.stdout], [0, `${second} -> rule\n`]);
   assert.ok(readFileSync(await inbox(), 'utf8').startsWith(before), 'every earlier line is byte for byte the same: the file is only appended to');
   assert.deepEqual({ ...(await rows()).at(-1), at: undefined }, { event: 'resolve', id: second, at: undefined, outcome: 'rule', link: "the reason's $(here)", expect: 'report: planner re-dispatched under 10%' });
@@ -565,12 +564,12 @@ test('resolve appends the resolution, needs a link, reads it from stdin, and rec
 
 test('merged moves a lesson\'s occurrences to the lesson it names, and later rows for it follow', async (t) => {
   const { run, pipe, json, add } = setup(t);
-  const keep = add('the push hung');
-  const copy = add('the push hung again', ['--key', 'push-hang']);
-  pipe(['add', '--same', copy], 'and again');
+  const keep = await add('the push hung');
+  const copy = await add('the push hung again', ['--key', 'push-hang']);
+  await pipe(['add', '--same', copy], 'and again');
   assert.equal((await run(['resolve', copy, '--outcome', 'merged', '--link', keep])).status, 0);
-  pipe(['add', '--same', copy], 'after the merge');
-  pipe(['add', '--key', 'push-hang'], 'by key');
+  await pipe(['add', '--same', copy], 'after the merge');
+  await pipe(['add', '--key', 'push-hang'], 'by key');
   const [kept] = await json(['list']);
   assert.deepEqual([kept.id, kept.seen, kept.merged], [keep, 5, [copy]]);
   assert.deepEqual(kept.occurrences.map((item) => item.note), ['the push hung again', 'and again', 'after the merge', 'by key']);
@@ -672,7 +671,7 @@ test('rows the first version wrote, and a resolved row rewritten in place, still
 
 test('update changes a lesson\'s tier, kind, or target and nothing else', async (t) => {
   const { run, json, add } = setup(t);
-  const id = add('polish', ['--tier', 'P3']);
+  const id = await add('polish', ['--tier', 'P3']);
   assert.match((await run(['update', id, '--tier', 'P1', '--target', 'project'])).stdout, new RegExp(`^${id}  .*\\[P1 open project/-\\]  polish\\n$`));
   assert.deepEqual((await json(['list'])).map((row) => [row.tier, row.kind, row.target, row.seen]), [['P1', null, 'project', 1]]);
   assert.equal((await run(['update', id])).stderr, 'update needs --tier, --kind, --target, or --triage -\n');
@@ -685,9 +684,9 @@ const TRIAGE = { existing: ['docs/lessons.md', 'owner/repo#12'], proposed_end: '
 test('update --triage - keeps what triage found on the lesson, stamped with when, where, and the target it had', async (t) => {
   const { run, pipe, rows, json, add, inbox } = setup(t);
   const here = path.basename(path.dirname(path.dirname(await inbox())));
-  const id = add('the planner re-reads every doc', ['--target', 'project']);
+  const id = await add('the planner re-reads every doc', ['--target', 'project']);
   const before = Date.now();
-  const written = pipe(['update', id, '--triage', '-', '--json'], JSON.stringify(TRIAGE));
+  const written = await pipe(['update', id, '--triage', '-', '--json'], JSON.stringify(TRIAGE));
   assert.equal(written.status, 0, written.stderr);
   const { triage } = JSON.parse(written.stdout);
   assert.deepEqual({ ...triage, at: undefined }, { ...TRIAGE, project: here, target: 'project', at: undefined });
@@ -696,9 +695,9 @@ test('update --triage - keeps what triage found on the lesson, stamped with when
   assert.deepEqual((await json(['list'])).map((lesson) => lesson.triage), [triage], 'list --json shows the record');
   assert.deepEqual((await json(['list', id])).map((lesson) => [lesson.tier, lesson.target]), [['P2', 'project']], 'it changes no label');
   // A second write replaces the record whole.
-  pipe(['update', id, '--triage', '-'], JSON.stringify({ ...TRIAGE, verdict: 'declined', reason: 'the Human wants an issue' }));
+  await pipe(['update', id, '--triage', '-'], JSON.stringify({ ...TRIAGE, verdict: 'declined', reason: 'the Human wants an issue' }));
   assert.deepEqual({ ...(await json(['list']))[0].triage, at: undefined }, { ...TRIAGE, verdict: 'declined', reason: 'the Human wants an issue', project: here, target: 'project', at: undefined });
-  pipe(['update', id, '--triage', '-'], JSON.stringify({ existing: [], proposed_end: 'Issue', owner: 'planner' }));
+  await pipe(['update', id, '--triage', '-'], JSON.stringify({ existing: [], proposed_end: 'Issue', owner: 'planner' }));
   assert.deepEqual({ ...(await json(['list']))[0].triage, at: undefined }, {
     existing: [], proposed_end: 'Issue', owner: 'planner', expect: null, verdict: null, reason: null, project: here, target: 'project', at: undefined,
   }, 'each write replaces the record whole, and an absent expect, verdict, or reason is null');
@@ -708,7 +707,7 @@ test('update --triage - keeps what triage found on the lesson, stamped with when
 
 test('update --triage - fails with one line and writes nothing on a missing or malformed record', async (t) => {
   const { pipe, inbox, add } = setup(t);
-  const id = add('a lesson to triage');
+  const id = await add('a lesson to triage');
   const before = readFileSync(await inbox(), 'utf8');
   const failures = [
     [['--triage', '-'], ' \n', '--triage - read nothing from stdin; pipe the JSON record in'],
@@ -725,7 +724,7 @@ test('update --triage - fails with one line and writes nothing on a missing or m
     [['--triage', 'record.json'], JSON.stringify(TRIAGE), '--triage takes -: pipe the JSON record in on stdin'],
   ];
   for (const [args, input, message] of failures) {
-    const result = pipe(['update', id, ...args], input);
+    const result = await pipe(['update', id, ...args], input);
     assert.deepEqual([result.status, result.stderr], [1, `${message}\n`], input);
   }
   assert.equal(readFileSync(await inbox(), 'utf8'), before, 'no row was appended');
@@ -734,16 +733,16 @@ test('update --triage - fails with one line and writes nothing on a missing or m
 test('update --triage - takes a record resent with its stamps, and stamps it afresh', async (t) => {
   const { pipe, json, add, inbox } = setup(t);
   const here = path.basename(path.dirname(path.dirname(await inbox())));
-  const id = add('a lesson to triage again', ['--target', 'project']);
+  const id = await add('a lesson to triage again', ['--target', 'project']);
   const stale = { ...TRIAGE, at: '2020-01-01T00:00:00.000Z', project: 'notes-1', target: 'plugin' };
-  const written = pipe(['update', id, '--triage', '-', '--json'], JSON.stringify({ ...stale, verdict: 'declined', reason: 'the Human wants an issue' }));
+  const written = await pipe(['update', id, '--triage', '-', '--json'], JSON.stringify({ ...stale, verdict: 'declined', reason: 'the Human wants an issue' }));
   assert.equal(written.status, 0, written.stderr);
   const { triage } = JSON.parse(written.stdout);
   assert.deepEqual({ ...triage, at: undefined }, { ...TRIAGE, verdict: 'declined', reason: 'the Human wants an issue', project: here, target: 'project', at: undefined });
   assert.notEqual(triage.at, stale.at, 'the command stamps its own time');
   // The record as list --json prints it goes back in whole.
   const shown = (await json(['list']))[0].triage;
-  const resent = pipe(['update', id, '--triage', '-'], JSON.stringify({ ...shown, verdict: 'failed', reason: 'the route failed' }));
+  const resent = await pipe(['update', id, '--triage', '-'], JSON.stringify({ ...shown, verdict: 'failed', reason: 'the route failed' }));
   assert.equal(resent.status, 0, resent.stderr);
   assert.deepEqual({ ...(await json(['list']))[0].triage, at: undefined }, { ...TRIAGE, verdict: 'failed', reason: 'the route failed', project: here, target: 'project', at: undefined });
 });
@@ -753,7 +752,7 @@ test('the triage record is reused for 14 days, only in the project that wrote it
   const here = path.basename(path.dirname(path.dirname(await inbox())));
   const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
   const record = (days, project = here) => ({ ...TRIAGE, at: ago(days), project, target: null });
-  const id = add('a lesson triaged before');
+  const id = await add('a lesson triaged before');
   const fresh = record(13);
   appendRow(await inbox(), { event: 'update', id, at: fresh.at, triage: fresh });
   assert.deepEqual((await json(['list']))[0].triage, fresh, 'at 13 days it is shown');
@@ -761,9 +760,9 @@ test('the triage record is reused for 14 days, only in the project that wrote it
   assert.equal((await json(['list']))[0].triage, null, 'at 15 days it is not');
   appendRow(await inbox(), { event: 'update', id, at: ago(1), triage: record(1, 'other-12345678') });
   assert.equal((await json(['list']))[0].triage, null, 'nor one written in another project');
-  pipe(['update', id, '--triage', '-'], JSON.stringify(TRIAGE));
+  await pipe(['update', id, '--triage', '-'], JSON.stringify(TRIAGE));
   assert.notEqual((await json(['list']))[0].triage, null);
-  pipe(['add', '--same', id], 'it happened again');
+  await pipe(['add', '--same', id], 'it happened again');
   assert.equal((await json(['list']))[0].triage, null, 'an occurrence after the record clears it');
 });
 
@@ -792,8 +791,8 @@ test('fold clears the triage record on a resolution, a new target, and an occurr
 test('a move carries no triage record: a whole move clears it by its new target, and a lesson joining by key brings none', async (t) => {
   const consumer = setup(t);
   const plugin = await checkout(consumer, 'plugin', pluginRepository());
-  const id = consumer.add('a lesson triaged in its project');
-  consumer.pipe(['update', id, '--triage', '-'], JSON.stringify(TRIAGE));
+  const id = await consumer.add('a lesson triaged in its project');
+  await consumer.pipe(['update', id, '--triage', '-'], JSON.stringify(TRIAGE));
   await consumer.run(['update', id, '--target', 'plugin']);
   assert.deepEqual(readRowsOf(await plugin.inbox()).filter((row) => row.triage).length, 1, 'the record row moves with the lesson');
   assert.equal(fold(readRowsOf(await plugin.inbox())).find(id).triage, null, 'but the new target cleared it');
@@ -891,7 +890,7 @@ test('lessonStats counts what is open, what moved in the window, and whether eac
 
 test('stats prints the summary, and --json the same numbers', async (t) => {
   const { run, runProcess, add } = setup(t);
-  add('one', ['--tier', 'P1']);
+  await add('one', ['--tier', 'P1']);
   // As a process, so the stats command stays tested through bin/aidrian's own entry.
   assert.match(runProcess(['stats']).stdout, /^Lesson inbox .*inbox\.jsonl\nOpen: 1 \(P1 1, P2 0, P3 0\); plugin 0, project 0, no target 1; the oldest from today\.\nSince 30d: 1 added, 0 seen again, 0 resolved\.\nFixes since 30d: 0\.\n$/);
   const json = JSON.parse((await run(['stats', '--since', '7d', '--json'])).stdout);
@@ -901,7 +900,7 @@ test('stats prints the summary, and --json the same numbers', async (t) => {
 
 test('--project reads another project\'s inbox, and a missing or unknown action prints the usage', async (t) => {
   const { repo, env, add } = setup(t);
-  const id = add('from the project');
+  const id = await add('from the project');
   // As a process, so the list command stays tested through bin/aidrian's own entry, the exit code it sets, and what it writes.
   const elsewhere = spawnSync(CLI, ['lesson', 'list', '--json', '--project', repo], { cwd: tmpdir(), encoding: 'utf8', env });
   assert.deepEqual(JSON.parse(elsewhere.stdout).map((row) => row.id), [id]);
@@ -915,7 +914,7 @@ test('a lesson another session writes while a resolve runs is never lost', async
   // The other session opened the inbox before the resolve and writes after it. A resolve that replaced the file would
   // leave that write in the replaced copy, and the lesson would be gone.
   const { run, inbox, json, add } = setup(t);
-  const target = add('to resolve');
+  const target = await add('to resolve');
   const other = openSync(await inbox(), 'a');
   assert.equal((await run(['resolve', target, '--outcome', 'rejected', '--link', 'x'])).status, 0);
   writeSync(other, `${JSON.stringify({ event: 'add', id: 'feedf00d', at: new Date().toISOString(), note: 'from another session' })}\n`);

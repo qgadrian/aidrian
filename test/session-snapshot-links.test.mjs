@@ -16,6 +16,8 @@ import { originRepository } from '../plugins/aidrian/lib/session-links-writer.mj
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
 import { snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
 
+import { commandCall } from './command-call.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'plugins/aidrian/lib/cli.mjs');
 const POSIX = process.platform !== 'win32';
@@ -67,11 +69,11 @@ function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme
   // own variables, such as a forge token.
   const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...GIT_CONFIG_NONE, XDG_STATE_HOME: state };
   const run = (args = []) => {
-    const result = spawnSync(process.execPath, [CLI, 'session', 'snapshot', ...args], { cwd: dir, env, encoding: 'utf8', timeout: 30_000 });
+    const result = commandCall(['session', 'snapshot', ...args], { cwd: dir, env });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const projectState = spawnSync(process.execPath, [CLI, 'state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
+  const projectState = commandCall(['state'], { cwd: dir, env }).stdout.trim();
   const store = openStore(projectState, { checkouts: [], maxChain: 3 });
   const folder = (id) => {
     const made = path.join(projectState, 'sessions', id);
@@ -124,6 +126,10 @@ test('the parent`s created and pushed refs follow the session`s own, open ones s
   assert.deepEqual(json.prs.map(({ number, inherited, state }) => [number, inherited, state]), [[3, false, 'open'], [2, false, 'merged'], [1, false, 'open'], [7, true, 'open'], [6, true, 'open']],
     'an own merged one shows; an inherited merged or closed one does not, though it was sent');
   assert.deepEqual(json.errors, []);
+  // process-proof: the other tests here call the command in process, so this one covers the command's own entry
+  const program = spawnSync(process.execPath, [CLI, 'session', 'snapshot', '--session', ID], { cwd: env.dir, env: env.env, encoding: 'utf8', timeout: 30_000 });
+  assert.equal(program.status, 0, program.stderr);
+  assert.deepEqual(JSON.parse(program.stdout).prs, json.prs);
 });
 
 test('a parent`s touched rows, and its rows on a repository the remotes do not name, are neither sent nor shown', { skip: !POSIX }, () => {

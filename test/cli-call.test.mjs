@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/check.mjs';
 import { cliCall } from './cli-call.mjs';
+import { commandCall } from './command-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXAMPLE = path.join(ROOT, 'examples/consumer');
@@ -68,10 +69,34 @@ test('a command that calls process.exit throws to the test instead of ending the
 
 test('a command that reads stdin throws to the test instead of waiting on the test runner stdin, and reads go on after', async () => {
   // lesson add reads the lesson from stdin (lib/lesson-cli.mjs), through its own `import { readFileSync } from 'node:fs'`.
-  await assert.rejects(cliCall(['lesson', 'add'], { cwd: EXAMPLE }), /cliCall reads no stdin/u);
+  await assert.rejects(cliCall(['lesson', 'add'], { cwd: EXAMPLE }), /has no `input`/u);
   const { readFileSync } = await import('node:fs');
   assert.equal(readFileSync, fs.readFileSync, 'the named export is the real one again');
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
+});
+
+test('a command reads the call\'s `input` as its stdin, once, as text alone', async (t) => {
+  const input = 'title: é\nnote\n';
+  const seen = [];
+  let as = 'utf8';
+  t.mock.method(commands.state, 'run', () => {
+    seen.push(fs.readFileSync(0, as), fs.readFileSync('/dev/stdin', as));
+  });
+  assert.equal((await cliCall(['state'], { input })).status, 0);
+  assert.deepEqual(seen, [input, ''], 'the whole input, then nothing, as from a pipe at its end');
+  await assert.rejects(cliCall(['state'], { input: Buffer.from(input) }), /as text/u);
+  as = undefined;
+  await assert.rejects(cliCall(['state'], { input }), /as text/u);
+});
+
+test('commandCall gives what cliCall gives, at once, leaves the process as it was, and runs its own commands alone', async (t) => {
+  const before = processState();
+  const expected = await cliCall(['state'], { cwd: EXAMPLE });
+  const [state, check] = [t.mock.method(commands.state, 'run', async () => 1), t.mock.method(commands.check, 'run', () => 0)];
+  assert.deepEqual(commandCall(['state'], { cwd: EXAMPLE }), expected);
+  assert.throws(() => commandCall(['check']), /session and state alone: call aidrian check with cliCall/u);
+  assert.deepEqual([state.mock.callCount(), check.mock.callCount()], [0, 0], 'no handler a test put in place, and none it refuses');
+  assert.deepEqual(processState(), before);
 });
 
 test('a write from outside the call goes to the stream, and the call keeps only its own', async (t) => {
@@ -93,11 +118,10 @@ test('a write from outside the call goes to the stream, and the call keeps only 
   const running = cliCall(['state']);
   await new Promise((resolve) => setImmediate(resolve));
   process.stderr.write('outside\n');
-  // A second call while one runs, and a call given stdin, throw.
+  // A second call while one runs throws.
   await assert.rejects(cliCall(['check']), /one command at a time/u);
   release();
   assert.deepEqual(await running, { status: 0, stdout: '', stderr: 'inside\n' });
   assert.deepEqual(seen, ['outside\n']);
-  await assert.rejects(cliCall(['check'], { input: '' }), /reads no stdin/u);
 });
 

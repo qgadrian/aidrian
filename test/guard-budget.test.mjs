@@ -68,15 +68,34 @@ const main = ({ agent_id: _id, agent_type: _type, ...input }) => input;
 // when it wrote none, as when the host's timeout killed it. On the real clock the run is killed at the host's timeout, as
 // the host would; on a frozen one the wall time races no deadline, so its kill only stops a hang, and "in time" is the
 // processor time alone.
-const HANG = 60_000;
-function run(input, env = late(0)) {
+// A run on a frozen clock tests no deadline of the host, so it runs in this process (frozenRun); one on the real clock is a
+// process.
+async function run(input, env = late(0)) {
+  if (env.FROZEN_PERFORMANCE_MS !== undefined) return frozenRun(input, env);
   const cpuLog = path.join(CPU_LOGS, 'cpu-used.json');
   rmSync(cpuLog, { force: true });
   const started = performance.now();
-  const timeout = env.FROZEN_PERFORMANCE_MS === undefined ? HOST_TIMEOUT : HANG;
-  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout });
+  // process-proof: the host's own timeout stops a hook that blocks past it, on the real clock
+  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HOST_TIMEOUT });
   const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
   return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };
+}
+
+// The hook called in this process, its call starting at 0 on a clock that then stands at FROZEN_PERFORMANCE_MS, as the
+// preload holds it for a process (test/fixtures/frozen-performance.mjs). callHook reads the start first.
+async function frozenRun(input, env) {
+  const real = performance.now;
+  const started = real.call(performance);
+  let reads = 0;
+  performance.now = () => (reads++ === 0 ? 0 : Number(env.FROZEN_PERFORMANCE_MS));
+  const before = process.cpuUsage();
+  try {
+    const result = await hookCall(HOOK, { input: JSON.stringify(input), cwd: input.cwd, env });
+    const { user, system } = process.cpuUsage(before);
+    return { ...result, signal: null, took: real.call(performance) - started, cpu: (user + system) / 1000 };
+  } finally {
+    performance.now = real;
+  }
 }
 
 // "In time" is the hook's processor time, the work its guards did before they finished or their deadline cut them, which
@@ -99,29 +118,29 @@ function inTime(result, label) {
   assert.ok(result.cpu !== null && result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
 
-test('a chain of 1900 links in 20 words answers well inside the host timeout, for Bash and PowerShell', (t) => {
+test('a chain of 1900 links in 20 words answers well inside the host timeout, for Bash and PowerShell', async (t) => {
   const dir = project(t);
   symlinkSync('.', path.join(dir, 'l'));
   const words = Array.from({ length: 20 }, (_, i) => path.join(...Array(1900).fill('l'), `w${i}`));
   for (const [tool, command] of [['Bash', `rm ${words.join(' ')}`], ['PowerShell', `Remove-Item ${words.join(' ')}`]]) {
-    inTime(run(subagent(dir, tool, command), SHORT), tool);
+    inTime(await run(subagent(dir, tool, command), SHORT), tool);
   }
 });
 
-test('globs in 255 letter cases of a folder of 3000 links answer well inside the host timeout', (t) => {
+test('globs in 255 letter cases of a folder of 3000 links answer well inside the host timeout', async (t) => {
   const dir = project(t, { version: 1 });
   mkdirSync(path.join(dir, 'links'));
   for (let i = 0; i < 3000; i += 1) symlinkSync(`/nonexistent/${i}`, path.join(dir, 'links', `l${i}`));
   const cased = (i) => Array.from('links', (c, j) => ((i >> j) & 1 ? c.toUpperCase() : c)).join('');
   const globs = Array.from({ length: 255 }, (_, i) => `${cased(i % 32)}${'/.'.repeat(Math.floor(i / 32))}/x*`);
-  inTime(run(subagent(dir, 'PowerShell', `Remove-Item ${globs.join(' ')}`), SHORT), 'PowerShell');
+  inTime(await run(subagent(dir, 'PowerShell', `Remove-Item ${globs.join(' ')}`), SHORT), 'PowerShell');
 });
 
-test('60 Bash(prefix) patterns read a 120 KB command once, so the gates answer in time', (t) => {
+test('60 Bash(prefix) patterns read a 120 KB command once, so the gates answer in time', async (t) => {
   const dir = project(t, { version: 1, agents: { main: { deny: Array.from({ length: 60 }, (_, i) => `Bash(tool${i} sub${i})`) } } });
   const command = Array.from({ length: 20000 }, () => 'true').join('; ');
   assert.ok(command.length > 119000);
-  inTime(run(main(subagent(dir, 'Bash', command))), 'main session');
+  inTime(await run(main(subagent(dir, 'Bash', command))), 'main session');
   // In process: 60 patterns cost about what one does, as the command is read once per call.
   const found = findProject(dir);
   const { config } = loadConfig(found);
@@ -165,22 +184,22 @@ test(`a subagent's Bash call that writes more than ${WRITE_TARGETS} targets is r
   assert.equal((await call(main(subagent(dir, 'Bash', writes(WRITE_TARGETS + 1))))).status, 0, 'the main session may');
 });
 
-test('a guard past its time budget refuses a subagent\'s call and lets the main session\'s run', (t) => {
+test('a guard past its time budget refuses a subagent\'s call and lets the main session\'s run', async (t) => {
   const dir = project(t);
   const env = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: '0' };
   // One agent run, refused three times for the same cause below.
   const held = (input) => ({ ...input, session_id: 'loaded' });
   for (const tool of ['Bash', 'PowerShell']) {
-    const refused = run(held(subagent(dir, tool, 'echo x > src/app.js')), env);
+    const refused = await run(held(subagent(dir, tool, 'echo x > src/app.js')), env);
     assert.equal(refused.status, 2, tool);
     assert.match(refused.stderr, /the guards could not finish reading this command in time, so it may change a file only the main session may change/u, tool);
     // One ordered recovery, with the Human told only at its end: a retry of the same call, shorter commands, the report.
     assert.match(refused.stderr, /tell the Human only after these steps, in order: a busy machine slows the guards, so 1\) retry this same call by itself, up to three times \(a retry is the same tool, not another one\); 2\) if a shell call is still refused and splitting it keeps what it does, run it as shorter commands; 3\) when those are refused too, or the call is no shell call or cannot be split, stop and report that the command takes the guards longer than they have\.$/mu,
       `${tool}: a busy machine's refusal asks for a retry first`);
-    assert.equal(run(main(subagent(dir, tool, 'echo x > src/app.js')), env).status, 0, `${tool}: the main session`);
+    assert.equal((await run(main(subagent(dir, tool, 'echo x > src/app.js')), env)).status, 0, `${tool}: the main session`);
   }
   // An Edit has nothing to split: its refusal names the report as the step after the retries.
-  const edit = run(held({ ...subagent(dir, 'Edit', ''), tool_input: { file_path: path.join(dir, 'src', 'app.js'), old_string: 'a', new_string: 'b' } }), env);
+  const edit = await run(held({ ...subagent(dir, 'Edit', ''), tool_input: { file_path: path.join(dir, 'src', 'app.js'), old_string: 'a', new_string: 'b' } }), env);
   assert.equal(edit.status, 2, edit.stderr);
   assert.match(edit.stderr, /1\) retry this same call by itself.*3\) when those are refused too, or the call is no shell call or cannot be split, stop and report/u);
   // The three refusals are logged by their cause, and the machine's load files no lesson (lesson-signals.mjs noteDenial).
@@ -192,18 +211,18 @@ test('a guard past its time budget refuses a subagent\'s call and lets the main 
   const filed = [...lessons(inboxPath(found, config)), ...lessons(pluginInboxPath())].filter((lesson) => String(lesson.key).startsWith('hook-deny:'));
   assert.deepEqual(filed, [], 'a time budget\'s refusal files no lesson');
   // A call that writes nothing, which no guard refuses, runs: a loaded machine never stalls a subagent on its reads.
-  const read = run({ ...subagent(dir, 'Read', ''), tool_input: { file_path: path.join(dir, 'src', 'app.js') } }, env);
+  const read = await run({ ...subagent(dir, 'Read', ''), tool_input: { file_path: path.join(dir, 'src', 'app.js') } }, env);
   assert.equal(read.status, 0, read.stderr);
   // The budget may only be lowered: a larger one keeps the hook's own.
-  assert.equal(run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...late(0), AIDRIAN_GUARD_BUDGET_MS: '600000' }).status, 0);
+  assert.equal((await run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...late(0), AIDRIAN_GUARD_BUDGET_MS: '600000' })).status, 0);
 });
 
-test('AIDRIAN_GUARD_BUDGET_MS above the hook\'s own budget cannot raise it: a call still reading past that budget is refused', (t) => {
+test('AIDRIAN_GUARD_BUDGET_MS above the hook\'s own budget cannot raise it: a call still reading past that budget is refused', async (t) => {
   const dir = project(t);
   // A subagent's guards start 200 ms past the held budget, the hook's own for such a call.
   const env = late(HELD_BUDGET_MS + 200);
   for (const raised of ['99999', String(HELD_BUDGET_MS + 100)]) {
-    const refused = run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...env, AIDRIAN_GUARD_BUDGET_MS: raised });
+    const refused = await run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...env, AIDRIAN_GUARD_BUDGET_MS: raised });
     assert.equal(refused.signal, null, `${raised}: stopped after ${Math.round(refused.took)} ms`);
     assert.equal(refused.status, 2, `${raised}: ${refused.stderr}`);
     assert.match(refused.stderr, /the guards could not finish reading this command in time/u, raised);
@@ -214,16 +233,16 @@ test('AIDRIAN_GUARD_BUDGET_MS above the hook\'s own budget cannot raise it: a ca
 // run's Write of its pull request body and its findings file, each took the guards about three seconds, past the
 // 2.5 second budget then, and were refused, retried, and refused again, eight times in one run, until the planning
 // agent gave up with its plan half written. The guards read those calls in about 100 ms on a quiet machine.
-test('a call the guards start three seconds late, as on a loaded machine, still runs for a subagent', (t) => {
+test('a call the guards start three seconds late, as on a loaded machine, still runs for a subagent', async (t) => {
   const dir = project(t);
   const env = late(3000);
   for (const input of [subagent(dir, 'Bash', 'echo x > src/app.js'), { ...subagent(dir, 'Edit', ''), tool_input: { file_path: path.join(dir, 'src', 'app.js'), old_string: 'a', new_string: 'b' } }]) {
-    const result = run(input, env);
+    const result = await run(input, env);
     assert.equal(result.status, 0, `${input.tool_name}: ${result.stderr}`);
   }
   // Past the held budget, the same calls are refused: the held budget is what let them run.
   const past = late(HELD_BUDGET_MS + 200);
-  assert.equal(run(subagent(dir, 'Bash', 'echo x > src/app.js'), past).status, 2);
+  assert.equal((await run(subagent(dir, 'Bash', 'echo x > src/app.js'), past)).status, 2);
 });
 
 // The budget the hook gives each call, as it reads its session: an attended main session's call, which runs past its
@@ -242,15 +261,15 @@ test('an attended main session\'s call gets the short budget, and a subagent\'s,
 
 // The hook itself: an attended main session's `aidrian project record`, which the guards refuse when they finish, runs
 // once they start past the short budget, as a call whose guards ran out of time does, even short of the held one.
-test('the hook gives an attended main session\'s call the short budget: a refusal only finished guards give is not given past it', (t) => {
+test('the hook gives an attended main session\'s call the short budget: a refusal only finished guards give is not given past it', async (t) => {
   const dir = project(t);
   const attended = main(subagent(dir, 'Bash', 'aidrian project record r1 x'));
-  const finished = run(attended);
+  const finished = await run(attended);
   assert.equal(finished.status, 2, 'the guards refuse it when they finish');
   assert.match(finished.stderr, /the hooks hold no rule for `aidrian project record`/u);
-  assert.equal(run(attended, late(GUARD_BUDGET_MS + 200)).status, 0, 'past the short budget, short of the held one');
+  assert.equal((await run(attended, late(GUARD_BUDGET_MS + 200))).status, 0, 'past the short budget, short of the held one');
   // A subagent's same call, under its held budget, is still read whole, and refused by the guard, not the deadline.
-  const held = run(subagent(dir, 'Bash', 'aidrian project record r1 x'), late(GUARD_BUDGET_MS + 200));
+  const held = await run(subagent(dir, 'Bash', 'aidrian project record r1 x'), late(GUARD_BUDGET_MS + 200));
   assert.equal(held.status, 2);
   assert.match(held.stderr, /the hooks hold no rule for `aidrian project record`/u);
   assert.doesNotMatch(held.stderr, /could not finish reading this command in time/u);
@@ -269,7 +288,7 @@ test('isolate drops AIDRIAN_GUARD_BUDGET_MS, so a reviewer or a test never runs 
   assert.equal(env.PATH, '/usr/bin', 'the rest stays');
 });
 
-test('a subagent\'s read-only PowerShell pipeline runs, and its writes by a glob are judged by three plain characters', (t) => {
+test('a subagent\'s read-only PowerShell pipeline runs, and its writes by a glob are judged by three plain characters', async (t) => {
   const dir = project(t);
   const open = project(t, { version: 1 });
   mkdirSync(path.join(open, 'src/shots'));
@@ -287,7 +306,7 @@ test('a subagent\'s read-only PowerShell pipeline runs, and its writes by a glob
     [path.join(dir, 'src'), 'Remove-Item .c*'],
     [path.join(dir, 'src'), 'Remove-Item c*'],
   ]) {
-    const result = run(subagent(cwd, 'PowerShell', command));
+    const result = await run(subagent(cwd, 'PowerShell', command));
     assert.equal(result.status, 0, `${command}: ${result.stderr}`);
   }
   for (const [cwd, command] of [
@@ -302,7 +321,7 @@ test('a subagent\'s read-only PowerShell pipeline runs, and its writes by a glob
     [dir, 'write .aidrian/config.json'],
     [dir, 'gsv .aidrian/config.json'],
   ]) {
-    assert.equal(run(subagent(cwd, 'PowerShell', command)).status, 2, command);
+    assert.equal((await run(subagent(cwd, 'PowerShell', command))).status, 2, command);
   }
 });
 
@@ -318,28 +337,28 @@ test('a glob names the gate snapshot\'s folder only with the folder above it', (
   }
 });
 
-test('a subagent\'s PowerShell -Name:value word is read for its value', (t) => {
+test('a subagent\'s PowerShell -Name:value word is read for its value', async (t) => {
   const open = project(t, { version: 1 });
   const gated = project(t);
   for (const [cwd, command] of [[open, 'Set-Content -Path:.aidrian.local.js* -Value x'], [gated, 'Remove-Item -Recurse -Path:.aidr*'], [gated, 'Remove-Item -Recurse –Path:.aidr*']]) {
-    assert.equal(run(subagent(cwd, 'PowerShell', command)).status, 2, command);
+    assert.equal((await run(subagent(cwd, 'PowerShell', command))).status, 2, command);
   }
 });
 
-test('a subagent\'s PowerShell glob with a wildcard before its last part is judged through the links below it', (t) => {
+test('a subagent\'s PowerShell glob with a wildcard before its last part is judged through the links below it', async (t) => {
   const dir = project(t);
   mkdirSync(path.join(dir, 'src/a/x'), { recursive: true });
   symlinkSync('../../../.aidrian', path.join(dir, 'src/a/x/l'));
   for (const command of [String.raw`Set-Content -Path src\*\x\l\*.json -Value x`, String.raw`Remove-Item -Recurse src\*\x\*`]) {
-    const result = run(subagent(dir, 'PowerShell', command));
+    const result = await run(subagent(dir, 'PowerShell', command));
     assert.equal(result.status, 2, command);
     assert.match(result.stderr, /may change \.aidrian\/config\.json/u, command);
   }
   mkdirSync(path.join(dir, 'dist/b'), { recursive: true });
-  assert.equal(run(subagent(dir, 'PowerShell', String.raw`Remove-Item -Recurse dist\*\*`)).status, 0, 'no link below');
+  assert.equal((await run(subagent(dir, 'PowerShell', String.raw`Remove-Item -Recurse dist\*\*`))).status, 0, 'no link below');
 });
 
-test('a PowerShell glob over a tree under the link budget runs, however many guarded files walk it, and a link in it is still refused', (t) => {
+test('a PowerShell glob over a tree under the link budget runs, however many guarded files walk it, and a link in it is still refused', async (t) => {
   const dir = project(t);
   // 2000 packages of 12 files: 26,000 entries, a quarter of the link budget, read once a call, not once a guarded file.
   for (let i = 0; i < 2000; i += 1) {
@@ -348,17 +367,17 @@ test('a PowerShell glob over a tree under the link budget runs, however many gua
     for (let j = 0; j < 12; j += 1) writeFileSync(path.join(each, `f${j}.js`), '');
   }
   for (const command of [String.raw`Remove-Item -Recurse node_modules\*\dist`, String.raw`Remove-Item node_modules\*\*.map`]) {
-    const result = run(subagent(dir, 'PowerShell', command));
+    const result = await run(subagent(dir, 'PowerShell', command));
     inTime(result, command);
     assert.equal(result.status, 0, `${command}: ${result.stderr}`);
   }
   symlinkSync('../../.aidrian', path.join(dir, 'node_modules/p1999/dist'));
-  const refused = run(subagent(dir, 'PowerShell', String.raw`Remove-Item -Recurse node_modules\*\dist`));
+  const refused = await run(subagent(dir, 'PowerShell', String.raw`Remove-Item -Recurse node_modules\*\dist`));
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /may change \.aidrian\/config\.json/u);
 });
 
-test('a PowerShell glob reaches a link below it through any letter case of its folder, alone or after another spelling', (t) => {
+test('a PowerShell glob reaches a link below it through any letter case of its folder, alone or after another spelling', async (t) => {
   const dir = project(t);
   const upper = path.join(path.dirname(dir), 'WEBAPP');
   if (!existsSync(upper)) {
@@ -372,24 +391,24 @@ test('a PowerShell glob reaches a link below it through any letter case of its f
   // One spelling alone: its link's target keeps that spelling's case, and is compared as the disk compares names.
   if (foldCase('A') === 'a') commands.push(`Remove-Item -Recurse ${upper}/node_modules/*/dist`, `Remove-Item -Recurse ${upper}/node_modules/p1/*`);
   for (const command of commands) {
-    const result = run(subagent(dir, 'PowerShell', command));
+    const result = await run(subagent(dir, 'PowerShell', command));
     assert.equal(result.status, 2, `${command.replaceAll(path.dirname(dir), '<parent>')}: ${result.stderr}`);
     assert.match(result.stderr, /may change \.aidrian\/config\.json/u);
   }
 });
 
-test('the links in a PowerShell glob\'s first folder count once a call, however many guarded files are tested', (t) => {
+test('the links in a PowerShell glob\'s first folder count once a call, however many guarded files are tested', async (t) => {
   const dir = project(t);
   // 15,000 links that the glob does not match: read once, they fit the link budget; counted again for each guarded file
   // and each of its spellings, they would not.
   mkdirSync(path.join(dir, 'links'));
   for (let i = 0; i < 15000; i += 1) symlinkSync(`/nonexistent/${i}`, path.join(dir, 'links', `l${i}`));
-  const result = run(subagent(dir, 'PowerShell', String.raw`Remove-Item links\x*`));
+  const result = await run(subagent(dir, 'PowerShell', String.raw`Remove-Item links\x*`));
   inTime(result, 'PowerShell');
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('a glob over a folder of many long names answers in time, and a write the guards refuse by its name is refused before any walk', (t) => {
+test('a glob over a folder of many long names answers in time, and a write the guards refuse by its name is refused before any walk', async (t) => {
   const dir = project(t);
   // 20,000 links with 240-character names, each a near miss for the glob: one test of a name against it takes
   // thousands of steps, so one pass over the folder outlasts the guards' budget, and several the host's timeout.
@@ -398,13 +417,13 @@ test('a glob over a folder of many long names answers in time, and a write the g
   for (let i = 0; i < 20000; i += 1) symlinkSync(`/nonexistent/${i}`, path.join(big, `${String(i).padStart(5, '0')}${'a'.repeat(234)}b`));
   const glob = `${big}/*${'a'.repeat(120)}c*b`;
   for (const [tool, command] of [['Bash', `printf x | tee ${glob}`], ['PowerShell', `Remove-Item ${glob}`]]) {
-    inTime(run(subagent(dir, tool, command), SHORT), tool);
+    inTime(await run(subagent(dir, tool, command), SHORT), tool);
   }
   for (const [command, reason] of [
     [`printf '{"github":{"autoMerge":"on"}}' > .aidrian.local.json; rm -f ${glob}`, /it sets github\.autoMerge in \.aidrian\.local\.json/u],
     [`printf '{}' > .aidrian/config.json; rm -f ${glob}`, /it changes \.aidrian\/config\.json/u],
   ]) {
-    const refused = run(subagent(dir, 'Bash', command));
+    const refused = await run(subagent(dir, 'Bash', command));
     inTime(refused, command.slice(0, 40));
     assert.equal(refused.status, 2, refused.stderr);
     assert.match(refused.stderr, reason);
@@ -422,7 +441,7 @@ test('globParts rejects at once a name that fails at its end or is shorter than 
   }
 });
 
-test('a session no Human attends is held as a subagent past the time budget and the guards\' limits, in its window too', (t) => {
+test('a session no Human attends is held as a subagent past the time budget and the guards\' limits, in its window too', async (t) => {
   const dir = project(t);
   const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-budget-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -437,39 +456,39 @@ test('a session no Human attends is held as a subagent past the time budget and 
   const unattended = /only a main session a Human attends may change, and the background handoff route started this one, with no Human/u;
   for (const session of [marked, fresh]) {
     for (const tool of ['Bash', 'PowerShell']) {
-      const refused = run(as(session, subagent(dir, tool, 'echo x > src/app.js')), late);
+      const refused = await run(as(session, subagent(dir, tool, 'echo x > src/app.js')), late);
       assert.equal(refused.status, 2, `${session} ${tool}: past the budget`);
       assert.match(refused.stderr, /the guards could not finish reading this command in time/u);
       assert.match(refused.stderr, unattended);
     }
-    const many = run(as(session, subagent(dir, 'Bash', Array.from({ length: 20000 }, (_, i) => `: > a${i}`).join('; '))));
+    const many = await run(as(session, subagent(dir, 'Bash', Array.from({ length: 20000 }, (_, i) => `: > a${i}`).join('; '))));
     inTime(many, session);
     assert.equal(many.status, 2, `${session}: more write targets than the guards read`);
     assert.match(many.stderr, unattended);
-    const words = run(as(session, subagent(dir, 'PowerShell', `Remove-Item ${Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ')}`)));
+    const words = await run(as(session, subagent(dir, 'PowerShell', `Remove-Item ${Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ')}`)));
     assert.equal(words.status, 2, `${session}: more words than the guards read`);
     assert.match(words.stderr, unattended);
   }
   // A project run's issue session is held the same, and its refusal says what it is, not that the handoff route started it.
   const issue = 'feed000b-0000-4000-8000-00000000000b';
   assert.ok(markUnattended(issue, { root: dir, cwd: dir, tags: { project: 'launch', issue: 'ENG-1' } }));
-  for (const [what, ran] of [['past the budget', run(as(issue, subagent(dir, 'Bash', 'echo x > src/app.js')), late)], ['more words', run(as(issue, subagent(dir, 'PowerShell', `Remove-Item ${Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ')}`)))]]) {
+  for (const [what, ran] of [['past the budget', await run(as(issue, subagent(dir, 'Bash', 'echo x > src/app.js')), late)], ['more words', await run(as(issue, subagent(dir, 'PowerShell', `Remove-Item ${Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ')}`)))]]) {
     assert.equal(ran.status, 2, `issue session ${what}`);
     assert.match(ran.stderr, /only a session a Human attends may change, and this session works an issue of a project run, which no Human attends/u, what);
     assert.doesNotMatch(ran.stderr, /background handoff route/u, what);
   }
   // Outside any project, a marked session past the budget is refused too.
-  assert.equal(run(as(marked, subagent(outside, 'Bash', 'aidrian handoff continue b.md')), late).status, 2, 'outside a project');
+  assert.equal((await run(as(marked, subagent(outside, 'Bash', 'aidrian handoff continue b.md')), late)).status, 2, 'outside a project');
   // Once the gate removed its pending mark, an attended main session keeps its calls past the budget.
   assert.ok(dropPending(pending));
-  assert.equal(run(as('plain-session', subagent(dir, 'Bash', 'echo x > src/app.js')), late).status, 0, 'an attended session');
-  assert.equal(run(as('plain-session', subagent(outside, 'Bash', 'aidrian handoff continue b.md')), late).status, 0, 'an attended session outside a project');
+  assert.equal((await run(as('plain-session', subagent(dir, 'Bash', 'echo x > src/app.js')), late)).status, 0, 'an attended session');
+  assert.equal((await run(as('plain-session', subagent(outside, 'Bash', 'aidrian handoff continue b.md')), late)).status, 0, 'an attended session outside a project');
 });
 
 // Outside any project the guards hold the same sessions: a marked session whose mark names no project, and a run's
 // driver whose run's main checkout is no project, are refused a command longer than the guards read and, past the
 // budget, a write; a call that writes nothing runs for each, as it does for any session.
-test('outside any project, a held session is refused a command longer than the guards read and a write past the budget', (t) => {
+test('outside any project, a held session is refused a command longer than the guards read and a write past the budget', async (t) => {
   const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-budget-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   const marked = 'feed0009-0000-4000-8000-000000000009';
@@ -479,19 +498,19 @@ test('outside any project, a held session is refused a command longer than the g
   const as = (session, input) => ({ ...main(input), session_id: session });
   const late = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: '0' };
   const words = `Remove-Item ${Array.from({ length: 600 }, (_, i) => `w${i}`).join(' ')}`;
-  const long = run(as(marked, subagent(outside, 'PowerShell', words)));
+  const long = await run(as(marked, subagent(outside, 'PowerShell', words)));
   assert.equal(long.status, 2, long.stderr);
   assert.match(long.stderr, /the guards read at most 512 in a shell command they cannot parse, so it may change a file only a main session a Human attends may change, and the background handoff route started this one/u);
-  assert.equal(run(as('plain-session', subagent(outside, 'PowerShell', words))).status, 0, 'an attended session');
+  assert.equal((await run(as('plain-session', subagent(outside, 'PowerShell', words)))).status, 0, 'an attended session');
   for (const [tool, input] of [['Bash', { command: 'echo x > a.txt' }], ['Write', { file_path: path.join(outside, 'a.txt'), content: 'x' }]]) {
-    const refused = run({ ...as(driver, { cwd: outside }), tool_name: tool, tool_input: input }, late);
+    const refused = await run({ ...as(driver, { cwd: outside }), tool_name: tool, tool_input: input }, late);
     assert.equal(refused.status, 2, `${tool}: ${refused.stderr}`);
     assert.match(refused.stderr, /the guards could not finish reading this command in time, so it may change a file only a main session a Human attends may change, and this session has driven a project run/u, tool);
-    assert.equal(run({ ...as('plain-session', { cwd: outside }), tool_name: tool, tool_input: input }, late).status, 0, `${tool}: an attended session`);
+    assert.equal((await run({ ...as('plain-session', { cwd: outside }), tool_name: tool, tool_input: input }, late)).status, 0, `${tool}: an attended session`);
   }
   // A call that writes nothing runs past the budget, for the driver, a marked session, and a subagent alike.
   for (const input of [as(driver, { cwd: outside }), as(marked, { cwd: outside }), subagent(outside, 'Read', '')]) {
-    const read = run({ ...input, session_id: input.session_id ?? 'plain-session', tool_name: 'Read', tool_input: { file_path: path.join(outside, 'a.txt') } }, late);
+    const read = await run({ ...input, session_id: input.session_id ?? 'plain-session', tool_name: 'Read', tool_input: { file_path: path.join(outside, 'a.txt') } }, late);
     assert.equal(read.status, 0, `${input.session_id ?? 'subagent'}: ${read.stderr}`);
   }
 });

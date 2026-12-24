@@ -14,7 +14,7 @@ const PLAIN = new RegExp(`^(?:${[
   'user\\.(?:name|email)=.*', 'commit\\.gpgsign=false', 'remote\\.[\\w-]+\\.(?:url|fetch|pushurl)=.*', 'branch\\.[\\w/-]+\\.(?:remote|merge)=.*',
   'maintenance\\.auto=false', 'gc\\.auto=0',
 ].join('|')})$`, 'u');
-const BUSY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'rebase-merge', 'rebase-apply', 'shallow', 'index.lock', 'HEAD.lock', 'info/sparse-checkout', 'info/attributes', 'objects/info/alternates'];
+const BUSY = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer', 'rebase-merge', 'rebase-apply', 'shallow', 'commondir', 'index.lock', 'HEAD.lock', 'info/sparse-checkout', 'info/attributes', 'objects/info/alternates'];
 
 // Thrown for a call git must answer. No ref, index, or config has changed when it is, only an object git would write too.
 export const PASS = Symbol('git answers');
@@ -68,16 +68,18 @@ export function object(git, id) {
   need(existsSync(file));
   const bytes = inflateSync(readFileSync(file));
   const end = bytes.indexOf(0);
-  const type = /^(blob|tree|commit|tag) \d+$/u.exec(bytes.toString('latin1', 0, end))?.[1];
-  need(type);
-  return { type, body: bytes.subarray(end + 1) };
+  const [, type, length] = /^(blob|tree|commit|tag) (\d+)$/u.exec(bytes.toString('latin1', 0, Math.max(end, 0))) ?? [];
+  const body = bytes.subarray(end + 1);
+  need(type && Number(length) === body.length);
+  return { type, body };
 }
 
 // The tree of the commit `id`.
 export function treeOf(git, id) {
   const { type, body } = object(git, id);
-  need(type === 'commit');
-  return body.toString('latin1', 5, 45);
+  const tree = /^tree ([0-9a-f]{40})\n/u.exec(body.toString('latin1', 0, 46))?.[1];
+  need(type === 'commit' && tree);
+  return tree;
 }
 
 // The commit the full ref name `ref` holds, or null.

@@ -233,10 +233,6 @@ test('each read of the plugin answered in process gives what git itself gives', 
   same(['ls-tree', '-r', '--name-only', '-z', second]);
   const marked = commit({ 'n.md': 'a mark:here\n', 'a/deep.md': '\0mark:here', 'other.md': 'mark', 'n.txt': 'mark:here' }, 'marked');
   for (const at of [marked, 'HEAD', first]) for (const pattern of ['*.md', '*.txt']) same(['grep', '-l', '-z', '-F', 'mark:here', at, '--', pattern]);
-  for (const [one, other] of [[first, second], [second, first], [second, side], [side, 'HEAD'], ['refs/heads/main', 'HEAD']]) {
-    same(['merge-base', one, other]);
-    same(['merge-base', '--is-ancestor', one, other]);
-  }
   for (const flags of [[], ['--all'], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
   truth(dir, 'config', 'remote.origin.pushurl', 'https://github.com/acme/push.git');
   for (const flags of [[], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
@@ -252,20 +248,28 @@ test('each read of the plugin answered in process gives what git itself gives', 
   rmSync(path.join(dir, 'link'));
   for (const args of [['show', `${first}:gone`, '--'], ['show', `${first}:a`, '--'], ['show', `${first}:../a.txt`, '--'], ['cat-file', '-e', `${first}:gone`], ['remote', 'get-url', 'gone'],
     ['rev-parse', '--verify', '--quiet', `${'1'.repeat(40)}^{commit}`], ['rev-parse', '--verify', '--quiet', 'main'], ['ls-tree', '-z', '--name-only', first, '--', 'a/'], ['config', '--get', 'core.hooksPath'],
-    ['merge-base', 'main', 'HEAD']]) same(args, false);
+    ['rev-parse', '--verify', '--quiet', 'refs/heads/a\nb'], ['merge-base', second, side], ['merge-base', '--is-ancestor', first, side]]) same(args, false);
+  // An answer longer than the call takes is cut by git's own run.
+  for (const [maxBuffer, quick] of [[3, true], [2, false]]) assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer }).quick, quick);
+  // A git folder that names another one for what they share.
+  writeFileSync(path.join(dir, '.git/commondir'), '.\n');
+  same(['remote'], false);
+  rmSync(path.join(dir, '.git/commondir'));
+  // A name that is no UTF-8, as git gives its bytes.
+  const blob = truth(dir, 'rev-parse', `${first}:a.txt`).trim();
+  // process-proof: only git's own mktree makes a tree whose name no file on this disk can have
+  const odd = spawnSync('git', ['mktree', '-z'], { cwd: dir, input: Buffer.concat([Buffer.from(`100644 blob ${blob}\t`), Buffer.from([0x66, 0xff, 0])]), encoding: 'utf8' }).stdout.trim();
+  const named = truth(dir, 'commit-tree', '-m', 'odd', odd).trim();
+  same(['ls-tree', '-r', '--name-only', '-z', named], false);
   truth(dir, 'tag', '-a', '-m', 'note', 'v1', first);
   same(['rev-parse', '--verify', '--quiet', 'refs/tags/v1^{commit}'], false);
   truth(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
   for (const args of [['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}']]) same(args, false);
-  truth(dir, 'merge', '-q', '-m', 'merge', 'main');
-  same(['merge-base', 'HEAD', second], false);
   truth(dir, 'worktree', 'add', '-q', '--detach', path.join(base, 'two'));
   same(['worktree', 'list', '--porcelain'], false);
   same(['rev-parse', '--show-toplevel'], false, path.join(base, 'two'));
   truth(dir, 'config', '--add', 'remote.origin.url', 'https://github.com/acme/second.git');
   same(['remote', 'get-url', '--all', 'origin'], false);
-  // An answer longer than the call takes is cut by git's own run.
-  assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer: 1 }).quick, false);
   truth(dir, 'config', '--unset-all', 'remote.origin.url');
   truth(dir, 'switch', '-q', '--detach', second);
   truth(dir, 'worktree', 'remove', path.join(base, 'two'));

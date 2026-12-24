@@ -44,8 +44,9 @@ its case in that test.
 
 The code under test has its own reads, known by the settings each of them carries (`lib/git.mjs` `GATE_CONFIG`), and
 `scripts/quick-reads.mjs` answers the plain ones at the top of a plain repository: where the repository is, what a full ref name or commit id
-names, a file or the names at a commit, a remote or its URL, and how two commits are related. Every write the code under test makes runs git, and
-so does a read that git answers with a message, or one of packed objects, a merge, or a linked worktree. The same test compares each with git.
+names, a file or the names at a commit, and a remote or its URL. How commits are related stays git's, as
+[test practice](test-practice.md) asks. Every write the code under test makes runs git, and
+so does a read that git answers with a message, or one of packed objects or a linked worktree. The same test compares each with git.
 
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.

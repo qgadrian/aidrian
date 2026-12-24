@@ -1,9 +1,10 @@
 // Answers the plugin's own plain git reads in process for quick-git.mjs: where a repository is, what a ref names, what a
-// commit holds, a setting, a remote, and how two commits are related.
+// commit holds, a setting, and a remote. How commits are related stays git's: the tests of history and trust need real git
+// (docs/test-practice.md).
 //
 // Each takes the call and the words after the subcommand, and gives [exit status, output]. It answers at the top of a
 // plain repository, from loose objects alone, and hands every other call to git: one git answers with a message, a ref
-// that points at a ref, a packed or missing object, history with a merge, and any option or name not matched below.
+// that points at a ref, a packed or missing object, and any option or name not matched below.
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
@@ -27,7 +28,8 @@ function refId(git, name) {
 
 // The id of a full commit id, `HEAD`, or a full ref name, with `^{commit}` or `^{tree}` followed, or null for no such ref.
 function resolve({ git, at }, revision) {
-  const [, name, peel] = /^(.*?)(?:\^\{(commit|tree)\})?$/u.exec(revision);
+  const [, name, peel] = /^(\S+?)(?:\^\{(commit|tree)\})?$/u.exec(revision) ?? [];
+  need(name);
   if (name === 'HEAD') need(at.id);
   const id = ID.test(name) ? name : name === 'HEAD' ? at.id : refId(git, name);
   if (!id || !peel) return id;
@@ -43,7 +45,11 @@ function entriesOf(git, id) {
   for (let at = 0; at < body.length;) {
     const space = body.indexOf(0x20, at);
     const end = body.indexOf(0, space);
-    entries.push({ mode: body.toString('latin1', at, space), name: body.toString('utf8', space + 1, end), id: body.toString('hex', end + 1, end + 21) });
+    need(space > at && end > space && end + 21 <= body.length);
+    const name = body.toString('utf8', space + 1, end);
+    // A name that is no UTF-8 would lose its bytes.
+    need(!name.includes('\ufffd'));
+    entries.push({ mode: body.toString('latin1', at, space), name, id: body.toString('hex', end + 1, end + 21) });
     at = end + 21;
   }
   return entries;
@@ -137,34 +143,6 @@ function grep(call, args) {
   return [found.length ? 0 : 1, found.map(({ name }) => `${revision}:${name}\0`).join('')];
 }
 
-// `id` and every commit before it, the newest first, in a history with no merge.
-function history(git, id) {
-  const ids = [];
-  for (let at = id; at;) {
-    ids.push(at);
-    const { type, body } = object(git, at);
-    need(type === 'commit');
-    const text = body.toString('latin1');
-    const parents = [...text.slice(0, text.indexOf('\n\n')).matchAll(/^parent ([0-9a-f]{40})$/gmu)];
-    need(parents.length < 2);
-    at = parents[0]?.[1];
-  }
-  return ids;
-}
-
-function mergeBase(call, args) {
-  const repository = plain(call);
-  const isAncestor = args[0] === '--is-ancestor';
-  const named = isAncestor ? args.slice(1) : args;
-  need(named.length === 2);
-  const [one, other] = named.map((name) => resolve(repository, name));
-  need(one && other);
-  const [before, after] = [history(repository.git, one), history(repository.git, other)];
-  if (isAncestor) return [after.includes(one) ? 0 : 1, ''];
-  const base = before.find((id) => after.includes(id));
-  return base ? [0, `${base}\n`] : [1, ''];
-}
-
 function worktree(call, args) {
   need(args.join(' ') === 'list --porcelain');
   const { git, top, at } = plain(call);
@@ -213,4 +191,4 @@ function symbolicRef(call, args) {
   return [1, ''];
 }
 
-export const READS = { 'cat-file': catFile, config, grep, 'ls-tree': lsTree, 'merge-base': mergeBase, remote, 'rev-parse': revParse, show, 'symbolic-ref': symbolicRef, worktree };
+export const READS = { 'cat-file': catFile, config, grep, 'ls-tree': lsTree, remote, 'rev-parse': revParse, show, 'symbolic-ref': symbolicRef, worktree };

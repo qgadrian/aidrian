@@ -398,7 +398,7 @@ function quick(args, options, own) {
     // Only what a test put before the PATH it started with can hold another git: the rest is not looked through again.
     const search = env.PATH ?? '';
     const added = search === own.path ? null : search.endsWith(`${path.delimiter}${own.path}`) ? search.slice(0, -own.path.length - 1) : search;
-    need(added === null || (added === search ? programIn(search, 'git') === own.git : !programIn(added, 'git')));
+    need(added === null || (added === search ? programIn(search, 'git') === own.git : added.split(path.delimiter).every((each) => path.isAbsolute(each)) && !programIn(added, 'git')));
     const global = env.GIT_CONFIG_GLOBAL === '/dev/null' ? '' : textOf(env.GIT_CONFIG_GLOBAL ?? '');
     need(global === '' || global === own.global);
     // The system follows a link before the `..` after it, and path.resolve does not.

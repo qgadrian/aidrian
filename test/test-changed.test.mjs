@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import { checkRows } from '../plugins/aidrian/lib/check-runs.mjs';
 import { runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
-import { alsoTests, changeBase, changedFiles, patternsOf, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
+import { alsoTests, changeBase, changedFiles, closestTests, patternsOf, rankedTests, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const RULES = [
@@ -96,6 +96,12 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   for (const args of [['add', '-A'], ['commit', '-q', '-m', 'served']]) git(...args);
   write('lib/served.mjs', 'export {};\n');
   assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
+  config([], { changedCommand: 'true', changedLimit: 1 });
+  const note = '2 more touch the change and are left to CI (testing.changedLimit 1), --all runs them';
+  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/served.test.mjs\n', stderr: `aidrian test changed: 1 test file(s); ${note}\n` });
+  assert.match((await changed()).stdout, new RegExp(`^aidrian test changed: 1 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/served\\.test\\.mjs$`, 'mu'));
+  assert.deepEqual(await changed('--list', '--all'), { status: 0, stdout: 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', stderr: '' });
+  config([], { changedCommand: 'c8 node --test' });
   // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
   const listing = (args, cwd, options) => {
     // process-proof: the search must meet the real files on disk while the listing holds one path that is gone
@@ -145,7 +151,7 @@ function checkout(t, files) {
     const found = Object.keys(files).filter((file) => needles.some((needle) => files[file].includes(needle)));
     return { status: found.length ? 0 : 1, stdout: found.join('\0') };
   };
-  return { calls, touched: (changed, options) => touchedTests(dir, changed, git, options) };
+  return { calls, touched: (changed, options) => touchedTests(dir, changed, git, options), ranked: (changed) => rankedTests(dir, changed, git) };
 }
 
 test('a changed file with a short common name selects the tests that name it as a file, not those that hold the word', (t) => {
@@ -172,6 +178,25 @@ test('a changed file with a short common name selects the tests that name it as 
   assert.deepEqual(view.touched(['lib/order.mjs'], { nodeOnly: true }), ['test/view.test.mjs'], 'through a fixture named like a test that node does not load');
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_order.py': 'from factories import order\n' });
   assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
+});
+
+test('a limit keeps the tests closest to the change, and always the ones it edits or a rule adds', (t) => {
+  const { ranked } = checkout(t, {
+    'lib/call.mjs': '',
+    'test/a.test.mjs': "import '../lib/call.mjs';\n",
+    'test/caller.test.mjs': "import '../lib/call.mjs';\n",
+    'test/call-args.test.mjs': "import '../lib/call.mjs';\n",
+    'test/helper.mjs': "import '../lib/call.mjs';\n",
+    'test/aa.test.mjs': "import './helper.mjs';\n",
+    'test/z.test.mjs': '',
+  });
+  const ranks = ranked(['lib/call.mjs', 'test/z.test.mjs']);
+  assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/helper.mjs': 2, 'test/aa.test.mjs': 3 });
+  const kept = (limit, also = []) => closestTests(ranks, also, limit);
+  assert.deepEqual(kept(2), { tests: ['test/call-args.test.mjs', 'test/z.test.mjs'], total: 6 });
+  assert.deepEqual(kept(3).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', 'test/z.test.mjs']);
+  assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', 'test/rule.test.mjs', 'test/z.test.mjs'], total: 7 }, 'past the limit too');
+  for (const limit of [0, 6, 50]) assert.equal(kept(limit).tests.length, 6, `limit ${limit}`);
 });
 
 test('a name is matched as each language writes it', () => {

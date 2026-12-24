@@ -76,8 +76,9 @@ export const DEFAULTS = deepFreeze({
   // the commands that run the whole suite, which push-first refuses while a branch holds a commit older than
   // `pushFirstMinutes` that its remote lacks (0, the default, turns it off: a project opts in); `changedCommand` the
   // command `aidrian test changed` gives the touched test files, null for `npm test --` when package.json has a test script;
-  // `changedAlso` the tests it adds for changed paths that no test names, such as a test that reads a whole folder.
-  testing: { fullSuite: ['npm test', 'npm run test'], changedCommand: null, changedAlso: [], pushFirstMinutes: 0 },
+  // `changedAlso` the tests it adds for changed paths that no test names, such as a test that reads a whole folder;
+  // `changedLimit` how many of them all it runs, the closest to the change, the rest left to CI (0, the default, is no limit).
+  testing: { fullSuite: ['npm test', 'npm run test'], changedCommand: null, changedAlso: [], changedLimit: 0, pushFirstMinutes: 0 },
   // The terms file (lib/terms.mjs); null turns the terms rule off.
   terms: { file: null },
   // The docs this plugin ships under a project's own knowledge, each on unless set to false (DEFAULT_DOCS in lib/knowledge.mjs).

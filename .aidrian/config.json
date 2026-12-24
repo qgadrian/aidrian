@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "requires": { "aidrian": "0.109.0" },
+  "requires": { "aidrian": "0.165.0" },
   "names": { "human": "the Human", "ai": "Aidrian" },
   "attribution": {
     "commit": ["tool", "model"]
@@ -27,6 +27,17 @@
   "session": { "handoff": { "mode": "auto", "maxChain": "unlimited" } },
   "testing": {
     "fullSuite": ["npm run check", "npm test", "npm run test", "node scripts/run-tests.mjs"],
-    "pushFirstMinutes": 5
+    "pushFirstMinutes": 5,
+    "changedAlso": [
+      { "paths": ["**"], "tests": ["test/repository-contracts.test.mjs"] },
+      { "paths": ["test/**"], "tests": ["test/test-state.test.mjs", "test/test-process-growth.test.mjs", "test/unattended-mark.test.mjs"] },
+      { "paths": ["plugins/**"], "tests": ["test/host-coupling.test.mjs", "test/forge-coupling.test.mjs", "test/opencode-cockpit.test.mjs"] },
+      { "paths": ["plugins/aidrian/lib/**", "plugins/aidrian/scripts/**", "plugins/aidrian/bin/**", "plugins/aidrian/opencode/**"], "tests": ["test/auto-merge-guard.test.mjs"] },
+      { "paths": ["plugins/aidrian/skills/**", "plugins/aidrian/agents-src/**", "plugins/aidrian/agents/**", "plugins/aidrian/codex/**", "plugins/aidrian/opencode/**"], "tests": ["test/plugin.test.mjs", "test/hosts.test.mjs", "test/lint.test.mjs"] },
+      { "paths": ["plugins/aidrian/agents/**", "plugins/aidrian/codex/**"], "tests": ["test/agent-models.test.mjs", "test/codex.test.mjs"] },
+      { "paths": ["plugins/aidrian/skills/**", "plugins/aidrian/opencode/**"], "tests": ["test/opencode-bridge.test.mjs"] },
+      { "paths": ["plugins/aidrian/skills/**", "plugins/aidrian/lib/quorum/**"], "tests": ["test/quorum.test.mjs"] },
+      { "paths": ["scripts/**"], "tests": ["test/test-feedback.test.mjs"] }
+    ]
   }
 }

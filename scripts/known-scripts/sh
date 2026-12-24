@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the text a test wrote for the script of this name (scripts/quick-scripts.mjs), with the same $0 and arguments.
+. "${0%/*}/.run/${0##*/}"

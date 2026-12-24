@@ -4,7 +4,7 @@
 //   aidrian plan set FILE --plan in-progress|complete|blocked
 //   aidrian plan record FILE --by WHO (--text TEXT | --text-file FILE)
 //
-// `set` changes one slice's `status` line, and with `--note` its `notes` field, or the frontmatter's `status`. `record`
+// `set` changes one slice's `status` line, and with `--note` adds to its `notes` field, or the frontmatter's `status`. `record`
 // appends one dated entry to `## Revision history`. Neither touches another byte: the edit works on the plan's own text,
 // and never writes YAML again. What a slice must do is planning-agent's, and so are the statuses `ready` and
 // `open-questions`, which say a plan is decision-complete, and every plan git tracks.
@@ -43,7 +43,7 @@ export const commands = {
   plan: {
     usage: `set FILE SLICE ${SLICE_STATUSES.join('|')} [--note TEXT] [--project DIR] | set FILE --plan ${PLAN_STATUSES.join('|')} [--project DIR] ` +
       '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR]',
-    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; any other line stays as it is',
+    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is',
     run: planCommand,
   },
 };
@@ -230,17 +230,58 @@ const lineEnd = (line) => /\r?\n$/u.exec(line)?.[0] ?? '\n';
 
 const statusEdit = (status, value) => (status.value === value ? [] : [{ at: status.at, remove: 1, insert: [status.write(value)] }]);
 
-// The edit that sets a block's `notes`, right after its status line when it has none. A note is one line in JSON's
-// quoting, which YAML reads as it is. A value over several lines is replaced whole, up to the next field.
+// The edit that adds `note` to a block's `notes`, right after its status line when it has none. What the field holds
+// stays, as the only record of what earlier sessions found; an empty note alone clears it.
 function noteEdit(plan, block, status, note, where) {
-  const line = `notes: ${JSON.stringify(note)}${lineEnd(plan.lines[status.at])}`;
+  const eol = lineEnd(plan.lines[status.at]);
+  const line = `notes: ${JSON.stringify(note)}${eol}`;
   const at = fieldAt(plan, block, 'notes', where);
   if (at === null) return [{ at: status.at + 1, remove: 0, insert: [line] }];
   let end = at + 1;
   while (end < block.to && /^(?:$|[ \t]|-(?:[ \t]|$))/u.test(plan.texts[end])) end += 1;
   if (end < block.to && !/^(?:#|[\w"'][^:]*:(?![^ \t]))/u.test(plan.texts[end])) refuse(`${where} has a notes: field whose end cannot be told`);
   while (plan.texts[end - 1].trim() === '') end -= 1;
-  return plan.lines.slice(at, end).join('') === line ? [] : [{ at, remove: end - at, insert: [line] }];
+  const whole = (insert) => (plan.lines.slice(at, end).join('') === insert ? [] : [{ at, remove: end - at, insert: [insert] }]);
+  const value = uncommented(plan.texts[at].slice('notes:'.length).trim());
+  const rest = plan.texts.slice(at + 1, end);
+  if (note === '' || (rest.length === 0 && EMPTY.test(value))) return whole(line);
+  if (rest.length === 0) {
+    const old = oneLineValue(value) ?? refuse(cannotAdd(where));
+    return old.split('\n').at(-1) === note ? [] : whole(`notes: ${JSON.stringify(old ? `${old}\n${note}` : note)}${eol}`);
+  }
+  const added = addedLines(value, rest, note) ?? refuse(cannotAdd(where));
+  const item = /^ *- +(.*)$/u.exec(rest.at(-1))?.[1];
+  return rest.at(-1) === added.at(-1) || (value === '' && item && oneLineValue(uncommented(item)) === note) ? [] : [{ at: end, remove: 0, insert: added.map((text) => `${text}${eol}`) }];
+}
+
+// A field's value without the comment after it, which goes when the value changes, as a status line's does.
+const uncommented = (value) => /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?!["'])(?:(?!(?:^|\s)#).)*)(?:(?:^|\s+)#.*)?$/u.exec(value)?.[1].trim() ?? value;
+const EMPTY = /^(?:""|''|~|null|[|>][+-]?)?$/u;
+const cannotAdd = (where) => `${where} has a notes: value a line cannot be added to; planning-agent edits it, or --note '' clears it first`;
+
+// The text of a value on the field's own line: in double quotes, in single quotes, or plain. Null for any other.
+function oneLineValue(value) {
+  if (value.startsWith('"')) {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (/^'(?:[^']|'')*'$/u.test(value)) return value.slice(1, -1).replaceAll("''", "'");
+  return /^[\p{L}\p{N}]/u.test(value) && !/:(?:\s|$)|\s#/u.test(value) ? value : null;
+}
+
+// The lines that add `note` after `rest`, the lines of a list or of a `|` or `>` block. Null for any other value, and for a
+// note that would close the code fence the block stands in.
+function addedLines(value, rest, note) {
+  const first = rest.find((text) => text.trim() !== '');
+  const indent = /^ */u.exec(first)[0];
+  if (value === '' && /^ *-(?: |$)/u.test(first)) return [`${indent}- ${JSON.stringify(note)}`];
+  const text = `${indent}${note.trim()}`;
+  if (!/^[|>][+-]?$/u.test(value) || !indent || !note.trim() || fenceOf(text) || !rest.at(-1).startsWith(indent)) return null;
+  // `>` joins a line to the one before it, unless an empty line stands between.
+  return value.startsWith('>') ? ['', text] : [text];
 }
 
 // `plan` with each of `edits`, { at, remove, insert }, made: { text, changes }, with every other line as it was. A line

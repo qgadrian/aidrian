@@ -1,0 +1,5 @@
+#!/bin/sh
+# As sh beside it, for a node script. The first line of the text names the node.
+text="${0%/*}/.run/${0##*/}"
+read -r line < "$text"
+exec ${line#??} "$text" "$@"

@@ -345,10 +345,13 @@ test('readInvocation marks an invocation it reached past a word the shell may no
   const read = (line, program) => lexCommand(line).map((segment) => readInvocation(segment)).find((each) => each.program === program);
   // The command behind these may never run: a zero count, an untaken arm, an uncalled function, or a modifier bash lacks.
   for (const line of ['repeat 0 cd /w', 'repeat $n cd /w', 'noglob cd /w', 'nocorrect cd /w', '- cd /w', 'case $x in a ) cd /w ;; esac',
-    'f () { cd /w; }', 'sudo noglob cd /w', 'env -S "noglob cd" /w']) {
+    'f () { cd /w; }', 'sudo noglob cd /w', 'env -S "noglob cd" /w',
+    // `command -v` only looks the program up, and flock can exit 0 for a lock another process holds.
+    'command -v cd /w', 'env command -pV cd /w', 'builtin command -v cd /w', 'flock -n -E 0 /l cd /w', 'flock -nE0 /l cd /w', 'flock --conflict-exit-code="$E" -n /l cd /w']) {
     assert.equal(read(line, 'cd')?.uncertain, true, line);
   }
-  for (const line of ['cd /w', 'command cd /w', 'builtin command cd /w', 'builtin exec cd /w', 'sudo cd /w', '! cd /w', '(cd /w)', 'if true; then cd /w; fi']) {
+  for (const line of ['cd /w', 'command cd /w', 'builtin command cd /w', 'builtin exec cd /w', 'sudo cd /w', '! cd /w', '(cd /w)', 'if true; then cd /w; fi',
+    'command -p cd /w', 'command -- cd -v', 'flock -n -E 9 /l cd /w', 'flock -w 5 /l cd /w']) {
     assert.equal(read(line, 'cd')?.uncertain, false, line);
   }
   assert.equal(read('builtin builtin cd /w', 'builtin')?.uncertain, false, 'the builtin peel');
@@ -449,6 +452,30 @@ test('readInvocation peels setsid, doas, flock, caffeinate, and coproc', () => {
   assert.equal(programOf('coproc NAME { git push; }'), 'git');
   const shell = readInvocation(lexCommand("flock /tmp/lock -c 'git push'")[0]);
   assert.deepEqual([shell.program, ...shell.args.map((token) => token.text)], ['sh', '-c', 'git push'], 'flock -c runs a shell string');
+});
+
+test('readInvocation peels aidrian test run -- only where aidrian would run the command, and never reads past a word the shell builds there', () => {
+  const read = (line) => readInvocation(lexCommand(line).at(-1));
+  for (const lead of ['aidrian', '/opt/bin/aidrian', 'node /p/cli.mjs', 'node -- /p/cli.mjs', 'bun /p/cli.mjs', 'bun run /p/cli.mjs']) {
+    assert.deepEqual([read(`${lead} test run -- npm test`).program, read(`${lead} test run -- npm test`).behind], ['npm', null], lead);
+    // The word itself is the program, whole and never empty, so no rule takes the command for aidrian's or for nothing.
+    for (const [words, built] of [["run $'--'", '$--'], ['{run,--}', '{run,--}'], ['run $D/', '$D/'], ['run $D/aidrian', '$D/aidrian'], ['run `x`', '`'], ['$R --', '$R']]) {
+      const found = read(`${lead} test ${words} npm test`);
+      assert.deepEqual([found.program, found.word, found.dynamic, found.aliasWord], [built, built, true, null], `${lead} test ${words}`);
+      assert.equal(found.behind.program, read(`${lead} x`).program, `${lead} test ${words}`);
+    }
+  }
+  // Any other word before the script is the runner's own, and aidrian runs nothing for it.
+  for (const lead of ['node -r ./x.cjs /p/cli.mjs', 'node -- -- /p/cli.mjs', 'node run /p/cli.mjs', 'bun -- /p/cli.mjs', 'bun run run /p/cli.mjs', 'bun x.mjs /p/cli.mjs']) {
+    for (const words of ['run --', "run $'--'"]) assert.match(read(`${lead} test ${words} npm test`).program, /^(?:node|bun)$/u, `${lead} test ${words}`);
+  }
+  for (const line of ['aidrian test run', 'aidrian test run --', 'aidrian test run npm $X', 'aidrian test changed $X', 'aidrian $T run -- npm test']) {
+    assert.deepEqual([read(line).program, read(line).dynamic], ['aidrian', false], line);
+  }
+  // Behind more wrappers than are peeled, aidrian still runs the command.
+  for (const line of [`${'env '.repeat(8)}aidrian test run -- npm test`, `${'env '.repeat(4)}${'aidrian test run -- '.repeat(5)}npm test`]) {
+    assert.deepEqual([read(line).program, read(line).dynamic], ['--', true], line);
+  }
 });
 
 test('readInvocation lists the environment changes of assignments and env, in order', () => {

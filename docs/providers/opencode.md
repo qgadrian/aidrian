@@ -479,12 +479,47 @@ live definition, including instructions, permission order and request settings. 
 nor request headers enter the picker or profile metadata. After changes, apply the profile again
 while idle and select the role again. With **Native inheritance**, verify availability in OpenCode.
 
-On a confirmed coordinator root, a correction must resolve to the original direct child in the
-same directory, not a fork. Supply its original agent ID and session ID. The bridge checks the
+On a confirmed coordinator root, a correction must resolve to the original direct child.
+Supply its original agent ID and session ID. The bridge checks the
 stored agent even when the call omits the agent, rejects conflicting names or native model
 choices and never rewrites a correction or starts a replacement. Packaged children keep their
 native model behavior. Consent checks the current live role, not files on disk or the child's
 history. Do not resume across a definition change, even after confirming a new profile.
+
+The usual location is the coordinator's directory, and creation keeps it there: on OpenCode 2.6.7 a child
+created with an explicit linked directory starts in the coordinator's main checkout through the plugin and
+the HTTP creation API alike. A child reaches a linked worktree only through a native session move while it
+is idle, which the host allows into a directory inside a worktree the project has registered. Where the
+blocking route runs, it refuses every session move as `move`, so a child reaches its worktree only in a
+session whose guards leave the move tool alone.
+The linked checkout check applies only to a packaged author already at the root of such a registered
+linked Git worktree when the coordinator remains at the main checkout.
+Use the original role and child session ID together and omit any model override. The plugin
+checks the same local project, reciprocal Git registration, attached branches, matching named
+profile assignment and current model, and identical live role definitions including ordered
+permission rules at both locations. It rechecks both sessions and registration before returning.
+Forks, reverts, archived sessions, session permission overrides, native specialists and remote
+workspaces cannot use this exception. Missing evidence stops the correction.
+The registration check supports canonical paths and ordinary non-bare Git layouts.
+It declines configuration includes, worktree-specific configuration and relocated Git directories.
+
+The check never moves a session, starts a replacement or grants permissions. Native permissions
+still apply. Before continuing, the owner must verify the intended checkout, branch, reviewed
+files and outstanding authorization. Git registration alone cannot establish approval to publish.
+`node scripts/opencode-linked-child-proof.mjs` records what the host does, in a disposable project on the
+installed host, for a child created straight over the API and for one the coordinator dispatches the ordinary
+way. On OpenCode 2.6.7 both children ran in the main checkout and carried the coordinator's frozen profile,
+which this check requires of the relocated child; a session move relocated each to the linked worktree; the
+parent's correction resolved that same session, which the probe checks by session ID and not by directory;
+the check accepted it after both registration checks passed; and the child's follow-up turn ran in the linked
+checkout and read its marker rather than the main one. A third scenario corrects the relocated child with a
+model override, which this check never allows: the host refused the correction and the child took no further
+turn, so a refusal stops the work rather than only being recorded. That silence is read from the host, not from
+a clock: the probe waits for the root session, the child and the root again through
+`POST /api/experimental/session/{id}/wait`, which returns once that session's agent has stopped running, and
+reports no answer at all when a wait does not reach idle. The probe fails, naming the behavior that
+moved, when a host changes any of those answers, and reads neither a correction that returned without
+validating nor a refusal the child outlived as an acceptance.
 
 Forks cannot use inherited native
 approvals or select new ones under named profiles. Start a new orchestrator session instead.
@@ -1959,7 +1994,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   subagent ([Agents](../config.md#agents)). A start, stop, prompt, or compaction runs
   nothing for an unfinished walk.
 - A subagent's own shell names the child session in `OPENCODE_SESSION_ID`, so that command run there shows none of
-  the root session's pull requests.
+  the root session's pull requests, and a run it records is [not the root's](#runs-that-outlast-a-call).
 - A command in an OpenCode that was itself started from a Claude Code or Codex shell reads the outer host's session:
   the variables of that host stay in its environment, and detection asks OpenCode's variables last. A hook the bridge
   runs is OpenCode's by its `opencode` mark, whatever variables the process inherited. A background service that a
@@ -1975,6 +2010,24 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 - `node scripts/opencode-identity-proof.mjs` verified a direct `general` child of `build` on OpenCode 2.6.4.
   The child's `parentID` matched the root, and each shell's `OPENCODE_SESSION_ID` matched its own session.
   The [child guard probes](#child-guard-probes) also checked a resumed child and a grandchild.
+
+## Runs that outlast a call
+
+A shell call still running at `execute.after` gives the [check-run record](../hooks.md#check-runs) nothing, and neither does a
+plain background shell: its wake text calls every end `completed`, and the installed plugin does not collect the
+`shell.exited` event. Such a run never counts. Start it as `aidrian test run -- <command>`, which
+[records its own result](../hooks.md#runs-that-outlast-a-call) with the exit status aidrian saw:
+
+- In a root session the row lands in the record the pull request body rule reads, so the run counts, in the background too.
+- In a child session it does not count in the background. The shell names the child in `OPENCODE_SESSION_ID`, the hooks file
+  under the root, and nothing a command can read there names the root: the bridge learns it from the host's session API,
+  the shell's `create.before` event carries no session id to set a variable by, and the dispatch log gets a foreground
+  child's row only once that child ended. The last line on stderr names the child's session. Run a long suite in the root
+  session, or in the child's foreground with a timeout that covers it, where the hook files the row under the root.
+
+The [pull request body rule](../hooks.md#bash-rules) itself runs only with [session guards](#optional-session-guards).
+Verified by `node --test` (`test/test-run.test.mjs`) with a named root and child, not live: whether a background shell of
+the installed plugin leaves its row is unknown.
 
 ## Troubleshooting
 

@@ -29,7 +29,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before any tool call | The [agent gates](#agent-gates), when the project sets any | Claude Code, Codex, OpenCode ([opt-in](providers/opencode.md#optional-session-guards)) | yes |
 | A new turn starts: a prompt, a background agent's report, or a scheduled run | In the main session, the cancel of the `clear` [handoff continuation](handoff.md#the-clear-route) it armed, with one line, unless the prompt is the host's own clear or compact command, and one line naming the [background session](handoff.md#the-background-route) that owns the work when the session handed it off in the last 24 hours; then the [names reminder](config.md#names), when the last reply said "I" or "you" | Claude Code (cancel verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)); OpenCode (names reminder only, on root prompts) | no |
 | Before a Bash command | The [Bash rules](#bash-rules) | Claude Code, Codex, OpenCode (opt-in session tools only) | yes |
-| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
+| After a Bash command | The [session ledger](#session-ledger): a row for each pull request the command created, pushed a branch of, or acted on; and the [check-run record](#check-runs): a row for each test run the command finished, beside the one [aidrian writes for a run of its own](#runs-that-outlast-a-call) | Claude Code (verified by the hook test on a recorded result); Codex by payload fixture only ([not live](#session-ledger)); OpenCode by [live root check records](providers/opencode.md#hooks) and ledger fixtures | no |
 | Before a file edit | The [main-checkout rule](#main-checkout), when the project turns it on, then the [review-disposition rule](#review-dispositions), then the [terms rule](#terms) | Claude Code, Codex, OpenCode (opt-in); the review-disposition rule judges no `apply_patch` | yes |
 | Before `EnterWorktree` | In a subagent, a block: the tool would move the whole session into the worktree. In the main session, a block of entering an existing worktree (`path`): outside the repository's `.claude/worktrees/`, such as an `aidrian worktree new` worktree, the host asks the Human before that move whatever the permission rules say, and a session works in a linked worktree by absolute path instead | Claude Code | yes |
 | Before `AskUserQuestion` | A block when a question or option says "I", "me", "my", "you", or "your" (or a form of them, such as "I'm" or "yourself") outside code and quotes: [Names](config.md#names); and a block when a question asks whether to do more in the change at hand and an option recommends yes, as the [hand-back check](#hand-back-check) reads one | Claude Code | yes |
@@ -631,6 +631,11 @@ A quoted word that ends in `)`, such as `"$(command -v gh)"`, is a program word 
 The command behind a zsh modifier, `repeat`, or a spaced pattern or function name may never run:
 bash has no `noglob`, `repeat 0` runs nothing, and an arm may go untaken or a function uncalled.
 Those reads only refuse: a `cd` behind one moves no rule's folder, and a test run behind one adds no row to the [check-run record](#check-runs).
+`aidrian test run --` is a wrapper too: every rule judges the command behind it, at any spelling of aidrian's path and
+nested in itself, `node -- <script>` and `bun run <script>` included. Written without the `--`, or with an option, it stays
+aidrian's own command, which refuses to run anything. When the shell builds its `run` or `--`, as in
+`aidrian test run $'--' npm test`, or eight other wrappers stand before it, no rule can tell what aidrian runs: the command
+then reads as one whose program the shell builds, as `$X npm test` does.
 Four shapes still hide the program from every rule: a case pattern glued to its command (`*)git push`),
 a function head with a space inside its parentheses (`f ( ) { git push; }`),
 a zsh glob qualifier on the program path (`/usr/bin/git(N) push`), and an array assignment before the command (`x=(a b) gh pr merge 5`).
@@ -1418,6 +1423,8 @@ to a shell (`bash <<'EOF'`), function bodies and `case` arms, and commands behin
 It does not read a command run by `xargs`, `find -exec`, `eval`, a script, or text piped into a shell (`echo 'git push' | bash`),
 so `xargs git push` passes `Bash(git push)`; a `deny` list can name `Bash(xargs)`, `Bash(find)`, or `Bash(bash)` itself, and an
 `allow` list that names no shell keeps them out.
+No `deny` pattern for `git push` matches a program the shell builds, as in `$X push`, or in `aidrian test run $'--' <command>`,
+which one that names `Bash(aidrian)` still matches.
 The reason also tells the agent not to reach the same result with another tool, and to tell the human what the task needs.
 The block is [recorded](#recorded-blocks) as `agent-gates`, with that gate as its reason.
 A gate that blocks one agent run a third time for the same cause becomes a lesson for the project, not the plugin: the gates are the project's.
@@ -2538,8 +2545,9 @@ link, and only its end. Its limits:
 - A task the host never wrote an end for, as when the host itself ended, reads as running, and so does a killed one that
   printed more as it shut down, since the host's line is then not the last. An end line in the middle of the file never
   counts: a running command can print one. So an agent also stops waiting once the host says the task ended.
-- A test run the host moved to the background still leaves no row on the [check-run record](#check-runs), so a report
-  cannot claim it passed, whatever the wait printed.
+- A plain test run the host moved to the background leaves no row on the [check-run record](#check-runs), so a report
+  cannot claim it passed, whatever the wait printed. One started as `aidrian test run -- <command>`
+  [records itself](#runs-that-outlast-a-call).
 
 ## Resume cost
 
@@ -3042,7 +3050,9 @@ redirects dropped. A project's own script, such as `npm run check`, counts once 
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.
-A line of only programs that run no tests, such as git and grep, reads no config and records nothing.
+[A run aidrian started](#runs-that-outlast-a-call) records itself.
+A line of only programs that run no tests, such as git and grep, reads no config and records nothing. Nor does
+`command -v <runner>`, which only looks the runner up, or a suite behind `flock -E 0`, which can exit 0 with the suite never run.
 The folder a run ran in is the call's own when nothing before it on its line moves it, else the one the line writes out:
 `env -C <path>` on the run, or a `cd <path>` or `pushd <path>` that opens the line and that `&&` alone joins to the run.
 Any other move leaves the folder unknown, since no variable's value is read and a run may outlive a `cd` that failed:
@@ -3179,6 +3189,59 @@ no count the record can read, to say it passed and leave the count out. A run th
 the log's end in the same call: `npm test > <log> 2>&1 && tail -n 20 <log>`.
 
 `aidrian test changed` with nothing to run prints a summary of 0 tests, so its row shows no test passed and supports no claim.
+
+### Runs that outlast a call
+
+A host ends a call, or moves it to the background, once it ran for a while, and no hook on any host sees that command end.
+So aidrian runs the test itself and records how it ended, wherever the host runs aidrian (`lib/test-run.mjs`):
+
+```bash
+aidrian test run -- npm run check    # any one test run, as the record reads one
+aidrian test changed                 # records itself the same way
+```
+
+- The words after `--` run as they are, with no shell, in the current folder, their output passed through. aidrian exits
+  with the command's status: 128 plus the signal's number after a signal, 127 or 126 when it could not start.
+- It refuses, with exit 2 and nothing run, words that are not one test run by the project's config, a command that moves
+  to another folder, as `env -C <folder>` does (start aidrian there instead), and a node given options of its own. So no
+  `&&`, `sh -c`, or `VAR=value` works after the `--`: put `env VAR=value` there, or set the variable before `aidrian`.
+- A command that ended by itself adds one row, under the plain command's words, so a line of a pull request body may
+  name either form. A signal, a failed start, or the end of aidrian itself adds none, and a nonzero exit never passes.
+- The files' tree is read before and after. When it changed, the row has `filesChanged: true` and no tree, so it supports
+  no pull request body line, and the refusal says to run it again and leave the files alone. Files that changed and
+  changed back while it ran are not seen, as with any run. git reads both trees without the settings `GIT_CONFIG_COUNT`
+  and `GIT_CONFIG_PARAMETERS` give it, which still reach the command. Where git needs one to read the checkout at all, as
+  a `safe.directory` set only there, the row has no tree.
+- Its last line on stderr says the exit status, and that the run was recorded, at which tree, or why it was not:
+  `aidrian test run: exit 0, recorded as passed for session <id> at tree <id>`. A record it cannot write, as from a
+  sandbox that keeps the state folder from the shell, changes no exit status, and the line still names the tree, or says that the files changed.
+- In the foreground the hook adds its own row of the same run too. Two rows of one run support what one does: when
+  aidrian's last line says its row has no tree, every row the hook adds for that call has none either. When
+  that line names a tree and the files have changed since, the hook's row has `filesChanged: true` and no tree. A call that hides
+  that line, as with `2>/dev/null`, gets the row a plain run does, which names the tree after the run.
+- The counts read the last 32 KB of each stream. Output a process the command left running prints more than 2 seconds after
+  the command ended is lost.
+
+The row goes to the session the host names in the shell's environment, and names no agent, since no host tells a shell its
+subagent. So it supports a pull request body, and not a subagent's own final report, whose
+evidence check reads that agent's rows alone: there the subagent says "not finished", or that aidrian recorded the run.
+
+| Host | A run aidrian started, in the background or moved there | A plain run there |
+| --- | --- | --- |
+| Claude Code | Counts for the session, a subagent's run included, since its shell names the same session | Never counts, whatever `aidrian wait` printed |
+| Codex | Counts for the session, a subagent's run included, by Codex's source; a sandbox that keeps the state folder from the shell stops the record, and the last line says so | Never counts |
+| OpenCode | A root session's run counts. A child's run is filed under the child, which no check reads ([limits](providers/opencode.md#runs-that-outlast-a-call)) | Never counts |
+
+Tested by `test/test-run.test.mjs` with each session named by hand. Whether a live background run counts on each host is
+unknown: no live session has run it.
+
+What the environment can change: a shell may name another session's id, put another program first on PATH, or move
+XDG_STATE_HOME. A program put first on PATH fakes a plain foreground run the same way. A `git` put there can make the row
+name another commit's tree, which running the fake test in a checkout of that commit does today. A row under another
+session's id adds a run to that session's record, which only a claim of that session reads. Variables that point git at
+another repository, such as `GIT_DIR`, reach the command and never the trees. A config file that `GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_SYSTEM`, or `HOME` names is read as git's own, so a clean filter there can make the row name another tree, as
+one in the repository's own config does for a plain run too. All of it takes a session set on lying:
 
 An accepted residual: the record is a file the session's own user may write, so an agent that appends a row by hand
 forges evidence the checks accept. The checks stop the mistake seen live, a report written from runs that never ended,

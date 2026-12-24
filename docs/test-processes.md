@@ -16,9 +16,12 @@ it logs as the file exits, if it can. A file that started and left no row fails 
 and so does a log the script cannot read, or one removed or replaced, folder and all, after a file started: the script
 holds the log open from before the run, so it still sees the starts. A lost row never passes as a file within its budget,
 and a run that selected no test file still passes.
+Its `"other"`, of the same shape, caps the processes that are not git, such as a hook, the CLI, or a fake program: each costs
+about 135 ms against 9 ms for a git call, so one budget for both would let a file trade the cheap kind for the dear one.
 There is no budget on seconds, since one commit's time varies by more than half between runners.
 
 Each entry is 1.5 times the largest count seen for the file, rounded up to the next 50, and only a file above 300 has one.
+An `other` entry is 1.5 times that count, rounded up to the next 25, and only a file whose entry would be above the default, 100, has one.
 The counts come from one local run of the branch merged with main, since CI checks that merge, and from the pull
 request's `Tests (Node N, S/2)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,
@@ -41,6 +44,16 @@ helper does not take. So write fixture calls in the plain shape, and add a shape
 
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.
+
+## Scripts a test writes
+
+macOS checks an executable file the first time it runs: about 300 ms for a new one-line script, against 9 ms for each
+later run. So on macOS `scripts/quick-scripts.mjs`, which every test file's preload installs, writes a fake program, an executable `#!/bin/sh` or node
+script named `git`, `gh`, `claude`, or another name on its list, as a link to a file in `scripts/known-scripts/`, with the script's text beside it in `.run/`. The path, its
+arguments, `$0`, and its exit status stay the same. Write such a program with `writeFileSync` and `{ mode: 0o755 }`, or `chmodSync`, outside any repository, and add a new
+program's name to the list. Every other executable, such as a git hook or a fixture's script, is the plain file the test wrote.
+
+Linux has no such check, so CI runs every script as written. `AIDRIAN_TEST_SCRIPTS=real npm test` does that on macOS.
 
 ## Running issues without an attempt clone
 

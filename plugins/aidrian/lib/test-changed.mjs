@@ -75,6 +75,10 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
+// A file Node's runner or Jest finds as a test by its name, in any folder, or by a `__tests__` folder: `a.test.ts`,
+// `a-test.js`, `test-a.mjs`, `test.mjs`, `__tests__/a.js`. A limit counts these (closestTests).
+const COUNTED_TEST = /(?:(?:^|[/._-])(?:test|spec)|(?:^|\/)test-[^/]*|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx?$/u;
+
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
 // test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
@@ -181,11 +185,11 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
 }
 
 // The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then by name. The ones the
-// change edits and the `also` ones of `testing.changedAlso` always run, past the limit too. It counts only files named as
-// a test (NAMED_TEST): any other may be a helper with no test in it, or a test, so it always runs and takes no test's place.
+// change edits and the `also` ones of `testing.changedAlso` always run, past the limit too. It counts only files
+// named as a test (COUNTED_TEST): any other may be a helper with no test in it, or a test, so it always runs and takes no test's place.
 export function closestTests(ranks, also, limit) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);
-  const counted = [...all.keys()].filter((file) => NAMED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || (a < b ? -1 : 1));
+  const counted = [...all.keys()].filter((file) => COUNTED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || (a < b ? -1 : 1));
   const always = counted.filter((file) => all.get(file) === 0).length;
   const left = new Set(limit ? counted.slice(Math.max(limit, always)) : []);
   return { tests: [...all.keys()].filter((file) => !left.has(file)).sort(), total: all.size };

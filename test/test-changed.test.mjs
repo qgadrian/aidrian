@@ -202,6 +202,10 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
   for (const limit of [0, 7, 50]) assert.equal(kept(limit).tests.length, 7, `limit ${limit}`);
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_support.py': 'from app.models import User\n', 'tests/test_order.py': 'from factories import order\nfrom test_support import user\n' }).ranked(['app/models.py']);
   assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3 }, 'a suite named otherwise has no limit');
+  const NAMES = ['__tests__/stock.js', 'test/a-test.mjs', 'test/a.spec.ts', 'test/a_test.js', 'test/test-a.mjs', 'test/test.mjs'];
+  assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6 }, 'each name Node or Jest finds counts');
+  const helpers = ['test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
+  assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other');
 });
 
 test('a name is matched as each language writes it', () => {

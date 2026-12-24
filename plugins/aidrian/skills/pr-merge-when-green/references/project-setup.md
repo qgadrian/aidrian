@@ -40,8 +40,10 @@ and `others` the rest known so far, which may not be all:
   With the key on or off, none is one of the files the gate reads its policy from, including a folder `.aidrian.json` names.
   Only `github.autoMerge.includePolicyFiles` true on both branches too lets those policy files through.
 - `local`: this machine opted in, with `"github": { "autoMerge": { "enabled": true } }` in the main checkout's `.aidrian.local.json`,
-  which git must not track, or it has no setting and the default branch's `github.autoMerge.default` is `"on"`.
-  On a merge from another project (below), the switch must be set on: unset is off.
+  which git must not track, or, for a merge the Human asks for, it has no setting and the default branch's
+  `github.autoMerge.default` is `"on"`.
+  For a merge no Human asks for, that default stands in for nothing and the switch must be set on: unset is off.
+  On a merge from another project (below), the switch must be set on too.
 - `author`: the pull request is the gh user's own.
 - `outsider`: every comment and review on the pull request is by an owner, member, or collaborator, or by the `github.reviewer` bot.
 - `review`: nobody's latest review requests changes, and this machine's review record holds a `received` review of exactly the current head, with nothing owed. A `none_needed` record of that head counts too only when its plan's reasons are exactly "only files that cannot change behaviour" at depth `none`, and every changed file is one `github.autoMerge.unreviewedPaths` lists on both the default branch and the base (empty by default, so off), one the default branch's `review.nonBehaviour` names and its `review.ignore` does not, is `.md` or a raster image, and is no guarded file even with `includeGuardedPaths` on, no path with a folder or name that starts with `.`, no host instruction name such as `GEMINI.md` or `AGENTS.override.md`, and no test file, fixture, or golden file. Each entry matches the whole path, and a `re:` entry is anchored. The team lists only files that no AI session reads as instructions and no build, docs site, or test reads as code or as an expected result, such as Markdown a docs site parses as MDX (Docusaurus) or as VitePress pages, a README run as doctests (cargo, pytest `--doctest-glob`), or an end-to-end test's expected files: the gate cannot tell. Any other pull request that needed no review waits for the Human.

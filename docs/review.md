@@ -2101,8 +2101,12 @@ for both: the waiver's read serves merge trust.
 This machine's consent to merge with nobody there is its own switch alone, `"github": { "autoMerge": { "enabled": true } }`
 in `.aidrian.local.json` in the main checkout. The team's [`github.autoMerge.default`](config.md#auto-merge) of `"on"`
 opts a machine in only for a merge the Human asks for: it is the team's permission for every machine, and consent an
-absent file could supply could not be withdrawn by deleting that file. So on this path an absent, broken, or
-git-tracked local file is off, and removing the file withdraws the consent for every later merge.
+absent file could supply could not be withdrawn by deleting that file. [`solo`](config.md#solo) supplies it no more
+than the default does. So on this path an absent local file is off, one the plugin cannot read is off, one git tracks
+is off whatever it holds, and a misspelt switch is unset and so off; and removing the file withdraws the consent for
+every later merge. An error elsewhere in a readable, untracked file is the one case that does not withdraw it: it
+turns the other machine switches off and leaves this one as written (`machineSwitches` in
+`plugins/aidrian/lib/project.mjs`), so withdrawal is `enabled: false` or no file, never a typo.
 
 What that switch still is not: the file sits inside the checkout, the main session writes it directly
 ([the config guard](hooks.md#agent-gates) exempts the session with no agent of its own), and it records no issuer, no

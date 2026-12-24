@@ -82,7 +82,9 @@ It writes nothing at all when a symlink would take a write outside the project, 
 - `.aidrian.local.json`, when present: every source, as [Local knowledge sources](#local-knowledge-sources) describes,
   `models`, as [config.md](config.md#models) describes, `names`, as [config.md](config.md#names) describes,
   and `github.autoMerge`, the machine's auto-merge choice: `{ "enabled": true }` or `{ "enabled": false }`, or the older `"on"` or `"off"`.
-  Unset follows the team's `github.autoMerge.default`. When it turns auto-merge on and config.json `github.autoMerge.allow` is false, check prints
+  Unset follows the team's `github.autoMerge.default` for a merge the Human asks for, and is off for a merge no Human
+  asks for, which needs this machine's own `{ "enabled": true }` ([merge trust](review.md#merge-trust)).
+  When it turns auto-merge on and config.json `github.autoMerge.allow` is false, check prints
   `warning: auto-merge is on locally but the team does not allow it`, and does not fail.
   `github.unattendedWaiver`, the machine's [unattended waiver](config.md#unattended-waiver) choice, takes the same shapes, and unset is off,
   unless the team sets [`solo`](config.md#solo).

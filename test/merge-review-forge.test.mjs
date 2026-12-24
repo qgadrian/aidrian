@@ -425,6 +425,7 @@ test('for a session no Human attends, a committed github.autoMerge.default of "o
   // The team commits the default that opts a machine in, and this machine holds no local file at all: before this, the
   // absent file read as consent, so deleting it withdrew nothing. A merge no Human asks for needs this machine's word.
   const config = configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } });
+  // process-proof: the guard reads the machine's switch from the real local file in a real checkout, so the refusal needs a repository whose file this test removes
   const r = repo(t, config);
   r.record(forged());
   rmSync(path.join(r.dir, '.aidrian.local.json'));

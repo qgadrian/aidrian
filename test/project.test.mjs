@@ -177,6 +177,29 @@ test('.aidrian.local.json with an error reads "off", never "unset", so it cannot
   assert.equal(findProject(dir).localAutoMerge, 'off', 'unparsable');
 });
 
+test('.aidrian.local.json: an error elsewhere leaves an explicit auto-merge switch as written, and turns the others off', (t) => {
+  // What docs/review.md, Merge trust, and the auto-merge table claim, pinned: withdrawing this machine's consent is
+  // `enabled: false` or no file, never a typo. The other machine switches read "off" on any error in the file, and an
+  // unset auto-merge switch does too, so only an explicit one survives one.
+  const dir = tempDir(t);
+  // A repository of its own, since an on switch is kept only by git's answer that the file is untracked.
+  // process-proof: the switch reader asks real git whether the file is tracked, so only a real repository shows which errors leave an explicit switch standing
+  execFileSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' });
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), '{"version": 1}');
+  const local = (extra) => {
+    writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify(extra));
+    return findProject(dir);
+  };
+  const broken = local({ github: { autoMerge: { enabled: true } }, unattendedSignoff: 'sometimes' });
+  assert.ok(broken.errors.length > 0, broken.errors.join('\n'));
+  assert.deepEqual([broken.localAutoMerge, broken.localUnattendedSignoff], ['on', 'off'], 'the explicit switch stands; the others do not');
+  const withdrawn = local({ github: { autoMerge: { enabled: false } }, unattendedSignoff: 'sometimes' });
+  assert.equal(withdrawn.localAutoMerge, 'off', 'withdrawal holds through the same error');
+  const unset = local({ unattendedSignoff: 'sometimes' });
+  assert.equal(unset.localAutoMerge, 'off', 'an unset switch reads off on a broken file, so no team default is followed');
+});
+
 test('.aidrian.local.json that git tracks: a branch could carry it, so its auto-merge switch reads "off" with an error', (t) => {
   const dir = tempDir(t);
   // A temporary repository of its own: never GIT_DIR, never a real repository.

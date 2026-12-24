@@ -323,8 +323,10 @@ panel after each install and update: every hold of a session no Human attends is
 An issue's pull request merges with no one there only when (`blocker auto-merge`):
 
 - the default branch on the forge sets `github.autoMerge.allow`;
-- this machine turns auto-merge on, `"github": { "autoMerge": "on" }` in its `.aidrian.local.json`, or the team sets
-  `github.autoMerge.default` to `"on"`;
+- this machine turns auto-merge on, `"github": { "autoMerge": { "enabled": true } }` in its `.aidrian.local.json`.
+  A run's merges are merges no Human asks for, so the team's `github.autoMerge.default` does not stand in for this
+  switch, and nor does [`solo`](config.md#solo): the preflight blocks until the machine's own file says it
+  ([merge trust](review.md#merge-trust));
 - the default branch lists `github.requiredChecks`, since a merge with none waits on no CI.
 
 The repository needs an active CI workflow that runs on pull requests (`blocker ci`).

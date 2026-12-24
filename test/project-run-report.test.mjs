@@ -631,9 +631,11 @@ test('preflight blocks a machine with no auto-merge switch, whatever the team co
   // for and stands in for nothing here: consent an absent file supplies cannot be withdrawn by deleting the file, so the
   // machine's own switch is the only word that counts and the preflight names it before the run starts.
   const config = { ...READY.config, github: { ...READY.config.github, autoMerge: { allow: true, default: 'on' } } };
+  // process-proof: the preflight blocker is the CLI's own exit, read from a checkout whose local file names no auto-merge switch
   const blocked = runFixture(t, { init: false, ...READY, config, local: { handoff: { background: 'on' } } }).cmd(['preflight']);
   assert.match(blocked.out.find((line) => line.startsWith('blocker auto-merge')) ?? '', /this machine has not turned auto-merge on/u, blocked.out.join('\n'));
   // The same team default with the machine's switch written is `ok auto-merge`, so the block is the absent word alone.
+  // process-proof: the same CLI exit on the same team default with the switch written, which is what makes the block the absent switch alone
   const ready = runFixture(t, { init: false, ...READY, config }).cmd(['preflight']);
   assert.ok(ready.out.includes('ok auto-merge'), ready.out.join('\n'));
 });

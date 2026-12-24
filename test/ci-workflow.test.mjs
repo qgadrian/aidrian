@@ -20,8 +20,10 @@ function requiredCheckNames() {
   return config.github.requiredChecks.filter((name) => /^Check \(Node \d+\)$/u.test(name));
 }
 
-// The `Tests (Node N, S/2)` names it requires: the shards that run the suite, named in their own right rather than
-// waited for through the aggregator, so the list changes when a matrix changes and this test says so.
+// The `Tests (Node N, S/T)` names it requires, T being however many shards the matrix runs: the shards that run the
+// suite, named in their own right rather than waited for through the aggregator, so the list changes when either axis of
+// the matrix changes and this test says so. It changed from two shards to six under PR #1191, which is why it is written
+// with no count in it.
 function requiredTestNames() {
   const config = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/config.json'), 'utf8'));
   return config.github.requiredChecks.filter((name) => name.startsWith('Tests ('));

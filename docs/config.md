@@ -347,8 +347,10 @@ The table is for a merge the Human asks for. For a merge no Human asks for, only
 With `default: "on"`, every machine with no local setting merges, without having chosen to, every merge the Human asks
 for, so a team sets it knowingly; it opts no machine in to a merge with nobody there.
 A local file git tracks counts as `enabled: false`, and so does one the plugin cannot read at all, whatever it holds.
-An error elsewhere in a readable, untracked file does not undo an explicit `enabled: true`: it keeps the other machine
-switches off and leaves this one as written, so withdrawing consent means `enabled: false` or no file, never a typo.
+An error elsewhere in a readable, untracked file does not undo an explicit `enabled: true`: it turns four switches off,
+the [unattended waiver](#unattended-waiver), `unattendedSignoff`, `handoff.background`, and
+[`autonomy.full`](#full-autonomy), and leaves two as written, this one and `reviewApprovals`. So withdrawing consent
+means `enabled: false` or no file, never a typo, and a file with an error is no way to turn either survivor off.
 `aidrian check` warns when the machine opts in and the team does not allow it.
 It fails when git tracks `.aidrian.local.json`, in any case, and the switch then reads `"off"`: [Setting up](project-folder.md#setting-up-and-checking).
 The switch counts only in the main checkout's file: a task worktree's own copy never turns it on or off, though its other keys apply as usual.
@@ -1652,7 +1654,9 @@ head close a flow invariant no reviewer could verify: [Sign-off by the Human](re
 An invariant of a flow's list names its approvers, GitHub logins, in `approvers`; `aidrian lint review` fails a name
 that is not one. Each machine turns the path on too, with `"reviewApprovals": "on"` in `.aidrian.local.json`;
 `"off"` or no setting keeps it off. Like the auto-merge switch, it counts only in the main checkout's untracked file,
-and a subagent may not write it ([the config guard](hooks.md#agent-gates)).
+and a subagent may not write it ([the config guard](hooks.md#agent-gates)). These two are also the switches an error
+elsewhere in that file leaves as written, where the four unattended ones read `"off"`: turning either off takes `"off"`
+or no setting, never an error ([Auto-merge](#auto-merge)).
 
 ## Review gate
 

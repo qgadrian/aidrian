@@ -2105,8 +2105,9 @@ absent file could supply could not be withdrawn by deleting that file. [`solo`](
 than the default does. So on this path an absent local file is off, one the plugin cannot read is off, one git tracks
 is off whatever it holds, and a misspelt switch is unset and so off; and removing the file withdraws the consent for
 every later merge. An error elsewhere in a readable, untracked file is the one case that does not withdraw it: it
-turns the other machine switches off and leaves this one as written (`machineSwitches` in
-`plugins/aidrian/lib/project.mjs`), so withdrawal is `enabled: false` or no file, never a typo.
+turns four switches off, the unattended waiver, `unattendedSignoff`, `handoff.background`, and `autonomy.full`, and
+leaves two as written, this one and `reviewApprovals` (`machineSwitches` in `plugins/aidrian/lib/project.mjs`). So
+withdrawal is `enabled: false` or no file, never a typo.
 
 What that switch still is not: the file sits inside the checkout, the main session writes it directly
 ([the config guard](hooks.md#agent-gates) exempts the session with no agent of its own), and it records no issuer, no

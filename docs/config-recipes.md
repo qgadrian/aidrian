@@ -89,7 +89,8 @@ Machine switch, in `.aidrian.local.json`:
 switch is left to write: a merge no Human asks for rests on this machine's own word, and no committed key, `solo` and
 `github.autoMerge.default` included, supplies it ([Merge trust](review.md#merge-trust)).
 A local `"off"`, or a local file that git tracks or that the plugin cannot read, still wins on that machine. An error
-elsewhere in a readable, untracked file keeps those three switches off and leaves the auto-merge switch as written.
+elsewhere in a readable, untracked file turns those three off and leaves the auto-merge switch, and `reviewApprovals`,
+as written.
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
 for the Human at a floor; a team adds the key when it wants that. Without it, a domain whose unreviewed decisions reach

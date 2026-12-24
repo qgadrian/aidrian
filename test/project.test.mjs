@@ -177,10 +177,12 @@ test('.aidrian.local.json with an error reads "off", never "unset", so it cannot
   assert.equal(findProject(dir).localAutoMerge, 'off', 'unparsable');
 });
 
-test('.aidrian.local.json: an error elsewhere leaves an explicit auto-merge switch as written, and turns the others off', (t) => {
+test('.aidrian.local.json: an error elsewhere leaves an explicit auto-merge switch and reviewApprovals as written, and turns the four unattended switches off', (t) => {
   // What docs/review.md, Merge trust, and the auto-merge table claim, pinned: withdrawing this machine's consent is
-  // `enabled: false` or no file, never a typo. The other machine switches read "off" on any error in the file, and an
-  // unset auto-merge switch does too, so only an explicit one survives one.
+  // `enabled: false` or no file, never a typo. Two switches survive an error elsewhere in a readable, untracked file,
+  // an explicit `autoMerge` and `reviewApprovals`, and four do not: the unattended waiver, `unattendedSignoff`,
+  // `handoff.background`, and `autonomy.full` (machineSwitches). An unset `autoMerge` reads off on such a file, so no
+  // team default is followed from one either.
   const dir = tempDir(t);
   // A repository of its own, since an on switch is kept only by git's answer that the file is untracked.
   // process-proof: the switch reader asks real git whether the file is tracked, so only a real repository shows which errors leave an explicit switch standing
@@ -191,12 +193,24 @@ test('.aidrian.local.json: an error elsewhere leaves an explicit auto-merge swit
     writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify(extra));
     return findProject(dir);
   };
-  const broken = local({ github: { autoMerge: { enabled: true } }, unattendedSignoff: 'sometimes' });
+  const switches = ({ localAutoMerge, localReviewApprovals, localUnattendedWaiver, localUnattendedSignoff, localHandoffBackground, localFullAutonomy }) => ({
+    autoMerge: localAutoMerge, reviewApprovals: localReviewApprovals, unattendedWaiver: localUnattendedWaiver,
+    unattendedSignoff: localUnattendedSignoff, handoffBackground: localHandoffBackground, fullAutonomy: localFullAutonomy,
+  });
+  const on = { github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, reviewApprovals: 'on', unattendedSignoff: 'on', handoff: { background: 'on' }, autonomy: { full: { enabled: true } } };
+  assert.deepEqual(
+    switches(local(on)), { autoMerge: 'on', reviewApprovals: 'on', unattendedWaiver: 'on', unattendedSignoff: 'on', handoffBackground: 'on', fullAutonomy: 'on' },
+    'with no error, every switch is as written',
+  );
+  const broken = local({ ...on, unattendedSignoff: 'sometimes' });
   assert.ok(broken.errors.length > 0, broken.errors.join('\n'));
-  assert.deepEqual([broken.localAutoMerge, broken.localUnattendedSignoff], ['on', 'off'], 'the explicit switch stands; the others do not');
-  const withdrawn = local({ github: { autoMerge: { enabled: false } }, unattendedSignoff: 'sometimes' });
+  assert.deepEqual(
+    switches(broken), { autoMerge: 'on', reviewApprovals: 'on', unattendedWaiver: 'off', unattendedSignoff: 'off', handoffBackground: 'off', fullAutonomy: 'off' },
+    'an error elsewhere turns four off and leaves two as written',
+  );
+  const withdrawn = local({ ...on, github: { autoMerge: { enabled: false } }, unattendedSignoff: 'sometimes' });
   assert.equal(withdrawn.localAutoMerge, 'off', 'withdrawal holds through the same error');
-  const unset = local({ unattendedSignoff: 'sometimes' });
+  const unset = local({ ...on, github: {}, unattendedSignoff: 'sometimes' });
   assert.equal(unset.localAutoMerge, 'off', 'an unset switch reads off on a broken file, so no team default is followed');
 });
 

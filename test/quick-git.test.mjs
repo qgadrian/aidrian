@@ -1,12 +1,15 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
+import { PASS, settings } from '../scripts/quick-repository.mjs';
 
 const OFF = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
 // A variable the quick calls do not know, so git itself runs.
@@ -182,7 +185,8 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
     ['another index', ['add', '.'], null, { GIT_INDEX_FILE: path.join(base, 'index') }],
     ['a fake git', ['rev-parse', 'HEAD'], (dir) => start(COMMIT, dir), { PATH: `${fake}${path.delimiter}${process.env.PATH}` }],
     ['input', ['rev-parse', 'HEAD'], (dir) => start(COMMIT, dir), {}, { input: '' }],
-    ['the plugin`s own call', [...GATE_CONFIG, 'rev-parse', 'HEAD'], (dir) => start(COMMIT, dir)],
+    ['a write of the plugin', [...GATE_CONFIG, 'update-ref', 'refs/remotes/origin/main', 'HEAD'], (dir) => start(COMMIT, dir)],
+    ['a read with one of the plugin`s settings missing', [...GATE_CONFIG.slice(2), 'rev-parse', '--show-toplevel'], null],
   ];
   for (const [what, args, before, env = {}, { sub = '.', ...options } = {}, status = 0] of cases) {
     const dir = plain();
@@ -191,4 +195,152 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
     // git takes a path in its own folder with no error on some versions, and stages nothing.
     assert.deepEqual([answer.quick, answer.status], [false, status ?? answer.status], `${what}: ${answer.err}`);
   }
+});
+
+test('a fake git that a relative or an empty PATH entry finds from the call`s folder runs', OFF, (t) => {
+  const base = folder(t);
+  for (const [entry, at] of [['bin', 'bin/git'], ['', 'git']]) {
+    const dir = path.join(base, entry || 'here');
+    // Under another name and linked, so it stays the plain file written here (scripts/quick-scripts.mjs).
+    write(dir, { 'fake.sh': '#!/bin/sh\necho fake\n', 'bin/kept': '' });
+    chmodSync(path.join(dir, 'fake.sh'), 0o755);
+    symlinkSync(path.join(dir, 'fake.sh'), path.join(dir, at));
+    assert.deepEqual(start(['init', '-q', 'new'], dir, { PATH: `${entry}${path.delimiter}${process.env.PATH}` }), { quick: false, status: 0, out: 'fake\n', err: '' }, `PATH entry "${entry}"`);
+  }
+});
+
+test('a fake git put into a folder already on PATH runs', OFF, (t) => {
+  const dir = folder(t);
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const kept = process.env.PATH;
+  t.after(() => { process.env.PATH = kept; });
+  process.env.PATH = `${bin}${path.delimiter}${kept}`;
+  assert.equal(start(['init', '-q', 'one'], dir).quick, true);
+  write(dir, { 'fake.sh': '#!/bin/sh\necho fake\n' });
+  chmodSync(path.join(dir, 'fake.sh'), 0o755);
+  symlinkSync(path.join(dir, 'fake.sh'), path.join(bin, 'git'));
+  assert.deepEqual(start(['init', '-q', 'two'], dir), { quick: false, status: 0, out: 'fake\n', err: '' });
+});
+
+test('a setting with more space than git writes goes to git, which drops it', () => {
+  const url = 'https://example.com/o/r.git';
+  const text = (value) => `[remote "origin"]\n\turl =${value}\n`;
+  assert.equal(settings(text(` ${url}`)).get('remote.origin.url'), url);
+  for (const value of [`   ${url}`, ` \t${url}`, ` ${url} `]) assert.throws(() => settings(text(value)), (error) => error === PASS, JSON.stringify(value));
+});
+
+test('each read of the plugin answered in process gives what git itself gives', OFF, (t) => {
+  const base = folder(t);
+  const dir = path.join(base, 'one');
+  const commit = (files, message) => {
+    write(dir, files);
+    start(['add', '.'], dir);
+    assert.equal(start(['commit', '-q', '-m', message], dir).quick, true);
+    return start(['rev-parse', 'HEAD'], dir).out.trim();
+  };
+  // Both answers to one read, the same; `quick` says whether git may run for it.
+  const same = (args, quick = true, where = dir) => {
+    const [mine, real] = [start([...GATE_CONFIG, ...args], where), start([...GATE_CONFIG, ...args], where, REAL)];
+    assert.deepEqual([mine.quick, mine.status, mine.out, mine.err], [quick, real.status, real.out, real.err], args.join(' '));
+    assert.equal(real.quick, false);
+  };
+  const PLACE = [
+    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir', '--show-toplevel'], ['rev-parse', '--show-prefix'], ['rev-parse', '--show-toplevel'],
+    ['worktree', 'list', '--porcelain'], ['remote'], ['symbolic-ref', '--quiet', 'HEAD'], ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'],
+    ['config', '--get', 'remote.origin.url'], ['config', '--local', '--no-includes', '--get-all', 'remote.origin.url'], ['config', 'user.name'],
+    ['config', '--get-regexp', '^remote\\..*\\.url$'], ['config', '--get-regexp', '^credential\\..*helper$'],
+    ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}'], ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}'],
+  ];
+  start(['init', '-q', '-b', 'main', dir], base);
+  for (const args of PLACE) same(args);
+  const first = commit({ 'a.txt': 'é\n', 'a/b/c.txt': 'c\n', 'a-b': 'x', 'lib/x y': '' }, 'first');
+  start(['remote', 'add', 'upstream', 'https://github.com/acme/other.git'], dir);
+  start(['remote', 'add', 'origin', 'https://github.com/acme/notes.git'], dir);
+  start(['update-ref', 'refs/remotes/origin/main', 'HEAD'], dir);
+  const second = commit({ 'a.txt': 'two\n' }, 'second\n\nparent of nothing');
+  truth(dir, 'switch', '-q', '-c', 'side', first);
+  const side = commit({ side: 's' }, 'side');
+  for (const args of PLACE) same(args);
+  for (const name of [first, `${first}^{commit}`, `${first}^{tree}`, 'HEAD', 'HEAD^{tree}', 'refs/heads/main', 'refs/heads/gone', 'refs/heads/gone^{commit}']) same(['rev-parse', '--verify', '--quiet', name]);
+  for (const file of ['a.txt', 'a/b/c.txt', 'lib/x y']) for (const args of [['show', `${first}:${file}`, '--'], ['show', `HEAD:./${file}`, '--'], ['cat-file', '-p', `${first}:${file}`]]) same(args);
+  for (const flag of ['-e', '-t']) for (const file of ['a.txt', 'a/b']) same(['cat-file', flag, `refs/heads/main:${file}`]);
+  for (const file of ['a.txt', 'a', 'a/b', 'a/b/c.txt', 'a.txt/no', 'gone']) for (const more of [[], ['--full-tree']]) same(['ls-tree', '-z', ...more, '--name-only', first, '--', file]);
+  same(['ls-tree', '-r', '--name-only', '-z', second]);
+  const marked = commit({ 'n.md': 'a mark:here\n', 'a/deep.md': '\0mark:here', 'other.md': 'mark', 'n.txt': 'mark:here' }, 'marked');
+  for (const at of [marked, 'HEAD', first]) for (const pattern of ['*.md', '*.txt']) same(['grep', '-l', '-z', '-F', 'mark:here', at, '--', pattern]);
+  for (const flags of [[], ['--all'], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
+  truth(dir, 'config', 'remote.origin.pushurl', 'https://github.com/acme/push.git');
+  for (const flags of [[], ['--push', '--all']]) same(['remote', 'get-url', ...flags, 'origin']);
+
+  // Git's own to answer, whatever it says.
+  mkdirSync(path.join(dir, 'in'));
+  same(['rev-parse', '--show-prefix'], false, path.join(dir, 'in'));
+  // The `..` after a link is the folder above what the link leads to, here another repository.
+  start(['init', '-q', path.join(base, 'far')], base);
+  mkdirSync(path.join(base, 'far/deep'));
+  symlinkSync(path.join(base, 'far/deep'), path.join(dir, 'link'));
+  same(['rev-parse', '--show-toplevel'], false, `${dir}/link/..`);
+  rmSync(path.join(dir, 'link'));
+  for (const args of [['show', `${first}:gone`, '--'], ['show', `${first}:a`, '--'], ['show', `${first}:../a.txt`, '--'], ['cat-file', '-e', `${first}:gone`], ['remote', 'get-url', 'gone'],
+    ['rev-parse', '--verify', '--quiet', `${'1'.repeat(40)}^{commit}`], ['rev-parse', '--verify', '--quiet', 'main'], ['ls-tree', '-z', '--name-only', first, '--', 'a/'], ['config', '--get', 'core.hooksPath'],
+    ['rev-parse', '--verify', '--quiet', 'refs/heads/a\nb'], ['merge-base', second, side], ['merge-base', '--is-ancestor', first, side]]) same(args, false);
+  // Objects that unpack and are not what they say, each under its own right id.
+  const made = [];
+  const put = (type, body, length = body.length) => {
+    const bytes = Buffer.concat([Buffer.from(`${type} ${length}\0`), Buffer.from(body, 'latin1')]);
+    const id = createHash('sha1').update(bytes).digest('hex');
+    const file = `.git/objects/${id.slice(0, 2)}/${id.slice(2)}`;
+    write(dir, { [file]: deflateSync(bytes) });
+    made.push(path.join(dir, file));
+    return id;
+  };
+  const by = 'author t <t@example.com> 1700000000 +0000\ncommitter t <t@example.com> 1700000000 +0000\n\nx\n';
+  const holding = (tree) => put('commit', `tree ${tree}\n${by}`);
+  const record = `100644 a\0${'\x01'.repeat(20)}`;
+  const broken = {
+    'no end of a name': holding(put('tree', `100644 ${'a'.repeat(30)}`)), 'a cut id': holding(put('tree', record.slice(0, -1))), 'an empty name': holding(put('tree', record.replace('a', ''))),
+    'a mode of letters': holding(put('tree', record.replace('100644', 'mode'))), 'a wrong length': holding(put('tree', record, record.length + 1)), 'no tree line': put('commit', by),
+  };
+  for (const [what, id] of Object.entries(broken)) assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', id], dir).quick, false, what);
+  assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', holding(put('tree', record))], dir).quick, true, 'the same record, whole');
+  // A commit whose tree is not there, and a HEAD and a ref that are links.
+  same(['rev-parse', '--verify', '--quiet', `${holding('1'.repeat(40))}^{tree}`], false);
+  for (const file of made) rmSync(file, { force: true });
+  symlinkSync('main', path.join(dir, '.git/refs/heads/linked'));
+  same(['rev-parse', '--verify', '--quiet', 'refs/heads/linked^{commit}'], false);
+  rmSync(path.join(dir, '.git/refs/heads/linked'));
+  const headText = readFileSync(path.join(dir, '.git/HEAD'), 'utf8');
+  rmSync(path.join(dir, '.git/HEAD'));
+  symlinkSync('refs/heads/main', path.join(dir, '.git/HEAD'));
+  for (const args of [['symbolic-ref', '--quiet', 'HEAD'], ['worktree', 'list', '--porcelain']]) same(args, false);
+  rmSync(path.join(dir, '.git/HEAD'));
+  writeFileSync(path.join(dir, '.git/HEAD'), headText);
+  // An answer longer than the call takes is cut by git's own run.
+  for (const [maxBuffer, quick] of [[3, true], [2, false]]) assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer }).quick, quick);
+  // A git folder that names another one for what they share.
+  writeFileSync(path.join(dir, '.git/commondir'), '.\n');
+  same(['remote'], false);
+  rmSync(path.join(dir, '.git/commondir'));
+  // A name that is no UTF-8, as git gives its bytes.
+  const blob = truth(dir, 'rev-parse', `${first}:a.txt`).trim();
+  // process-proof: only git's own mktree makes a tree whose name no file on this disk can have
+  const odd = spawnSync('git', ['mktree', '-z'], { cwd: dir, input: Buffer.concat([Buffer.from(`100644 blob ${blob}\t`), Buffer.from([0x66, 0xff, 0])]), encoding: 'utf8' }).stdout.trim();
+  const named = truth(dir, 'commit-tree', '-m', 'odd', odd).trim();
+  same(['ls-tree', '-r', '--name-only', '-z', named], false);
+  truth(dir, 'tag', '-a', '-m', 'note', 'v1', first);
+  same(['rev-parse', '--verify', '--quiet', 'refs/tags/v1^{commit}'], false);
+  truth(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  for (const args of [['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}']]) same(args, false);
+  truth(dir, 'worktree', 'add', '-q', '--detach', path.join(base, 'two'));
+  same(['worktree', 'list', '--porcelain'], false);
+  same(['rev-parse', '--show-toplevel'], false, path.join(base, 'two'));
+  truth(dir, 'config', '--add', 'remote.origin.url', 'https://github.com/acme/second.git');
+  same(['remote', 'get-url', '--all', 'origin'], false);
+  truth(dir, 'config', '--unset-all', 'remote.origin.url');
+  truth(dir, 'switch', '-q', '--detach', second);
+  truth(dir, 'worktree', 'remove', path.join(base, 'two'));
+  for (const args of [['worktree', 'list', '--porcelain'], ['symbolic-ref', '--quiet', 'HEAD']]) same(args);
+  truth(dir, 'gc', '-q');
+  same(['show', `${first}:a.txt`, '--'], false);
 });

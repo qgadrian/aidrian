@@ -39,8 +39,14 @@ answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`,
 holds the two to the same ids, index, refs, logs, and config. They count as no child process.
 
 Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
-from a subfolder, a set date, or a fake `git` on `PATH`. The code under test always runs git, since the plugin's calls carry settings the
-helper does not take. So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
+from a subfolder, a set date, or a fake `git` on `PATH`. So write fixture calls in the plain shape, and add a shape to the helper only with
+its case in that test.
+
+The code under test has its own reads, known by the settings each of them carries (`lib/git.mjs` `GATE_CONFIG`), and
+`scripts/quick-reads.mjs` answers the plain ones at the top of a plain repository: where the repository is, what a full ref name or commit id
+names, a file or the names at a commit, and a remote or its URL. How commits are related stays git's, as
+[test practice](test-practice.md) asks. Every write the code under test makes runs git, and
+so does a read that git answers with a message, or one of packed objects or a linked worktree. The same test compares each with git.
 
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.

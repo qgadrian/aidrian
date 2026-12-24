@@ -34,6 +34,22 @@ export function promptCache(messages, session, lifetimes, now) {
   return { ttl, left: ttl - (now - at) };
 }
 
+// Whether OpenCode's built-in context caps resolved this model's window, by the figures each plugin writes: a `claude`
+// family held at exactly 432,000, or a `gpt` family at one of Codex's own ceilings with the context narrowed to that
+// input plus the output. The equation alone is not enough, since an uncapped GPT catalog window satisfies it too
+// (922,000 input + 128,000 output = 1,050,000 context), so only these ceilings count, and a `gpt` model the plugin
+// capped to a smaller cost tier instead goes unlabelled. Neither plugin keeps the original window, so a capped figure
+// can only be labelled, never read past. docs/providers/opencode.md#built-in-context-caps.
+export const CLAUDE_CONTEXT_CAP = 432_000;
+export const OPENAI_INPUT_CAPS = [272_000, 500_000];
+export function cappedWindow(model) {
+  const { context, input = 0, output = 0 } = model?.limit ?? {};
+  const family = model?.family;
+  if (typeof family !== 'string') return false;
+  if (family.startsWith('claude')) return context === CLAUDE_CONTEXT_CAP;
+  return family.startsWith('gpt') && OPENAI_INPUT_CAPS.includes(input) && context === input + output;
+}
+
 // Match OpenCode's current turn, including completed compactions and reverts.
 export function contextUsage(messages, models, boundary) {
   for (const message of replies(messages, boundary)) {
@@ -53,7 +69,7 @@ export function contextUsage(messages, models, boundary) {
       const rate = cache.read * 100 / prompt;
       cached = rate >= 99 ? Math.floor(rate * 10) / 10 : Math.round(rate);
     }
-    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0 };
+    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capped: cappedWindow(model) };
   }
 }
 
@@ -74,7 +90,9 @@ export function meterVisible(context, sessionTokens, cost) {
   return Boolean(context || sessionTokens || cost > 0);
 }
 
-export function tokenLabel({ tokens, capacity }) {
+// The capacity is OpenCode's resolved window, so a capped one says so rather than passing for the model's own.
+export function tokenLabel({ tokens, capacity, capped }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
-  return `${compact.format(tokens)}${total} tokens`;
+  const cap = capacity && capped ? ' · OpenCode cap' : '';
+  return `${compact.format(tokens)}${total} tokens${cap}`;
 }

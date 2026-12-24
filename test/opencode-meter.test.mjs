@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, cappedWindow, CLAUDE_CONTEXT_CAP, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -42,12 +42,43 @@ test('context or positive spend alone shows the meter without adding session tok
 
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);
-  assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false });
+  assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capped: false });
   assert.equal(tokenLabel(usage), '1K / 10K tokens');
   assert.equal(contextUsage([reply], []).percent, undefined);
   const cold = { ...reply, tokens: { ...reply.tokens, cache: { read: 0, write: 0 } } };
   assert.equal(contextUsage([cold], []).cached, undefined);
   assert.equal(contextUsage([reply, cold], []).cold, true);
+});
+
+test("a window OpenCode's context caps resolved is labelled, and no other", () => {
+  // The signature each built-in plugin writes, live on 2.6.7: docs/providers/opencode.md#built-in-context-caps.
+  const capped = [
+    { family: 'claude-opus', limit: { context: CLAUDE_CONTEXT_CAP, output: 0 } },
+    { family: 'claude-sonnet', limit: { context: 432_000 } },
+    { family: 'gpt-astra', limit: { context: 400_000, input: 272_000, output: 128_000 } },
+    { family: 'gpt-sol', limit: { context: 628_000, input: 500_000, output: 128_000 } },
+  ];
+  const free = [
+    undefined,
+    { limit: { context: 432_000 } },
+    { family: 'claude-opus', limit: { context: 1_000_000, output: 0 } },
+    { family: 'claude-opus', limit: { context: 200_000, output: 0 } },
+    // An uncapped family whose context happens to be its input plus its output.
+    { family: 'hy-flash-free', limit: { context: 400_000, input: 272_000, output: 128_000 } },
+    // The uncapped GPT catalog window satisfies the equation too, so the ceiling itself has to match.
+    { family: 'gpt-astra', limit: { context: 1_050_000, input: 922_000, output: 128_000 } },
+    { family: 'gpt-astra', limit: { context: 400_000, output: 128_000 } },
+    { family: 'gpt-astra', limit: { context: 300_000, input: 272_000, output: 128_000 } },
+  ];
+  for (const model of capped) assert.equal(cappedWindow(model), true, model.family);
+  for (const model of free) assert.equal(cappedWindow(model), false, model?.family ?? 'no family');
+
+  const model = { providerID: 'provider', id: 'm', family: 'claude-opus', limit: { context: 432_000, output: 0 } };
+  const usage = contextUsage([{ ...reply, model }], [model]);
+  assert.equal(usage.capped, true);
+  assert.equal(tokenLabel(usage), '1K / 432K tokens · OpenCode cap');
+  // An unknown capacity has no window to label.
+  assert.equal(tokenLabel({ tokens: 1023, capacity: undefined, capped: true }), '1K tokens');
 });
 
 test('completed compaction and unknown revert boundaries suppress obsolete usage', () => {

@@ -190,7 +190,10 @@ test('the command reads this repository at HEAD and exits 0, through git alone a
   assert.equal(answer.ok, true);
   assert.equal(answer.rows.flatMap((row) => row.checks).length, 13);
   assert.match(answer.notes.join('\n'), /weaker than this expectation/u);
-  assert.deepEqual(calls[0].slice(0, 2), ['qgadrian/aidrian', 'main'], 'the ruleset is read once, for the default branch');
+  // The repository comes from this checkout's own remote, so the test names no owner: its shape and its branch are what matter.
+  assert.equal(calls.length, 1, 'the ruleset is read once');
+  assert.match(calls[0][0], /^[\w.-]+\/[\w.-]+$/u, 'the owner and name the forge reads take, with no host');
+  assert.equal(calls[0][1], 'main', 'for the default branch');
   // An unknown argument is a usage error, not an unsound verdict.
   t.mock.method(console, 'error', () => {});
   assert.equal(runExpectation(['--wat'], config, { forge, root: ROOT }), 3);

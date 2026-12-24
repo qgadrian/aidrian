@@ -23,7 +23,7 @@ There is no budget on seconds, since one commit's time varies by more than half 
 Each entry is 1.5 times the largest count seen for the file, rounded up to the next 50, and only a file above 300 has one.
 An `other` entry is 1.5 times that count, rounded up to the next 25, and only a file whose entry would be above the default, 100, has one.
 The counts come from one local run of the branch merged with main, since CI checks that merge, and from the pull
-request's `Tests (Node N, S/2)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
+request's `Tests (Node N, S/6)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,
 and a machine with `claude` and `codex` on PATH, which runs more of `test/hosts.test.mjs`.
 

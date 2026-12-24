@@ -53,7 +53,7 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 - A pull request never changes the version: the release workflow raises it on main after the merge, at the level
   the pull request's Conventional Commit title calls for ([Versions](contributing.md#versions)).
 - `aidrian test changed` passes before a push; CI runs the commands of `npm run check` on the pushed head, the tests in
-  two jobs a Node version ([Build and check](contributing.md#build-and-check)), and every `Check (Node N)` is green before ready.
+  six jobs a Node version ([Build and check](contributing.md#build-and-check)), and every `Check (Node N)` is green before ready.
 - On Claude Code and Codex, the session that opens a pull request owns it to the end: it runs the review loop, marks it
   ready, and merges it through `pr-auto-merge` once every review signed off and every check is `SUCCESS`, without asking Adrian.
   Where that gate or the [merge guard](hooks.md#merge-guard) refuses, as for a guarded path such as a workflow,

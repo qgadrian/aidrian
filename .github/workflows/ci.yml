@@ -14,20 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 # The commands of `npm run check`, in jobs that run at once: `npm run check:static` in one job a Node version, and the
-# test files in two shards a Node version. Each of those jobs that passed uploads a record of it, kept the 30 days GitHub
+# test files in six shards a Node version. Each of those jobs that passed uploads a record of it, kept the 30 days GitHub
 # lets a failed job be rerun in, since a partial rerun's checks read the earlier jobs' records. `Check (Node N)`, the
 # name the required checks list, passes only when all of them passed and it finds every one's record: a matrix job's
 # result can read success when one of its jobs was cancelled before a runner took it, so the result alone is not proof.
 jobs:
   test:
-    name: Tests (Node ${{ matrix.node }}, ${{ matrix.shard }}/2)
+    name: Tests (Node ${{ matrix.node }}, ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 7
     strategy:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,7 +52,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           # On one Node version git answers every call, also the fixture calls scripts/quick-git.mjs answers on the others.
           AIDRIAN_TEST_GIT: ${{ matrix.node == 22 && 'real' || 'quick' }}
-        run: npm test -- --test-shard="$SHARD/2"
+        run: npm test -- --test-shard="$SHARD/6"
 
       - name: Require real OpenCode package registration
         shell: bash
@@ -154,9 +154,13 @@ jobs:
           STATIC: ${{ needs.static.result }}
           PASSED: ${{ runner.temp }}/passed
           RECORDS: >-
-            passed-tests-node22-shard1 passed-tests-node22-shard2 passed-tests-node24-shard1 passed-tests-node24-shard2
-            passed-tests-node26-shard1 passed-tests-node26-shard2 passed-static-node22 passed-static-node24
-            passed-static-node26
+            passed-tests-node22-shard1 passed-tests-node22-shard2 passed-tests-node22-shard3
+            passed-tests-node22-shard4 passed-tests-node22-shard5 passed-tests-node22-shard6
+            passed-tests-node24-shard1 passed-tests-node24-shard2 passed-tests-node24-shard3
+            passed-tests-node24-shard4 passed-tests-node24-shard5 passed-tests-node24-shard6
+            passed-tests-node26-shard1 passed-tests-node26-shard2 passed-tests-node26-shard3
+            passed-tests-node26-shard4 passed-tests-node26-shard5 passed-tests-node26-shard6
+            passed-static-node22 passed-static-node24 passed-static-node26
         run: |
           echo "Tests: $TESTS. Static checks: $STATIC."
           failed=0

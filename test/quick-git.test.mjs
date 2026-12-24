@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -239,10 +239,14 @@ test('each read of the plugin answered in process gives what git itself gives', 
     assert.equal(start(['commit', '-q', '-m', message], dir).quick, true);
     return start(['rev-parse', 'HEAD'], dir).out.trim();
   };
-  // Both answers to one read, the same; `quick` says whether git may run for it.
+  // Both answers to one read, the same. With `quick` false the read must reach git, whose answer needs no second one.
   const same = (args, quick = true, where = dir) => {
-    const [mine, real] = [start([...GATE_CONFIG, ...args], where), start([...GATE_CONFIG, ...args], where, REAL)];
-    assert.deepEqual([mine.quick, mine.status, mine.out, mine.err], [quick, real.status, real.out, real.err], args.join(' '));
+    const mine = start([...GATE_CONFIG, ...args], where);
+    assert.equal(mine.quick, quick, args.join(' '));
+    // A git that never started leaves no exit status.
+    if (!quick) return assert.equal(typeof mine.status, 'number', args.join(' '));
+    const real = start([...GATE_CONFIG, ...args], where, REAL);
+    assert.deepEqual([mine.status, mine.out, mine.err], [real.status, real.out, real.err], args.join(' '));
     assert.equal(real.quick, false);
   };
   const PLACE = [
@@ -310,6 +314,22 @@ test('each read of the plugin answered in process gives what git itself gives', 
   symlinkSync('main', path.join(dir, '.git/refs/heads/linked'));
   same(['rev-parse', '--verify', '--quiet', 'refs/heads/linked^{commit}'], false);
   rmSync(path.join(dir, '.git/refs/heads/linked'));
+  // A remote's HEAD that is a link, then one that is a folder.
+  const remoteHead = path.join(dir, '.git/refs/remotes/origin/HEAD');
+  for (const make of [() => symlinkSync('refs/remotes/origin/main', remoteHead), () => mkdirSync(remoteHead)]) {
+    make();
+    same(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], false);
+    rmSync(remoteHead, { recursive: true });
+  }
+  // What should be a folder of the repository and is a file.
+  for (const name of ['objects', 'refs']) {
+    const at = path.join(dir, '.git', name);
+    renameSync(at, `${at}-kept`);
+    writeFileSync(at, '');
+    for (const args of [['remote'], ['rev-parse', '--show-toplevel']]) same(args, false);
+    rmSync(at);
+    renameSync(`${at}-kept`, at);
+  }
   const headText = readFileSync(path.join(dir, '.git/HEAD'), 'utf8');
   rmSync(path.join(dir, '.git/HEAD'));
   symlinkSync('refs/heads/main', path.join(dir, '.git/HEAD'));

@@ -20,6 +20,15 @@ function requiredCheckNames() {
   return config.github.requiredChecks.filter((name) => /^Check \(Node \d+\)$/u.test(name));
 }
 
+// The `Tests (Node N, S/T)` names it requires, T being however many shards the matrix runs: the shards that run the
+// suite, named in their own right rather than waited for through the aggregator, so the list changes when either axis of
+// the matrix changes and this test says so. It changed from two shards to six under PR #1191, which is why it is written
+// with no count in it.
+function requiredTestNames() {
+  const config = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/config.json'), 'utf8'));
+  return config.github.requiredChecks.filter((name) => name.startsWith('Tests ('));
+}
+
 // A job's name with ${{ matrix.<key> }} replaced from `values`.
 const expand = (name, values) => name.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/gu, (_, key) => String(values[key]));
 
@@ -128,6 +137,14 @@ test('the Check names over matrix.node are the Check (Node N) checks .aidrian/co
   const names = jobs.check.strategy.matrix.node.map((node) => expand(jobs.check.name, { node }));
   assert.deepEqual(names.sort(), requiredCheckNames().sort());
   for (const id of Object.keys(jobs)) assert.deepEqual(jobs[id].strategy.matrix.node, jobs.check.strategy.matrix.node, `${id} runs every Node version`);
+});
+
+test('every Tests shard of the matrix is a check .aidrian/config.json requires by name', async () => {
+  const { jobs } = await ciWorkflow();
+  const { matrix } = jobs.test.strategy;
+  const names = matrix.node.flatMap((node) => matrix.shard.map((shard) => expand(jobs.test.name, { node, shard })));
+  // A shard added to either axis is a check nothing waits for until it is named here: that drift is the point of naming them.
+  assert.deepEqual(names.sort(), requiredTestNames().sort(), 'name every shard in github.requiredChecks, as the forge reports it');
 });
 
 test('the test shards are 1..N, and N is the total in the job name and in --test-shard', async () => {

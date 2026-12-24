@@ -2107,16 +2107,17 @@ Human's sign-offs, so the gate says what it knows and stops, which is the strict
 `aidrian pr auto-merge --standalone` is how a caller that is no agent session says so. It authorizes no merge and lifts
 no refusal; it changes the sentence, and it is the seam a later local grant would attach to. The refusal names no
 command and no shell: a stop that needs the Human is asked in the session, and this gate has no such question of its own
-to name, so it says what is missing and stops. Its sentence says which verification was skipped, and never that this row
-is what stopped the merge: the gate refuses at the first row that holds, but it goes on to run the checkout and path
-checks even after a host refusal, which replace the primary reason with `checks` or `paths`, and the same sentence is
-read among `others` when another row refused first. `reason` is the field that names the stop. The checks that follow
-this row, the author, the outsiders and the review record among them, did not run on such an answer, and the refusals it
-lists are only those it could reach without further forge reads, which is why the answer also carries
-`othersComplete: false`. Every one of them can be resolved while an outsider's comment is still
-unread or the review of that head is incomplete, so whoever merges verifies those checks and the head independently of
-this answer. The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among
-the others.
+to name, so it says what is missing and stops. Its sentence describes the answer and nothing about what ran,
+and it points at the refusal the answer opens with, which is the one that stopped the merge in every reading: the gate
+refuses at the first row that holds, but it goes on to run the checkout and path checks even after a host refusal, which
+replace the primary reason with `checks` or `paths`; the same sentence is read among `others` when another row refused
+first; and the plain answer prints no field names at all, so no field is named in it. The rest of the answer lists
+refusals rather than results. An entry's absence is therefore no evidence either way: a check that ran and found nothing
+is absent from the list, as the review record is on a passing record, while a check that cannot tell is left out as
+well, which is why the list says of itself that it may not be all (`othersComplete: false`, and "which may not be all"
+in the plain answer). Every listed refusal can be resolved while an outsider's comment is still unread or the review of
+that head is incomplete, so whoever merges confirms the merge's conditions, and the head, independently of this answer.
+The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among the others.
 
 **What an identity check here does not establish.** Both the host's mark and the session id are read from the calling
 process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as

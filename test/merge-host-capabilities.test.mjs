@@ -67,7 +67,7 @@ test('a recognised host that delivers the guard is still refused when the sessio
 // which replace the primary reason with `checks` or `paths` (pr-auto-merge.mjs, the `reason !== 'team'` block). An
 // operator then reads a path refusal beside a sentence that claimed the gate stopped at the host row. The sentence now
 // states which verification was skipped and leaves `reason` to name what stopped the merge.
-test('the host row\'s sentence never claims to be what stopped the merge, and says which verification was skipped', (t) => {
+test('the host row\'s sentence never claims to be what stopped the merge, and points at the refusal the answer opens with', (t) => {
   // process-proof: the reason the gate lands on is read over a real project's committed config and origin, so a secondary sentence is observed where a session would see it rather than where a stub arranged it.
   const r = repo(t);
   r.record((state) => {
@@ -89,7 +89,7 @@ test('the host row\'s sentence never claims to be what stopped the merge, and sa
   // It points at the refusal the answer opens with, which is the stop in either reading, and names no check as skipped:
   // R5-11 showed the same answer can report a refusal read from the review record.
   assert.match(hostWhy[0], /the refusal this answer opens with is the one that stopped the merge/u, 'the sentence points at the opening refusal');
-  assert.match(hostWhy[0], /anything this answer does not report on was not verified here/u, 'and claims only that what it does not report was unverified');
+  assert.match(hostWhy[0], /lists refusals rather than results/u, 'and describes the answer rather than what ran (R6-12)');
   assert.doesNotMatch(hostWhy[0], /did not run/u, 'and names no check as not run');
   // And the same sentence reads the same way when this row is the primary one.
   const primary = gate({ forge: cliForge(r.text).forge });
@@ -123,8 +123,43 @@ test('the host row\'s sentence names no field the plain answer lacks, and claims
     assert.doesNotMatch(why, /the review record among them, did not run|the review record.{0,40}did not run/u, `no sentence says the review record did not run: ${why}`);
   }
   // What it does say instead holds whatever the answer reports: it verified nothing it does not report on.
-  assert.match(result.why, /anything this answer does not report on was not verified here/u);
+  assert.match(result.why, /lists refusals rather than results/u);
   assert.match(result.why, /no clearance to merge/u);
+});
+
+// R6-12: the sentence read an omission as proof that a check did not run, and a listing as proof that it was complete.
+// Neither holds. `others` reports refusals, not results, so a check that ran and found nothing is absent from it - the
+// review record is the same check in both answers below, listed only when it refuses - and the list says itself that it
+// may not be all, since a check that cannot tell is left out. The sentence now says it lists refusals rather than
+// results, says nothing about which checks ran, and leaves the completeness claim to the list's own words.
+test('the host row\'s sentence reads an omission as no evidence either way, and promises no complete list', (t) => {
+  // process-proof: both answers come from the command over one real project, before and after its review record is written, so the same check is observed reported and unreported.
+  const r = repo(t);
+  const gate = () => {
+    const lines = [];
+    runAutoMergeCommand(['7', '--check', '--json'], r.project, { forge: cliForge(r.text).forge, out: { log: (line) => lines.push(line), error: assert.fail } });
+    return JSON.parse(lines[0]);
+  };
+  const unrecorded = gate();
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  const recorded = gate();
+  // The same check, read in both answers, listed only in the one where it refuses: an absence is no proof it did not run.
+  const reviews = (result) => (result.others ?? []).filter((each) => each.reason === 'review');
+  assert.equal(reviews(unrecorded).length > 0, true, `no record: the review check refuses and is listed: ${JSON.stringify(unrecorded.others)}`);
+  assert.equal(reviews(recorded).length, 0, `a passing record: the same check ran and is absent: ${JSON.stringify(recorded.others)}`);
+  for (const result of [unrecorded, recorded]) {
+    const said = [result.why, ...(result.others ?? []).map((each) => each.why)];
+    for (const why of said) {
+      assert.doesNotMatch(why, /was not verified here|did not run/u, `no sentence reads an omission as unrun: ${why}`);
+    }
+    // What it says instead, true of either answer.
+    assert.match(result.why, /lists refusals rather than results/u, 'the answer reports refusals, not results');
+    assert.match(result.why, /does not say which checks ran/u, 'and claims nothing about what ran');
+    assert.match(result.why, /may not be all/u, 'and leaves completeness to the list, which says so itself');
+    assert.equal(result.othersComplete, false, 'as the answer records');
+  }
 });
 
 // Acceptance test T7, on the environment the suite itself runs in: scripts/test-state.mjs unsets every host variable,
@@ -171,9 +206,9 @@ test('a caller with no host and no session id is refused and judged unattended, 
   // because the refusals it lists are only those the gate could reach without further forge reads: an outsider's
   // comment may be unread and the review of that head incomplete while every refusal listed is resolved.
   assert.match(flagged.result.why, /no clearance to merge/u, 'the answer is not a remedy');
-  assert.match(flagged.result.why, /anything this answer does not report on was not verified here/u, 'and says what it leaves unverified, without naming a check the same answer may report on');
-  assert.match(flagged.result.why, /without further forge reads/u, 'and why its list is partial');
-  assert.match(flagged.result.why, /verifies what it does not report, and the head, independently of it/u, 'and asks for independent verification, not a recheck of the SHA alone');
+  assert.match(flagged.result.why, /lists refusals rather than results/u, 'and describes the answer, claiming nothing about what ran');
+  assert.match(flagged.result.why, /may not be all/u, 'and leaves completeness to the list, which says so itself');
+  assert.match(flagged.result.why, /confirms the merge's conditions, and the head, independently of it/u, 'and asks for independent confirmation, not a recheck of the SHA alone');
   assert.equal(flagged.result.othersComplete, false, 'and the answer says its list may not be all');
   assert.doesNotMatch(flagged.result.why, /--standalone/u, 'and stops telling a caller that already passed it to pass it');
   assert.equal(flagged.result.command, undefined, 'and no merge command of its own');

@@ -1157,13 +1157,16 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // four ways: as the verdict's `why` when this row is the primary reason, among the `others` when another row is, after
   // a host refusal that the checkout and path checks then replaced as the primary reason (the `reason !== 'team'` block
   // below), and in the plain answer, which prints no field names at all - it opens with the refusal and lists the others
-  // as `- <reason>: <why>` (verdictLines). So it claims only what every one of those readings carries: it points at the
-  // refusal the answer opens with rather than at a field, and it names no check as skipped, since otherRefusals may
-  // report a refusal read from the review record in the same answer. It names no command and no shell either: a stop
-  // that needs the Human is asked in the session, and this gate has no such question of its own to name
-  // (test/no-terminal-handoff.test.mjs), so it says what is missing and stops. The Human's own route to a merge is the
-  // working agreement's, not a line of output here.
-  const notVerified = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, the refusals listed are only those reachable without further forge reads, and anything this answer does not report on was not verified here. It is no clearance to merge, and whoever merges verifies what it does not report, and the head, independently of it';
+  // as `- <reason>: <why>` (verdictLines). So it claims only what every one of those readings carries, and each earlier
+  // version claimed one thing more than the answer holds: that this row was the stop, that a field named it, that a
+  // named check had been skipped, and that an omission meant a check had not run. That last one is false in both
+  // directions: `others` lists refusals and not results, so a check that ran and found nothing is absent from it, as
+  // the review record is on a passing record; and a check that cannot tell is left out too, which is why the list says
+  // of itself that it may not be all (othersComplete). The sentence therefore describes the shape of the answer and
+  // nothing about what ran. It names no command and no shell either: a stop that needs the Human is asked in the
+  // session, and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what
+  // is missing and stops. The Human's own route to a merge is the working agreement's, not a line of output here.
+  const notVerified = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the rest of the answer lists refusals rather than results, so it does not say which checks ran, and the list it gives says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
   const hostLine = unproven
     ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${notVerified}`
     : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${notVerified}`;

@@ -204,7 +204,7 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
   assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3 }, 'a suite named otherwise has no limit');
   const NAMES = ['__tests__/stock.js', 'test/a-test.mjs', 'test/a.spec.ts', 'test/a_test.js', 'test/test-a.mjs', 'test/test.mjs'];
   assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6 }, 'each name Node or Jest finds counts');
-  const helpers = ['test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
+  const helpers = ['test/a-spec.mjs', 'test/a_spec.mjs', 'test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
   assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other');
 });
 

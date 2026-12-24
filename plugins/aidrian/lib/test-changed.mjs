@@ -75,9 +75,9 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
-// A file Node's runner or Jest finds as a test by its name, in any folder, or by a `__tests__` folder: `a.test.ts`,
-// `a-test.js`, `test-a.mjs`, `test.mjs`, `__tests__/a.js`. A limit counts these (closestTests).
-const COUNTED_TEST = /(?:(?:^|[/._-])(?:test|spec)|(?:^|\/)test-[^/]*|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx?$/u;
+// Of the files a change selects, the ones Node's runner or Jest finds as a test by name or by a `__tests__` folder: `a.test.ts`,
+// `a-test.js`, `test-a.mjs`, `test.mjs`, `__tests__/a.js`. A limit counts these (closestTests); TEST_FILE says which are selected.
+const COUNTED_TEST = /(?:(?:^|[/._-])test|(?:^|[/.])spec|(?:^|\/)test-[^/]*|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx?$/u;
 
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a

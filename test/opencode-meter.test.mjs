@@ -65,6 +65,10 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
     { providerID: 'openai', family: 'claude-proxy', limit: { context: 628_000, input: 500_000, output: 128_000 } },
     // A price-tier cap that lands on a recognised ceiling matches too, as an OpenRouter Sol listing does at 272,000.
     { providerID: 'openrouter', family: 'gpt-sol', limit: { context: 400_000, input: 272_000, output: 128_000 } },
+    // OpenCode identifies a GPT model by the local ID or the upstream one as well, so a listing with no family at all
+    // is still capped, and still matches, in both of its shapes.
+    { providerID: 'openrouter', id: 'gpt-6.2-sol', limit: { context: 400_000, input: 272_000, output: 128_000 } },
+    { providerID: 'openrouter', id: 'sol', modelID: 'openai/gpt-6.2-sol', limit: { context: 400_000, input: 272_000, output: 128_000 } },
     // A value match is not provenance: these two are labelled though no plugin touched them.
     { family: 'claude-opus', limit: { context: 432_000, output: 64_000 } },
     { providerID: 'openai', id: 'overridden', limit: { context: 628_000, input: 500_000, output: 128_000 } },
@@ -83,6 +87,10 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
     { family: 'gpt-4', providerID: 'openrouter', limit: { context: 128_000, input: 100_000, output: 28_000 } },
     // A context above input + output is no figure this plugin writes.
     { family: 'gpt-sol', limit: { context: 700_000, input: 500_000, output: 128_000 } },
+    // A ceiling-sized input is not enough on its own: neither plugin would have touched this listing.
+    { providerID: 'openrouter', id: 'llama-4', limit: { context: 628_000, input: 500_000, output: 128_000 } },
+    // An ID that only contains "gpt" is not one OpenCode treats as a GPT model.
+    { providerID: 'openrouter', id: 'gptx-sol', family: 'gptx', limit: { context: 400_000, input: 272_000, output: 128_000 } },
   ];
   for (const model of matches) assert.ok(matchesContextCap(model), model.family ?? model.id);
   for (const model of free) assert.equal(matchesContextCap(model), null, model?.family ?? model?.id ?? 'no family');

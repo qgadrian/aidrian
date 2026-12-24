@@ -38,8 +38,7 @@ test('registered hosts get the expected merge verdict, and a caller that proves 
 // Nothing then established which repository the session is authorized to merge in. The identity refusal is now its own,
 // and does not depend on the host being unrecognised.
 test('a recognised host that delivers the guard is still refused when the session id is missing or malformed', (t) => {
-  // process-proof: the gate is asked over a real project whose record, config and origin all pass, so the only thing
-  // left to refuse the merge is the identity itself.
+  // process-proof: the gate is asked over a real project whose record, config and origin all pass, so the identity is the only thing left that can refuse the merge.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };

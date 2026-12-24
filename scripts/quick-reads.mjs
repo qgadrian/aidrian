@@ -45,11 +45,12 @@ function entriesOf(git, id) {
   for (let at = 0; at < body.length;) {
     const space = body.indexOf(0x20, at);
     const end = body.indexOf(0, space);
-    need(space > at && end > space && end + 21 <= body.length);
+    const mode = body.toString('latin1', at, Math.max(space, at));
+    need(['100644', '100755', '120000', '40000', '160000'].includes(mode) && end > space + 1 && end + 21 <= body.length);
     const name = body.toString('utf8', space + 1, end);
     // A name that is no UTF-8 would lose its bytes.
     need(!name.includes('\ufffd'));
-    entries.push({ mode: body.toString('latin1', at, space), name, id: body.toString('hex', end + 1, end + 21) });
+    entries.push({ mode, name, id: body.toString('hex', end + 1, end + 21) });
     at = end + 21;
   }
   return entries;

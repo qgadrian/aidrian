@@ -1,10 +1,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
 
@@ -194,6 +196,18 @@ test('git itself answers whatever is not a plain call in a plain repository', OF
   }
 });
 
+test('a fake git that a relative or an empty PATH entry finds from the call`s folder runs', OFF, (t) => {
+  const base = folder(t);
+  for (const [entry, at] of [['bin', 'bin/git'], ['', 'git']]) {
+    const dir = path.join(base, entry || 'here');
+    // Under another name and linked, so it stays the plain file written here (scripts/quick-scripts.mjs).
+    write(dir, { 'fake.sh': '#!/bin/sh\necho fake\n', 'bin/kept': '' });
+    chmodSync(path.join(dir, 'fake.sh'), 0o755);
+    symlinkSync(path.join(dir, 'fake.sh'), path.join(dir, at));
+    assert.deepEqual(start(['init', '-q', 'new'], dir, { PATH: `${entry}${path.delimiter}${process.env.PATH}` }), { quick: false, status: 0, out: 'fake\n', err: '' }, `PATH entry "${entry}"`);
+  }
+});
+
 test('each read of the plugin answered in process gives what git itself gives', OFF, (t) => {
   const base = folder(t);
   const dir = path.join(base, 'one');
@@ -249,6 +263,26 @@ test('each read of the plugin answered in process gives what git itself gives', 
   for (const args of [['show', `${first}:gone`, '--'], ['show', `${first}:a`, '--'], ['show', `${first}:../a.txt`, '--'], ['cat-file', '-e', `${first}:gone`], ['remote', 'get-url', 'gone'],
     ['rev-parse', '--verify', '--quiet', `${'1'.repeat(40)}^{commit}`], ['rev-parse', '--verify', '--quiet', 'main'], ['ls-tree', '-z', '--name-only', first, '--', 'a/'], ['config', '--get', 'core.hooksPath'],
     ['rev-parse', '--verify', '--quiet', 'refs/heads/a\nb'], ['merge-base', second, side], ['merge-base', '--is-ancestor', first, side]]) same(args, false);
+  // Objects that unpack and are not what they say, each under its own right id.
+  const made = [];
+  const put = (type, body, length = body.length) => {
+    const bytes = Buffer.concat([Buffer.from(`${type} ${length}\0`), Buffer.from(body, 'latin1')]);
+    const id = createHash('sha1').update(bytes).digest('hex');
+    const file = `.git/objects/${id.slice(0, 2)}/${id.slice(2)}`;
+    write(dir, { [file]: deflateSync(bytes) });
+    made.push(path.join(dir, file));
+    return id;
+  };
+  const by = 'author t <t@example.com> 1700000000 +0000\ncommitter t <t@example.com> 1700000000 +0000\n\nx\n';
+  const holding = (tree) => put('commit', `tree ${tree}\n${by}`);
+  const record = `100644 a\0${'\x01'.repeat(20)}`;
+  const broken = {
+    'no end of a name': holding(put('tree', `100644 ${'a'.repeat(30)}`)), 'a cut id': holding(put('tree', record.slice(0, -1))), 'an empty name': holding(put('tree', record.replace('a', ''))),
+    'a mode of letters': holding(put('tree', record.replace('100644', 'mode'))), 'a wrong length': holding(put('tree', record, record.length + 1)), 'no tree line': put('commit', by),
+  };
+  for (const [what, id] of Object.entries(broken)) assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', id], dir).quick, false, what);
+  assert.equal(start([...GATE_CONFIG, 'ls-tree', '-r', '--name-only', '-z', holding(put('tree', record))], dir).quick, true, 'the same record, whole');
+  for (const file of made) rmSync(file, { force: true });
   // An answer longer than the call takes is cut by git's own run.
   for (const [maxBuffer, quick] of [[3, true], [2, false]]) assert.equal(start([...GATE_CONFIG, 'show', `${first}:a.txt`, '--'], dir, {}, { maxBuffer }).quick, quick);
   // A git folder that names another one for what they share.

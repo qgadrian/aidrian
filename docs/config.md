@@ -195,6 +195,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `testing.fullSuite` | The commands that run the whole test suite, as written: [Testing](#testing). |
 | `testing.changedCommand` | The command `aidrian test changed` gives the touched test files; `null`, the default, is `npm test --` when package.json has a test script, given only the `.js`, `.mjs`, and `.cjs` test files: [Testing](#testing). |
 | `testing.changedAlso` | The tests `aidrian test changed` adds by changed path, each entry `{ "paths": [globs], "tests": [test files] }`; `[]`, the default, adds none: [Testing](#testing). |
+| `testing.changedLimit` | How many test files `aidrian test changed` runs, the closest to the change first, with the rest left to CI. The ones the change edits, the ones `testing.changedAlso` adds, and files not named as a test always run, past the limit too. 0, the default, is no limit: [Testing](#testing). |
 | `testing.pushFirstMinutes` | How old a commit the branch's remote copy lacks may be before a full suite is refused; `0`, the default, turns the refusal off: [Testing](#testing). |
 | `knowledge.budgets.alwaysBytes` | The bytes all `always` knowledge docs may add up to: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.budgets.taggedDocBytes` | The bytes one tagged knowledge doc may have: [Knowledge budgets](#knowledge-budgets). |
@@ -3650,6 +3651,11 @@ When a changed file, a removed one included, matches one of an entry's `paths`, 
 shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
 checkout. A test there that is no file, or that the default `npm test --` does not load, such as a `.ts` one, stops the command
 with exit 2, so a rule never guards nothing in silence. Each entry runs before every push that matches it: give `**` only tests that take about a second.
+
+`testing.changedLimit` caps how many test files `aidrian test changed` runs, for a suite where one common file brings
+half of the tests ([Push first](hooks.md#push-first) gives the order). The test files the change edits, the ones
+`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit. Set it only where CI runs the whole suite on every
+pushed head, since a test past the limit then fails there and not before the push.
 
 ## Session snapshot
 

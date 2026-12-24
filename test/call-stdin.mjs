@@ -6,6 +6,7 @@ export function stdinReader(input) {
   let left = Buffer.from(input);
   return (options) => {
     const encoding = typeof options === 'string' ? options : options?.encoding;
+    if (encoding && !Buffer.isEncoding(encoding)) throw new TypeError(`no such encoding: ${encoding}`);
     const read = encoding ? left.toString(encoding) : left;
     left = Buffer.alloc(0);
     return read;

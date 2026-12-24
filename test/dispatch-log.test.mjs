@@ -14,7 +14,6 @@ import { formatReport, summarize } from '../plugins/aidrian/lib/report-agents.mj
 import { formatDocs, summarizeDocs } from '../plugins/aidrian/lib/report-docs.mjs';
 import { summarizeSessions } from '../plugins/aidrian/lib/report-sessions.mjs';
 import { parseSince } from '../plugins/aidrian/lib/report.mjs';
-import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { endedSessions } from '../plugins/aidrian/lib/jsonl.mjs';
 import { rowCostUsd } from '../plugins/aidrian/lib/model-prices.mjs';
@@ -41,7 +40,7 @@ function project(t, { stateHome = 'state' } = {}) {
   for (const entry of ['.aidrian', 'docs', '.gitignore']) cpSync(path.join(ROOT, 'examples/consumer', entry), path.join(dir, entry), { recursive: true });
   mkdirSync(path.join(base, 'tmp'));
   const env = { ...process.env, XDG_STATE_HOME: path.join(base, stateHome), TMPDIR: path.join(base, 'tmp') };
-  const state = () => commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
+  const state = () => commandCall(['state'], { cwd: dir, env }).stdout.trim();
   const log = () => {
     try {
       return readFileSync(path.join(state(), 'dispatch-log.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));

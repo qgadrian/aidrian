@@ -2,21 +2,23 @@
 // { status, stdout, stderr }, the shape a spawnSync of bin/aidrian gives with encoding 'utf8'. `options` are spawnSync's
 // `cwd`, `env`, and `input`, the text the command reads on stdin. It calls the `run` of the command's own module, so a
 // test that checks how lib/cli.mjs finds a command or answers bad arguments uses cliCall (test/cli-call.mjs) or a process.
-// It takes only the commands SYNCHRONOUS names, each of which ends before `run` returns: any other would go on in the
-// test's own folder and environment, so cliCall awaits it.
+// It runs only COMMANDS, the plugin's own handlers that end before `run` returns: any other would go on in the test's own
+// folder and environment, so cliCall awaits it.
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 
 import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { commands as checkCommands } from '../plugins/aidrian/lib/check.mjs';
 import { resetGitStall } from '../plugins/aidrian/lib/git.mjs';
 import { replaceEnv } from '../plugins/aidrian/lib/hook-io.mjs';
+import { commands as snapshotCommands } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { stdinReader } from './call-stdin.mjs';
 
-const SYNCHRONOUS = ['session', 'state'];
+const COMMANDS = { session: snapshotCommands.session, state: checkCommands.state };
 const textOf = (chunk) => (typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
 
-export function commandCall(commands, [name, ...args], { cwd = process.cwd(), env = process.env, input = '' } = {}) {
-  if (!SYNCHRONOUS.includes(name)) throw new Error(`commandCall runs ${SYNCHRONOUS.join(' and ')} alone: call aidrian ${name} with cliCall`);
+export function commandCall([name, ...args], { cwd = process.cwd(), env = process.env, input = '' } = {}) {
+  if (!Object.hasOwn(COMMANDS, name)) throw new Error(`commandCall runs ${Object.keys(COMMANDS).join(' and ')} alone: call aidrian ${name} with cliCall`);
   const stdin = stdinReader(input);
   const output = { stdout: '', stderr: '' };
   const saved = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode, stdout: process.stdout.write, stderr: process.stderr.write, exit: process.exit, readFileSync: fs.readFileSync };
@@ -44,7 +46,7 @@ export function commandCall(commands, [name, ...args], { cwd = process.cwd(), en
     fresh();
     process.chdir(cwd);
     replaceEnv(env);
-    const status = commands[name].run(args);
+    const status = COMMANDS[name].run(args);
     if (typeof status?.then === 'function') throw new Error(`aidrian ${name} runs asynchronously: call it with cliCall`);
     return { status: status ?? 0, ...output };
   } finally {

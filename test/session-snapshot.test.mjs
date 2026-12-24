@@ -6,13 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
-import { commands as snapshotCommands, DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { auditsSection, lessonsSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
 
 import { cliCall } from './cli-call.mjs';
@@ -116,7 +115,7 @@ function setup(t, { config = {}, origin = null, branch = 'main', name = 'project
     const stop = recordGh(`${log}.spawns`);
     const started = Date.now();
     try {
-      const result = commandCall(snapshotCommands, ['session', 'snapshot', ...args], { cwd, env: { ...env, ...extraEnv } });
+      const result = commandCall(['session', 'snapshot', ...args], { cwd, env: { ...env, ...extraEnv } });
       return { ...result, ms: Date.now() - started, json: jsonOf(args, result) };
     } finally {
       stop();
@@ -133,7 +132,7 @@ function setup(t, { config = {}, origin = null, branch = 'main', name = 'project
     const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
     return { ...result, ms: Date.now() - started, cpuMs: cpu && (cpu.user + cpu.system) / 1000, json: jsonOf(args, result) };
   };
-  const projectState = () => commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
+  const projectState = () => commandCall(['state'], { cwd: dir, env }).stdout.trim();
   return { base, dir, state, temp, env, run, runProcess, log, projectState };
 }
 

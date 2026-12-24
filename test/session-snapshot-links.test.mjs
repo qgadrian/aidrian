@@ -9,13 +9,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
 import { noteFrom, openStore, storeNames } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { originRepository } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
-import { commands, snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
 
 import { commandCall } from './command-call.mjs';
 
@@ -70,11 +69,11 @@ function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme
   // own variables, such as a forge token.
   const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...GIT_CONFIG_NONE, XDG_STATE_HOME: state };
   const run = (args = []) => {
-    const result = commandCall(commands, ['session', 'snapshot', ...args], { cwd: dir, env });
+    const result = commandCall(['session', 'snapshot', ...args], { cwd: dir, env });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const projectState = commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
+  const projectState = commandCall(['state'], { cwd: dir, env }).stdout.trim();
   const store = openStore(projectState, { checkouts: [], maxChain: 3 });
   const folder = (id) => {
     const made = path.join(projectState, 'sessions', id);

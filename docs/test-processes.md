@@ -98,8 +98,8 @@ runner's stdin never closes, so the read would hang the file until CI stops it. 
 `syncBuiltinESMExports` so a module's own `import { readFileSync } from 'node:fs'` sees both swaps.
 
 A helper many tests call without `await`, such as one that gives a project's state folder, uses
-`commandCall(commands, args, { cwd, env, input })` (`test/command-call.mjs`): it calls the `run` of the `commands` a module
-exports and returns the same result at once. It takes only the synchronous commands it names, and it is not `runCli`, so
+`commandCall(args, { cwd, env, input })` (`test/command-call.mjs`): it calls the command's own `run`
+and returns the same result at once. It holds the two synchronous commands it runs, and it is not `runCli`, so
 a test of bad arguments or of the command table uses `cliCall`.
 
 Each command's module is imported once per test file, so a cache it keeps lasts across calls, where each process run

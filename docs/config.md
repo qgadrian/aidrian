@@ -372,8 +372,7 @@ the instructions of any host (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/`,
 `.github/copilot-instructions.md`, a skill, an agent),
 the `.aidrian/` knowledge, and the knowledge docs the start hook loads into every session;
 the hook and permission settings in a host's folder, such as `.claude/` and `.codex/`, and OpenCode's `opencode.json(c)`; `CODEOWNERS`;
-the plugin code that decides this gate and the merge guard;
-and the hook and permission settings a host reads.
+and the plugin code that decides this gate and the merge guard.
 The review that approved such a change may have been shaped by it.
 The one kind it never lifts is the CI workflows and the actions they call, `.github/workflows` and `.github/actions`, at
 the repository root or the project root: every check conclusion the gate reads its verdict from is emitted by those
@@ -385,8 +384,8 @@ every attended merge is, so there the gate is the only check and the Human is pr
 `gh pr merge <n> --squash --match-head-commit <sha>`.
 What this closes is the two folders that define the checks, not the commands their jobs execute: a required check runs
 the commands this repository's root `package.json` and `scripts/` define, and the `paths` check accepts a change to
-either **whether this key is on or off**, since the guarded set covers the plugin folder's own `scripts/` and
-`package.json` and not the repository root's. So turning the key off does not protect that chain, and nothing in this
+either of those files whether this key is on or off, since the guarded set covers the plugin folder's own `scripts/`
+and `package.json` and not the repository root's. So turning the key off does not protect that chain, and nothing in this
 harness does today: the control that works is a forge-side rule over those paths, such as a `CODEOWNERS` entry with an
 owner no session or bot holds a token for, together with a required review. A local check of the validation entry
 points is a later change, and until it exists a pull request that rewrites what `npm run check` runs is still judged by

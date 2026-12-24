@@ -18,7 +18,7 @@ import { runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { cliForge, forged, HEAD, trailOf } from './merge-trust-fixture.mjs';
+import { DELIVERS, HEAD, cliForge, forged, trailOf } from './merge-trust-fixture.mjs';
 import { DRIVER, runFixture } from './project-start-fixture.mjs';
 
 // The continuation the handoff gate started, which drives the run.
@@ -128,7 +128,7 @@ export function gate(fx, { session, work }, review = forged()) {
     const record = emptyState(PR, 'acme/widgets');
     review(record);
     writeLocalState(project, record);
-    return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+    return runAutoMergeCommand([String(PR), '--check'], project, { forge: fx.forge, session, home: fx.home, runHost: DELIVERS, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   });
   return { code, out, err };
 }

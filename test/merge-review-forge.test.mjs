@@ -24,7 +24,7 @@ import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, r
 import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
-import { BOT, card, CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
+import { BOT, CHECKS, HEAD, OLD, PAYMENTS, SESSION, TEAM, card, cliForge, configOf, forged, repo, trailOf, treeOf } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -61,7 +61,7 @@ function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root:
   t.mock.method(console, 'error', () => {});
   const { forge, calls } = cliForge(r.text, options);
   // The host is named: the suite proves none, and the gate refuses a caller that proves no host (T7).
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -154,7 +154,7 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
   assert.equal(attended.result.trust, undefined, 'no trust field off the trust reason');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
-  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: codex });
+  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: codex, session: SESSION });
   t.mock.restoreAll();
   assert.deepEqual(out, [`auto-merge off for #7 (trust: bot): ${NO_BOT}`, 'other refusals known so far, which may not be all: none'], 'the plain line names the reason and the half');
   const calls = [];

@@ -1038,6 +1038,35 @@ const BEFORE_LOCAL = new Set(['team', 'checks', 'paths']);
 const noVerdict = (problem, cause) => `${problem}, and no judge's verdict lets it merge: ${cause}`;
 const outsiderLine = (login) => `${login} commented, and is no member of the repository`;
 
+// --- The sentences of the `host` row (gateVerdict) ---
+//
+// The row has two refusals: the host delivers no merge guard, and the caller proves no session id. They are built here,
+// at module level, so a test can assert the exact sentence rather than a phrase of it, and so the contract below is
+// stated once.
+//
+// Each sentence ends with ANSWER_SCOPE, which is read four ways: as the verdict's `why` when this row is the primary
+// reason, among the `others` when another row is, after a host refusal that the checkout and path checks then replaced
+// as the primary reason (the `reason !== 'team'` block in gateVerdict), and in the plain answer, which prints no field
+// names at all - it opens with the refusal and lists the others as `- <reason>: <why>` (verdictLines). So it claims only
+// what all four carry: which refusal opened the answer, what the list of additional refusals is and is not, and that
+// the list says of itself it may not be all. It names no command and no shell, since a stop that needs the Human is
+// asked in the session and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs).
+export const ANSWER_SCOPE = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the additional refusals it lists are refusals and not results, so they say nothing about which checks ran, and that list says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
+
+// Whether no adapter claimed this process: UNKNOWN_HOST is the one host whose id is 'unknown' (hosts/index.mjs).
+const unprovenHost = (runHost) => runHost?.id === 'unknown';
+
+// Why the host of `runHost` delivers no merge guard. `standalone` is the caller's claim that it is no agent session,
+// which changes this sentence and nothing else.
+export const hostRefusalLine = (runHost, { standalone = false } = {}) => (unprovenHost(runHost)
+  ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${ANSWER_SCOPE}`
+  : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${ANSWER_SCOPE}`);
+
+// Why a caller that proves no session id is refused, whatever its host: an id of no readable shape
+// (unattended-mark.mjs provesSession) leaves no way to tell this session's authorized repository apart from any
+// other's, and no way to ask its host whether the guard ran for it.
+export const identityRefusalLine = (runHost) => `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${ANSWER_SCOPE}`;
+
 // What refuses beside `given`, the sentences the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
 // [reason, check] pairs in the gate's order. A check gives a sentence, a list of them, or null, and reads no forge. One that
 // throws cannot tell and is left out: what it would say never changes the verdict. They read each git fact once.
@@ -1098,19 +1127,15 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // A session no Human attends that takes no route is held to the repository it works in, as the merge guard holds it: a
   // pull request of another, from that repository's checkout, gets no verdict under that checkout's switch and records.
   let stray = null;
-  // A caller that proves no session id has no hold to read, so heldElsewhere's sentences, which name the main checkout a
-  // hold points at, would describe a checkout it never had. Its refusal is the identity one below, and the consequence
-  // of reading it as unattended is listed among the others in words a plain shell can act on.
-  const unprovableHold = () => {
-    try {
-      return held() === UNPROVABLE_HOLD;
-    } catch {
-      return false;
-    }
-  };
+  // A caller that proves no session id (unattended-mark.mjs provesSession) has no hold to read, so heldElsewhere's
+  // sentences, which name the main checkout a hold points at, would describe a checkout it never had. Its refusal is
+  // the identity one below, and the consequence of reading it as unattended is listed among the others in words a plain
+  // shell can act on. This reads the fact, not the hold: a hold of the same shape may be a real mark the gate could not
+  // read, which is a different thing and keeps its own sentences.
+  const unprovenSession = !provesSession(session);
   if (!from) {
     try {
-      stray = unattended() && !unprovableHold() ? heldElsewhere(held(), pr) : null;
+      stray = unattended() && !unprovenSession ? heldElsewhere(held(), pr) : null;
     } catch (error) {
       stray = `no Human attends this session, and the repository it works in could not be read (${String(error?.message ?? error).split('\n')[0]})`;
     }
@@ -1151,30 +1176,11 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // not remove a forged one, and nothing here should be read as proof that the guard ran. Only evidence the host writes
   // itself, a per-session guard receipt that `capabilities.mergeGuard` reads, tells the two apart; until that exists
   // this is a bounded residual, not a closed hole (docs/review.md#merge-trust).
-  const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
   const hostDelivers = runHost?.capabilities?.mergeGuard === true;
-  // What this answer settles, and what it does not. The sentence is shared by both refusals of this row and is read in
-  // four ways: as the verdict's `why` when this row is the primary reason, among the `others` when another row is, after
-  // a host refusal that the checkout and path checks then replaced as the primary reason (the `reason !== 'team'` block
-  // below), and in the plain answer, which prints no field names at all - it opens with the refusal and lists the others
-  // as `- <reason>: <why>` (verdictLines). So it claims only what every one of those readings carries, and each earlier
-  // version claimed one thing more than the answer holds: that this row was the stop, that a field named it, that a
-  // named check had been skipped, and that an omission meant a check had not run. That last one is false in both
-  // directions: `others` lists refusals and not results, so a check that ran and found nothing is absent from it, as
-  // the review record is on a passing record; and a check that cannot tell is left out too, which is why the list says
-  // of itself that it may not be all (othersComplete). Each of those claims is scoped to that list of additional
-  // refusals, not to the answer as a whole, which carries the strategy, the head and the lifted paths besides: the
-  // sentence describes the shape of that list and nothing about what ran. It names no command and no shell either: a stop that needs the Human is asked in the
-  // session, and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what
-  // is missing and stops. The Human's own route to a merge is the working agreement's, not a line of output here.
-  const notVerified = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the additional refusals it lists are refusals and not results, so they say nothing about which checks ran, and that list says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
-  const hostLine = unproven
-    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${notVerified}`
-    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${notVerified}`;
-  // The identity refusal, which holds whatever the host is: a missing or malformed session id (unattended-mark.mjs
-  // provesSession, read through the hold this gate takes) leaves no way to tell this session's authorized repository
-  // apart from any other's, and no way to ask its host whether the guard ran for it.
-  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${notVerified}`;
+  // The row refuses for either reason, and says the one that applies: a host that delivers no guard is named as such,
+  // and otherwise an unprovable session id is. One row, one sentence, in the verdict and among the others alike.
+  const rowRefuses = !hostDelivers || unprovenSession;
+  const rowLine = () => (hostDelivers ? identityRefusalLine(runHost) : hostRefusalLine(runHost, { standalone }));
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;
@@ -1210,7 +1216,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // delivers no guard rather than read as a Human at a terminal. Only `--standalone` reaches the standalone path, and
   // it grants nothing: such a caller proves no session id either, so it is judged as a session no Human attends
   // (holdOf) and every check of merge trust applies to it.
-  if (effective && (!hostDelivers || unprovableHold())) [effective, reason, why] = [false, 'host', hostDelivers ? identityLine : hostLine];
+  if (effective && rowRefuses) [effective, reason, why] = [false, 'host', rowLine()];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
@@ -1547,9 +1553,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
-    ['host', () => (hostDelivers ? null : hostLine)],
-    ['host', () => (hostDelivers && unprovableHold() ? identityLine : null)],
-    ['team', () => (unattended() && unprovableHold() ? 'no Human attends this session, since it proves no session id, so every check that needs the session\'s own hold refuses it' : null)],
+    ['host', () => (rowRefuses ? rowLine() : null)],
+    ['team', () => (unattended() && unprovenSession ? 'no Human attends this session, since it proves no session id, so every check that needs the session\'s own hold refuses it' : null)],
     ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.

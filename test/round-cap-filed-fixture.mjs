@@ -10,7 +10,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { commentBody, ROUND_CAP_FILED, SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { card, CHECKS, cliForge, configOf, HEAD, OLD, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { CHECKS, HEAD, OLD, SESSION, TEAM, card, cliForge, configOf, trailOf } from './merge-trust-fixture.mjs';
 
 export const URL = 'https://github.com/acme/notes/pull/7';
 export const ISSUE_URL = 'https://github.com/acme/notes/issues/9';
@@ -70,7 +70,7 @@ export function attendedGate(t, project, { text, trail, files = ['src/app.js'], 
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const forge = { ...cliForge(text, { trail, files }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), ...(comment ? { comment } : {}), ...over };
-  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS });
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS, session: SESSION });
   t.mock.restoreAll();
   // An error (exit 3) prints its line to stderr and nothing here.
   return { code, result: out.length ? JSON.parse(out.join('\n')) : {} };

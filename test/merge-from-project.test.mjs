@@ -19,6 +19,7 @@ import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState 
 import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation, sourceOf } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
 // acme/widgets (A) merges pull request #7 of acme/notes (B), only when B's own team lists A on the forge, and every
@@ -170,14 +171,12 @@ function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source 
     reviewComments: () => [],
     reviewTrail: () => trail,
   };
-  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue, runHost: DELIVERS });
+  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue, runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')) };
 }
 
-// The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
-// refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
-const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
+
 
 test('a project run`s driver merges a pull request of another repository whose team lists the run`s repository, judged against that repository', (t) => {
   const fx = fixture(t);

@@ -10,9 +10,8 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { filedStands, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { card, CHECKS, cliForge, HEAD, OLD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
-import { CONFIRMS } from './round-cap-filed-fixture.mjs';
-import { BOT, capped, COMMENT, ENTRY, finding, IDS, ISSUE, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
+import { CHECKS, HEAD, OLD, SESSION, TEAM, card, cliForge, repo, trailOf } from './merge-trust-fixture.mjs';
+import { BOT, capped, COMMENT, CONFIRMS, ENTRY, finding, IDS, ISSUE, OPEN, optIn, passedTrail, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The gate over the fixture's forge, with the follow-up issue and the trail given; `unattended` whether no Human attends.
 function gate(t, project, r, { issue = ISSUE, trail = passedTrail(r), unattended = true, plain = false, text = r.text } = {}) {
@@ -20,7 +19,7 @@ function gate(t, project, r, { issue = ISSUE, trail = passedTrail(r), unattended
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const forge = { ...cliForge(text, { trail }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? issue : null) };
-  const code = runAutoMerge(['7', plain ? '--check' : '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS });
+  const code = runAutoMerge(['7', plain ? '--check' : '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS, session: SESSION });
   t.mock.restoreAll();
   return { code, out, result: plain ? null : JSON.parse(out.join('\n')) };
 }

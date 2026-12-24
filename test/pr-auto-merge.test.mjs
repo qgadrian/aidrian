@@ -19,6 +19,7 @@ import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib
 import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const OLD = '1234567890abcdef1234567890abcdef12345678';
@@ -160,11 +161,7 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
 
 // The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
 // refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
-const DELIVERS = { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } };
-// A session id a mark can be filed under, as every real session of a host has. The gate refuses a caller whose id it
-// cannot read whatever its host (its own case in test/merge-host-capabilities.test.mjs), and with no mark filed under
-// this one the gate reads the session as one a Human attends, which is what these cases mean.
-const SESSION = 'session-1';
+
 
 // Runs the command and returns { code, out, err, calls }. A Human attends it unless a case says otherwise: these are
 // the gate's own checks, and a case about a session no Human attends passes `unattended` itself.
@@ -1888,8 +1885,9 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   };
   const out = [];
   const err = [];
-  // The hold names this checkout, as such a session's mark does: an unprovable session id holds as an unreadable mark.
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: DELIVERS, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  // A session no Human attends, named: its hold is this checkout, as such a session's mark is, and its id is one a mark
+  // can be filed under, since the gate refuses a caller that proves none whatever its host.
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: DELIVERS, session: SESSION, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   const { reason = null, why = null, others } = out.length ? JSON.parse(out[0]) : {};
   return { code, out, err, calls, reason, why, others };
 }
@@ -2113,7 +2111,7 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
     };
   }
   const reads = mark ? { mark } : { run: () => run, ...(closing ? { runIssue: () => closing.context } : {}) };
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), runHost, ...reads });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), runHost, session: SESSION, ...reads });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -2355,7 +2353,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   // A pull request of another repository than the one an unattended session works in is judged by nothing of this checkout.
   const out = [];
   const { forge } = fakeForge({ files: { 'acme/other@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, view: { ...view, url: 'https://github.com/acme/other/pull/7' } });
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, runHost: DELIVERS, out: { log: (line) => out.push(line) } }), 1);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, runHost: DELIVERS, session: SESSION, out: { log: (line) => out.push(line) } }), 1);
   const stray = JSON.parse(out[0]);
   assert.match(stray.why, /acme\/notes/u);
   assert.deepEqual(stray.others, [{ reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/other main)' }]);

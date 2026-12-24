@@ -10,7 +10,7 @@ import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { neverMerged, pathsProblem, runAutoMerge, wholeFiles, wholeTrail } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { flowsFloor } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { CHECKS, DELIVERS, HEAD, OLD, PAYMENTS, SESSION, TEAM, cliForge, configOf, forged, repo, trailOf } from './merge-trust-fixture.mjs';
 
 const MERGE = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
 const LIFTED = { ...TEAM, includeGuardedPaths: true };
@@ -65,7 +65,7 @@ function judge(t, r, renames, { text = r.text, rest = renames.map(([from, to]) =
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
-  runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } } });
+  runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   const gateCalls = calls.splice(0);
   const at = Date.now();

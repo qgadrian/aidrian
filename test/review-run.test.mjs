@@ -22,6 +22,7 @@ import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
 import { offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { repo, clean, OPEN, unnamed, unverifiedNext, finding, scripted, found, holdsAll, holdComment, APPROVED_FLOWS } from './review-run-fixture.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 test('a docs-only change needs no review and posts nothing', async (t) => {
   const r = repo(t, { change: (write) => write('docs/guide.md', 'hello\n') });
@@ -74,7 +75,7 @@ test('a stranger\'s summary comment supplies no record: the reviewer still runs,
     conversationComments: none,
     reviews: none,
     reviewComments: none,
-  }, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, session: 'session-1' });
+  }, runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   assert.deepEqual([exit, JSON.parse(lines[0]).reason], [1, 'review']);
 });

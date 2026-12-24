@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';
-import { cliForge, forged, HEAD, OLD, repo } from './merge-trust-fixture.mjs';
+import { DELIVERS, HEAD, OLD, SESSION, cliForge, forged, repo } from './merge-trust-fixture.mjs';
 
 const PASS = 'engine:pr-bot';
 const MIDDLE = 'c'.repeat(40);
@@ -42,7 +42,7 @@ test('auto-merge refuses a head whose bot pass on record is a settled answer, at
     const { forge, calls } = cliForge(r.text);
     const out = [];
     // The host is named: the suite unsets every host variable, and the gate refuses a caller that proves no host.
-    const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), source: () => null, runIssue: () => undefined, runHost: { id: 'claude-code', name: 'claude-code', capabilities: { mergeGuard: true } }, out: { log: (line) => out.push(line), error: (line) => out.push(line) } });
+    const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), source: () => null, runIssue: () => undefined, runHost: DELIVERS, session: SESSION, out: { log: (line) => out.push(line), error: (line) => out.push(line) } });
     const result = JSON.parse(out[0]);
     return { verdict: [code, result.reason, result.trust], result, trail: calls.some(([name]) => name === 'reviewTrail') };
   };

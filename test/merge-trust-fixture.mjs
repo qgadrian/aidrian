@@ -12,6 +12,12 @@ import { signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 
 export const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
+// The host and the session a gate case runs as, for every case that is about something other than identity: the suite
+// unsets every host variable (scripts/test-state.mjs), and the gate refuses a caller that proves no host or no session
+// id (pr-auto-merge.mjs, the `host` row), so a case about anything else names both. No mark is filed under SESSION, so
+// the gate reads it as a session a Human attends, which is what such a case means.
+export const DELIVERS = Object.freeze({ id: 'claude-code', name: 'claude-code', capabilities: Object.freeze({ mergeGuard: true }) });
+export const SESSION = 'session-1';
 export const OLD = '1234567890abcdef1234567890abcdef12345678';
 export const BOT = 'chatgpt-codex-connector';
 export const TEAM = { allow: true, strategy: 'squash', deleteBranch: true, deleteWorktree: false };

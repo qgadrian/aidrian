@@ -9,6 +9,7 @@ import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
+import { PASS, settings } from '../scripts/quick-repository.mjs';
 
 const OFF = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
 // A variable the quick calls do not know, so git itself runs.
@@ -206,6 +207,13 @@ test('a fake git that a relative or an empty PATH entry finds from the call`s fo
     symlinkSync(path.join(dir, 'fake.sh'), path.join(dir, at));
     assert.deepEqual(start(['init', '-q', 'new'], dir, { PATH: `${entry}${path.delimiter}${process.env.PATH}` }), { quick: false, status: 0, out: 'fake\n', err: '' }, `PATH entry "${entry}"`);
   }
+});
+
+test('a setting with more space than git writes goes to git, which drops it', () => {
+  const url = 'https://example.com/o/r.git';
+  const text = (value) => `[remote "origin"]\n\turl =${value}\n`;
+  assert.equal(settings(text(` ${url}`)).get('remote.origin.url'), url);
+  for (const value of [`   ${url}`, ` \t${url}`, ` ${url} `]) assert.throws(() => settings(text(value)), (error) => error === PASS, JSON.stringify(value));
 });
 
 test('each read of the plugin answered in process gives what git itself gives', OFF, (t) => {

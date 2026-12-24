@@ -5,7 +5,7 @@
 // Each takes the call and the words after the subcommand, and gives [exit status, output]. It answers at the top of a
 // plain repository, from loose objects alone, and hands every other call to git: one git answers with a message, a ref
 // that points at a ref, a packed or missing object, and any option or name not matched below.
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { head, ID, need, NONE, object, open, readRef, REF, treeOf } from './quick-repository.mjs';
@@ -14,15 +14,18 @@ import { head, ID, need, NONE, object, open, readRef, REF, treeOf } from './quic
 function plain(call) {
   const repository = open(call.dir);
   const { git } = repository;
-  need(existsSync(path.join(git, 'objects')) && existsSync(path.join(git, 'refs')) && !existsSync(path.join(git, 'info/grafts')));
+  need(['objects', 'refs'].every((name) => lstatSync(path.join(git, name), { throwIfNoEntry: false })?.isDirectory()) && !existsSync(path.join(git, 'info/grafts')));
   return { ...repository, top: realpathSync.native(call.dir), at: head(git) };
 }
+
+// Whether nothing is at `ref`: a folder and a link to nowhere are something.
+const absent = (git, ref) => !lstatSync(path.join(git, ref), { throwIfNoEntry: false });
 
 // The id the full ref name `name` holds, or null when no ref answers to it, in the other places git looks too.
 function refId(git, name) {
   need(name.startsWith('refs/') && REF.test(name) && !name.endsWith('.lock') && !/-g[0-9a-f]+$/iu.test(name));
   const id = readRef(git, name);
-  if (id === null) need(['refs', 'refs/tags', 'refs/heads', 'refs/remotes'].every((at) => readRef(git, `${at}/${name}`) === null && readRef(git, `${at}/${name}/HEAD`) === null));
+  if (id === null) need(['refs', 'refs/tags', 'refs/heads', 'refs/remotes'].every((at) => readRef(git, `${at}/${name}`) === null && absent(git, `${at}/${name}/HEAD`)));
   return id;
 }
 
@@ -190,7 +193,7 @@ function symbolicRef(call, args) {
   const { git, at } = plain(call);
   if (args[1] === 'HEAD') return at.ref ? [0, `${at.ref}\n`] : [1, ''];
   need(/^refs\/remotes\/[\w-]+\/HEAD$/u.test(args[1]));
-  need(readRef(git, args[1]) === null);
+  need(absent(git, args[1]));
   return [1, ''];
 }
 

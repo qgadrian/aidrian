@@ -40,7 +40,7 @@ export function settings(text) {
     const head = /^\[([a-z]+)(?: "([\w/-]+)")?\]$/u.exec(line);
     if (head) section = head[2] === undefined ? head[1] : `${head[1]}.${head[2]}`;
     else {
-      const pair = /^\t([A-Za-z]+) = ([^"\\#;]*[^"\\#;\s])$/u.exec(line);
+      const pair = /^\t([A-Za-z]+) = ((?!\s)[^"\\#;]*[^"\\#;\s])$/u.exec(line);
       need(pair && section);
       const key = `${section}.${pair[1].toLowerCase()}`;
       need(PLAIN.test(`${key}=${pair[2]}`) && !out.has(key));

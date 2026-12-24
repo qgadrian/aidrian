@@ -11,7 +11,7 @@
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // A common file is named by half the tests of a big suite, so config.json `testing.changedLimit` caps how many run: the
 // closest to the change (closestTests), with a line that says how many are left to CI. The test files the change edits and
-// the ones `testing.changedAlso` adds run past it too. `--all` runs every one.
+// the ones `testing.changedAlso` adds run past it too, and so does a file not named as a test. `--all` runs every one.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
 // files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun).
 // When that command ends in jest or `node --test` (testRunner), which read a file as a pattern, each file goes with its
@@ -126,7 +126,6 @@ export const touchedTests = (root, files, git, options) => [...rankedTests(root,
 
 // The same files, each with how far it is from the change: 0 one it edits, 1 one named after a changed file, such as
 // `call-args.test.mjs` for `call.mjs`, or beside it in Go, 2 one that names a changed file, 3 one that reaches it through a helper.
-// A helper, a file another one of a test folder names, may hold no test, so it stands 4 further, after every test, an edited one too.
 export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}) {
   const all = listed(git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root, WHOLE));
   if (!all) throw new Error('git could not list the files');
@@ -171,29 +170,25 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
     through.push(...users.filter((file) => isTest(file) && CODE_FILE.test(file) && !file.endsWith('.json')));
     next = inputs(users);
   }
-  // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
   const stems = files.filter((file) => CODE_FILE.test(file)).map((file) => path.posix.basename(file).replace(/\.[^.]+$/u, ''));
   const namesake = (file) => stems.some((stem) => path.posix.basename(file).startsWith(stem) && /^[-_.]/u.test(path.posix.basename(file).slice(stem.length)));
-  const users = [...reached].map((file) => [file, readFileSync(path.join(root, file), 'utf8')]);
-  const helper = (file) => {
-    if (NAMED_TEST.test(file)) return false;
-    const names = new RegExp(patternsOf(file).join('|'), 'u');
-    return users.some(([user, text]) => user !== file && names.test(text));
-  };
+  // Only files on disk reach the runner, whatever selected them: git lists a stale entry until its removal is staged.
   const ranks = new Map();
   for (const [rank, group] of [own, [...beside, ...[...direct, ...through].filter(namesake)], direct, through].entries()) {
-    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, helper(file) ? rank + 4 : rank);
+    for (const file of group) if (!ranks.has(file) && isFile(path.join(root, file))) ranks.set(file, rank);
   }
   return ranks;
 }
 
-// The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then by name. The tests the
-// change edits and the `also` ones of `testing.changedAlso` always run, past the limit too.
+// The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then by name. The ones the
+// change edits and the `also` ones of `testing.changedAlso` always run, past the limit too. It counts only files named as
+// a test (NAMED_TEST): any other may be a helper with no test in it, or a test, so it always runs and takes no test's place.
 export function closestTests(ranks, also, limit) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);
-  const order = [...all.keys()].sort((a, b) => all.get(a) - all.get(b) || (a < b ? -1 : 1));
-  const always = order.filter((file) => all.get(file) === 0).length;
-  return { tests: order.slice(0, limit ? Math.max(limit, always) : undefined).sort(), total: order.length };
+  const counted = [...all.keys()].filter((file) => NAMED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || (a < b ? -1 : 1));
+  const always = counted.filter((file) => all.get(file) === 0).length;
+  const left = new Set(limit ? counted.slice(Math.max(limit, always)) : []);
+  return { tests: [...all.keys()].filter((file) => !left.has(file)).sort(), total: all.size };
 }
 
 // The tests `testing.changedAlso` adds for the changed `files`: a rule's `tests` when one of its `paths` matches a changed
@@ -327,7 +322,7 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 export const commands = {
   test: {
     usage: `changed [--base <revision>] [--all] [--list] | ${RUN_USAGE}`,
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones and any file not named as a test; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
     async run(args) {
       if (args[0] === 'run') return runTest(args.slice(1));
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' }, all: { type: 'boolean' } } });

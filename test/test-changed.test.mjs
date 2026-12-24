@@ -97,9 +97,9 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   write('lib/served.mjs', 'export {};\n');
   assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
   config([], { changedCommand: 'true', changedLimit: 1 });
-  const note = '2 more touch the change and are left to CI (testing.changedLimit 1), --all runs them';
-  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/served.test.mjs\n', stderr: `aidrian test changed: 1 test file(s); ${note}\n` });
-  assert.match((await changed()).stdout, new RegExp(`^aidrian test changed: 1 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/served\\.test\\.mjs$`, 'mu'));
+  const note = '1 more touch the change and are left to CI (testing.changedLimit 1), --all runs them';
+  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/helper.mjs\ntest/served.test.mjs\n', stderr: `aidrian test changed: 2 test file(s); ${note}\n` });
+  assert.match((await changed()).stdout, new RegExp(`^aidrian test changed: 2 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/helper\\.mjs test/served\\.test\\.mjs$`, 'mu'));
   assert.deepEqual(await changed('--list', '--all'), { status: 0, stdout: 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', stderr: '' });
   config([], { changedCommand: 'c8 node --test' });
   // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
@@ -192,16 +192,16 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
     'test/z.test.mjs': '',
   });
   const ranks = ranked(['lib/call.mjs', 'test/z.test.mjs']);
-  assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/aa.test.mjs': 3, 'test/call-setup.mjs': 1, 'test/helper.mjs': 6 }, 'a file no other names may be a test, whatever its name');
+  assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/aa.test.mjs': 3, 'test/call-setup.mjs': 1, 'test/helper.mjs': 2 });
   const kept = (limit, also = []) => closestTests(ranks, also, limit);
-  assert.deepEqual(kept(3), { tests: ['test/call-args.test.mjs', 'test/call-setup.mjs', 'test/z.test.mjs'], total: 7 });
-  assert.deepEqual(kept(4).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', 'test/call-setup.mjs', 'test/z.test.mjs']);
-  assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', 'test/rule.test.mjs', 'test/z.test.mjs'], total: 8 }, 'past the limit too');
-  assert.ok(!kept(6).tests.includes('test/helper.mjs'), 'a helper never takes the place of a test');
-  assert.deepEqual(closestTests(ranked(['test/helper.mjs']), [], 1), { tests: ['test/aa.test.mjs'], total: 2 }, 'an edited one neither');
+  const others = ['test/call-setup.mjs', 'test/helper.mjs'];
+  assert.deepEqual(kept(2), { tests: ['test/call-args.test.mjs', ...others, 'test/z.test.mjs'], total: 7 }, 'a file not named as a test runs and takes no place');
+  assert.deepEqual(kept(3).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', ...others, 'test/z.test.mjs']);
+  assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', ...others, 'test/rule.test.mjs', 'test/z.test.mjs'], total: 8 }, 'past the limit too');
+  assert.deepEqual(closestTests(ranked(['test/helper.mjs']), [], 1), { tests: ['test/aa.test.mjs', 'test/helper.mjs'], total: 2 }, 'an edited helper brings a test that uses it');
   for (const limit of [0, 7, 50]) assert.equal(kept(limit).tests.length, 7, `limit ${limit}`);
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_support.py': 'from app.models import User\n', 'tests/test_order.py': 'from factories import order\nfrom test_support import user\n' }).ranked(['app/models.py']);
-  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/test_order.py'], total: 3 }, 'in any language');
+  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3 }, 'a suite named otherwise has no limit');
 });
 
 test('a name is matched as each language writes it', () => {

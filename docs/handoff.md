@@ -84,6 +84,20 @@ context, with a 60,000-token baseline near 208,000.
 their cost. It fires on its own, whatever `r` is, at `maxTokens` and then at each doubling of it:
 `maxTokens × 2^n` after `n` firings. Its message names the context only, with no `r` or `N`.
 
+It is an absolute count of tokens and not a share of the model's context window, by decision rather than by omission.
+What the ceiling is for is absolute: a call carrying 500,000 tokens is as hard to answer well, and as hard to replace
+with a brief, whatever the window around it is. Running out of room is a different job, and the host already owns it:
+OpenCode compacts at its own share of the resolved window, and a completed compaction resets both triggers, so a
+share-of-window ceiling would mostly duplicate a trigger that had already fired and reset this one. The hosts also do
+not report one comparable window. Claude Code sends `context_window.context_window_size` to a Stop hook from v2.1.345,
+and says its own auto-compact window can be smaller than that figure; OpenCode resolves a window the plugin would have
+to read from the catalog, where it is `min(input, context)` and may already be capped below the model's
+([Built-in context caps](providers/opencode.md#built-in-context-caps)); and a host that reports nothing would need a
+fallback count anyway. A share would therefore mean a different denominator per host for the same session length,
+which the provider-agnostic rule in [working-agreement.md](working-agreement.md) is there to avoid, where one count
+means the same thing everywhere. A project whose sessions run on one model sets the count that model deserves; one
+that changes model re-picks it, which is the cost of this choice.
+
 **Re-arming.** A marker in the hooks' counts folder, `<state root>/hook-counts/aidrian-session-length-<session id>`,
 read only as the user's own regular file, never through a link or a FIFO, and written, in a folder the user alone
 owns, as a new temporary file, mode 0600, renamed over it, which `aidrian session snapshot` reads at the same path, holds

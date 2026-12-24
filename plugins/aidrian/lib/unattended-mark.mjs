@@ -73,9 +73,13 @@ const processUid = () => (typeof process.getuid === 'function' ? process.getuid(
 // Whether `session` is an id a mark can be filed and read under (SESSION_ID, hosts give it). readUnattendedMark answers
 // null both for an id of another shape and for a session no mark holds, and a merge-class reader must tell those two
 // apart: the first proves nothing, and a stripped environment, which the session itself controls, yields exactly that.
-// So such a reader asks this first and reads an unprovable id as unattended (pr-auto-merge.mjs holdOf), never as a
+// So such a reader asks this first and reads an unprovable id as unattended (pr-auto-merge.mjs mergeHoldOf), never as a
 // session the Human attends. A hook asks no such thing: it fails open by rule, and refusing a call on an id it cannot
 // read would break every session the host names differently.
+// What this does not establish: that the id came from the host. It is read from the process's own environment, so an id
+// of this shape with no mark filed under it is indistinguishable from one a caller wrote, and reads as a session a Human
+// attends. This check removes the unreadable case, not the forged one, and no caller of it may treat a true answer as
+// proof of who is running (docs/review.md#merge-trust, the open residual there).
 export const provesSession = (session) => typeof session === 'string' && SESSION_ID.test(session);
 
 // The hold a caller that cannot prove its session id stands under: the shape readUnattendedMark gives for a mark it

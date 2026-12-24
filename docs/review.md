@@ -2105,12 +2105,23 @@ refuses it for its host, since nothing can deliver the merge guard to a host tha
 *before* the checks below, not by them: a hold that names no checkout settles nothing about the bot's verdict or the
 Human's sign-offs, so the gate says what it knows and stops, which is the strictest answer available to it.
 `aidrian pr auto-merge --standalone` is how a caller that is no agent session says so. It authorizes no merge and lifts
-no refusal; it changes the sentence, which then names the `gh pr merge` a person runs in their own shell, and it is the
-seam a later local grant would attach to. That command is never a clearance: the gate stops at the first row that
-refuses, so the rows after it, the author, the outsiders and the review record among them, did not run, and the sentence
-says so. A person runs it once they have resolved every refusal the answer lists and checked that the head is still the
-one it names. The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among
+no refusal; it changes the sentence, and it is the seam a later local grant would attach to. The refusal names no
+command and no shell: a stop that needs the Human is asked in the session, and this gate has no such question of its own
+to name, so it says what is missing and stops. What it does say is that it settles nothing beyond its own row: the gate
+refuses at the first row that holds, so the rows after it, the author, the outsiders and the review record among them,
+did not run, and the refusals it lists are only those it could reach without further forge reads, which is why the
+answer also carries `othersComplete: false`. Every one of them can be resolved while an outsider's comment is still
+unread or the review of that head is incomplete, so whoever merges verifies those checks and the head independently of
+this answer. The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among
 the others.
+
+**What an identity check here does not establish.** Both the host's mark and the session id are read from the calling
+process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as
+a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust. The
+refusals above remove the accidental case - an absent or unreadable identity - and not a forged one, and the host
+capability says that such a host delivers the guard, never that the guard ran for this process. Closing that needs
+evidence the host writes itself, a per-session guard receipt the capability reads; until it exists this is a bounded,
+recorded residual rather than a closed hole.
 
 A change under `.github/workflows` or `.github/actions`, at the repository root or the project root, never merges
 through `aidrian pr auto-merge` while [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on, whoever

@@ -1144,19 +1144,28 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // harness unable to tell which repository the session is authorized to merge in, whatever its host. `--standalone`
   // says the caller is no agent session; it changes the sentence and nothing else, since such a caller proves no
   // session id either and no local grant exists yet to stand for one (S9 of the full-auto plan).
+  // RESIDUAL, open: neither check establishes that the host itself supplied what it reads. Both the host's mark and the
+  // session id come from this process's environment, which a session controls, so an id of the right shape with no mark
+  // filed under it reads as a session a Human attends on a host that declares the guard, and an attended merge asks for
+  // no merge trust. What these two refusals remove is the accidental case, an absent or unreadable identity; they do
+  // not remove a forged one, and nothing here should be read as proof that the guard ran. Only evidence the host writes
+  // itself, a per-session guard receipt that `capabilities.mergeGuard` reads, tells the two apart; until that exists
+  // this is a bounded residual, not a closed hole (docs/review.md#merge-trust).
   const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
   const hostDelivers = runHost?.capabilities?.mergeGuard === true;
-  // What a person does instead, and what this answer did not check. The gate refuses at the first row that holds, so
-  // the rows after it, such as the author, the outsiders and the review record, never ran: the command is what the
-  // Human runs once they have resolved every refusal this answer lists, never a clearance the answer grants.
-  const byHand = `the gate stopped here, before the checks that follow it, such as the author, the outsiders and the review record, so this is no clearance to merge: once the Human has resolved every refusal this answer lists and checked the head is still ${pr.head.slice(0, 7)}, they merge it in their own shell with \`gh pr merge ${pr.number} --repo ${pr.host}/${pr.repo}${team.strategy ? ` --${team.strategy}` : ''} --match-head-commit ${pr.head}\`${team.strategy ? '' : ', with the merge-strategy flag they choose, since the team sets none'}`;
+  // What this answer did not check, and why it settles nothing beyond its own row. The gate refuses at the first row that
+  // holds, so the rows after it never ran, and the refusals it lists are only those it could reach without further forge
+  // reads. It names no command and no shell: a stop that needs the Human is asked in the session, and this gate has no
+  // such question of its own to name (test/no-terminal-handoff.test.mjs), so it says what is missing and stops. The
+  // Human's own route to a merge is the working agreement's, not a line of output here.
+  const stoppedHere = 'the gate stopped at this row, so the checks after it, the author, the outsiders and the review record among them, did not run, and the refusals this answer lists are only those it could reach without further forge reads: it is no clearance to merge, and whoever merges verifies those checks and the head independently of it';
   const hostLine = unproven
-    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${byHand}`
-    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${byHand}`;
+    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${stoppedHere}`
+    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${stoppedHere}`;
   // The identity refusal, which holds whatever the host is: a missing or malformed session id (unattended-mark.mjs
   // provesSession, read through the hold this gate takes) leaves no way to tell this session's authorized repository
   // apart from any other's, and no way to ask its host whether the guard ran for it.
-  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${byHand}`;
+  const identityLine = `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${stoppedHere}`;
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;

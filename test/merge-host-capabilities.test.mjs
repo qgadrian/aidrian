@@ -94,12 +94,22 @@ test('a caller with no host and no session id is refused and judged unattended, 
   assert.equal(flagged.result.effective, false);
   assert.equal(flagged.result.reason, 'host', 'the identity refusal stands, with or without the flag');
   assert.match(flagged.result.why, /proves no host and no session id/u);
-  assert.match(flagged.result.why, /they merge it in their own shell with `gh pr merge 7 --repo github\.com\/acme\/notes --squash --match-head-commit abcdef1234567890abcdef1234567890abcdef12`/u, 'the refusal names the by-hand command');
-  // R2-8: and never as a clearance. The gate stopped at this row, before the author, the outsiders and the review
-  // record, so the command is conditional on the Human resolving what the answer lists and checking the head.
-  assert.match(flagged.result.why, /this is no clearance to merge/u, 'the command is not offered as the remedy');
-  assert.match(flagged.result.why, /the author, the outsiders and the review record/u, 'and names what it did not check');
-  assert.match(flagged.result.why, /checked the head is still abcdef1/u, 'and asks the Human to check the head');
+  // Round 3: the refusal carries no terminal handoff at all. test/no-terminal-handoff.test.mjs forbids plugin text that
+  // sends the Human to a shell without the in-session question that makes the shell unnecessary, and this gate has no
+  // such question to name, so it names no command either. That is checked here, at the call site, and not only by the
+  // file-wide scan, so a command cannot come back inside one refusal while the file still reads as compliant.
+  for (const why of [stripped.result.why, flagged.result.why]) {
+    assert.doesNotMatch(why, /own shell|in a terminal|another terminal/u, `no terminal handoff: ${why}`);
+    assert.doesNotMatch(why, /gh pr merge/u, `and no merge command: ${why}`);
+  }
+  // R2-8: it is no clearance, it names the checks that did not run, and it says they need verifying independently,
+  // because the refusals it lists are only those the gate could reach without further forge reads: an outsider's
+  // comment may be unread and the review of that head incomplete while every refusal listed is resolved.
+  assert.match(flagged.result.why, /no clearance to merge/u, 'the answer is not a remedy');
+  assert.match(flagged.result.why, /the author, the outsiders and the review record/u, 'and names what did not run');
+  assert.match(flagged.result.why, /without further forge reads/u, 'and why its list is partial');
+  assert.match(flagged.result.why, /verifies those checks and the head independently/u, 'and asks for independent verification, not a recheck of the SHA alone');
+  assert.equal(flagged.result.othersComplete, false, 'and the answer says its list may not be all');
   assert.doesNotMatch(flagged.result.why, /--standalone/u, 'and stops telling a caller that already passed it to pass it');
   assert.equal(flagged.result.command, undefined, 'and no merge command of its own');
   // Both ways the answer still says it is judged as a session no Human attends, in words a plain shell can read.

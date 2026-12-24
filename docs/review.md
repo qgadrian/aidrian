@@ -2100,18 +2100,24 @@ for both: the waiver's read serves merge trust.
 
 A session proves who it is, or it is one no Human attends. The session id comes from the host's adapter, and a process
 whose host variables were unset gives none and is claimed by no adapter; the session controls its own environment, so an
-absent variable is no proof of a Human. Such a caller is therefore held as a session with an unreadable mark: every
-check below applies to it, and the gate refuses it for its host as well, since nothing can deliver the merge guard to a
-host that cannot be named. `aidrian pr auto-merge --standalone` is how a caller that is no agent session says so: it
-reaches that path and authorizes no merge by itself.
+absent variable is no proof of a Human. Such a caller is therefore held as a session with an unreadable mark, and the gate
+refuses it for its host, since nothing can deliver the merge guard to a host that cannot be named. It is refused
+*before* the checks below, not by them: a hold that names no checkout settles nothing about the bot's verdict or the
+Human's sign-offs, so the gate says what it knows and stops, which is the strictest answer available to it.
+`aidrian pr auto-merge --standalone` is how a caller that is no agent session says so. It authorizes no merge and lifts
+no refusal; it changes the sentence, which then names the `gh pr merge` a person runs in their own shell, and it is the
+seam a later local grant would attach to.
 
-Whoever attends it, a change under `.github/workflows` or `.github/actions`, at the repository root or the project root,
-never merges through `aidrian pr auto-merge` or past the merge guard while
-[`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on: those files emit the check conclusions the gate's
-whole verdict is read from, so a pull request that changes one and merges on the green it wrote for itself would be its
-own witness. Both refuse it with one sentence that names the file, before they read a single check conclusion, and no
-key, branch, or lift turns that off; the Human merges it by hand. Every other guarded path the key releases still
-merges under it.
+A change under `.github/workflows` or `.github/actions`, at the repository root or the project root, never merges
+through `aidrian pr auto-merge` while [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on, whoever
+attends the session: those files emit the check conclusions the gate's whole verdict is read from, so a pull request
+that changes one and merges on the green it wrote for itself would be its own witness. The gate refuses it with one
+sentence that names the file, before it reads a single check conclusion, and no key, branch, or lift turns that off.
+The merge guard refuses the same change through the same function, for a session no Human attends; an attended
+session's own merge reaches no path check there, since an attended merge is answered with no file list read, so for it
+the gate is the only check and a Human is present to see the refusal. Every other guarded path the key releases still
+merges under it. What this closes is the two folders that define the checks: the commands those checks run, such as this
+repository's npm scripts, are not covered, and a project that wants the whole chain closed holds those paths itself.
 
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
@@ -2271,7 +2277,8 @@ alone, and a merge that names its number and full head, with no `--auto` and no 
 No judge's verdict at the round cap stands for it: the waiver's switches and budget are another repository's.
 No closing-word check holds it: the pull request is of no issue of the run, so its closing words are B's own.
 B's `includeGuardedPaths` still lifts B's other guarded paths for a listed project's driver, so it may merge a change
-to B's workflows, hooks, and merge guard: a team lists only projects it trusts to change those paths.
+to B's hooks and merge guard, though never to one of B's workflows or actions, which no lift releases on any route: a
+team lists only projects it trusts to change those paths.
 
 The machine's switch is A's: the run's main checkout's `github.autoMerge`, which must be set on there. Unset is off on
 this route, since the team default read with it is B's, and B's team never opts this machine in. The guard has

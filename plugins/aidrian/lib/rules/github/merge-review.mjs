@@ -993,9 +993,10 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
   const pluginRepository = from !== null && isPluginTarget(from);
   // Accepted residual: on a merge from another project, B's `includeGuardedPaths` still lifts the guarded paths, so a
-  // listed project's driver may merge a change to B's workflows, hooks, and merge guard; a team lists only projects it
-  // trusts with those paths (docs/config.md, github.autoMerge.fromProjects). The route exists to merge plugin fixes. The
-  // plugin repository's release script and release workflow, which reach its write token, stay refused (`holdRelease`).
+  // listed project's driver may merge a change to B's hooks and merge guard; a team lists only projects it trusts with
+  // those paths (docs/config.md, github.autoMerge.fromProjects). No lift releases a workflow or an action on this route
+  // either (project.mjs WORKFLOW_PATHS). The route exists to merge plugin fixes. The plugin repository's release script
+  // and release workflow, which reach its write token, stay refused with their own sentence (`holdRelease`).
   const listed = wholeTrail(reads, trail, { repo, host, number: pr });
   const paths = listed.filesProblem ?? pathsProblem({ files: listed.files ?? [], changedFiles: listed.filesTotal ?? -1 }, prefix, { includeGuardedPaths: includesGuardedPaths(policies), includePolicyFiles: !from && includesPolicyFiles(policies), policyFiles: policies.policyFiles, startDocs: docs, pluginRepository, holdRelease: from !== null });
   if (paths) return paths;

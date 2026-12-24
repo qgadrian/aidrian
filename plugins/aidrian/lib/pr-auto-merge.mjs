@@ -168,13 +168,18 @@ import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWa
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
-// the one its driver mark stands for. A session id of no readable shape (unattended-mark.mjs provesSession), as a
-// process whose host variables were unset gives, proves nothing and holds as an unreadable mark (UNPROVABLE_HOLD): a
-// caller that cannot prove who it is takes the strictest path, never the most permissive, since an agent controls its
-// own environment and an absent variable would otherwise drop merge trust (docs/review.md#merge-trust).
-export const holdOf = (session, options = {}) => (provesSession(session)
-  ? readUnattendedMark(session, options) ?? driverHold(session, options)
-  : UNPROVABLE_HOLD);
+// the one its driver mark stands for. This is the plain reading, for every reader that only reports: a session id of no
+// readable shape reads as no hold, as it always did, so a read-only command answers the same in a plain shell as in a
+// session (pr-signoff-status.mjs).
+export const holdOf = (session, options = {}) => readUnattendedMark(session, options) ?? driverHold(session, options);
+
+// The hold a merge decision reads: holdOf, except that a session id of no readable shape (unattended-mark.mjs
+// provesSession), as a process whose host variables were unset gives, proves nothing and holds as an unreadable mark
+// (UNPROVABLE_HOLD). A caller that cannot prove who it is takes the strictest path, never the most permissive, since an
+// agent controls its own environment and an absent variable would otherwise drop merge trust
+// (docs/review.md#merge-trust). Only the gate reads this one: a reader that reports rather than decides takes holdOf, so
+// no read-only command inherits a refusal from an identity it never needed.
+export const mergeHoldOf = (session, options = {}) => (provesSession(session) ? holdOf(session, options) : UNPROVABLE_HOLD);
 
 export const scopedReview = (records, pr) => scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
 
@@ -1064,7 +1069,7 @@ function otherRefusals(given, checks) {
 // gives the session's hold, its unattended mark or the one its driver mark stands for, whose main checkout the route's
 // run must be, as in the merge guard; with no route, the pull request must be of the repository it works in
 // (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge.
-export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => holdOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
+export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => mergeHoldOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
   const fail = (message) => {
     out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return { code: 3 };
@@ -1091,9 +1096,19 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // A session no Human attends that takes no route is held to the repository it works in, as the merge guard holds it: a
   // pull request of another, from that repository's checkout, gets no verdict under that checkout's switch and records.
   let stray = null;
+  // A caller that proves no session id has no hold to read, so heldElsewhere's sentences, which name the main checkout a
+  // hold points at, would describe a checkout it never had. Its refusal is the identity one below, and the consequence
+  // of reading it as unattended is listed among the others in words a plain shell can act on.
+  const unprovableHold = () => {
+    try {
+      return held() === UNPROVABLE_HOLD;
+    } catch {
+      return false;
+    }
+  };
   if (!from) {
     try {
-      stray = unattended() ? heldElsewhere(held(), pr) : null;
+      stray = unattended() && !unprovableHold() ? heldElsewhere(held(), pr) : null;
     } catch (error) {
       stray = `no Human attends this session, and the repository it works in could not be read (${String(error?.message ?? error).split('\n')[0]})`;
     }
@@ -1121,14 +1136,16 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return fail(error.message);
   }
 
-  // Whether this caller's host delivers the merge guard, and the sentence when it does not: a claimed host that
-  // declares the capability, or a caller that says with `--standalone` that it is no agent session, which the gate then
-  // judges as a session no Human attends.
+  // Whether this caller's host delivers the merge guard, and the sentence when it does not. Only an affirmative
+  // capability counts. `--standalone` says the caller is no agent session; it changes this sentence and nothing else,
+  // since such a caller proves no session id either and no local grant exists yet to stand for one (S9 of the full-auto
+  // plan). The sentence names what a person does instead, so a refusal a plain shell reads is one it can act on.
   const unproven = runHost === UNKNOWN_HOST || runHost?.id === 'unknown';
-  const hostDelivers = runHost?.capabilities?.mergeGuard === true || (standalone && unproven);
+  const hostDelivers = runHost?.capabilities?.mergeGuard === true;
+  const byHand = `a person merges it in their own shell with \`gh pr merge ${pr.number} --repo ${pr.host}/${pr.repo}${team.strategy ? ` --${team.strategy}` : ''} --match-head-commit ${pr.head}\`${team.strategy ? '' : ', with the merge-strategy flag they choose, since the team sets none'}`;
   const hostLine = unproven
-    ? 'this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset: a caller that is no agent session passes --standalone, which reaches that path and authorizes no merge by itself'
-    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard`;
+    ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${byHand}`
+    : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${byHand}`;
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;
@@ -1502,6 +1519,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
     ['host', () => (hostDelivers ? null : hostLine)],
+    ['team', () => (unattended() && unprovableHold() ? 'no Human attends this session, since it proves no session id, so every check that needs the session\'s own hold refuses it' : null)],
     ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.

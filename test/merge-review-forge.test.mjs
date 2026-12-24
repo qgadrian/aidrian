@@ -180,6 +180,17 @@ test('a workflow change is refused by the merge guard as by auto-merge, even und
   const skill = trailOf(r.text, changing('SKILL.md'));
   assert.equal(merge(r, MERGE, { trail: skill }), null, 'the merge guard lets a SKILL.md through');
   assert.equal(autoMerge(t, r, { trail: skill, files: ['SKILL.md'] }).code, 0, 'auto-merge lets a SKILL.md through');
+
+  // R1-3: where the two part company. The guard reaches the path check through unattendedProblem, which runs only for a
+  // session no Human attends, and an attended merge is answered with no forge read at all (the case above this one
+  // pins that). So an attended session's own `gh pr merge` of a workflow change is not refused by the guard; the gate
+  // refuses it whoever attends the session, which is what the documentation now says.
+  const attendedCalls = [];
+  assert.equal(merge(r, MERGE, { mark: null, trail: workflow, calls: attendedCalls }), null, 'the guard answers an attended merge without judging its paths');
+  assert.deepEqual(attendedCalls, [], 'and reads nothing of the forge to do it');
+  const attendedGate = autoMerge(t, r, { unattended: false, trail: workflow, files: ['.github/workflows/ci.yml'] });
+  assert.deepEqual([attendedGate.code, attendedGate.result.reason], [1, 'paths'], 'the gate refuses the workflow for an attended session too');
+  assert.match(attendedGate.result.why, CIRCULAR, 'with the same sentence');
 });
 
 test('no record at all is no way around it: an unattended merge with none still needs the bot`s verdict', (t) => {

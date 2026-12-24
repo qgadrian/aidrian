@@ -52,15 +52,24 @@ test('a caller with no host and no session id is refused and judged unattended, 
   assert.equal(stripped.result.effective, false);
   assert.ok([stripped.result.why, ...(stripped.result.others ?? []).map(({ why }) => why)]
     .some((why) => /proves no host and no session id/u.test(why)), `the identity refusal is named: ${JSON.stringify(stripped.result)}`);
-  // It is judged as a session no Human attends, not as the Human: the unattended-only hold is what refuses it.
-  const unattendedWhy = [stripped.result.why, ...(stripped.result.others ?? []).map(({ why }) => why)];
-  assert.ok(unattendedWhy.some((why) => /^no Human attends this session/u.test(why)), `judged unattended: ${JSON.stringify(unattendedWhy)}`);
-  // The flag reaches the standalone path and authorizes nothing: the same caller, still unattended, still refused.
+  assert.equal(stripped.result.reason, 'host', 'the identity refusal is the verdict, not a sentence about a checkout');
+  // R1-5: the flag authorizes nothing, and it must not trade the identity refusal for one that says less. Before this,
+  // --standalone suppressed the host refusal and a hold that names no checkout refused instead, with reason `team`, a
+  // sentence about a main checkout the caller never had, and nothing a person could act on.
   const flagged = gate(['7', '--check', '--json', '--standalone']);
   assert.equal(flagged.code, 1, '--standalone alone does not authorize a merge');
   assert.equal(flagged.result.effective, false);
-  assert.match(flagged.result.why, /^no Human attends this session/u, 'the host refusal gives way to merge trust, never to a pass');
-  assert.equal(flagged.result.command, undefined, 'and no merge command');
+  assert.equal(flagged.result.reason, 'host', 'the identity refusal stands, with or without the flag');
+  assert.match(flagged.result.why, /proves no host and no session id/u);
+  assert.match(flagged.result.why, /a person merges it in their own shell with `gh pr merge 7 --repo github\.com\/acme\/notes --squash --match-head-commit abcdef1234567890abcdef1234567890abcdef12`/u, 'the refusal names the by-hand command');
+  assert.doesNotMatch(flagged.result.why, /--standalone/u, 'and stops telling a caller that already passed it to pass it');
+  assert.equal(flagged.result.command, undefined, 'and no merge command of its own');
+  // Both ways the answer still says it is judged as a session no Human attends, in words a plain shell can read.
+  for (const result of [stripped.result, flagged.result]) {
+    const said = [result.why, ...(result.others ?? []).map(({ why }) => why)];
+    assert.ok(said.some((why) => /no Human attends this session, since it proves no session id/u.test(why)), `judged unattended: ${JSON.stringify(said)}`);
+    assert.ok(!said.some((why) => /the main checkout its hold names cannot be read/u.test(why)), `no sentence about a checkout it never had: ${JSON.stringify(said)}`);
+  }
   // The flag is no argument error, and it does not lift a claimed host's own refusal.
   const openCode = HOSTS.find((host) => host.id === 'opencode');
   const lines = [];

@@ -75,6 +75,30 @@ test('signoff-status reads the store on a manual host and with both switches off
   }
 });
 
+// R1-4: `signoff-status` is a read, and it reads the session's hold through the same helper the merge gate used to
+// share. Once an unprovable session id held as an unreadable mark for the gate, this command answered `unverified` for
+// every caller in a plain shell, where it had answered `clear` or `pending`, because `heldElsewhere` rejects a hold that
+// names no checkout before the store is read. The helper above supplies its own hold reader, which hid that, so this
+// case takes the command's own default instead.
+test('signoff-status keeps its answer for a caller with no session id, reading the hold its own default reads', (t) => {
+  const r = repo(t);
+  r.record(forged(['payments']));
+  const { forge } = cliForge(r.text);
+  const own = (expected) => {
+    const lines = [];
+    const exit = runSignoffStatus(argv, r.project, { forge, out: { log: (line) => lines.push(line) } });
+    assert.equal(lines.length, 1);
+    const answer = JSON.parse(lines[0]);
+    assert.notEqual(answer.why, 'cannot confirm the pull request in this checkout and session', `the hold rejected a pull request of this checkout: ${lines[0]}`);
+    assert.deepEqual([exit, answer], expected, lines[0]);
+    return answer;
+  };
+  // The suite unsets every host variable, so the command's default hold reader is asked for a session it cannot name.
+  own([1, pending]);
+  recordHumanSignoff({ ...identity, flow: 'payments', by: 'reviewer' });
+  own([0, clear]);
+});
+
 test('signoff-status never counts legacy or other-host approvals for identical owner, number and SHA', (t) => {
   const r = repo(t);
   const { forge } = cliForge(r.text);

@@ -182,9 +182,15 @@ function setup(t, session) {
     assert.equal(status, 0);
     return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
   };
+  // The same call of either hook as a program, for the script's own entry, its stdin, and its exit status.
+  const program = (script, fields) => {
+    const input = JSON.stringify({ transcript_path: transcript, cwd: dir, ...fields });
+    // process-proof: the other calls here run in process, so only this shows each script's own entry
+    return spawnSync(process.execPath, [script], { input, cwd: dir, encoding: 'utf8', env: { ...process.env, TMPDIR: temp, XDG_STATE_HOME: state } });
+  };
   // A temporary repository driven with `git -C`: no test sets GIT_DIR.
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { encoding: 'utf8' });
-  return { stop, plan, reach, temp, marker, markers, counts: () => JSON.parse(readFileSync(marker, 'utf8')), transcript, dir, git };
+  return { stop, plan, program, reach, temp, marker, markers, counts: () => JSON.parse(readFileSync(marker, 'utf8')), transcript, dir, git };
 }
 
 const QUIET = { status: 0, stderr: '' };
@@ -314,6 +320,18 @@ test('ask mode fires once at the cost ratio with the question, then again only o
   assert.match(again.stderr, /^This session is long: each call costs 4\.0 times/);
   assert.match(again.stderr, /comes back once each call costs 8 times/);
   assert.deepEqual(counts(), { lastRatio: 4, tokens: 0, compactions: 0 });
+});
+
+test('the Stop and the plan hook remind when run as programs, as a host runs them', async (t) => {
+  const { program, reach, counts } = setup(t);
+  reach(205_352);
+  const stop = program(HOOK, { hook_event_name: 'Stop', session_id: 'abc-123', stop_hook_active: false });
+  assert.equal(stop.status, 2);
+  assert.match(stop.stderr, /^This session is long: each call costs 2\.0 times/);
+  assert.deepEqual(counts(), { lastRatio: 2, tokens: 0, compactions: 0 });
+  const plan = program(PLAN_HOOK, { hook_event_name: 'PostToolUse', tool_name: 'ExitPlanMode' });
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(JSON.parse(plan.stdout).hookSpecificOutput.additionalContext, /^The plan is approved, and each call costs 2\.0 times/);
 });
 
 test('a costRatio of 1.5 fires at 1.5 and re-arms at twice the ratio it fired at', async (t) => {

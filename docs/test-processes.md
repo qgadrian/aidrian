@@ -93,7 +93,7 @@ stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's proces
 while one runs throws. An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
 command that calls `process.exit` throws to the test instead of ending the test run. A write from outside the call,
 such as the test runner reporting an earlier test, goes to the stream as before. A command that reads stdin, with
-`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input`. With none it throws to the test: the test
+`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input` once, and nothing after, as from a pipe. With none it throws to the test: the test
 runner's stdin never closes, so the read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
 `syncBuiltinESMExports` so a module's own `import { readFileSync } from 'node:fs'` sees both swaps.
 

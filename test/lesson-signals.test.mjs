@@ -233,11 +233,13 @@ test('a hook blocks at once while the inbox lock is held, and the next block rec
 });
 
 test('the write hook counts its main-checkout blocks the same way', async (t) => {
-  const { dir, plugin: all, call } = project(t, { version: 1, git: { mainCheckout: { guard: true } } });
+  const { dir, plugin: all, hook, call } = project(t, { version: 1, git: { mainCheckout: { guard: true } } });
   writeFileSync(path.join(dir, 'app.js'), '');
   spawnSync('git', ['-C', dir, 'add', 'app.js']);
   const edit = { tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'app.js') }, session_id: 'write-1' };
-  assert.deepEqual(await inTurn(REPEATED_DENIALS, async () => (await call('hook-write.mjs', edit)).status), Array(REPEATED_DENIALS).fill(2));
+  // process-proof: the first runs as a program, so the script's own entry, its stdin, and its exit status are tested too
+  assert.equal(hook('hook-write.mjs', edit).status, 2);
+  assert.deepEqual(await inTurn(REPEATED_DENIALS - 1, async () => (await call('hook-write.mjs', edit)).status), Array(REPEATED_DENIALS - 1).fill(2));
   assert.deepEqual(all().map((lesson) => lesson.key), ['hook-deny:main-checkout']);
 });
 

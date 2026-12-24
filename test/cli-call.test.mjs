@@ -75,16 +75,23 @@ test('a command that reads stdin throws to the test instead of waiting on the te
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
 });
 
-test('a command reads the call\'s `input` as its stdin, as text or bytes, whichever helper runs it', async (t) => {
+test('a command reads the call\'s `input` as its stdin, as text or bytes, once, whichever helper runs it', async (t) => {
+  const input = 'title: é\nnote\n';
+  const bytes = Buffer.from(input);
   const seen = [];
+  let encoding;
   t.mock.method(commands.state, 'run', () => {
-    seen.push(fs.readFileSync(0, 'utf8'), fs.readFileSync('/dev/stdin'));
+    seen.push(fs.readFileSync(0, encoding), fs.readFileSync('/dev/stdin', encoding));
     return 0;
   });
-  const input = 'title: é\nnote\n';
-  assert.equal((await cliCall(['state'], { input })).status, 0);
-  assert.equal(commandCall(commands, ['state'], { input }).status, 0);
-  assert.deepEqual(seen, [input, Buffer.from(input), input, Buffer.from(input)]);
+  // What each read gives: the whole input, then nothing, as from a pipe at its end.
+  for (const [asked, first, atEnd] of [['utf8', input, ''], [{ encoding: 'hex' }, bytes.toString('hex'), ''], [undefined, bytes, Buffer.alloc(0)]]) {
+    encoding = asked;
+    seen.length = 0;
+    assert.equal((await cliCall(['state'], { input })).status, 0);
+    assert.equal(commandCall(commands, ['state'], { input }).status, 0);
+    assert.deepEqual(seen, [first, atEnd, first, atEnd]);
+  }
 });
 
 test('commandCall gives what cliCall gives, at once, leaves the process as it was, and refuses an asynchronous command', async (t) => {
@@ -96,6 +103,18 @@ test('commandCall gives what cliCall gives, at once, leaves the process as it wa
   t.mock.method(commands.state, 'run', () => process.exit(4));
   assert.throws(() => commandCall(commands, ['state']), /process\.exit\(4\): run it as a process/u);
   assert.deepEqual(processState(), before);
+});
+
+test('commandCall never starts an async command, so none of it runs later in the test\'s own folder and environment', async () => {
+  let started = false;
+  const run = async () => {
+    started = true;
+    await null;
+    process.env.CLI_CALL_LATE = '1';
+  };
+  assert.throws(() => commandCall({ late: { run } }, ['late']), /runs asynchronously: call it with cliCall/u);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([started, 'CLI_CALL_LATE' in process.env], [false, false]);
 });
 
 test('a write from outside the call goes to the stream, and the call keeps only its own', async (t) => {

@@ -14,6 +14,7 @@ import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { runCli } from '../plugins/aidrian/lib/cli.mjs';
 import { resetGitStall } from '../plugins/aidrian/lib/git.mjs';
 import { replaceEnv } from '../plugins/aidrian/lib/hook-io.mjs';
+import { stdinReader } from './call-stdin.mjs';
 
 // The output of the call running now, seen from the call's own async context only: a write from elsewhere, such as the
 // test runner reporting an earlier test on stdout, goes to the stream as before.
@@ -50,12 +51,12 @@ function swapIn(output, input) {
     if (!mine()) return saved.exit.call(process, code);
     throw new Error(`the command called process.exit(${code ?? ''}): run it as a process`);
   };
+  const stdin = input === undefined ? null : stdinReader(input);
   // The runner's stdin never closes, so a command reading it would hang the file: it reads the call's `input`, or throws.
   fs.readFileSync = function readFileSync(file, ...rest) {
     if (mine() && (file === 0 || file === '/dev/stdin')) {
-      if (input === undefined) throw new Error(NO_STDIN);
-      const encoding = typeof rest[0] === 'string' ? rest[0] : rest[0]?.encoding;
-      return encoding ? Buffer.from(input).toString(encoding) : Buffer.from(input);
+      if (!stdin) throw new Error(NO_STDIN);
+      return stdin(rest[0]);
     }
     return saved.readFileSync.call(this, file, ...rest);
   };

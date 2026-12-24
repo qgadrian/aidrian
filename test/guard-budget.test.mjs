@@ -75,6 +75,7 @@ async function run(input, env = late(0)) {
   const cpuLog = path.join(CPU_LOGS, 'cpu-used.json');
   rmSync(cpuLog, { force: true });
   const started = performance.now();
+  // process-proof: the host's own timeout stops a hook that blocks past it, on the real clock
   const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HOST_TIMEOUT });
   const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
   return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };

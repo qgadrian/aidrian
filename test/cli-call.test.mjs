@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/check.mjs';
 import { cliCall } from './cli-call.mjs';
+import { commandCall } from './command-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXAMPLE = path.join(ROOT, 'examples/consumer');
@@ -74,6 +75,29 @@ test('a command that reads stdin throws to the test instead of waiting on the te
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
 });
 
+test('a command reads the call\'s `input` as its stdin, as text or bytes, whichever helper runs it', async (t) => {
+  const seen = [];
+  t.mock.method(commands.state, 'run', () => {
+    seen.push(fs.readFileSync(0, 'utf8'), fs.readFileSync('/dev/stdin'));
+    return 0;
+  });
+  const input = 'title: é\nnote\n';
+  assert.equal((await cliCall(['state'], { input })).status, 0);
+  assert.equal(commandCall(commands, ['state'], { input }).status, 0);
+  assert.deepEqual(seen, [input, Buffer.from(input), input, Buffer.from(input)]);
+});
+
+test('commandCall gives what cliCall gives, at once, leaves the process as it was, and refuses an asynchronous command', async (t) => {
+  const before = processState();
+  assert.deepEqual(commandCall(commands, ['state'], { cwd: EXAMPLE }), await cliCall(['state'], { cwd: EXAMPLE }));
+  assert.deepEqual(processState(), before);
+  t.mock.method(commands.state, 'run', async () => 0);
+  assert.throws(() => commandCall(commands, ['state']), /runs asynchronously: call it with cliCall/u);
+  t.mock.method(commands.state, 'run', () => process.exit(4));
+  assert.throws(() => commandCall(commands, ['state']), /process\.exit\(4\): run it as a process/u);
+  assert.deepEqual(processState(), before);
+});
+
 test('a write from outside the call goes to the stream, and the call keeps only its own', async (t) => {
   const seen = [];
   const original = process.stderr.write;
@@ -93,7 +117,7 @@ test('a write from outside the call goes to the stream, and the call keeps only 
   const running = cliCall(['state']);
   await new Promise((resolve) => setImmediate(resolve));
   process.stderr.write('outside\n');
-  // A second call while one runs, and a call given stdin, throw.
+  // A second call while one runs throws.
   await assert.rejects(cliCall(['check']), /one command at a time/u);
   release();
   assert.deepEqual(await running, { status: 0, stdout: '', stderr: 'inside\n' });

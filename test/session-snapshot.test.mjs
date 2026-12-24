@@ -128,6 +128,7 @@ function setup(t, { config = {}, origin = null, branch = 'main', name = 'project
     const cpuLog = `${log}.cpu`;
     rmSync(cpuLog, { force: true });
     const started = Date.now();
+    // process-proof: runProcess's callers each say what only the snapshot's own process shows
     const result = spawnSync(process.execPath, ['--import', GH_SPAWNS, '--import', CPU_USED, CLI, 'session', 'snapshot', ...args], { cwd, env: { ...env, GH_SPAWN_LOG: `${log}.spawns`, CPU_USED_LOG: cpuLog, ...extraEnv }, encoding: 'utf8', timeout: 30_000 });
     const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
     return { ...result, ms: Date.now() - started, cpuMs: cpu && (cpu.user + cpu.system) / 1000, json: jsonOf(args, result) };
@@ -568,6 +569,7 @@ test('a gh that ignores SIGTERM is killed at the deadline', (t) => {
   const env = withWorktree(t);
   const beat = path.join(env.base, 'gh.beat');
   shellGh(path.join(env.base, 'bin'), { beat });
+  // process-proof: no heartbeat of the killed gh may follow the exit of the snapshot's own process
   const { json, status } = env.runProcess(['--session', ID, '--deadline-ms', '1500']);
   assert.equal(status, 0);
   // What the snapshot asked of gh, recorded in its own process before the spawn: the 1500 ms it was given, not the 4000 ms
@@ -682,6 +684,7 @@ test('the tickets come from the prefixes the caller passes, else from a numbered
 test('bad arguments exit 1 with the usage; every read failure exits 0', (t) => {
   const env = setup(t);
   for (const args of [['--json', '--line'], ['--deadline-ms', '0'], ['--deadline-ms', '5000'], ['--deadline-ms', 'x'], ['extra'], ['--nope']]) {
+    // process-proof: the usage and exit 1 for bad arguments come from the command's own entry, lib/cli.mjs
     const { status, stderr } = env.runProcess(args);
     assert.equal(status, 1, args.join(' '));
     assert.match(stderr, /aidrian session snapshot/u);
@@ -741,6 +744,7 @@ test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at t
   const cache = path.join(env.projectState(), 'sessions', ID, MERGED_HEADS.name);
   writeFileSync(cache, JSON.stringify({ value: { repo: 'github.com/acme/notes', pairs: [['feat/x', env.head]] }, valueAt: Date.now(), attemptAt: Date.now() }));
   const calls = ghCalls(env.log).length;
+  // process-proof: the processor time of a whole snapshot process is what this bounds
   const warm = env.runProcess(['--session', ID, '--transcript', transcript]);
   t.diagnostic(`warm snapshot of a 60 MB transcript: ${warm.cpuMs} ms of processor time in ${warm.ms} ms; cold: ${cold.ms} ms`);
   // Processor time, not wall time: the work the warm read does, which a loaded machine barely stretches.
@@ -756,6 +760,7 @@ test('with a git that never answers, the snapshot still exits 0 in time', { skip
   mkdirSync(bin);
   writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 600\n');
   chmodSync(path.join(bin, 'git'), 0o755);
+  // process-proof: the process itself must exit in time while every git it starts hangs
   const { status, ms, json } = env.runProcess(['--session', ID], { extraEnv: { PATH: `${bin}${path.delimiter}${env.env.PATH}` } });
   assert.equal(status, 0);
   assert.ok(ms < 20_000, `${ms} ms`);

@@ -93,9 +93,14 @@ stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's proces
 while one runs throws. An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
 command that calls `process.exit` throws to the test instead of ending the test run. A write from outside the call,
 such as the test runner reporting an earlier test, goes to the stream as before. A command that reads stdin, with
-`readFileSync(0)` or `readFileSync('/dev/stdin')`, throws to the test too: the test runner's stdin never closes, so the
-read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
+`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input`, text alone, once, and nothing after, as from a pipe. With none it throws to the test: the test
+runner's stdin never closes, so the read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
 `syncBuiltinESMExports` so a module's own `import { readFileSync } from 'node:fs'` sees both swaps.
+
+A helper many tests call without `await`, such as one that gives a project's state folder, uses
+`commandCall(args, { cwd, env })` (`test/command-call.mjs`): it calls the command's own `run`
+and returns the same result at once. It holds the two synchronous commands it runs, and it is not `runCli`, so
+a test of bad arguments or of the command table uses `cliCall`.
 
 Each command's module is imported once per test file, so a cache it keeps lasts across calls, where each process run
 started fresh: `codexAvailable` (`lib/review/reviewers.mjs`) asks once whether Codex runs here, `guardedMain`
@@ -103,8 +108,7 @@ started fresh: `codexAvailable` (`lib/review/reviewers.mjs`) asks once whether C
 (`lib/rules/main-checkout/directory-change.mjs`) each folder's checkout roots once. A test that changes what one of
 them reads between two calls keeps a process run.
 
-A test still runs `bin/aidrian` as a process where only a process shows the behaviour: a command that reads stdin
-(`cliCall` throws when given `input`, or when the command reads it), exit timing, a signal or `timeout` it relies on, a deadline it measures, what
+A test still runs `bin/aidrian` as a process where only a process shows the behaviour: exit timing, a signal or `timeout` it relies on, a deadline it measures, what
 the test preload records about the processes a file starts, or output a child writes straight to the terminal's
 descriptors. Keep at least one process run for each command a file tests, so the command's own entry stays tested;
 a command the file only touches in passing, such as a row in a table of config errors, needs none.

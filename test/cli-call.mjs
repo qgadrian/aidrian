@@ -1,7 +1,7 @@
 // Runs an `aidrian` command in the test's own process, through runCli (lib/cli.mjs), the code bin/aidrian runs, without
 // starting a node process for each call: { status, stdout, stderr }, the shape a spawnSync of bin/aidrian gives with
-// encoding 'utf8'. `options` are spawnSync's `cwd` and `env`; `input` throws, since a command that reads stdin runs as a
-// process. Calls run one at a time, as a test file's tests do. docs/test-processes.md#commands-in-the-tests-process says
+// encoding 'utf8'. `options` are spawnSync's `cwd`, `env`, and `input`, the text the command reads on stdin; a command that
+// reads stdin when the call gave none throws. Calls run one at a time, as a test file's tests do. docs/test-processes.md#commands-in-the-tests-process says
 // when a test keeps a process run instead.
 // First, so lib/cli.mjs finds its switch set when it loads, and exposes runCli without running a command.
 import './cli-in-process.mjs';
@@ -20,7 +20,8 @@ import { replaceEnv } from '../plugins/aidrian/lib/hook-io.mjs';
 const call = new AsyncLocalStorage();
 let running = false;
 
-const NO_STDIN = 'cliCall reads no stdin: a command that reads its input runs as a process';
+const TEXT_ALONE = 'cliCall gives its `input` as text, to a read with \'utf8\': a command that reads it another way runs as a process';
+const NO_STDIN = 'this cliCall has no `input`, and the command read its stdin: give it one';
 
 // The text of a chunk a stream's write was given.
 function text(chunk, encoding) {
@@ -40,7 +41,9 @@ function keep(output, name, original) {
 }
 
 // Swaps in what the call `output` runs under, and gives what it replaced, for restore.
-function swapIn(output) {
+function swapIn(output, input) {
+  // What is left to read of the input: all of it, then nothing, as from a pipe at its end.
+  let stdin = input;
   const saved = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode, stdout: process.stdout.write, stderr: process.stderr.write, exit: process.exit, readFileSync: fs.readFileSync };
   const mine = () => call.getStore() === output;
   process.stdout.write = keep(output, 'stdout', saved.stdout);
@@ -50,9 +53,15 @@ function swapIn(output) {
     if (!mine()) return saved.exit.call(process, code);
     throw new Error(`the command called process.exit(${code ?? ''}): run it as a process`);
   };
-  // The runner's stdin never closes, so a command reading it would hang the file: it throws instead.
+  // The runner's stdin never closes, so a command reading it would hang the file: it reads the call's `input`, or throws.
   fs.readFileSync = function readFileSync(file, ...rest) {
-    if (mine() && (file === 0 || file === '/dev/stdin')) throw new Error(NO_STDIN);
+    if (mine() && (file === 0 || file === '/dev/stdin')) {
+      if (stdin === undefined) throw new Error(NO_STDIN);
+      if (typeof stdin !== 'string' || rest[0] !== 'utf8') throw new Error(TEXT_ALONE);
+      const text = stdin;
+      stdin = '';
+      return text;
+    }
     return saved.readFileSync.call(this, file, ...rest);
   };
   // So a module's `import { readFileSync } from 'node:fs'` sees the swap too, as scripts/test-state.mjs does for spawn.
@@ -72,14 +81,13 @@ function restore(saved) {
 }
 
 export async function cliCall(args, options = {}) {
-  if (Object.hasOwn(options, 'input')) throw new Error(NO_STDIN);
   if (running) throw new Error('cliCall runs one command at a time');
-  const { cwd = process.cwd(), env = process.env } = options;
+  const { cwd = process.cwd(), env = process.env, input } = options;
   const output = { stdout: '', stderr: '' };
   let saved;
   try {
     running = true;
-    saved = swapIn(output);
+    saved = swapIn(output, input);
     // What a fresh process starts without: no git call stopped yet, and no clone anchor of an earlier call.
     resetGitStall();
     anchorClones(null);

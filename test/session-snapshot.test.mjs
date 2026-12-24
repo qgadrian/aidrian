@@ -6,14 +6,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
-import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { commands as snapshotCommands, DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { auditsSection, lessonsSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
 
+import { cliCall } from './cli-call.mjs';
+import { commandCall } from './command-call.mjs';
+import { recordGh } from './fixtures/gh-spawns.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -87,6 +91,9 @@ function shellGh(bin, { beat }) {
 const sizeOf = (file) => (existsSync(file) ? statSync(file).size : 0);
 const ghCalls = (log) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
 
+// What a snapshot's result `result` printed, parsed, or null for a line or a failure.
+const jsonOf = (args, result) => (args.includes('--line') || result.status !== 0 ? null : JSON.parse(result.stdout));
+
 // A project in a git repository of its own, on `branch`, with its own state root, temporary folder, and fake gh.
 function setup(t, { config = {}, origin = null, branch = 'main', name = 'project', gh = {} } = {}) {
   const base = scratch();
@@ -104,17 +111,29 @@ function setup(t, { config = {}, origin = null, branch = 'main', name = 'project
   const log = path.join(base, 'gh.log');
   fakeGh(path.join(base, 'bin'), { log, ...gh });
   const env = { ...process.env, ...GIT_CONFIG_NONE, XDG_STATE_HOME: state, TMPDIR: temp, PATH: `${path.join(base, 'bin')}${path.delimiter}${process.env.PATH}` };
-  // `cpuMs` is the processor time the snapshot's own process spent, null when it wrote none (killed at the 30 s limit).
+  // The command in this process, with each gh call it makes recorded.
   const run = (args = [], { cwd = dir, extraEnv = {} } = {}) => {
+    const stop = recordGh(`${log}.spawns`);
+    const started = Date.now();
+    try {
+      const result = commandCall(snapshotCommands, ['session', 'snapshot', ...args], { cwd, env: { ...env, ...extraEnv } });
+      return { ...result, ms: Date.now() - started, json: jsonOf(args, result) };
+    } finally {
+      stop();
+    }
+  };
+  // The command as a program, where only a process shows the behaviour: its arguments' errors, its exit, or what it spends.
+  // `cpuMs` is the processor time the snapshot's own process spent, null when it wrote none (killed at the 30 s limit).
+  const runProcess = (args = [], { cwd = dir, extraEnv = {} } = {}) => {
     const cpuLog = `${log}.cpu`;
     rmSync(cpuLog, { force: true });
     const started = Date.now();
     const result = spawnSync(process.execPath, ['--import', GH_SPAWNS, '--import', CPU_USED, CLI, 'session', 'snapshot', ...args], { cwd, env: { ...env, GH_SPAWN_LOG: `${log}.spawns`, CPU_USED_LOG: cpuLog, ...extraEnv }, encoding: 'utf8', timeout: 30_000 });
     const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
-    return { ...result, ms: Date.now() - started, cpuMs: cpu && (cpu.user + cpu.system) / 1000, json: args.includes('--line') || result.status !== 0 ? null : JSON.parse(result.stdout) };
+    return { ...result, ms: Date.now() - started, cpuMs: cpu && (cpu.user + cpu.system) / 1000, json: jsonOf(args, result) };
   };
-  const projectState = () => spawnSync(process.execPath, [CLI, 'state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
-  return { base, dir, state, temp, env, run, log, projectState };
+  const projectState = () => commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
+  return { base, dir, state, temp, env, run, runProcess, log, projectState };
 }
 
 // Each turn of a handoff fixture: its text up to the turn's assistant call.
@@ -384,7 +403,7 @@ test('stopMarkerPath is the one marker path; the hook keeps no id pattern and re
   assert.deepEqual(readdirSync(path.dirname(marker)).filter((name) => name.includes('aidrian-session-length')), [path.basename(marker)], 'no temporary file is left');
 });
 
-test('lessons, decisions, and audits count what their readers give; a marker outside the indexes counts no decision', (t) => {
+test('lessons, decisions, and audits count what their readers give; a marker outside the indexes counts no decision', async (t) => {
   for (const enabled of [true, false]) {
     const env = setup(t, { config: { telemetry: { enabled } } });
     const docs = path.join(env.dir, 'docs');
@@ -396,9 +415,9 @@ test('lessons, decisions, and audits count what their readers give; a marker out
     writeFileSync(path.join(env.dir, 'stray.md'), '<!-- aidrian:decision id=three status=unconfirmed class=copy domain=ux date=2026-11-01 pr=none -->\n');
     git(env.dir, 'add', '.');
     git(env.dir, 'commit', '-q', '-m', 'docs');
-    const add = (tier, title) => spawnSync(process.execPath, [CLI, 'lesson', 'add', '--tier', tier], { cwd: env.dir, env: env.env, input: `title: ${title}\nA note.\n`, encoding: 'utf8' });
-    assert.equal(add('P1', 'first').status, 0);
-    assert.equal(add('P2', 'second').status, 0);
+    const add = (tier, title) => cliCall(['lesson', 'add', '--tier', tier], { cwd: env.dir, env: env.env, input: `title: ${title}\nA note.\n` });
+    assert.equal((await add('P1', 'first')).status, 0);
+    assert.equal((await add('P2', 'second')).status, 0);
     const audits = path.join(env.projectState(), 'audits');
     mkdirSync(audits, { recursive: true });
     writeFileSync(path.join(audits, 'front-desk-2026-06-01.md'), '## Findings\n\n### F1. polish: x\n\n### F2. polish: y\n');
@@ -413,9 +432,9 @@ test('lessons, decisions, and audits count what their readers give; a marker out
   }
 });
 
-test('a state folder below a folder every user may write gives no lessons or audits section', { skip: !POSIX }, (t) => {
+test('a state folder below a folder every user may write gives no lessons or audits section', { skip: !POSIX }, async (t) => {
   const env = setup(t);
-  const add = spawnSync(process.execPath, [CLI, 'lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n', encoding: 'utf8' });
+  const add = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n' });
   assert.equal(add.status, 0, add.stderr);
   const audits = path.join(env.projectState(), 'audits');
   mkdirSync(audits, { recursive: true });
@@ -549,7 +568,7 @@ test('a gh that ignores SIGTERM is killed at the deadline', (t) => {
   const env = withWorktree(t);
   const beat = path.join(env.base, 'gh.beat');
   shellGh(path.join(env.base, 'bin'), { beat });
-  const { json, status } = env.run(['--session', ID, '--deadline-ms', '1500']);
+  const { json, status } = env.runProcess(['--session', ID, '--deadline-ms', '1500']);
   assert.equal(status, 0);
   // What the snapshot asked of gh, recorded in its own process before the spawn: the 1500 ms it was given, not the 4000 ms
   // default, and SIGKILL, which the shell's `trap '' TERM` cannot ignore. Load cannot change what is asked.
@@ -663,7 +682,7 @@ test('the tickets come from the prefixes the caller passes, else from a numbered
 test('bad arguments exit 1 with the usage; every read failure exits 0', (t) => {
   const env = setup(t);
   for (const args of [['--json', '--line'], ['--deadline-ms', '0'], ['--deadline-ms', '5000'], ['--deadline-ms', 'x'], ['extra'], ['--nope']]) {
-    const { status, stderr } = env.run(args);
+    const { status, stderr } = env.runProcess(args);
     assert.equal(status, 1, args.join(' '));
     assert.match(stderr, /aidrian session snapshot/u);
   }
@@ -722,7 +741,7 @@ test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at t
   const cache = path.join(env.projectState(), 'sessions', ID, MERGED_HEADS.name);
   writeFileSync(cache, JSON.stringify({ value: { repo: 'github.com/acme/notes', pairs: [['feat/x', env.head]] }, valueAt: Date.now(), attemptAt: Date.now() }));
   const calls = ghCalls(env.log).length;
-  const warm = env.run(['--session', ID, '--transcript', transcript]);
+  const warm = env.runProcess(['--session', ID, '--transcript', transcript]);
   t.diagnostic(`warm snapshot of a 60 MB transcript: ${warm.cpuMs} ms of processor time in ${warm.ms} ms; cold: ${cold.ms} ms`);
   // Processor time, not wall time: the work the warm read does, which a loaded machine barely stretches.
   assert.ok(warm.cpuMs !== null && warm.cpuMs < 2000, `${warm.cpuMs} ms of processor time`);
@@ -737,7 +756,7 @@ test('with a git that never answers, the snapshot still exits 0 in time', { skip
   mkdirSync(bin);
   writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 600\n');
   chmodSync(path.join(bin, 'git'), 0o755);
-  const { status, ms, json } = env.run(['--session', ID], { extraEnv: { PATH: `${bin}${path.delimiter}${env.env.PATH}` } });
+  const { status, ms, json } = env.runProcess(['--session', ID], { extraEnv: { PATH: `${bin}${path.delimiter}${env.env.PATH}` } });
   assert.equal(status, 0);
   assert.ok(ms < 20_000, `${ms} ms`);
   assert.ok(json.errors.every((name) => SECTIONS.includes(name)));
@@ -1360,9 +1379,9 @@ function parentState(t, name) {
   return env;
 }
 
-test('a state.dir of ".." in a repository folder named lessons reads no inbox at the repository root', { skip: !POSIX }, (t) => {
+test('a state.dir of ".." in a repository folder named lessons reads no inbox at the repository root', { skip: !POSIX }, async (t) => {
   const env = parentState(t, 'lessons');
-  const add = spawnSync(process.execPath, [CLI, 'lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n', encoding: 'utf8' });
+  const add = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n' });
   assert.equal(add.status, 0, add.stderr);
   assert.equal(existsSync(path.join(env.dir, 'inbox.jsonl')), true, 'the inbox lies at the repository root');
   const { json, status } = env.run();
@@ -1391,7 +1410,7 @@ test('a state.dir of ".." in a repository folder named sessions makes no session
   assert.deepEqual(json.errors, ['prs', 'worktrees', 'links']);
 });
 
-test('lessons and audits read the state folder the context resolved, though its symlink is repointed after', { skip: !POSIX }, (t) => {
+test('lessons and audits read the state folder the context resolved, though its symlink is repointed after', { skip: !POSIX }, async (t) => {
   const env = setup(t);
   const link = path.join(env.base, 'state-link');
   const [first, second] = ['first', 'second'].map((name) => path.join(env.base, name));
@@ -1400,15 +1419,15 @@ test('lessons and audits read the state folder the context resolved, though its 
     symlinkSync(target, link);
   };
   writeFileSync(path.join(env.dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: link } }));
-  const add = () => {
-    const added = spawnSync(process.execPath, [CLI, 'lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: one\nA note.\n', encoding: 'utf8' });
+  const add = async () => {
+    const added = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: one\nA note.\n' });
     assert.equal(added.status, 0, added.stderr);
   };
   for (const [target, count] of [[first, 1], [second, 2]]) {
     mkdirSync(path.join(target, 'audits'), { recursive: true });
     point(target);
     for (let n = 1; n <= count; n += 1) {
-      add();
+      await add();
       writeFileSync(path.join(target, 'audits', `front-desk-2026-06-0${n}.md`), `## Findings\n\n### F${n}. polish: x\n`);
     }
   }

@@ -68,7 +68,7 @@ test('a command that calls process.exit throws to the test instead of ending the
 
 test('a command that reads stdin throws to the test instead of waiting on the test runner stdin, and reads go on after', async () => {
   // lesson add reads the lesson from stdin (lib/lesson-cli.mjs), through its own `import { readFileSync } from 'node:fs'`.
-  await assert.rejects(cliCall(['lesson', 'add'], { cwd: EXAMPLE }), /cliCall reads no stdin/u);
+  await assert.rejects(cliCall(['lesson', 'add'], { cwd: EXAMPLE }), /has no `input`/u);
   const { readFileSync } = await import('node:fs');
   assert.equal(readFileSync, fs.readFileSync, 'the named export is the real one again');
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
@@ -98,6 +98,5 @@ test('a write from outside the call goes to the stream, and the call keeps only 
   release();
   assert.deepEqual(await running, { status: 0, stdout: '', stderr: 'inside\n' });
   assert.deepEqual(seen, ['outside\n']);
-  await assert.rejects(cliCall(['check'], { input: '' }), /reads no stdin/u);
 });
 

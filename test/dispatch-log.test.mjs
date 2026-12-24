@@ -14,11 +14,13 @@ import { formatReport, summarize } from '../plugins/aidrian/lib/report-agents.mj
 import { formatDocs, summarizeDocs } from '../plugins/aidrian/lib/report-docs.mjs';
 import { summarizeSessions } from '../plugins/aidrian/lib/report-sessions.mjs';
 import { parseSince } from '../plugins/aidrian/lib/report.mjs';
+import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { endedSessions } from '../plugins/aidrian/lib/jsonl.mjs';
 import { rowCostUsd } from '../plugins/aidrian/lib/model-prices.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { cliCall } from './cli-call.mjs';
+import { commandCall } from './command-call.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -39,7 +41,7 @@ function project(t, { stateHome = 'state' } = {}) {
   for (const entry of ['.aidrian', 'docs', '.gitignore']) cpSync(path.join(ROOT, 'examples/consumer', entry), path.join(dir, entry), { recursive: true });
   mkdirSync(path.join(base, 'tmp'));
   const env = { ...process.env, XDG_STATE_HOME: path.join(base, stateHome), TMPDIR: path.join(base, 'tmp') };
-  const state = () => spawnSync(CLI, ['state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
+  const state = () => commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
   const log = () => {
     try {
       return readFileSync(path.join(state(), 'dispatch-log.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -1051,19 +1053,19 @@ test('summarize: per agent type dispatches, re-dispatch rate, medians, cost, del
   assert.doesNotMatch(formatReport(loaded, { file: 'f', since: '7d', skipped: 0 }), /automatic lesson/);
 });
 
-test('parseSince takes a span or a date; aidrian report prints the log, --json the summary', (t) => {
+test('parseSince takes a span or a date; aidrian report prints the log, --json the summary', async (t) => {
   assert.equal(parseSince('24h', NOW), NOW - 86_400_000);
   assert.equal(parseSince('2026-10-01', NOW), Date.parse('2026-10-01T00:00:00Z'));
   assert.throws(() => parseSince('soon'), /--since takes/);
   for (const date of ['2026-02-31', '2026-13-01', '2026-00-10']) assert.throws(() => parseSince(date), /--since takes/, date);
   const { dir, env } = project(t);
-  const report = (args) => spawnSync(CLI, ['report', ...args], { cwd: dir, env, encoding: 'utf8' });
-  assert.match(report([]).stdout, /^Dispatch log .*dispatch-log\.jsonl, since 7d; costs at today's list prices\nNo rows yet\.\n$/);
-  assert.deepEqual(Object.keys(JSON.parse(report(['--json']).stdout)), [
+  const report = (args) => cliCall(['report', ...args], { cwd: dir, env });
+  assert.match((await report([])).stdout, /^Dispatch log .*dispatch-log\.jsonl, since 7d; costs at today's list prices\nNo rows yet\.\n$/);
+  assert.deepEqual(Object.keys(JSON.parse((await report(['--json'])).stdout)), [
     'file', 'rotated', 'since', 'skipped', 'coverage', 'agents', 'sessions', 'kept_logged', 'unjoined_stops', 'runs_without_tool_counts', 'hook_denies',
   ]);
-  assert.equal(report(['--since', 'soon']).status, 1);
-  assert.deepEqual([report(['--prs', '0']).status, report(['reviews', '--prs', 'x']).stderr], [1, '--prs takes a whole number above 0\n']);
+  assert.equal((await report(['--since', 'soon'])).status, 1);
+  assert.deepEqual([(await report(['--prs', '0'])).status, (await report(['reviews', '--prs', 'x'])).stderr], [1, '--prs takes a whole number above 0\n']);
 });
 
 // Reads of the example consumer's docs: three subagents, one sent back once, a main conversation, a row from before sizes
@@ -1126,24 +1128,24 @@ test('summarizeDocs: per doc reads, size, reads × size, and readers; most bytes
   assert.match(none, /n19\.md\n {2}and 3 more; --json lists them all$/);
 });
 
-test('aidrian report docs prints the doc view, --json all of it; a stray word or --prs is an error', (t) => {
+test('aidrian report docs prints the doc view, --json all of it; a stray word or --prs is an error', async (t) => {
   const { dir, env, state } = project(t);
-  const report = (args) => spawnSync(CLI, ['report', ...args], { cwd: dir, env, encoding: 'utf8' });
+  const report = (args) => cliCall(['report', ...args], { cwd: dir, env });
   const always = 'Always docs: 479 of 16384 bytes, read by every session and subagent (engineering 479, product 0)';
-  assert.equal(report(['docs']).stdout.split('\n').slice(1).join('\n'), `${always}\nNo knowledge doc reads yet.\n`);
+  assert.equal((await report(['docs'])).stdout.split('\n').slice(1).join('\n'), `${always}\nNo knowledge doc reads yet.\n`);
   mkdirSync(state(), { recursive: true });
   const recent = DOC_ROWS.map((row) => ({ ...row, ts: new Date(Date.now() - 3_600_000).toISOString() }));
   writeFileSync(path.join(state(), 'dispatch-log.jsonl'), `${recent.map((row) => JSON.stringify(row)).join('\n')}\nnot json\n`);
-  const text = report(['docs', '--since', '1d']);
+  const text = await report(['docs', '--since', '1d']);
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /since 1d \(1 unreadable rows skipped\)\nPartial: tokens unknown for 5 agent runs\.\nAlways docs: 479 of 16384 bytes, .*\n11 reads of 7 docs, .* by 4 readers/);
   assert.match(text.stdout, /\nIndexed docs never read since 1d, 1:\n {5}0\.\d KB {2}docs\/knowledge\/engineering\/docs-ownership\.md\n$/);
-  const json = JSON.parse(report(['docs', '--json']).stdout);
+  const json = JSON.parse((await report(['docs', '--json'])).stdout);
   assert.deepEqual(Object.keys(json), ['file', 'rotated', 'since', 'skipped', 'coverage', 'always', 'docs', 'totals', 'never_read']);
   assert.deepEqual(json.always, { bytes: 479, budget: 16384, buckets: { engineering: 479, product: 0 } });
   assert.deepEqual(json.docs[0], { path: DOC('engineering/working-agreement'), reads: 4, bytes: 479, read_bytes: 1916, readers: ['Explore', 'code-reviewer', 'main', 'planner'] });
-  assert.deepEqual([report(['nope']).status, report(['nope']).stderr], [1, 'unknown report: nope; use aidrian report, or aidrian report docs, sessions, reviews, findings, health\n']);
-  assert.deepEqual([report(['docs', 'more']).status, report(['docs', '--prs', '1']).status], [1, 1]);
+  assert.deepEqual([(await report(['nope'])).status, (await report(['nope'])).stderr], [1, 'unknown report: nope; use aidrian report, or aidrian report docs, sessions, reviews, findings, health\n']);
+  assert.deepEqual([(await report(['docs', 'more'])).status, (await report(['docs', '--prs', '1'])).status], [1, 1]);
 });
 
 test('report docs distinguishes missing usage, partial observations and measured zero', async (t) => {
@@ -1307,13 +1309,13 @@ test('coverage: telemetry off, doc reads off, rows written without doc reads or 
   ], 'only the view that shows hook denies says they are off');
 });
 
-test('aidrian report and report docs say when telemetry is off, and --json carries the coverage', (t) => {
+test('aidrian report and report docs say when telemetry is off, and --json carries the coverage', async (t) => {
   const { dir, env } = project(t);
   setTelemetry(dir, { enabled: false });
-  const report = (args) => spawnSync(CLI, ['report', ...args], { cwd: dir, env, encoding: 'utf8' });
-  assert.match(report([]).stdout, /^Dispatch log .*, since 7d; costs at today's list prices\nTelemetry is off \(telemetry\.enabled is false\): .*\nNo rows yet\.\n$/);
-  assert.match(report(['docs']).stdout, /^Knowledge docs read, .*\nTelemetry is off .*\nAlways docs: .*\nNo knowledge doc reads yet\.\n$/);
-  assert.deepEqual(JSON.parse(report(['--json']).stdout).coverage, {
+  const report = (args) => cliCall(['report', ...args], { cwd: dir, env });
+  assert.match((await report([])).stdout, /^Dispatch log .*, since 7d; costs at today's list prices\nTelemetry is off \(telemetry\.enabled is false\): .*\nNo rows yet\.\n$/);
+  assert.match((await report(['docs'])).stdout, /^Knowledge docs read, .*\nTelemetry is off .*\nAlways docs: .*\nNo knowledge doc reads yet\.\n$/);
+  assert.deepEqual(JSON.parse((await report(['--json'])).stdout).coverage, {
     enabled: false, doc_reads: true, hook_denies: true, rows_without_doc_reads: 0, runs_without_tokens: 0, runs_without_usage: 0, runs_without_send_back: 0, rotated_out_before: null,
   });
 });

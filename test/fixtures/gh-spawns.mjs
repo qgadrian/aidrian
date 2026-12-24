@@ -11,8 +11,9 @@ import { appendFileSync } from 'node:fs';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 
-const log = process.env.GH_SPAWN_LOG;
-if (log) {
+// Records each gh call this process makes to `log`, until the function it returns is called: for a command a test runs in
+// its own process (test/command-call.mjs).
+export function recordGh(log) {
   const real = childProcess.execFileSync;
   const exited = (status, signal) => appendFileSync(`${log}.exits`, `${JSON.stringify({ status: status ?? null, signal: signal ?? null })}\n`);
   childProcess.execFileSync = (file, args, options) => {
@@ -28,4 +29,10 @@ if (log) {
     }
   };
   syncBuiltinESMExports();
+  return () => {
+    childProcess.execFileSync = real;
+    syncBuiltinESMExports();
+  };
 }
+
+if (process.env.GH_SPAWN_LOG) recordGh(process.env.GH_SPAWN_LOG);

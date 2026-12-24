@@ -9,15 +9,17 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { commands as stateCommands } from '../plugins/aidrian/lib/check.mjs';
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
 import { noteFrom, openStore, storeNames } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { originRepository } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
-import { snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { commands, snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
+
+import { commandCall } from './command-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const CLI = path.join(ROOT, 'plugins/aidrian/lib/cli.mjs');
 const POSIX = process.platform !== 'win32';
 const ID = 'kid-1';
 const PARENT = 'mom-1';
@@ -67,11 +69,11 @@ function setup({ branch = 'main', remotes = { upstream: 'https://github.com/acme
   // own variables, such as a forge token.
   const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: base, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}), ...GIT_CONFIG_NONE, XDG_STATE_HOME: state };
   const run = (args = []) => {
-    const result = spawnSync(process.execPath, [CLI, 'session', 'snapshot', ...args], { cwd: dir, env, encoding: 'utf8', timeout: 30_000 });
+    const result = commandCall(commands, ['session', 'snapshot', ...args], { cwd: dir, env });
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const projectState = spawnSync(process.execPath, [CLI, 'state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
+  const projectState = commandCall(stateCommands, ['state'], { cwd: dir, env }).stdout.trim();
   const store = openStore(projectState, { checkouts: [], maxChain: 3 });
   const folder = (id) => {
     const made = path.join(projectState, 'sessions', id);

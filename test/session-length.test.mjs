@@ -13,6 +13,8 @@ import {
 } from '../plugins/aidrian/lib/session-length.mjs';
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
+import { hookCall } from './hook-call.mjs';
+
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const PLAN_HOOK = path.join(path.dirname(HOOK), 'hook-plan-exit.mjs');
 const OPUS = 'claude-opus-5-5';
@@ -169,14 +171,14 @@ function setup(t, session) {
       return [];
     }
   };
-  const stop = (fields, env = {}) => {
+  const stop = async (fields, env = {}) => {
     const input = JSON.stringify({ hook_event_name: 'Stop', session_id: 'abc-123', transcript_path: transcript, cwd: dir, stop_hook_active: false, ...fields });
-    const { status, stderr } = spawnSync(process.execPath, [HOOK], { input, cwd: dir, encoding: 'utf8', env: { ...process.env, TMPDIR: temp, XDG_STATE_HOME: state, ...env } });
+    const { status, stderr } = await hookCall(HOOK, { input, cwd: dir, env: { ...process.env, TMPDIR: temp, XDG_STATE_HOME: state, ...env } });
     return { status, stderr };
   };
-  const plan = (fields = {}, env = {}) => {
+  const plan = async (fields = {}, env = {}) => {
     const input = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'ExitPlanMode', transcript_path: transcript, cwd: dir, ...fields });
-    const { status, stdout } = spawnSync(process.execPath, [PLAN_HOOK], { input, cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } });
+    const { status, stdout } = await hookCall(PLAN_HOOK, { input, cwd: dir, env: { ...process.env, ...env } });
     assert.equal(status, 0);
     return stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : '';
   };
@@ -203,48 +205,48 @@ test('current context samples require a positive safe count and a bounded opaque
   assert.match(sampleReminder(sample, { ...handoff, mode: 'auto' }, null, route).reason, /goes on with the work in the background/);
 });
 
-test('sample ceilings skip reached doublings and reset only on a new known boundary', (t) => {
+test('sample ceilings skip reached doublings and reset only on a new known boundary', async (t) => {
   const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
   const sample = (tokens, boundary) => stop({ opencode: {}, transcript_path: undefined, context_sample: { tokens, boundary } });
-  const first = sample(100_000, null);
+  const first = await sample(100_000, null);
   assert.equal(first.status, 2);
   assert.match(first.stderr, /100k tokens of context.*200k tokens.*hand off now, or keep going/);
   assert.doesNotMatch(first.stderr, /each call costs|pay back/);
   assert.deepEqual(counts(), { tokens: 1, boundary: null });
-  assert.deepEqual(sample(199_999, null), QUIET);
-  assert.equal(sample(200_000, null).status, 2);
-  assert.equal(sample(100_000, 'first').status, 2);
-  assert.deepEqual(sample(100_000, 'first'), QUIET);
-  assert.deepEqual(sample(100_000, null), QUIET);
-  assert.equal(sample(450_000, null).status, 2);
+  assert.deepEqual(await sample(199_999, null), QUIET);
+  assert.equal((await sample(200_000, null)).status, 2);
+  assert.equal((await sample(100_000, 'first')).status, 2);
+  assert.deepEqual(await sample(100_000, 'first'), QUIET);
+  assert.deepEqual(await sample(100_000, null), QUIET);
+  assert.equal((await sample(450_000, null)).status, 2);
   assert.deepEqual(counts(), { tokens: 3, boundary: 'first' });
-  assert.deepEqual(sample(799_999, 'first'), QUIET);
-  assert.deepEqual(sample(50_000, 'second'), QUIET);
+  assert.deepEqual(await sample(799_999, 'first'), QUIET);
+  assert.deepEqual(await sample(50_000, 'second'), QUIET);
   assert.deepEqual(counts(), { tokens: 0, boundary: 'second' });
-  assert.equal(sample(100_000, null).status, 2);
+  assert.equal((await sample(100_000, null)).status, 2);
   assert.deepEqual(counts(), { tokens: 1, boundary: 'second' });
 });
 
-test('switching between history and samples learns each compaction baseline without repeating a reminder', (t) => {
+test('switching between history and samples learns each compaction baseline without repeating a reminder', async (t) => {
   const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
   const fields = { opencode: {}, transcript_path: undefined };
   const sample = boundary => stop({ ...fields, context_sample: { tokens: 100_000, boundary } });
   const history = (n, tokens = 100_000) => stop({ ...fields, usage_lines: `${COMPACTION}\n`.repeat(n) + call('last', tokens) });
-  assert.equal(sample('a').status, 2);
-  assert.deepEqual(history(1), QUIET);
+  assert.equal((await sample('a')).status, 2);
+  assert.deepEqual(await history(1), QUIET);
   assert.equal(counts().compactions, 1);
-  assert.equal(history(1, 200_000).status, 2);
+  assert.equal((await history(1, 200_000)).status, 2);
   assert.equal(counts().boundary, 'a');
-  assert.deepEqual(sample('a'), QUIET);
-  assert.equal(history(2).status, 2);
-  assert.deepEqual(sample('b'), QUIET);
+  assert.deepEqual(await sample('a'), QUIET);
+  assert.equal((await history(2)).status, 2);
+  assert.deepEqual(await sample('b'), QUIET);
   assert.equal(counts().boundary, 'b');
-  assert.equal(sample('c').status, 2);
-  assert.deepEqual(history(3), QUIET);
-  assert.equal(history(4).status, 2);
+  assert.equal((await sample('c')).status, 2);
+  assert.deepEqual(await history(3), QUIET);
+  assert.equal((await history(4)).status, 2);
 });
 
-test('completed IDs distinguish genuine compactions across source changes and quiet history resets persist', (t) => {
+test('completed IDs distinguish genuine compactions across source changes and quiet history resets persist', async (t) => {
   const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
   const fields = { opencode: {}, transcript_path: undefined };
   const sample = boundary => stop({ ...fields, context_sample: { tokens: 100_000, boundary } });
@@ -252,184 +254,184 @@ test('completed IDs distinguish genuine compactions across source changes and qu
     ...ids.map(boundary => JSON.stringify({ type: 'system', subtype: 'compact_boundary', boundary })),
     call('last', tokens),
   ].join('\n') });
-  assert.equal(history(['a']).status, 2);
-  assert.deepEqual(sample('a'), QUIET);
-  assert.equal(sample('b').status, 2);
-  assert.equal(history(['a', 'b', 'c']).status, 2);
-  assert.deepEqual(sample('c'), QUIET);
-  assert.deepEqual(history(['a', 'b', 'c', 'd'], 50_000), QUIET);
+  assert.equal((await history(['a'])).status, 2);
+  assert.deepEqual(await sample('a'), QUIET);
+  assert.equal((await sample('b')).status, 2);
+  assert.equal((await history(['a', 'b', 'c'])).status, 2);
+  assert.deepEqual(await sample('c'), QUIET);
+  assert.deepEqual(await history(['a', 'b', 'c', 'd'], 50_000), QUIET);
   assert.equal(counts().tokens, 0);
-  assert.equal(sample(null).status, 2);
+  assert.equal((await sample(null)).status, 2);
   const legacy = setup(t, { handoff: { maxTokens: 100_000 } });
-  assert.equal(legacy.stop({ ...fields, usage_lines: call('first', 100_000) }).status, 2);
-  assert.deepEqual(legacy.stop({ ...fields, usage_lines: `${COMPACTION}\n${call('next', 50_000)}` }), QUIET);
+  assert.equal((await legacy.stop({ ...fields, usage_lines: call('first', 100_000) })).status, 2);
+  assert.deepEqual(await legacy.stop({ ...fields, usage_lines: `${COMPACTION}\n${call('next', 50_000)}` }), QUIET);
   assert.equal(legacy.counts().tokens, 0);
 });
 
-test('only opted-in settled stops use samples, behind transcripts and complete usage lines', (t) => {
+test('only opted-in settled stops use samples, behind transcripts and complete usage lines', async (t) => {
   const fields = { opencode: {}, transcript_path: undefined, context_sample: { tokens: 300_000, boundary: 'opaque' } };
   const { stop, markers, transcript, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
-  assert.deepEqual(stop({ ...fields, opencode: undefined }, { CLAUDECODE: '1' }), QUIET);
-  assert.deepEqual(stop({ ...fields, opencode: undefined, turn_id: 'codex' }), QUIET);
-  assert.deepEqual(stop({ ...fields, stop_hook_active: true }), QUIET);
-  assert.deepEqual(stop({ ...fields, stop_hook_active: undefined }), QUIET);
-  assert.deepEqual(stop({ ...fields, transcript_path: transcript }), QUIET);
-  assert.deepEqual(stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
-  assert.deepEqual(stop({ ...fields, context_sample: { tokens: 300_000 } }), QUIET);
+  assert.deepEqual(await stop({ ...fields, opencode: undefined }, { CLAUDECODE: '1' }), QUIET);
+  assert.deepEqual(await stop({ ...fields, opencode: undefined, turn_id: 'codex' }), QUIET);
+  assert.deepEqual(await stop({ ...fields, stop_hook_active: true }), QUIET);
+  assert.deepEqual(await stop({ ...fields, stop_hook_active: undefined }), QUIET);
+  assert.deepEqual(await stop({ ...fields, transcript_path: transcript }), QUIET);
+  assert.deepEqual(await stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
+  assert.deepEqual(await stop({ ...fields, context_sample: { tokens: 300_000 } }), QUIET);
   assert.deepEqual(markers(), []);
-  const auto = stop(fields);
+  const auto = await stop(fields);
   assert.equal(auto.status, 2);
   assert.match(auto.stderr, /run the session-handoff skill now/);
   assert.doesNotMatch(auto.stderr, /opaque|each call costs/);
   assert.deepEqual(counts(), { tokens: 2, boundary: 'opaque' });
   const off = setup(t, { handoff: { mode: 'off', maxTokens: 100_000 } });
-  assert.deepEqual(off.stop(fields), QUIET);
+  assert.deepEqual(await off.stop(fields), QUIET);
   assert.deepEqual(off.markers(), []);
 });
 
-test('ask mode fires once at the cost ratio with the question, then again only once the ratio doubles', (t) => {
+test('ask mode fires once at the cost ratio with the question, then again only once the ratio doubles', async (t) => {
   const { stop, reach, temp, counts, markers } = setup(t);
   reach(REVIEW_LOOP.last);
-  assert.deepEqual(stop(), QUIET, 'r 1.51 is under the default 2');
+  assert.deepEqual(await stop(), QUIET, 'r 1.51 is under the default 2');
   reach(205_352);
-  const first = stop();
+  const first = await stop();
   assert.equal(first.status, 2);
   assert.match(first.stderr, /^This session is long: each call costs 2\.0 times .* about 59 more model calls.*hand off now, or keep going\?/s);
   assert.match(first.stderr, /comes back once each call costs 4 times/);
   assert.deepEqual(markers(), ['aidrian-session-length-abc-123']);
   assert.deepEqual(readdirSync(temp), [], 'never in the temporary folder');
   assert.deepEqual(counts(), { lastRatio: 2, tokens: 0, compactions: 0 });
-  assert.deepEqual(stop(), QUIET, 'a later turn of the same session, under double');
-  assert.equal(stop({ session_id: 'other' }).status, 2, 'another session counts on its own');
+  assert.deepEqual(await stop(), QUIET, 'a later turn of the same session, under double');
+  assert.equal((await stop({ session_id: 'other' })).status, 2, 'another session counts on its own');
   reach(256_690);
-  assert.deepEqual(stop(), QUIET, 'r 2.5 is under twice the last firing');
+  assert.deepEqual(await stop(), QUIET, 'r 2.5 is under twice the last firing');
   reach(308_028);
-  assert.deepEqual(stop(), QUIET, 'r 3.0 is under twice the last firing');
+  assert.deepEqual(await stop(), QUIET, 'r 3.0 is under twice the last firing');
   reach(410_000);
-  assert.deepEqual(stop(), QUIET, 'r 3.99 is under twice the last firing');
+  assert.deepEqual(await stop(), QUIET, 'r 3.99 is under twice the last firing');
   reach(410_704);
-  const again = stop();
+  const again = await stop();
   assert.match(again.stderr, /^This session is long: each call costs 4\.0 times/);
   assert.match(again.stderr, /comes back once each call costs 8 times/);
   assert.deepEqual(counts(), { lastRatio: 4, tokens: 0, compactions: 0 });
 });
 
-test('a costRatio of 1.5 fires at 1.5 and re-arms at twice the ratio it fired at', (t) => {
+test('a costRatio of 1.5 fires at 1.5 and re-arms at twice the ratio it fired at', async (t) => {
   const { stop, reach, counts } = setup(t, { handoff: { costRatio: 1.5 } });
   reach(REVIEW_LOOP.last);
-  assert.match(stop().stderr, /each call costs 1\.5 times.*comes back once each call costs 3\.02 times/s);
+  assert.match((await stop()).stderr, /each call costs 1\.5 times.*comes back once each call costs 3\.02 times/s);
   assert.deepEqual(counts(), { lastRatio: REVIEW_LOOP.last / 102_676, tokens: 0, compactions: 0 });
   reach(200_000);
-  assert.deepEqual(stop(), QUIET, 'r 1.95');
+  assert.deepEqual(await stop(), QUIET, 'r 1.95');
   reach(205_352);
-  assert.deepEqual(stop(), QUIET, 'r 2.0 is under twice 1.51');
+  assert.deepEqual(await stop(), QUIET, 'r 2.0 is under twice 1.51');
   reach(2 * REVIEW_LOOP.last);
-  assert.equal(stop().status, 2, 'exactly twice the ratio of the last firing');
+  assert.equal((await stop()).status, 2, 'exactly twice the ratio of the last firing');
   assert.deepEqual(counts(), { lastRatio: (2 * REVIEW_LOOP.last) / 102_676, tokens: 0, compactions: 0 });
 });
 
-test('the token ceiling fires on its own, with no cost in its message, and leaves the last cost ratio at 0', (t) => {
+test('the token ceiling fires on its own, with no cost in its message, and leaves the last cost ratio at 0', async (t) => {
   const { stop, reach, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
   reach(110_000);
-  const { status, stderr } = stop();
+  const { status, stderr } = await stop();
   assert.equal(status, 2);
   assert.match(stderr, /^This session is long: 110k tokens of context\. A fresh session started from a handoff brief works from a smaller context\./);
   assert.match(stderr, /comes back once the context reaches 200k tokens\./);
   assert.doesNotMatch(stderr, /times|pays back|fewer model calls/);
   assert.deepEqual(counts(), { lastRatio: 0, tokens: 1, compactions: 0 });
   reach(150_000);
-  assert.deepEqual(stop(), QUIET, 'under twice the ceiling');
+  assert.deepEqual(await stop(), QUIET, 'under twice the ceiling');
   reach(205_352);
-  assert.match(stop().stderr, /^This session is long: 205k tokens of context, and each call costs 2\.0 times/);
+  assert.match((await stop()).stderr, /^This session is long: 205k tokens of context, and each call costs 2\.0 times/);
   assert.deepEqual(counts(), { lastRatio: 2, tokens: 2, compactions: 0 });
 });
 
-test('a compaction after a firing resets both triggers, so costRatio fires again', (t) => {
+test('a compaction after a firing resets both triggers, so costRatio fires again', async (t) => {
   const { stop, reach, counts } = setup(t, { handoff: { maxTokens: 200_000 } });
   reach(205_352);
-  assert.equal(stop().status, 2);
+  assert.equal((await stop()).status, 2);
   assert.deepEqual(counts(), { lastRatio: 2, tokens: 1, compactions: 0 });
   reach(206_000);
-  assert.deepEqual(stop(), QUIET, 'no compaction: the next thresholds are r 4 and 400k');
+  assert.deepEqual(await stop(), QUIET, 'no compaction: the next thresholds are r 4 and 400k');
   reach(COMPACTION, 205_352);
-  assert.equal(stop().status, 2);
+  assert.equal((await stop()).status, 2);
   assert.deepEqual(counts(), { lastRatio: 2, tokens: 1, compactions: 1 });
-  assert.deepEqual(stop(), QUIET, 'the same compaction resets nothing again');
+  assert.deepEqual(await stop(), QUIET, 'the same compaction resets nothing again');
 });
 
-test('a marker an older version wrote counts as one firing of each trigger, the cost one at costRatio', (t) => {
+test('a marker an older version wrote counts as one firing of each trigger, the cost one at costRatio', async (t) => {
   for (const old of ['ask\n', '2\n', '{"ratio":1,"tokens":1,"compactions":0}\n']) {
     const { stop, reach, marker, counts } = setup(t, { handoff: { maxTokens: 110_000 } });
     mkdirSync(path.dirname(marker), { recursive: true });
     writeFileSync(marker, old);
     reach(205_352);
-    assert.deepEqual(stop(), QUIET, `${JSON.stringify(old)}: r 2.0 is under 4, and 205k under 220k`);
+    assert.deepEqual(await stop(), QUIET, `${JSON.stringify(old)}: r 2.0 is under 4, and 205k under 220k`);
     reach(308_028);
-    const ceiling = stop();
+    const ceiling = await stop();
     assert.equal(ceiling.status, 2, `${JSON.stringify(old)}: the ceiling at 220k`);
     assert.doesNotMatch(ceiling.stderr, /times/, `${JSON.stringify(old)}: r 3.0 is under 4, so the ceiling fires alone`);
     assert.deepEqual(counts(), { lastRatio: 2, tokens: 2, compactions: 0 });
     reach(410_704);
-    assert.match(stop().stderr, /each call costs 4\.0 times/, `${JSON.stringify(old)}: r 4.0`);
+    assert.match((await stop()).stderr, /each call costs 4\.0 times/, `${JSON.stringify(old)}: r 4.0`);
     assert.deepEqual(counts(), { lastRatio: 4, tokens: 2, compactions: 0 });
   }
 });
 
-test('auto mode, and a legacy "auto" string, send the agent back to write the brief', (t) => {
+test('auto mode, and a legacy "auto" string, send the agent back to write the brief', async (t) => {
   for (const handoff of [{ mode: 'auto' }, 'auto']) {
     const { stop, reach } = setup(t, { handoff });
     reach(205_352);
-    const { status, stderr } = stop();
+    const { status, stderr } = await stop();
     assert.equal(status, 2);
     assert.match(stderr, /^This session is long: each call costs 2\.0 times.*Otherwise run the session-handoff skill now/s);
   }
 });
 
-test('auto mode comes back one step above its last firing, 2, 3, 4 by default, not at double', (t) => {
+test('auto mode comes back one step above its last firing, 2, 3, 4 by default, not at double', async (t) => {
   const { stop, reach, counts } = setup(t, { handoff: { mode: 'auto' } });
   reach(205_352);
-  const first = stop();
+  const first = await stop();
   assert.equal(first.status, 2);
   assert.match(first.stderr, /comes back once each call costs 3 times/);
   assert.deepEqual(counts(), { lastRatio: 2, tokens: 0, compactions: 0 });
   reach(308_000);
-  assert.deepEqual(stop(), QUIET, 'r 2.9997 is under one step above 2');
+  assert.deepEqual(await stop(), QUIET, 'r 2.9997 is under one step above 2');
   reach(308_028);
-  const again = stop();
+  const again = await stop();
   assert.equal(again.status, 2, 'r 3.0, under twice 2 but one step above it');
   assert.match(again.stderr, /each call costs 3\.0 times.*comes back once each call costs 4 times/s);
   assert.ok(Math.abs(counts().lastRatio - 3) < 1e-9);
 });
 
-test('auto mode at a costRatio of 1.1 steps by one fresh session, so a stop shortly after a firing stays quiet', (t) => {
+test('auto mode at a costRatio of 1.1 steps by one fresh session, so a stop shortly after a firing stays quiet', async (t) => {
   const { stop, reach, counts } = setup(t, { handoff: { mode: 'auto', costRatio: 1.1 } });
   reach(REVIEW_LOOP.last);
-  assert.match(stop().stderr, /each call costs 1\.5 times.*comes back once each call costs 2\.51 times/s);
+  assert.match((await stop()).stderr, /each call costs 1\.5 times.*comes back once each call costs 2\.51 times/s);
   assert.equal(counts().lastRatio, REVIEW_LOOP.last / 102_676);
   reach(170_000);
-  assert.deepEqual(stop(), QUIET, 'r 1.66 is past a step of 0.1 but under a step of 1');
+  assert.deepEqual(await stop(), QUIET, 'r 1.66 is past a step of 0.1 but under a step of 1');
   reach(250_000);
-  assert.deepEqual(stop(), QUIET, 'r 2.43');
+  assert.deepEqual(await stop(), QUIET, 'r 2.43');
   reach(257_700);
-  assert.match(stop().stderr, /each call costs 2\.5 times.*comes back once each call costs 3\.51 times/s);
+  assert.match((await stop()).stderr, /each call costs 2\.5 times.*comes back once each call costs 3\.51 times/s);
 });
 
-test('nothing happens when off, under costRatio, on the stop it caused, on another host, or outside a project', (t) => {
+test('nothing happens when off, under costRatio, on the stop it caused, on another host, or outside a project', async (t) => {
   for (const handoff of [{ mode: 'off' }, 'off']) {
     const off = setup(t, { handoff });
     off.reach(400_000);
-    assert.deepEqual(off.stop(), QUIET, `off as ${JSON.stringify(handoff)}`);
-    assert.equal(off.plan(), '', `the plan offer, off as ${JSON.stringify(handoff)}`);
+    assert.deepEqual(await off.stop(), QUIET, `off as ${JSON.stringify(handoff)}`);
+    assert.equal(await off.plan(), '', `the plan offer, off as ${JSON.stringify(handoff)}`);
   }
   const { stop, reach, temp, transcript, markers } = setup(t);
-  assert.deepEqual(stop(), QUIET, 'under the default costRatio');
+  assert.deepEqual(await stop(), QUIET, 'under the default costRatio');
   reach(205_352);
-  assert.deepEqual(stop({ stop_hook_active: true }), QUIET, 'the stop this hook caused');
-  assert.deepEqual(stop({ stop_hook_active: undefined }), QUIET, 'a payload without stop_hook_active');
-  assert.deepEqual(stop({ session_id: '../escape' }), QUIET, 'a session id that is not a plain name');
-  assert.deepEqual(stop({ cwd: temp }), QUIET, 'outside a project');
+  assert.deepEqual(await stop({ stop_hook_active: true }), QUIET, 'the stop this hook caused');
+  assert.deepEqual(await stop({ stop_hook_active: undefined }), QUIET, 'a payload without stop_hook_active');
+  assert.deepEqual(await stop({ session_id: '../escape' }), QUIET, 'a session id that is not a plain name');
+  assert.deepEqual(await stop({ cwd: temp }), QUIET, 'outside a project');
   writeFileSync(transcript, `${JSON.stringify({ timestamp: '2026-11-03T09:00:00Z' })}\n`);
-  assert.deepEqual(stop(), QUIET, 'a transcript with no Claude Code usage');
+  assert.deepEqual(await stop(), QUIET, 'a transcript with no Claude Code usage');
   assert.deepEqual(markers(), []);
 });
 
@@ -447,26 +449,26 @@ test('SessionEnd deletes the reminder marker the Stop hook wrote for the session
   assert.deepEqual(readdirSync(counts).filter((name) => name.startsWith('aidrian-session-length-')), ['aidrian-session-length-other']);
 });
 
-test('an approved plan offers a handoff from a cost ratio of 1.5, not below; a subagent gets nothing', (t) => {
+test('an approved plan offers a handoff from a cost ratio of 1.5, not below; a subagent gets nothing', async (t) => {
   const { plan, reach } = setup(t);
   reach(154_000);
-  assert.equal(plan(), '', 'r 1.4999');
+  assert.equal(await plan(), '', 'r 1.4999');
   reach(154_014);
-  const offer = plan();
+  const offer = await plan();
   assert.match(offer, /^The plan is approved, and each call costs 1\.5 times what it would in a fresh session.*hand off now, or build here\?/s);
   assert.match(offer, /Skip the question when the rest takes a few calls, or when the user already said to finish here or that they are not watching\./);
-  assert.equal(plan({ agent_id: 'sub' }), '', 'a subagent');
+  assert.equal(await plan({ agent_id: 'sub' }), '', 'a subagent');
   const auto = setup(t, { handoff: { mode: 'auto', costRatio: 3 } });
   auto.reach(205_352);
-  assert.match(auto.plan(), /each call costs 2\.0 times.*run the session-handoff skill.*Build here instead when the rest takes a few calls, or when the user already said to finish here/s);
+  assert.match(await auto.plan(), /each call costs 2\.0 times.*run the session-handoff skill.*Build here instead when the rest takes a few calls, or when the user already said to finish here/s);
 });
 
-test('with a token ceiling, an approved plan offers a handoff from half of it', (t) => {
+test('with a token ceiling, an approved plan offers a handoff from half of it', async (t) => {
   const { plan, reach } = setup(t, { handoff: { maxTokens: 120_000 } });
   reach(59_999);
-  assert.equal(plan(), '');
+  assert.equal(await plan(), '');
   reach(60_000);
-  assert.match(plan(), /^The plan is approved, and this session already carries 60k tokens of context\. /);
+  assert.match(await plan(), /^The plan is approved, and this session already carries 60k tokens of context\. /);
   assert.equal(planApprovedContext({ mode: 'ask', costRatio: 2, maxTokens: 0 }, usageOf({ first: 58_676, last: 60_000 })), null, 'no ceiling');
 });
 
@@ -567,33 +569,33 @@ test('with the background route, nothing is typed: auto ends the turn for good, 
   assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');
 });
 
-test('the Stop hook and the plan hook word the route of the session host, and a host without it gets the none text', (t) => {
+test('the Stop hook and the plan hook word the route of the session host, and a host without it gets the none text', async (t) => {
   const CLAUDE = { CLAUDECODE: '1' };
   const how = claudeCode.capabilities.handoffContinue.steps.clear;
   for (const mode of ['ask', 'auto']) {
     const { stop, plan, reach } = setup(t, { handoff: { mode, continue: 'clear' } });
     reach(205_352);
-    const clear = stop({}, CLAUDE).stderr;
+    const clear = (await stop({}, CLAUDE)).stderr;
     assert.match(clear, mode === 'ask' ? /Say in it what a handoff takes from them: / : /its continue step prints what to tell the user/, `${mode}: the Stop hook on Claude Code`);
     if (mode === 'ask') assert.ok(clear.includes(how), 'the phrase comes from the adapter');
-    const offer = plan({}, CLAUDE);
+    const offer = await plan({}, CLAUDE);
     assert.match(offer, mode === 'ask' ? /Say in it what a handoff takes from them/ : /do not start the build here\.$/, `${mode}: the plan hook on Claude Code`);
     // No host the adapters know: no route, so today's text.
     const other = setup(t, { handoff: { mode, continue: 'clear' } });
     other.reach(205_352);
-    assert.doesNotMatch(other.stop().stderr, /continue step|takes from them/, `${mode}: an unknown host`);
-    assert.doesNotMatch(other.plan(), /continue step|takes from them/, `${mode}: the plan offer on an unknown host`);
+    assert.doesNotMatch((await other.stop()).stderr, /continue step|takes from them/, `${mode}: an unknown host`);
+    assert.doesNotMatch(await other.plan(), /continue step|takes from them/, `${mode}: the plan offer on an unknown host`);
   }
   // A route this host does not list yet falls back to none.
   const compact = setup(t, { handoff: { mode: 'auto', continue: 'compact' } });
   compact.reach(205_352);
-  assert.match(compact.stop({}, CLAUDE).stderr, /then tell the user in one line that you wrote it, its path, and that the session-continue skill resumes it\.\n$/);
-  assert.match(compact.plan({}, CLAUDE), /tell the user its path and that the session-continue skill resumes it/);
+  assert.match((await compact.stop({}, CLAUDE)).stderr, /then tell the user in one line that you wrote it, its path, and that the session-continue skill resumes it\.\n$/);
+  assert.match(await compact.plan({}, CLAUDE), /tell the user its path and that the session-continue skill resumes it/);
   // Mode auto with no continue is the background route, but only with this machine's switch on and the base branch
   // agreeing: without the switch the hooks word the clear route the gate falls back to.
   const unswitched = setup(t, { handoff: { mode: 'auto' } });
   unswitched.reach(205_352);
-  const fellBack = unswitched.stop({}, CLAUDE).stderr;
+  const fellBack = (await unswitched.stop({}, CLAUDE)).stderr;
   assert.match(fellBack, /its continue step prints what to tell the user\. Say that in one line, then end this turn\.\n$/u);
   assert.match(fellBack, /or that they are not watching/u, 'the clear route still needs someone to type');
   // With no state.dir, the store is under the XDG_STATE_HOME this run sets, which is not the one the host's own
@@ -604,7 +606,7 @@ test('the Stop hook and the plan hook word the route of the session host, and a 
   moved.git('commit', '-q', '-m', 'config');
   writeFileSync(path.join(moved.dir, '.aidrian.local.json'), JSON.stringify({ handoff: { background: 'on' } }));
   moved.reach(205_352);
-  assert.match(moved.stop({}, CLAUDE).stderr, /its continue step prints what to tell the user\. Say that in one line, then end this turn\.\n$/u);
+  assert.match((await moved.stop({}, CLAUDE)).stderr, /its continue step prints what to tell the user\. Say that in one line, then end this turn\.\n$/u);
   const background = setup(t, { handoff: { mode: 'auto' } });
   writeFileSync(path.join(background.dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: path.join(path.dirname(background.dir), 'state') }, session: { handoff: { mode: 'auto' } } }));
   background.git('init', '-q', '-b', 'main');
@@ -612,7 +614,7 @@ test('the Stop hook and the plan hook word the route of the session host, and a 
   background.git('commit', '-q', '-m', 'config');
   writeFileSync(path.join(background.dir, '.aidrian.local.json'), JSON.stringify({ handoff: { background: 'on' } }));
   background.reach(205_352);
-  const automatic = background.stop({}, CLAUDE).stderr;
+  const automatic = (await background.stop({}, CLAUDE)).stderr;
   assert.match(automatic, /then end this turn: a new session goes on with the work in the background, and this one does nothing more\.\n$/u);
   assert.doesNotMatch(automatic, /not watching/u);
 });

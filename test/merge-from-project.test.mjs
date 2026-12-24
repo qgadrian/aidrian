@@ -19,6 +19,7 @@ import { emptyState, foreignRecords, recordFile, recordFolders, writeLocalState 
 import { guardWaiver } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { check as checkAt, checkMcp, judgeMerge, readMerge, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { lexCommand, readInvocation, sourceOf } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 // A merge from another project (docs/review.md#a-merge-from-another-project): a project run's driver pinned to
 // acme/widgets (A) merges pull request #7 of acme/notes (B), only when B's own team lists A on the forge, and every
@@ -170,10 +171,12 @@ function gate(t, fx, { trail = trailOf(fx.text), files = ['src/app.js'], source 
     reviewComments: () => [],
     reviewTrail: () => trail,
   };
-  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue });
+  const code = runAutoMerge(['7', '--check', '--json'], fx.b.project(), { forge, held: () => held, unattended: () => unattended, source, mark: () => ({ mark: null }), runIssue: () => runIssue, runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')) };
 }
+
+
 
 test('a project run`s driver merges a pull request of another repository whose team lists the run`s repository, judged against that repository', (t) => {
   const fx = fixture(t);
@@ -634,14 +637,20 @@ test('a merge from another project never merges the plugin repository`s release 
   // and the gate judge paths by this one function, so it answers for both.
   const changing = (file) => ({ files: [{ path: file, changeType: 'MODIFIED' }], changedFiles: 1 });
   const route = { includeGuardedPaths: true, pluginRepository: true, holdRelease: true };
-  assert.equal(pathsProblem(changing('.github/workflows/ci.yml'), '', route), null);
+  // Until the workflow carve-out this line read null, which was the defect: no lift releases a workflow on any route.
+  assert.match(pathsProblem(changing('.github/workflows/ci.yml'), '', route) ?? '', /a workflow or action that produces the check conclusions this gate trusts/u);
+  assert.equal(pathsProblem(changing('SKILL.md'), '', route), null, 'the lift still releases its other guarded paths');
   // The plugin repository's own merges keep the lift as documented: only this route holds the release script and workflow.
   for (const file of ['scripts/version.mjs', '.github/workflows/release.yml']) {
-    assert.equal(pathsProblem(changing(file), '', { includeGuardedPaths: true, pluginRepository: true }), null);
+    // Off this route the release script still merges under the lift; the release workflow is refused as every workflow
+    // is (project.mjs WORKFLOW_PATHS), which read null here until that carve-out.
+    const own = pathsProblem(changing(file), '', { includeGuardedPaths: true, pluginRepository: true });
+    if (file.startsWith('.github/')) assert.match(own ?? '', /a workflow or action that produces the check conclusions this gate trusts/u, file);
+    else assert.equal(own, null, file);
     assert.match(pathsProblem(changing(file), '', { ...route, includePolicyFiles: true }) ?? '', /the plugin repository's release (?:script|workflow)/u);
   }
   // In another repository, a file at the release workflow's path is its own: the route's lift lets it through.
-  assert.equal(pathsProblem(changing('.github/workflows/release.yml'), '', { ...route, pluginRepository: false }), null);
+  assert.match(pathsProblem(changing('.github/workflows/release.yml'), '', { ...route, pluginRepository: false }) ?? '', /a workflow or action that produces the check conclusions this gate trusts/u, 'another repository\'s workflow is still a workflow');
 });
 
 test('the plugin`s own repository is told by its name, in whatever case its manifest writes it', () => {

@@ -17,6 +17,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins/aidrian');
@@ -502,7 +503,7 @@ test('the auto-merge JSON fields pr-merge-when-green names are keys of the resul
     repository: (repo) => (repo === 'o/r' ? { default_branch: 'main' } : assert.fail(repo)),
     contents: () => { throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)' }); },
   };
-  assert.equal(runAutoMerge(['7', '--json'], projectAt(dir), { forge }), 1);
+  assert.equal(runAutoMerge(['7', '--json'], projectAt(dir), { forge, runHost: DELIVERS, session: SESSION }), 1);
   t.mock.restoreAll();
   const keys = Object.keys(JSON.parse(out[0]));
   for (const field of named) assert.ok(keys.includes(field), `the result has ${field}`);

@@ -1,4 +1,4 @@
-// `aidrian pr auto-merge [PR] --check [--json]`: whether a session may merge this pull request without asking; without
+// `aidrian pr auto-merge [PR] --check [--json] [--standalone]`: whether a session may merge this pull request without asking; without
 // `--check`, whether it merged too (runAutoMergeCommand). It is on only
 // when all of these hold, and the first that fails is the reason it is off:
 //   1. team: both the repository's default branch and the pull request's base allow it. `github.autoMerge` is read
@@ -18,7 +18,8 @@
 //      addition of its new one, and none is one that instructs an AI session or runs in CI (GUARDED_PATHS, every host's
 //      instruction files among them), or a knowledge doc the start hook loads into every session, or a file of the knowledge folder that names
 //      them, as the default branch commits its indexes (startDocs), which must be readable, unless both branches commit
-//      `github.autoMerge.includeGuardedPaths` true, which lifts those refusals alone, never for a policy
+//      `github.autoMerge.includeGuardedPaths` true, which lifts those refusals alone, never for a workflow or action
+//      path (WORKFLOW_PATHS), which no key and no branch lifts, and never for a policy
 //      file (POLICY_PATHS). None, with the key on or off, is one of the files the gate reads its policy from,
 //      including a folder the pointer file names (branchPolicies' policyFiles), unless both branches also commit
 //      `github.autoMerge.includePolicyFiles` true, which lifts those two refusals too (includesPolicyFiles). `gh pr view` lists at most 100 files,
@@ -143,7 +144,7 @@ import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
-import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
+import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, isWorkflowPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf, repoFlag } from './remotes.mjs';
 import { feedbackOwed } from './pr-product-feedback.mjs';
 import { prNumber, repoName } from './review-gate.mjs';
@@ -153,7 +154,7 @@ import { driverSource, fromProject, fromProjectsProblems, githubSpelling, isPlug
 import { baseMovedProblem, botProblem, KNOWN_CHANGES, mergeQueueProblem, readHumanSignoffs, signoffVerdict, trustVerdict } from './review/merge-trust.mjs';
 import { closingContextOf, closingTextsProblems, forgeClosingProblems, markOnce } from './closing-words.mjs';
 import { driverHold } from './run-driver.mjs';
-import { readUnattendedMark } from './unattended-mark.mjs';
+import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended-mark.mjs';
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
@@ -167,8 +168,18 @@ import { briefTaken, heldAt, residualFor, residualRoute, residualsAt, residualWa
 import { heldElsewhere, markProjects, recordFor, scoped } from './rules/github/merge-review.mjs';
 
 // The hold of `session`, or null when a Human attends it: its unattended mark, a pending or unreadable one included, or
-// the one its driver mark stands for.
+// the one its driver mark stands for. This is the plain reading, for every reader that only reports: a session id of no
+// readable shape reads as no hold, as it always did, so a read-only command answers the same in a plain shell as in a
+// session (pr-signoff-status.mjs).
 export const holdOf = (session, options = {}) => readUnattendedMark(session, options) ?? driverHold(session, options);
+
+// The hold a merge decision reads: holdOf, except that a session id of no readable shape (unattended-mark.mjs
+// provesSession), as a process whose host variables were unset gives, proves nothing and holds as an unreadable mark
+// (UNPROVABLE_HOLD). A caller that cannot prove who it is takes the strictest path, never the most permissive, since an
+// agent controls its own environment and an absent variable would otherwise drop merge trust
+// (docs/review.md#merge-trust). Only the gate reads this one: a reader that reports rather than decides takes holdOf, so
+// no read-only command inherits a refusal from an identity it never needed.
+export const mergeHoldOf = (session, options = {}) => (provesSession(session) ? holdOf(session, options) : UNPROVABLE_HOLD);
 
 export const scopedReview = (records, pr) => scoped(recordFor(records, pr.number, pr.repo), records, pr.repo);
 
@@ -198,15 +209,18 @@ export const ghError = (error) => String(error?.stderr ?? '').split('\n').map((l
   String(error?.message ?? error).split('\n')[0];
 export const notFound = (error) => /HTTP 404/u.test(`${error?.stderr ?? ''}\n${error?.message ?? ''}`);
 
-// [PR] [--json] [--check], where PR is a number, `#number`, or a pull request URL: { target, asJson, check, unknown }.
+// [PR] [--json] [--check] [--standalone], where PR is a number, `#number`, or a pull request URL:
+// { target, asJson, check, standalone, unknown }. `--standalone` is how a caller that is no agent session says so
+// (gateVerdict): it reaches the standalone path, and authorizes nothing by itself.
 export function parseArgs(argv) {
-  const positional = argv.filter((arg) => arg !== '--json' && arg !== '--check');
+  const positional = argv.filter((arg) => !['--json', '--check', '--standalone'].includes(arg));
   const [first, ...extra] = positional;
   const valid = first === undefined || /^#?\d+$/u.test(first) || prNumber(first) !== null;
   return {
     target: first === undefined ? null : first.replace(/^#/u, ''),
     asJson: argv.includes('--json'),
     check: argv.includes('--check'),
+    standalone: argv.includes('--standalone'),
     unknown: valid ? extra[0] ?? null : first,
   };
 }
@@ -657,7 +671,14 @@ const PLUGIN_RELEASE_WORKFLOW = /^\.github\/workflows\/release\.yml$/iu;
 // startDocs read it: a doc or index file of it is guarded too, and an unreadable answer is off, as no list would be
 // whole. `pluginRepository` is whether the project is the plugin's own repository, whose release script is guarded too
 // (PLUGIN_REPOSITORY_PATHS). `includeGuardedPaths` lifts only the guarded-path refusals, these included, the team having
-// accepted that risk on both branches, and never for a policy file (POLICY_PATHS), unless `includePolicyFiles` is on as
+// accepted that risk on both branches, and never for a workflow or action path (project.mjs WORKFLOW_PATHS), which is
+// refused first and which no key, no branch, and no lift releases: the gate's whole verdict rests on the check
+// conclusions those files emit, so a pull request that rewrites one and merges on its own green would be its own
+// witness. That carve-out refuses a change under `.github/workflows` or `.github/actions`, at the repository root or at
+// the project root, and permits every other path the lift releases, a `SKILL.md` and a host's instruction file
+// included. It refuses the files that define the checks, never the commands those checks run: a change to the
+// repository root's `package.json` or `scripts/`, which a workflow job executes, passes this check with the key on or
+// off, so neither setting closes that chain (docs/config.md#auto-merge). Nor is a policy file (POLICY_PATHS) lifted, unless `includePolicyFiles` is on as
 // well (includesPolicyFiles): then neither a policy file nor one of `policyFiles` is refused. Alone it lifts nothing.
 // `holdRelease` keeps the release script and the release workflow (PLUGIN_RELEASE_WORKFLOW) refused under both lifts: a
 // merge from another project never merges them (review/from-projects.mjs), while the plugin repository's own merges keep
@@ -678,6 +699,12 @@ export function pathsProblem({ files, changedFiles }, prefix = '', { includeGuar
     if (holdRelease && releaseLine) return releaseLine;
     const workflow = holdRelease && pluginRepository && files.find(({ path }) => PLUGIN_RELEASE_WORKFLOW.test(path));
     if (workflow) return `it changes ${JSON.stringify(workflow.path)}, the plugin repository's release workflow, which holds the write token`;
+    // Then every workflow and action, which this lift never releases: after the release hold alone, so that route keeps
+    // its own sentence about the write token, and before every other lift, so no key reaches past this one.
+    const circular = files.find(({ path: file }) => isWorkflowPath(file) || isWorkflowPath(file.slice(prefix.length)));
+    if (circular) {
+      return `it changes ${JSON.stringify(circular.path)}, a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through`;
+    }
     if (includePolicyFiles) return null;
     const policy = files.find(({ path }) => isPolicyPath(path));
     if (policy) return `it changes ${JSON.stringify(policy.path)}, a policy file of aidrian, which includeGuardedPaths never lets through`;
@@ -947,7 +974,7 @@ function mergeLine(merge, status, result, host, command) {
   return `${line}${keepNote(result)}`;
 }
 
-// `aidrian pr auto-merge [PR] [--json] [--check]`. With `--check`, the gate alone (runAutoMerge). Without it, a session
+// `aidrian pr auto-merge [PR] [--json] [--check] [--standalone]`. With `--check`, the gate alone (runAutoMerge). Without it, a session
 // that reads the command as the merge is never told it merged when nothing did (#620 and #622 sat green until the Human
 // merged them): after a gate that allows it, one read of the pull request (the forge's mergeStatus) says whether GitHub
 // merged it (exit 0, `merge` "merged"), its merge queue holds it (exit 0, "queued"), or it holds an auto-merge request
@@ -1011,6 +1038,35 @@ const BEFORE_LOCAL = new Set(['team', 'checks', 'paths']);
 const noVerdict = (problem, cause) => `${problem}, and no judge's verdict lets it merge: ${cause}`;
 const outsiderLine = (login) => `${login} commented, and is no member of the repository`;
 
+// --- The sentences of the `host` row (gateVerdict) ---
+//
+// The row has two refusals: the host delivers no merge guard, and the caller proves no session id. They are built here,
+// at module level, so a test can assert the exact sentence rather than a phrase of it, and so the contract below is
+// stated once.
+//
+// Each sentence ends with ANSWER_SCOPE, which is read four ways: as the verdict's `why` when this row is the primary
+// reason, among the `others` when another row is, after a host refusal that the checkout and path checks then replaced
+// as the primary reason (the `reason !== 'team'` block in gateVerdict), and in the plain answer, which prints no field
+// names at all - it opens with the refusal and lists the others as `- <reason>: <why>` (verdictLines). So it claims only
+// what all four carry: which refusal opened the answer, what the list of additional refusals is and is not, and that
+// the list says of itself it may not be all. It names no command and no shell, since a stop that needs the Human is
+// asked in the session and this gate has no such question of its own to name (test/no-terminal-handoff.test.mjs).
+export const ANSWER_SCOPE = 'this row settles nothing beyond itself: the refusal this answer opens with is the one that stopped the merge, and the additional refusals it lists are refusals and not results, so they say nothing about which checks ran, and that list says of itself that it may not be all. It is no clearance to merge, and whoever merges confirms the merge\'s conditions, and the head, independently of it';
+
+// Whether no adapter claimed this process: UNKNOWN_HOST is the one host whose id is 'unknown' (hosts/index.mjs).
+const unprovenHost = (runHost) => runHost?.id === 'unknown';
+
+// Why the host of `runHost` delivers no merge guard. `standalone` is the caller's claim that it is no agent session,
+// which changes this sentence and nothing else.
+export const hostRefusalLine = (runHost, { standalone = false } = {}) => (unprovenHost(runHost)
+  ? `this process proves no host and no session id, so nothing delivers the merge guard and it cannot be told from an agent whose host variables were unset${standalone ? '' : ': a caller that is no agent session passes --standalone, which changes this sentence and authorizes no merge by itself'}. ${ANSWER_SCOPE}`
+  : `${runHost?.name ?? 'the session host'} does not deliver the merge guard. ${ANSWER_SCOPE}`);
+
+// Why a caller that proves no session id is refused, whatever its host: an id of no readable shape
+// (unattended-mark.mjs provesSession) leaves no way to tell this session's authorized repository apart from any
+// other's, and no way to ask its host whether the guard ran for it.
+export const identityRefusalLine = (runHost) => `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${ANSWER_SCOPE}`;
+
 // What refuses beside `given`, the sentences the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
 // [reason, check] pairs in the gate's order. A check gives a sentence, a list of them, or null, and reads no forge. One that
 // throws cannot tell and is left out: what it would say never changes the verdict. They read each git fact once.
@@ -1044,12 +1100,12 @@ function otherRefusals(given, checks) {
 // gives the session's hold, its unattended mark or the one its driver mark stands for, whose main checkout the route's
 // run must be, as in the merge guard; with no route, the pull request must be of the repository it works in
 // (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge.
-export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => holdOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
+export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => mergeHoldOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
   const fail = (message) => {
     out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return { code: 3 };
   };
-  const { target, unknown } = parseArgs(argv);
+  const { target, unknown, standalone } = parseArgs(argv);
   if (unknown) return fail(`unknown argument: ${unknown}`);
   let pr;
   let view;
@@ -1071,9 +1127,15 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // A session no Human attends that takes no route is held to the repository it works in, as the merge guard holds it: a
   // pull request of another, from that repository's checkout, gets no verdict under that checkout's switch and records.
   let stray = null;
+  // A caller that proves no session id (unattended-mark.mjs provesSession) has no hold to read, so heldElsewhere's
+  // sentences, which name the main checkout a hold points at, would describe a checkout it never had. Its refusal is
+  // the identity one below, and the consequence of reading it as unattended is listed among the others in words a plain
+  // shell can act on. This reads the fact, not the hold: a hold of the same shape may be a real mark the gate could not
+  // read, which is a different thing and keeps its own sentences.
+  const unprovenSession = !provesSession(session);
   if (!from) {
     try {
-      stray = unattended() ? heldElsewhere(held(), pr) : null;
+      stray = unattended() && !unprovenSession ? heldElsewhere(held(), pr) : null;
     } catch (error) {
       stray = `no Human attends this session, and the repository it works in could not be read (${String(error?.message ?? error).split('\n')[0]})`;
     }
@@ -1101,6 +1163,24 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     return fail(error.message);
   }
 
+  // Two refusals of this row, each on its own. A host delivers the merge guard only by an affirmative capability, and a
+  // session proves who it is only by an id a mark can be filed under. Neither stands in for the other: an adapter that
+  // supports the guard says nothing about whether the guard ran for this process, and a caller with no id leaves the
+  // harness unable to tell which repository the session is authorized to merge in, whatever its host. `--standalone`
+  // says the caller is no agent session; it changes the sentence and nothing else, since such a caller proves no
+  // session id either and no local grant exists yet to stand for one (S9 of the full-auto plan).
+  // RESIDUAL, open: neither check establishes that the host itself supplied what it reads. Both the host's mark and the
+  // session id come from this process's environment, which a session controls, so an id of the right shape with no mark
+  // filed under it reads as a session a Human attends on a host that declares the guard, and an attended merge asks for
+  // no merge trust. What these two refusals remove is the accidental case, an absent or unreadable identity; they do
+  // not remove a forged one, and nothing here should be read as proof that the guard ran. Only evidence the host writes
+  // itself, a per-session guard receipt that `capabilities.mergeGuard` reads, tells the two apart; until that exists
+  // this is a bounded residual, not a closed hole (docs/review.md#merge-trust).
+  const hostDelivers = runHost?.capabilities?.mergeGuard === true;
+  // The row refuses for either reason, and says the one that applies: a host that delivers no guard is named as such,
+  // and otherwise an unprovable session id is. One row, one sentence, in the verdict and among the others alike.
+  const rowRefuses = !hostDelivers || unprovenSession;
+  const rowLine = () => (hostDelivers ? identityRefusalLine(runHost) : hostRefusalLine(runHost, { standalone }));
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
   // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
   const machine = from ? from.source.home : project;
@@ -1130,11 +1210,13 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const unlisted = from ? [...fromProjectsProblems(policies, pr.base, from)] : [];
   const foreign = from ? unlisted[0] ?? policyLinkProblem(headTree(forge, pr), policies, pr.base, pr.repo) : stray;
   if (foreign) [effective, reason, why] = [false, 'team', foreign];
-  // A standalone CLI invocation has no host. A detected agent needs a delivery path for the merge guard
-  // before the gate can recommend a command. This is separate from permission to run that command.
-  if (effective && runHost !== UNKNOWN_HOST && runHost?.capabilities?.mergeGuard !== true) {
-    [effective, reason, why] = [false, 'host', `${runHost?.name ?? 'the session host'} does not deliver the merge guard`];
-  }
+  // A session needs a delivery path for the merge guard before the gate can recommend a command. This is separate from
+  // permission to run that command. No affirmative capability, no merge: a process no adapter claims (UNKNOWN_HOST) is
+  // one whose host variables may simply have been unset, which an agent controls, so it is refused like any host that
+  // delivers no guard rather than read as a Human at a terminal. Only `--standalone` reaches the standalone path, and
+  // it grants nothing: such a caller proves no session id either, so it is judged as a session no Human attends
+  // (holdOf) and every check of merge trust applies to it.
+  if (effective && rowRefuses) [effective, reason, why] = [false, 'host', rowLine()];
   // The pull request with every changed file, once the paths check has read the whole list: the review check sorts it.
   let listed = pr;
   // What the start hook loads, read once the list is whole: the paths check and the review check both refuse on it.
@@ -1471,6 +1553,8 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     ].flat();
   };
   const others = effective ? null : otherRefusals([why, ...(reason === 'review' ? [reviewed] : [])], [
+    ['host', () => (rowRefuses ? rowLine() : null)],
+    ['team', () => (unattended() && unprovenSession ? 'no Human attends this session, since it proves no session id, so every check that needs the session\'s own hold refuses it' : null)],
     ['team', () => unlisted],
     ['team', () => (refusing.length ? allowLine : null)],
     // A pull request of another repository than the session's is judged by none of this checkout's files.

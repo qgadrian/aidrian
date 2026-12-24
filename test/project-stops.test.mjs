@@ -501,6 +501,14 @@ test('through the real auto-merge gate: a child whose body closes another run is
   };
   const act = () => fx.cmd(['stop-action', 'launch', 'ENG-1'], { session: CHILD, forge });
   assert.match(act().out[0], /^park ENG-1 #12 at aaaaaaa: auto-merge is off \(closes\): its body says "Fixes ENG-2"/u);
+  // The assertion above reaches the closing words only because the gate takes its host from this command's own
+  // environment (project-stops.mjs autoMergeOf): the suite unsets every host variable, so an ambient read would refuse
+  // at the gate's `host` row and never judge the body. That is what covers the environment-derived read.
+  // A second case naming a different host cannot reach the gate: the stop action's own session read is ambient, so an
+  // environment naming another host tells it no session id and it refuses before the gate, as this asserts.
+  const hostless = { ...fx.env };
+  delete hostless.CLAUDE_CODE_SESSION_ID;
+  assert.match(fx.cmd(['stop-action', 'launch', 'ENG-1'], { session: CHILD, forge, env: hostless }).err[0] ?? '', /tells the command no session id/u);
   gate.viewer = () => {
     throw Object.assign(new Error('gh'), { stderr: 'gh: HTTP 502\n' });
   };

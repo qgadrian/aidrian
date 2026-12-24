@@ -189,6 +189,30 @@ test('the walk fails closed on a load it cannot follow, and on a hook it cannot 
   assert.throws(() => hookScripts({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh "$CLAUDE_PLUGIN_ROOT/scripts/stop.sh"' }] }] } }), /does not know how to follow/u);
 });
 
+// The one guarded kind `github.autoMerge.includeGuardedPaths` never lifts (project.mjs WORKFLOW_PATHS): a workflow and
+// an action emit every check conclusion the gate's verdict is read from, so a pull request that changes one and merges
+// on the green it wrote for itself would be its own witness. Carved out exactly as POLICY_PATHS is, and narrow: every
+// other path the lift releases still merges under it.
+test('includeGuardedPaths never lifts a workflow or action path, at the repository root or a project root, in any spelling', () => {
+  const lifted = (file, prefix = '', extra = {}) => pathsProblem({ files: [{ path: file, changeType: 'MODIFIED' }], changedFiles: 1 }, prefix, { includeGuardedPaths: true, ...extra });
+  const CIRCULAR = /^it changes "[^"]+", a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through$/u;
+  for (const file of ['.github/workflows/ci.yml', '.github/workflows', '.github/actions/setup/action.yml', '.github/actions', '.GITHUB/WORKFLOWS/ci.yml', '.github/work\ufb02ows/ci.yml', '.github/workflows/nested/deep.yml']) {
+    assert.match(lifted(file) ?? '', CIRCULAR, file);
+    assert.match(lifted(file, '', { includePolicyFiles: true }) ?? '', CIRCULAR, `${file}, with includePolicyFiles on too`);
+    assert.match(lifted(`apps/web/${file}`, 'apps/web/') ?? '', CIRCULAR, `${file} at a project root`);
+    assert.ok(guarded(file), `${file} is a guarded path with the key off too`);
+  }
+  // Narrow: these are guarded paths the lift releases, and it still releases them.
+  for (const file of ['SKILL.md', 'AGENTS.md', 'CODEOWNERS', '.claude/settings.json', 'plugins/aidrian/lib/pr-auto-merge.mjs']) {
+    assert.equal(lifted(file), null, file);
+  }
+  // And these only share a name with the workflow folder: they were never guarded and are not refused now.
+  for (const file of ['.github/dependabot.yml', '.github/workflows-old/x.yml', 'docs/workflows/ci.yml', 'src/.github/workflows/ci.yml']) {
+    assert.equal(lifted(file), null, file);
+    assert.equal(guarded(file), false, file);
+  }
+});
+
 test('the guard still lets through what the gate never loads', () => {
   for (const file of [`${PLUGIN}/lib/report-health.mjs`, `${PLUGIN}/lib/lint.mjs`, `${PLUGIN}/lib/quorum.mjs`, 'docs/adopting.md', 'src/lib/hosts/a.js', 'docs/config.md']) {
     assert.equal(guarded(file), false, file);

@@ -6,7 +6,9 @@ import test from 'node:test';
 
 import { playRun } from './full-autonomy-run-fixture.mjs';
 
-const GUARDED = '.github/workflows/ci.yml';
+// A guarded path the team's lift releases. Not a workflow: no key lifts those (project.mjs WORKFLOW_PATHS), so a run
+// that lands one waits for the Human, which test/project-human-merges.test.mjs covers.
+const GUARDED = 'AGENTS.md';
 
 test('a run ends with no question to the Human when its session lands a pull request on a guarded path', (t) => playRun(t, {
   branch: 'ci/eng-1-cache',

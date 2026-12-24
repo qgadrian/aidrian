@@ -1040,7 +1040,8 @@ that window free and starts at the rest. Under the default `compaction.buffer` o
 larger of that share and 16,000 tokens, with the floor applying only to a window of 32,000 or more: a 1M window
 compacts at 850,000, a 64,000 one at 48,000 on the floor, and a 16,000 one at 13,600 on the share alone. So capping
 Claude to 432,000 is what puts a Claude session's compaction at 367,200, and a 272,000 input ceiling puts a GPT
-session's at 231,200. Every figure here assumes that default; a `compaction.buffer` set in config does not follow it.
+session's at 231,200. These are the default-buffer figures; a `compaction.buffer` in config takes effect only where it
+resolves to fewer tokens than the window.
 
 The `plugins` entry that removes a server plugin belongs in the server's own `opencode.json` or `opencode.jsonc`, user
 or project scope, not in the cockpit's `cli.json`: `"-opencode.provider.claude-context-caps"`. A per-model override

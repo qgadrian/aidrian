@@ -243,7 +243,8 @@ test('each read of the plugin answered in process gives what git itself gives', 
   const same = (args, quick = true, where = dir) => {
     const mine = start([...GATE_CONFIG, ...args], where);
     assert.equal(mine.quick, quick, args.join(' '));
-    if (!quick) return;
+    // A git that never started leaves no exit status.
+    if (!quick) return assert.equal(typeof mine.status, 'number', args.join(' '));
     const real = start([...GATE_CONFIG, ...args], where, REAL);
     assert.deepEqual([mine.status, mine.out, mine.err], [real.status, real.out, real.err], args.join(' '));
     assert.equal(real.quick, false);

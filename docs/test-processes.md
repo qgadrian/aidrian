@@ -23,7 +23,7 @@ There is no budget on seconds, since one commit's time varies by more than half 
 Each entry is 1.5 times the largest count seen for the file, rounded up to the next 50, and only a file above 300 has one.
 An `other` entry is 1.5 times that count, rounded up to the next 25, and only a file whose entry would be above the default, 100, has one.
 The counts come from one local run of the branch merged with main, since CI checks that merge, and from the pull
-request's `Tests (Node N, S/2)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
+request's `Tests (Node N, S/6)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,
 and a machine with `claude` and `codex` on PATH, which runs more of `test/hosts.test.mjs`.
 
@@ -39,8 +39,14 @@ answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`,
 holds the two to the same ids, index, refs, logs, and config. They count as no child process.
 
 Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
-from a subfolder, a set date, or a fake `git` on `PATH`. The code under test always runs git, since the plugin's calls carry settings the
-helper does not take. So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
+from a subfolder, a set date, or a fake `git` on `PATH`. So write fixture calls in the plain shape, and add a shape to the helper only with
+its case in that test.
+
+The code under test has its own reads, known by the settings each of them carries (`lib/git.mjs` `GATE_CONFIG`), and
+`scripts/quick-reads.mjs` answers the plain ones at the top of a plain repository: where the repository is, what a full ref name or commit id
+names, a file or the names at a commit, and a remote or its URL. How commits are related stays git's, as
+[test practice](test-practice.md) asks. Every write the code under test makes runs git, and
+so does a read that git answers with a message, or one of packed objects or a linked worktree. The same test compares each with git.
 
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.

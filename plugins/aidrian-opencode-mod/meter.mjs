@@ -34,20 +34,27 @@ export function promptCache(messages, session, lifetimes, now) {
   return { ttl, left: ttl - (now - at) };
 }
 
-// Whether OpenCode's built-in context caps resolved this model's window, by the figures each plugin writes: a `claude`
-// family held at exactly 432,000, or a `gpt` family at one of Codex's own ceilings with the context narrowed to that
-// input plus the output. The equation alone is not enough, since an uncapped GPT catalog window satisfies it too
-// (922,000 input + 128,000 output = 1,050,000 context), so only these ceilings count, and a `gpt` model the plugin
-// capped to a smaller cost tier instead goes unlabelled. Neither plugin keeps the original window, so a capped figure
-// can only be labelled, never read past. docs/providers/opencode.md#built-in-context-caps.
+// Whether this model's resolved window matches a figure OpenCode's built-in context caps write: a `claude` family at
+// exactly 432,000, or an OpenAI-capped model at one of Codex's own input ceilings with the context no higher than that
+// input plus the output, which is the `min(existing context, input + output)` the plugin writes.
+//
+// This is a value match and not provenance. OpenCode records none: each plugin writes numbers into `limit` and nothing
+// else (`limit={...p.limit,context:Nx}`, `limit={...U.limit,input:T,context:F}` in the 2.6.7 binary), and a model's
+// `limit` takes only `context`, `input` and `output`, so there is nowhere for an origin to live. A match therefore also
+// holds for a model whose own catalog window is already exactly 432,000, which the plugin skips, and for an operator
+// override that happens to use these figures with the plugin removed. The label says "matches" for that reason.
+//
+// Conversely a cap OpenCode applied from a smaller cost tier writes an arbitrary size, so it matches nothing here and
+// goes unlabelled. docs/providers/opencode.md#built-in-context-caps.
 export const CLAUDE_CONTEXT_CAP = 432_000;
 export const OPENAI_INPUT_CAPS = [272_000, 500_000];
-export function cappedWindow(model) {
+export function matchesContextCap(model) {
   const { context, input = 0, output = 0 } = model?.limit ?? {};
   const family = model?.family;
-  if (typeof family !== 'string') return false;
-  if (family.startsWith('claude')) return context === CLAUDE_CONTEXT_CAP;
-  return family.startsWith('gpt') && OPENAI_INPUT_CAPS.includes(input) && context === input + output;
+  if (typeof family === 'string' && family.startsWith('claude')) return context === CLAUDE_CONTEXT_CAP;
+  // The ceiling can come from the provider and credential alone, so a missing family is not a reason to skip it.
+  const openai = model?.providerID === 'openai' || (typeof family === 'string' && family.startsWith('gpt'));
+  return openai && OPENAI_INPUT_CAPS.includes(input) && context > 0 && context <= input + output;
 }
 
 // Match OpenCode's current turn, including completed compactions and reverts.
@@ -69,7 +76,7 @@ export function contextUsage(messages, models, boundary) {
       const rate = cache.read * 100 / prompt;
       cached = rate >= 99 ? Math.floor(rate * 10) / 10 : Math.round(rate);
     }
-    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capped: cappedWindow(model) };
+    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
   }
 }
 
@@ -90,9 +97,10 @@ export function meterVisible(context, sessionTokens, cost) {
   return Boolean(context || sessionTokens || cost > 0);
 }
 
-// The capacity is OpenCode's resolved window, so a capped one says so rather than passing for the model's own.
-export function tokenLabel({ tokens, capacity, capped }) {
+// A capacity matching one of OpenCode's context caps says so, rather than passing for the model's own window. It
+// states the match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
+export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
-  const cap = capacity && capped ? ' · OpenCode cap' : '';
+  const cap = capacity && capMatch ? " · matches OpenCode's cap" : '';
   return `${compact.format(tokens)}${total} tokens${cap}`;
 }

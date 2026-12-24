@@ -1015,49 +1015,67 @@ OpenCode ships two server plugins that rewrite a model's window in the catalog b
 the cockpit included. On 2.6.7 they are `opencode.provider.claude-context-caps` and `opencode.provider.openai-context-caps`.
 
 - **Claude.** Every model whose `family` starts with `claude`, under every provider, a Claude Agent subscription
-  included, keeps a `limit.context` of at most 432,000. The plugin's own source comment calls this a cost default,
-  not a capability limit: a model with a 1M window accepts all of it, but each step resends the whole conversation,
-  so a session grown to 850,000 tokens pays about twice the context per step that one compacted near 367,200 does.
-  A catalog window already at or below 432,000, such as Opus 4.6 at 200,000, is left alone.
-- **OpenAI.** A `gpt` family model gets `limit.input` set to Codex's own ceiling, 272,000 for Astra and pre-6.1 and
-  500,000 for 6.1 and later Sol and Terra, and `limit.context` narrowed to that input plus the output, never raised.
-  A `gpt` model whose cheapest cost tier is smaller is capped to that tier's size the same way, under any provider.
+  included, keeps a window of at most 432,000, written to `limit.context`. The plugin's own source comment calls this a
+  cost default, not a capability limit: a model with a 1M window accepts all of it, but each step resends the whole
+  conversation, so a session grown to 850,000 tokens pays about twice the context per step that one compacted near
+  367,200 does. A window already at or below 432,000, such as Opus 4.6 at 200,000, is left alone.
+- **OpenAI.** Codex's own ceilings, 272,000 or 500,000, apply on the `openai` provider when the credential is a
+  recognised ChatGPT sign-in, or when the model ID matches `gpt-<n>[.<n>]-sol` or `-terra`. The value is 272,000 for an
+  `-astra` ID and for anything before 6.1, and 500,000 from 6.1 on. Every other `gpt` listing, under any provider, is
+  instead held to the smallest cost tier that raises any price, when it has one, which is why OpenCode's own tests
+  leave a direct-API `gpt-4.1` alone and cap an OpenRouter listing of Sol at 272,000. Either way the plugin sets
+  `limit.input` to that ceiling and `limit.context` to `min(existing context, input + output)`, so a model with a
+  600,000 context and 128,000 output keeps its 600,000 while gaining a 500,000 input ceiling.
 
-Auto-compaction follows OpenCode's own share of the resolved window and no figure either plugin sets, so capping
-Claude to 432,000 is what puts a Claude session's compaction at 367,200.
+OpenCode resolves a model's window as `min(input, context)` when both are set, so the two limits are not
+interchangeable. Auto-compaction then takes its own share of that window and no figure either plugin sets: capping
+Claude to 432,000 is what puts a Claude session's compaction at 367,200, with `compaction.auto` on and the default
+buffer.
 
-An installation removes either plugin with a `"-"` entry in `plugins`, as it hides the built-in Context section:
-`"-opencode.provider.claude-context-caps"`. An explicit `models.<id>.limit` in config applies after the plugin, so a
-per-model override works too, but only for that id and not its sibling aliases: pinning `claude-opus-5` leaves
-`claude-agent/opus`, the alias a [named profile](#named-model-profiles) may select, capped. Removing the Claude
-plugin at user scope raises a whole account's Claude compaction trigger from 367,200 to 850,000, in every project and
-session, so it is an account-wide spending decision rather than a per-project one.
+The `plugins` entry that removes a server plugin belongs in the server's own `opencode.json` or `opencode.jsonc`, user
+or project scope, not in the cockpit's `cli.json`: `"-opencode.provider.claude-context-caps"`. A per-model override
+under `providers.<provider>.models.<id>.limit` applies after the plugin, but it covers that one ID and not its sibling
+aliases, so pinning `claude-opus-5` leaves `claude-agent/opus`, the alias a [named profile](#named-model-profiles) may
+select, capped. An override has to set the limit the window actually comes from: raising `context` alone leaves a
+capped `input` in place, and `min(input, context)` with it, so compaction does not move. Removing the Claude plugin at
+user scope raises the trigger for a whole account, in every project and session, so it is an account-wide spending
+decision rather than a per-project one. It moves a given model only as far as that model's own window allows: from
+367,200 to 850,000 for a model whose effective input window is 1M, with automatic compaction on and the default
+buffer, and not at all for Opus 4.6, which was never capped at 200,000.
 
-**What the cockpit shows.** The [Context meter](#context-meter-and-provider-usage) reads `limit.context`, which is
-OpenCode's resolved window, so a capped Claude session reads 432,000 where Claude Code reads 1,000,000 for the same
-model, and a capped `gpt` session reads an input ceiling plus an output allowance the prompt can never fill. Neither
-plugin keeps the original window anywhere, so no consumer can report it; the cockpit therefore labels the figure it
-has instead of guessing a larger one. When the resolved window carries a cap's own figures, a `claude` family at
-exactly 432,000 or a `gpt` family at 272,000 or 500,000 input with the context narrowed to that input plus the output,
-the token line ends with `· OpenCode cap`; otherwise it says nothing. The equation alone would not do: an uncapped GPT
-catalog window satisfies it too, at 922,000 input plus 128,000 output for 1,050,000 of context. So a `gpt` model the
-plugin capped to a smaller cost tier instead goes unlabelled, since that size is the catalog's and not the plugin's,
-and a model in neither family keeps its own window whatever its numbers are.
+**What the cockpit shows.** The [Context meter](#context-meter-and-provider-usage) reads `limit.context`, which is not
+always the window OpenCode resolves: for a capped `gpt` model the smaller `limit.input` is, so `gpt-6.3-astra` shows
+400,000 where OpenCode works to 272,000. A capped Claude session shows 432,000 where Claude Code shows 1,000,000 for
+the same model.
+
+Neither plugin records that it acted. Each writes numbers into `limit` and nothing else, and a model's `limit` takes
+only `context`, `input` and `output`, so there is nowhere in the catalog for an origin to live and no consumer can ask
+which window was rewritten or what it was before. The cockpit therefore reports a **match of values, not a cause**:
+when the figures line up, a `claude` family at exactly 432,000, or an OpenAI-capped model at a 272,000 or 500,000 input
+ceiling with its context no higher than that input plus the output, the token line ends with `· matches OpenCode's
+cap`, and otherwise says nothing. Read it as what it says. The same figures also arise two other ways, and the label
+cannot tell them apart: a model whose own window is already exactly 432,000, which the plugin skips, and an operator
+override that uses these numbers with the plugin removed.
+
+Two cases deliberately stay unlabelled. A `gpt` model held to a smaller cost tier gets an arbitrary size, which
+matches nothing, and that size is the catalog's rather than the plugin's. And the equality alone is not usable as a
+signal, because an uncapped GPT catalog window satisfies it too, at 922,000 input plus 128,000 output for 1,050,000 of
+context, so only the two ceilings count.
 
 Verified against `/opt/homebrew/bin/opencode` 2.6.7 with the Claude plugin removed at user scope and the OpenAI one
 left in place. `opencode api model.list` reported `claude-agent/opus` and `claude-agent/claude-opus-5` at
 `{'context': 1000000, 'output': 0}` and `claude-agent/claude-opus-4-6` at `{'context': 200000, 'output': 0}`, no model
-at 432,000, and the OpenAI cap's signature on every capped `gpt`:
+at 432,000, and the OpenAI ceilings on every capped `gpt`:
 
 ```
 openai gpt-6.3-astra gpt-astra {'context': 400000, 'input': 272000, 'output': 128000}
 openai gpt-6.2-sol   gpt-sol   {'context': 628000, 'input': 500000, 'output': 128000}
 ```
 
-Of 89 models, 20 had `context` exactly `input + output`: the four `gpt` families and `hy-flash-free`, which the family
-gate leaves alone. Whether the ChatGPT endpoint accepts more than Codex's ceilings is unverified, so nothing here
-removes the OpenAI plugin: lifting that cap without an empirical check risks hard request failures instead of
-earlier compaction.
+Of 89 models, 20 had `context` exactly `input + output`, and the three outside the `gpt` families carried inputs of
+983,040, 1,048,576 and 160,000, none of them a ceiling. Whether the ChatGPT endpoint accepts more than Codex's
+ceilings is unverified, so nothing here removes the OpenAI plugin: lifting that cap without an empirical check risks
+hard request failures instead of earlier compaction.
 
 ## Update
 

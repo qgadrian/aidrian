@@ -93,12 +93,12 @@ stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's proces
 while one runs throws. An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
 command that calls `process.exit` throws to the test instead of ending the test run. A write from outside the call,
 such as the test runner reporting an earlier test, goes to the stream as before. A command that reads stdin, with
-`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input` once, and nothing after, as from a pipe. With none it throws to the test: the test
+`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input`, text alone, once, and nothing after, as from a pipe. With none it throws to the test: the test
 runner's stdin never closes, so the read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
 `syncBuiltinESMExports` so a module's own `import { readFileSync } from 'node:fs'` sees both swaps.
 
 A helper many tests call without `await`, such as one that gives a project's state folder, uses
-`commandCall(args, { cwd, env, input })` (`test/command-call.mjs`): it calls the command's own `run`
+`commandCall(args, { cwd, env })` (`test/command-call.mjs`): it calls the command's own `run`
 and returns the same result at once. It holds the two synchronous commands it runs, and it is not `runCli`, so
 a test of bad arguments or of the command table uses `cliCall`.
 

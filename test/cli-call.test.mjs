@@ -75,45 +75,27 @@ test('a command that reads stdin throws to the test instead of waiting on the te
   assert.match(readFileSync(path.join(EXAMPLE, '.aidrian/config.json'), 'utf8'), /"version"/u);
 });
 
-test('a command reads the call\'s `input` as its stdin, once, as text or bytes, whichever helper runs it', async (t) => {
+test('a command reads the call\'s `input` as its stdin, once, as text alone', async (t) => {
   const input = 'title: é\nnote\n';
-  const bytes = Buffer.from(input);
   const seen = [];
-  let encoding;
+  let as = 'utf8';
   t.mock.method(commands.state, 'run', () => {
-    assert.throws(() => fs.readFileSync(0, 'no-such-encoding'));
-    seen.push(fs.readFileSync(0, encoding), fs.readFileSync('/dev/stdin', encoding));
-    assert.throws(() => fs.readFileSync(0, 'no-such-encoding'), 'at the end too');
-    return 0;
+    seen.push(fs.readFileSync(0, as), fs.readFileSync('/dev/stdin', as));
   });
-  // What each read gives: the whole input, then nothing, as from a pipe at its end.
-  for (const [asked, first, atEnd] of [['utf8', input, ''], [{ encoding: 'hex' }, bytes.toString('hex'), ''], [undefined, bytes, Buffer.alloc(0)]]) {
-    encoding = asked;
-    seen.length = 0;
-    assert.equal((await cliCall(['state'], { input })).status, 0);
-    assert.equal(commandCall(['state'], { input }).status, 0);
-    assert.deepEqual(seen, [first, atEnd, first, atEnd]);
-  }
+  assert.equal((await cliCall(['state'], { input })).status, 0);
+  assert.deepEqual(seen, [input, ''], 'the whole input, then nothing, as from a pipe at its end');
+  await assert.rejects(cliCall(['state'], { input: Buffer.from(input) }), /as text/u);
+  as = undefined;
+  await assert.rejects(cliCall(['state'], { input }), /as text/u);
 });
 
-test('commandCall gives what cliCall gives, at once, leaves the process as it was, and refuses an asynchronous command', async (t) => {
+test('commandCall gives what cliCall gives, at once, leaves the process as it was, and runs its own commands alone', async (t) => {
   const before = processState();
-  assert.deepEqual(commandCall(['state'], { cwd: EXAMPLE }), await cliCall(['state'], { cwd: EXAMPLE }));
-  assert.deepEqual(processState(), before);
-  t.mock.method(commands.state, 'run', async () => 0);
-  assert.throws(() => commandCall(['state']), /runs asynchronously: call it with cliCall/u);
-  t.mock.method(commands.state, 'run', () => process.exit(4));
-  assert.throws(() => commandCall(['state']), /process\.exit\(4\): run it as a process/u);
-  assert.deepEqual(processState(), before);
-});
-
-test('an `input` that is no text, and a command commandCall does not name, are refused before anything runs or is swapped', async (t) => {
-  const before = processState();
-  const { mock } = t.mock.method(commands.state, 'run', () => 0);
-  await assert.rejects(cliCall(['state'], { input: null }), /`input` is text/u);
-  assert.throws(() => commandCall(['state'], { input: null }), /`input` is text/u);
+  const expected = await cliCall(['state'], { cwd: EXAMPLE });
+  const [state, check] = [t.mock.method(commands.state, 'run', async () => 1), t.mock.method(commands.check, 'run', () => 0)];
+  assert.deepEqual(commandCall(['state'], { cwd: EXAMPLE }), expected);
   assert.throws(() => commandCall(['check']), /session and state alone: call aidrian check with cliCall/u);
-  assert.equal(mock.callCount(), 0);
+  assert.deepEqual([state.mock.callCount(), check.mock.callCount()], [0, 0], 'no handler a test put in place, and none it refuses');
   assert.deepEqual(processState(), before);
 });
 

@@ -14,13 +14,13 @@ import { anchorClones } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { runCli } from '../plugins/aidrian/lib/cli.mjs';
 import { resetGitStall } from '../plugins/aidrian/lib/git.mjs';
 import { replaceEnv } from '../plugins/aidrian/lib/hook-io.mjs';
-import { stdinReader } from './call-stdin.mjs';
 
 // The output of the call running now, seen from the call's own async context only: a write from elsewhere, such as the
 // test runner reporting an earlier test on stdout, goes to the stream as before.
 const call = new AsyncLocalStorage();
 let running = false;
 
+const TEXT_ALONE = 'cliCall gives its `input` as text, to a read with \'utf8\': a command that reads it another way runs as a process';
 const NO_STDIN = 'this cliCall has no `input`, and the command read its stdin: give it one';
 
 // The text of a chunk a stream's write was given.
@@ -42,8 +42,8 @@ function keep(output, name, original) {
 
 // Swaps in what the call `output` runs under, and gives what it replaced, for restore.
 function swapIn(output, input) {
-  // Before anything is swapped, so an input it refuses leaves the process as it was.
-  const stdin = input === undefined ? null : stdinReader(input);
+  // What is left to read of the input: all of it, then nothing, as from a pipe at its end.
+  let stdin = input;
   const saved = { cwd: process.cwd(), env: { ...process.env }, exitCode: process.exitCode, stdout: process.stdout.write, stderr: process.stderr.write, exit: process.exit, readFileSync: fs.readFileSync };
   const mine = () => call.getStore() === output;
   process.stdout.write = keep(output, 'stdout', saved.stdout);
@@ -56,8 +56,11 @@ function swapIn(output, input) {
   // The runner's stdin never closes, so a command reading it would hang the file: it reads the call's `input`, or throws.
   fs.readFileSync = function readFileSync(file, ...rest) {
     if (mine() && (file === 0 || file === '/dev/stdin')) {
-      if (!stdin) throw new Error(NO_STDIN);
-      return stdin(rest[0]);
+      if (stdin === undefined) throw new Error(NO_STDIN);
+      if (typeof stdin !== 'string' || rest[0] !== 'utf8') throw new Error(TEXT_ALONE);
+      const text = stdin;
+      stdin = '';
+      return text;
     }
     return saved.readFileSync.call(this, file, ...rest);
   };

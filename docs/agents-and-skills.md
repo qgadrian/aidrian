@@ -7,9 +7,9 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 `pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
-`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, `pr-merge-when-green`, and `lesson-triage`.
+`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, `pr-merge-when-green`, `lesson-triage`, and `autopilot`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
-Of 40 skills, 29 appear initially, nine load only by ID and two are absent. Loading grants no authority.
+Of 40 skills, 29 appear initially, ten load only by ID and one is absent. Loading grants no authority.
 Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
 refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
 delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
@@ -27,8 +27,15 @@ and note on a `git grep` line, a lesson's evidence on a `--link` argument, and r
 line names. The replacement reads the inbox, decides each end, and records only the two that need no written
 reason, a merge and a label, substituting a lesson id and nothing else; an `issue` or `rejected` end and the
 triage record are reported with their ids for the Human, because each carries the lesson's own words.
-The two absent skills are `autopilot`, whose central job is the run the Human is away from, which this host's own
-limits refuse, and `project-autopilot`, whose project run cannot start there at all.
+`autopilot` is delivered as a replaced body for the merge skills' reason: its phase 4 merges and marks a pull
+request ready, and the gate refuses there. What differs is that it has work to do on that host — phases 1 to 3
+run through skills the catalog already offers — so the body keeps them, stops at the draft, and reports, with the
+Human attending every phase and answering what the shared steps would have settled for themselves. A merge then
+needs a checkout on a host that delivers the merge guard; that is a condition on the host and not on a session,
+because `issue-implement` can publish a draft from OpenCode, so the session that opened the pull request may be
+the one forbidden to merge.
+The one absent skill is `project-autopilot`: `capabilities.projectStart` is unavailable and every issue of a run
+needs a session of its own that nothing there can start, so there is no partial outcome to report honestly.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

@@ -2682,7 +2682,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Nine skills load by explicit ID outside initial guidance, both merge skills and `lesson-triage` among them. Loading grants no permission to act, and the merge gate still refuses here. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the merge gate still refuses here. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2875,7 +2875,7 @@ one consistent host version throughout each run.
 
 #### Attended skills
 
-The last five skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+The last six skills add OpenCode limits before the shared instructions. These are guidance, not authorization
 or enforcement. Verify the installed source first: a project override can supply different instructions.
 
 - `persona-audit-triage`: never use `auto`. From the target checkout run
@@ -2987,6 +2987,30 @@ deliberate, and smaller than a command printed without the checks that would jus
   brief that no shell reads, and `harness-mechanic` and `harness-librarian` resolve what they fix from their own
   sessions. The permitted commands are an exact list in that test, as the merge bodies' are in theirs.
   A project `lesson-triage` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `autopilot`: a replaced body for the merge skills' reason — its phase 4 merges and marks a pull request ready,
+  and the gate refuses here for want of `capabilities.mergeGuard`. What differs is that it has work to do on this
+  host. Its phases 1 to 3 run through skills the catalog already offers: the entry through `issue-implement`,
+  `plan-implement` or `orchestration`, the draft through `pr-write`, and the review rounds through
+  `pr-review-loop` and `pr-review`. So the body keeps those three, stops at the draft, and reports; it runs no
+  command of its own, because the work of each phase belongs to the skill that phase names.
+  It was absent for one round on the reading that `capabilities.unguarded` ending "Never run unattended" removed
+  its central job. That reading proved too much: attendance is the condition every offered skill here already
+  runs under — `issue-implement` publishes a draft from this host — so it is a condition and not a missing
+  capability, and the one flag genuinely absent is `mergeGuard`, which is `pr-merge-when-green`'s too. That skill
+  is offered, so the precedent governs and this one is offered on the same basis. The honestly absent case is
+  `project-autopilot`, where `capabilities.projectStart` is unavailable, every issue of a run needs a session of
+  its own that nothing here can start, and there is no partial outcome to report.
+  The body states that the Human attends every phase and answers what the shared steps would have settled for
+  themselves, that the pull request stays a draft because marking it ready is a publication and the Human's step,
+  and that no brief written in the session resumes by itself, so the report is what a resume reads. Who merges is
+  stated as a condition on the host, never as a session: a merge needs a checkout on a host that delivers the
+  merge guard, Claude Code or Codex, and because `issue-implement` can publish a draft from here, the session
+  that opened the pull request may be the one forbidden to merge. `test/opencode-autopilot-body.test.mjs` pins
+  that claim as the wrong form's absence across both texts a session receives, with the wrong sentence and the
+  correction each checked against the pattern, which is the shape #1197 arrived at after a correction landed in
+  one text while a fixture held the stale claim in the other.
+  A project `autopilot` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
 **Neither merge body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
@@ -3225,8 +3249,8 @@ The probe does not follow skill instructions or test model selection.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
   `lesson-triage` is now offered, as a [replaced body](#attended-skills) that reads the inbox and records only the
-  two ends needing no written reason. `autopilot` and `project-autopilot` remain unavailable unless installed
-  separately. [Startup reminders](../hooks.md) also give read-only commands:
+  two ends needing no written reason, and so is `autopilot`, whose body stops at the draft. `project-autopilot`
+  remains unavailable unless installed separately. [Startup reminders](../hooks.md) also give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
   that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.

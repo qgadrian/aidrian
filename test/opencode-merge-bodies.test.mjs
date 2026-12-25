@@ -406,9 +406,11 @@ test('the delivered text of each merge skill matches its recorded digest', async
 // alone, which the catalog proof already covers; the `@`-completion mapper and the keybound selector read the list
 // unfiltered. So a replaced body needs a replaced description, or the one line a person sees when they name the ID
 // still advertises the shared capability - and the installer passed `description` through untouched.
-// What each shared description promises that this host withholds: the merge for the two merge skills, draining the
-// inbox for `lesson-triage`, whose replacement records only the two ends needing no written reason.
-const PROMISED = { 'pr-auto-merge': /Merge/u, 'pr-merge-when-green': /Merge/u, 'lesson-triage': /Drain the lesson inbox/u };
+// What each shared description promises that this host withholds: the merge for the two merge skills and the unattended
+// run for `autopilot`, whose replacement stops at the draft with the Human attending, and draining the inbox for
+// `lesson-triage`, whose replacement records only the two ends needing no written reason.
+const PROMISED = { 'pr-auto-merge': /Merge/u, 'pr-merge-when-green': /Merge/u, 'lesson-triage': /Drain the lesson inbox/u,
+  autopilot: /unattended/u };
 
 test('a replaced body ships a replaced description, whose first clause states the position', async () => {
   const entries = await delivered();
@@ -529,10 +531,11 @@ test('every offered skill whose shared steps reach a merge is delivered a replac
 // that: an edit to the shared SKILL.md changes its digest and fails here, naming the body to re-read. It catches a
 // changed shared skill; it cannot judge whether the replacement still says the right thing, which a person must.
 test('each replaced body pins the shared skill it was written against', () => {
-  // Every skill whose shared steps reach a merge has a body; `lesson-triage` has one for the other reason a body
-  // exists on this host, so `bodies` is a superset and the merge skills are all still in it.
+  // Every skill whose shared steps reach a merge has a body; `autopilot` has one for the same flag, since its phase 4
+  // merges, and `lesson-triage` for the other reason a body exists on this host. So `bodies` is a superset and the
+  // merge skills are all still in it.
   for (const id of MERGE_SKILLS) assert.ok(bodies[id], `${id} has no replaced body`);
-  assert.deepEqual(Object.keys(bodies).sort(), [...MERGE_SKILLS, 'lesson-triage'].sort());
+  assert.deepEqual(Object.keys(bodies).sort(), [...MERGE_SKILLS, 'lesson-triage', 'autopilot'].sort());
   const folder = path.join(PLUGIN, 'opencode/skill-bodies');
   // A body and the one line shown beside it, per skill. Both are found by name, by the installer and by the catalog
   // proof alike, so the folder holds exactly these two files for each registration and nothing else.

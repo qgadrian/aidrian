@@ -1,0 +1,1 @@
+OpenCode: drives one task to a reviewed draft with the Human attending, then stops; it neither merges nor marks ready, and names the hosts that can.

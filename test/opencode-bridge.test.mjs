@@ -1320,7 +1320,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [38, 8, 0, 9, 2]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [39, 8, 0, 10, 1]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1376,8 +1376,11 @@ test('the published OpenCode counts are the catalog it describes', () => {
   const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
   const initial = offeredSkills.length - attended.length;
   const total = offeredSkills.length + unavailableSkills.length;
+  // The last clause agrees with its own count: one absence is "one is absent", and the sentence a reader meets must be
+  // English, not a template. The count is still the catalog's, which is what this case is for.
+  const absences = unavailableSkills.length === 1 ? 'one is absent' : `${words[unavailableSkills.length]} are absent`;
   assert.ok(guide.includes(`Of ${total} skills, ${initial} appear initially, ${words[attended.length]} load only by ID ` +
-    `and ${words[unavailableSkills.length]} are absent.`), 'the counts in docs/agents-and-skills.md follow the catalog');
+    `and ${absences}.`), 'the counts in docs/agents-and-skills.md follow the catalog');
   const host = readFileSync(path.join(PLUGIN, '../../docs/providers/opencode.md'), 'utf8');
   const row = host.match(/^\| Startup and skills \|.*$/mu);
   assert.ok(row && row[0].includes(`${words[attended.length][0].toUpperCase()}${words[attended.length].slice(1)} skills load by explicit ID`), row?.[0]);

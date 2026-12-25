@@ -3685,8 +3685,8 @@ pushed selects one of the same closeness. It promises that and no more; which te
 doing ([Push first](hooks.md#push-first) names the one case it leaves uncovered). With `--base` the caller named the
 comparison, so no commit outside it ranks a file and this pass does not run.
 A run that left one out says so, with how many and that `--all` runs them, beside the base it read.
-It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone,
-so which files it left is the difference between `--list` and `--list --all`.
+It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone; and a block on
+stderr names every file it left, one per line, in both forms ([Push first](hooks.md#push-first)).
 
 ## Session snapshot
 

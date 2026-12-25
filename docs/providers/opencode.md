@@ -2939,12 +2939,17 @@ deliberate, and smaller than a command printed without the checks that would jus
   it cannot judge the checks, because `aidrian pr checks` reads once, returns neither a commit nor a pull
   request identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body
   that ran it would attribute a verdict to a pull request the command never named. So the body leads with the
-  person's next step — Claude Code and Codex deliver the merge guard, and the merge happens there, in the session
-  that opened the pull request — then gives those three facts as the reason, and stops. Where it names a command
-  a person may run, the caveats travel with it: `aidrian pr checks` can answer `ready` while required checks were
-  skipped on a draft, which this repository's merge policy treats as a hard fail with no `conditionalChecks` set,
-  and run bare it resolves through `gh`'s default repository, so its verdict may not even be about the pull
-  request in hand.
+  person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
+  in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
+  a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
+  opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
+  matters. Where the body names a command a person may run, the caveats travel with it: `aidrian pr checks` can
+  answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
+  own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
+  unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
+  assert. Run bare the command also performs its own selection through `gh`'s default repository and prints
+  neither the pull request it chose nor the head it read, so its verdict may not even be about the pull request
+  in hand. `pr-auto-merge` carries that same disclosure where it names the command.
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
   "Never merge a pull request on this host, even if a local merge skill is installed, and nothing here
@@ -3021,8 +3026,11 @@ standalone with disposable plugin copies and a scripted loopback provider. It ch
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
 checks that only 29 appear initially, loads all 37 offered skills by ID, checks the four notices and compares
 shared bodies and base directories. For the two merge skills it compares the
-[replaced body](#attended-skills) instead, found by its own file name rather than from the installer's map, so
-the bytes the host returns are checked against the body on disk and not against the code that sent it.
+[replaced body](#attended-skills) instead, and the replaced description beside it, each found by its own file
+name rather than from the installer's map, so the bytes the host returns are checked against the files on disk
+and not against the code that sent them. The description is checked as delivered — equal to the file, not equal
+to the shared one, within the listing limit — because a human-facing surface renders it and a wrong replacement
+would otherwise pass the one run quoted as proof that the host received the right bytes.
 It reads the full code style reference and skill maintenance checklist.
 A second checkout overrides `knowledge` and all four restricted skills and checks that all three unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.

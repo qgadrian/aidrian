@@ -18,6 +18,13 @@ export const replacedBody = id => {
   const file = path.join(REPLACED, `${id}.md`);
   return existsSync(file) ? read(file) : null;
 };
+// R9-29: the proof checked the body the host returned and took the description from SKILL.md, so a wrong replacement
+// description would have passed the one run quoted as proof that the host received the right bytes. Found by its own
+// name here too, so the comparison stays independent of the installer's own map.
+export const replacedDescription = id => {
+  const file = path.join(REPLACED, `${id}.description`);
+  return existsSync(file) ? read(file).trim() : null;
+};
 
 export function catalog(copy) {
   const skills = path.join(plugin, 'skills');
@@ -25,9 +32,10 @@ export function catalog(copy) {
   assert.deepEqual(shipped.map(entry => entry.name).sort(), [...offeredSkills, ...unavailableSkills].sort());
   const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
-    const [, description] = source.match(/^description: (.+)$/mu);
+    const [, shared] = source.match(/^description: (.+)$/mu);
+    const description = replacedDescription(id) ?? shared;
     const content = replacedBody(id) ?? source.slice(source.indexOf('\n---\n\n') + 6);
-    return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
+    return { id, description, shared, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];
 }
@@ -44,7 +52,7 @@ export function guidance(body, entries) {
   const words = new Set(serialized.replaceAll(/\\(?:[bfnrt]|u[\da-f]{4})/gu, ' ').split(/[^\w-]+/u));
   for (const entry of entries.filter(entry => attended.includes(entry.id) && !entry.override)) {
     if (limited.includes(entry.id)) assert.ok(!words.has(entry.id), entry.id);
-    for (const text of [entry.description, entry.content, `<id>${entry.id}</id>`]) {
+    for (const text of [entry.description, entry.shared, entry.content, `<id>${entry.id}</id>`].filter(Boolean)) {
       assert.ok(!serialized.includes(JSON.stringify(text).slice(1, -1)), entry.id);
     }
   }
@@ -82,6 +90,13 @@ function prepare({ dir, file, run }, override) {
   const writer = entries.find(entry => entry.id === 'skill-writer');
   const checklist = 'references/checklist.md';
   assert.ok(writer.content.includes(checklist));
+  // A replaced description must be what the catalog expects, and must not be the shared one: this is the comparison the
+  // live run makes, so a wrong replacement fails the proof rather than passing it quietly.
+  for (const entry of entries.filter(item => replacedDescription(item.id))) {
+    assert.equal(entry.description, replacedDescription(entry.id), entry.id);
+    assert.notEqual(entry.description, entry.shared, entry.id);
+    assert.ok(entry.description.startsWith('OpenCode: ') && entry.description.length <= 160, entry.id);
+  }
   if (override) {
     for (const entry of entries.filter(item => item === knowledge || limited.includes(item.id))) {
       Object.assign(entry, { override, base: file(`.opencode/skills/${entry.id}`),

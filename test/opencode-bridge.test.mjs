@@ -18,7 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { descriptions as openCodeDescriptions } from '../plugins/aidrian/opencode/install.mjs';
+import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -1270,7 +1270,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
   // `skill-bodies` holds Markdown the installer delivers in place of a shared skill's steps, and no code:
   // test/opencode-merge-bodies.test.mjs holds its contents and keeps it in step with the registration.
   assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents', 'skill-bodies']);
-  assert.deepEqual(readdirSync(path.join(dir, 'skill-bodies')).filter(name => !name.endsWith('.md')), [], 'skill-bodies holds Markdown alone');
+  assert.deepEqual(readdirSync(path.join(dir, 'skill-bodies')).filter(name => !/\.(?:md|description)$/u.test(name)), [],
+    'skill-bodies holds a body and its shown description, and no code');
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'triage-confirm.mjs']);
@@ -1461,9 +1462,9 @@ test('the server offers knowledge with its own references, preserves existing sk
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
     // A merge skill's description is replaced for this host too, for the same reason as its body: a human-facing
     // surface renders it when the ID is named, so the shared one would advertise a capability this host lacks.
-    const shownDescription = openCodeDescriptions[id] ?? entry.description;
-    assert.equal(entry.description, shownDescription, id);
-    const sharedDescription = openCodeDescriptions[id] === undefined ? entry.description
+    const shown = shownDescription(id) ?? entry.description;
+    assert.equal(entry.description, shown, id);
+    const sharedDescription = shownDescription(id) === null ? entry.description
       : readFileSync(entry.path, 'utf8').match(/^description: (.+)$/mu)[1];
     const header = `---\nname: ${entry.name}\ndescription: ${sharedDescription}\n${restriction}---\n\n`;
     const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');

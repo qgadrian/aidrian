@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { bodies, descriptions, install, limits } from '../plugins/aidrian/opencode/install.mjs';
+import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
 
 const PLUGIN = path.join(import.meta.dirname, '../plugins/aidrian');
@@ -35,15 +35,25 @@ function blocks(text) {
   const found = [];
   let open = null;
   let marker = null;
+  // The opener's length lives here, not on `open`: an own property on the array would show up in a deep comparison of
+  // the extracted lines, which is how the first version of this fix failed its own case.
+  let markerLength = 0;
   for (const line of text.split('\n')) {
-    const fence = /^\s*(`{3,}|~{3,})/u.exec(line);
-    if (fence && (open === null || fence[1][0] === marker)) {
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line);
+    // R9-28: a closing fence is valid only when it uses the opening character, is at least as long, and carries
+    // nothing after it. Closing on any line with the opening character dropped a run that Markdown keeps inside the
+    // block - a four-marker opener, a three-marker line, an extra command, a four-marker closer - so the extra command
+    // left the compared list while still being inside the fence for a reader.
+    const closes = open !== null && fence
+      && fence[1][0] === marker && fence[1].length >= markerLength && fence[2].trim() === '';
+    if (fence && (open === null || closes)) {
       if (open) {
         found.push(open);
         open = null;
         marker = null;
       } else {
         open = [];
+        markerLength = fence[1].length;
         marker = fence[1][0];
       }
       continue;
@@ -61,6 +71,11 @@ test('the block extractor sees a fence of either character, so neither hides a c
   // A fence closes on its own character, so the other kind inside it is content and cannot end the block early.
   assert.deepEqual(blocks('~~~\n```\ninner\n```\n~~~'), [['```', 'inner', '```']], 'an inner fence of the other character is content');
   assert.deepEqual(blocks('````\nfour\n````'), [['four']], 'a longer fence still opens and closes');
+  // R9-28: a shorter run, or one with text after it, does not close the block, so what follows stays inside it.
+  assert.deepEqual(blocks('````\nfirst\n```\naidrian pr checks\n````'), [['first', '```', 'aidrian pr checks']],
+    'a three-marker line does not close a four-marker fence, so the command after it stays in the block');
+  assert.deepEqual(blocks('```\nfirst\n``` text\nsecond\n```'), [['first', '``` text', 'second']],
+    'a fence with trailing text does not close the block either');
 });
 
 // The transform the installer runs, with no project definition of anything: the entries the host would receive.
@@ -231,10 +246,15 @@ const INVARIANTS = {
       'pr-merge-when-green': ['It cannot merge', 'Never run `gh pr merge`', 'no push'] } },
   // Adrian's decision: the skill stays offered, so the body must answer the person's actual question - who merges this,
   // and where - rather than only refusing. Named hosts, nothing substituted.
-  'names who merges and where': { why: 'the reader is told the hosts that deliver the merge guard and the session that merges there', in: 'body',
-    phrases: { 'pr-merge-when-green': ['Claude Code and Codex deliver the merge guard', 'OpenCode does not',
-      'in the session that opened the pull request', 'through its own merge skill',
-      'Nothing in this\n   session moves that along'] } },
+  // R9-26: naming the opening session was wrong for a pull request opened from here - `issue-implement` can publish a
+  // draft on OpenCode, so for those the opener is the session forbidden to merge. The condition is the host, not the
+  // session, and the body says so including that case by name.
+  'names who can merge, and the condition': { why: 'the reader is told which hosts can merge and what is needed, not which session', in: 'body',
+    phrases: { 'pr-merge-when-green': ['A merge needs a host that delivers the merge guard: Claude Code or',
+      'OpenCode does not', 'which may\n   be the session that opened the pull request, but need not be',
+      'for a pull request opened from here it\n   cannot be', 'can publish a draft from OpenCode',
+      'Name the condition, not a session', 'whoever merges needs a checkout on a guard-delivering host',
+      'Nothing in\n   this session moves that along'] } },
   'no handover': { why: 'no merge command is handed over, and no command with a blank for anyone to fill', in: 'body',
     phrases: { 'pr-auto-merge': ['Never hand over a merge command, even as text', 'hands none over',
       'do not hand over a command with a blank to fill'],
@@ -304,13 +324,20 @@ const INVARIANTS = {
     phrases: { 'pr-merge-when-green': ['It cannot wait', 'It cannot judge the checks',
       'program nothing runs and no test checks',
       'returns no commit and no pull request', 'skipped on a draft and never ran'] } },
+  // R9-27: the body asserted this project's configuration without reading any, and had the empty-list meaning backwards.
+  // It now says what the verdict means in terms of the consuming project's own configuration. R8-22 holds in both
+  // bodies: the sibling told a person the command reads the head they are about to merge, which it does not.
   'the caveat travels with the command': { why: 'a command the body disqualifies is not handed to a person as though its limits had gone', in: 'body',
     phrases: { 'pr-merge-when-green': ['skipped on a draft and never ran**, which it lists',
-      'this repository sets no `conditionalChecks`', 'the merge policy treats as a hard fail',
-      'must read those skips, not only the', 'run bare it resolves through `gh`\'s default',
+      "the project's own `github` configuration, which", 'this body does not read and must not assert',
+      'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
+      'run bare it resolves through `gh`\'s default',
+      'prints neither the pull request it\n   chose nor the head it read',
       'the verdict may not even be about the pull request in hand',
       'never report the command as the way to find out whether a pull request is green',
-      'does not hand it over as though those limits had gone away'] } },
+      'does not hand it over as though those limits had gone away'],
+      'pr-auto-merge': ['Say what the first does not establish', 'performs its own selection through `gh`\'s default',
+        'prints neither the pull request it', 'rather than the head anyone is about to merge'] } },
   'no authority': { why: 'the notice states that offering and loading grant nothing', in: 'notice',
     phrases: { 'pr-auto-merge': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'],
       'pr-merge-when-green': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'] } },
@@ -365,15 +392,18 @@ test('a replaced body ships a replaced description, whose first clause states th
   const entries = await delivered();
   for (const id of Object.keys(bodies)) {
     assert.ok(descriptions[id], `${id} has a replaced body, so it needs a description of its own`);
+    const shown = shownDescription(id);
     const shared = read(path.join(PLUGIN, 'skills', id, 'SKILL.md')).match(/^description: (.+)$/mu)[1];
-    assert.notEqual(descriptions[id], shared, `${id}: the delivered description is still the shared one`);
-    assert.equal(entries.get(id).description, descriptions[id], `${id}: the installer delivers the replaced description`);
-    assert.ok(descriptions[id].startsWith('OpenCode: '), `${id}: the first clause names the host whose position this is`);
+    assert.notEqual(shown, shared, `${id}: the delivered description is still the shared one`);
+    assert.equal(entries.get(id).description, shown, `${id}: the installer delivers the replaced description`);
+    assert.ok(shown.startsWith('OpenCode: '), `${id}: the first clause names the host whose position this is`);
     // Both hosts list every description in every session, so the shared limit applies to the replacement too.
-    assert.ok(descriptions[id].length <= 160, `${id}: ${descriptions[id].length} characters`);
+    assert.ok(shown.length <= 160, `${id}: ${shown.length} characters`);
     // The shared description claims a merge; the replacement must not, since this host cannot.
     assert.match(shared, /Merge/u, `${id}: the shared description does claim merging, so replacing it is the point`);
-    assert.doesNotMatch(descriptions[id], /^(?!.*cannot).*\bmerges?\b/iu, `${id}: the replacement claims merging`);
+    assert.doesNotMatch(shown, /^(?!.*cannot).*\bmerges?\b/iu, `${id}: the replacement claims merging`);
+    // It is one line: a listing shows it on one row, and a newline would split it there.
+    assert.doesNotMatch(shown, /\n/u, id);
   }
   // Every replaced description belongs to a replaced body: a description alone would change what a person is told
   // without changing what the model receives.
@@ -476,8 +506,11 @@ test('every offered skill whose shared steps reach a merge is delivered a replac
 test('each replaced body pins the shared skill it was written against', () => {
   assert.deepEqual(Object.keys(bodies).sort(), [...MERGE_SKILLS].sort());
   const folder = path.join(PLUGIN, 'opencode/skill-bodies');
-  assert.deepEqual(readdirSync(folder).sort(), MERGE_SKILLS.map(id => `${id}.md`).sort(),
-    'every file in opencode/skill-bodies is registered, and every registration has its file');
+  // A body and the one line shown beside it, per skill. Both are found by name, by the installer and by the catalog
+  // proof alike, so the folder holds exactly these two files for each registration and nothing else.
+  assert.deepEqual(readdirSync(folder).sort(),
+    MERGE_SKILLS.flatMap(id => [`${id}.description`, `${id}.md`]).sort(),
+    'every file in opencode/skill-bodies is registered, and every registration has its files');
   for (const [id, entry] of Object.entries(bodies)) {
     assert.ok(offeredSkills.includes(id) && limited.includes(id), `${id} is offered with a notice`);
     assert.equal(path.basename(new URL(entry.url).pathname), `${id}.md`, id);

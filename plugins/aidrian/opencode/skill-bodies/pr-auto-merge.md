@@ -94,10 +94,13 @@ Report, under a label for the Human such as `For <name>`:
 - the time of the call, that its answer is a snapshot nothing since has confirmed, and that the pull request's
   state, draft status, labels and checks were not read at all;
 - that the Human re-checks before merging, and that these answer different questions, neither standing in for
-  the other: `aidrian pr checks` for the checks at the head they are about to merge, the only one that reads
-  live CI; and `aidrian pr auto-merge --check --json` from a host that delivers the merge guard, for whether a
-  session may merge unasked, which allows or refuses without reading the checks. The answer above is neither
-  re-check: it was read at the time named here;
+  the other: `aidrian pr checks` for the check verdict, the only one that reads live CI; and
+  `aidrian pr auto-merge --check --json` from a host that delivers the merge guard, for whether a session may
+  merge unasked, which allows or refuses without reading the checks. Say what the first does not establish: run
+  bare it performs its own selection through `gh`'s default repository and prints neither the pull request it
+  chose nor the head it read, so in a clone with a fork and an upstream its verdict may be about the upstream's
+  pull request of the same branch name rather than the head anyone is about to merge. The answer above is
+  neither re-check: it was read at the time named here;
 - how critical it is: blocking, high, medium, or low.
 
 A report that names the Human writes their name in place of "your".

@@ -7,19 +7,24 @@ cannot judge them here. This body runs no command at all.
 
 Report this first, because it is what the person asked for:
 
-1. **Who merges, and where.** Claude Code and Codex deliver the merge guard; OpenCode does not, so the merge
-   happens there, in the session that opened the pull request, through its own merge skill. Nothing in this
-   session moves that along.
+1. **Who can merge, and what they need.** A merge needs a host that delivers the merge guard: Claude Code or
+   Codex. OpenCode does not, so it happens in a session on one of those, through its own merge skill — which may
+   be the session that opened the pull request, but need not be, and for a pull request opened from here it
+   cannot be, since `issue-implement` can publish a draft from OpenCode and that session is on this host.
+   Name the condition, not a session: whoever merges needs a checkout on a guard-delivering host. Nothing in
+   this session moves that along.
 2. **What is still unknown here.** Whether the checks pass is not established by anything this session can run,
    and this body does not claim it. Say so rather than leaving it to be assumed.
 3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict —
    but it can answer `ready` while required checks were **skipped on a draft and never ran**, which it lists
-   separately as draft skips, and this repository sets no `conditionalChecks`, so an unexpected skip is exactly
-   the case the merge policy treats as a hard fail. Whoever runs it must read those skips, not only the
-   verdict. It also takes no pull request reference here: run bare it resolves through `gh`'s default
-   repository, which in a clone with a fork and an upstream can answer for the upstream's pull request of the
-   same branch name, so the verdict may not even be about the pull request in hand. Report both limits with the
-   command; never report the command as the way to find out whether a pull request is green.
+   separately as draft skips. What a skip means is the project's own `github` configuration, which
+   this body does not read and must not assert: every `requiredChecks` entry must succeed, and whether any
+   other skip counts as unexpected depends on that project's `conditionalChecks`. Whoever runs it reads those
+   lists against their project's policy, not only the verdict. It also takes no pull request reference here:
+   run bare it resolves through `gh`'s default repository, which in a clone with a fork and an upstream can
+   answer for the upstream's pull request of the same branch name, and it prints neither the pull request it
+   chose nor the head it read, so the verdict may not even be about the pull request in hand. Report both
+   limits with the command; never report the command as the way to find out whether a pull request is green.
    `aidrian pr auto-merge --check --json` answers a different question — whether a session may merge unasked —
    and reads no live CI, so an allowed answer from it is no statement that the checks pass. It is not a
    substitute for the verdict, and the verdict is not a substitute for it.

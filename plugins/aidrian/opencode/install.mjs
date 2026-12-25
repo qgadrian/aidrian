@@ -57,10 +57,10 @@ const skills = {
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: '87031e24aaf941a142aea32636b8438e84c013b4fcbbe024f4dbeedbde802fe5' },
+    delivered: '85b89ec3620d9f26869d244dbe7a2cfa9ef0faef0db8efd69781e6c03c6441dd' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289',
-    delivered: '2be18c2806ca4385e468c80d2446fb783598816052da9fc5d7ae5361b7f8ff09' },
+    delivered: '6b8df46eb8ce68f4479b3b642261512fc3db1977e26370c4774d7c919f0b086d' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it: on the real TUI at
@@ -69,9 +69,17 @@ export const bodies = {
 // selector read the list unfiltered. So a skill whose body is replaced needs its description replaced too, or the one
 // line a person sees when they name the ID still advertises the shared capability. First clause states the position.
 export const descriptions = {
-  'pr-auto-merge': 'OpenCode: reports the merge gate\'s answer for this checkout\'s pull request; cannot merge, and reads no checks.',
-  'pr-merge-when-green': 'OpenCode: cannot merge, wait, or judge checks here; names the host and session that merge instead.',
+  'pr-auto-merge': new URL('./skill-bodies/pr-auto-merge.description', import.meta.url),
+  'pr-merge-when-green': new URL('./skill-bodies/pr-merge-when-green.description', import.meta.url),
 };
+
+// The one line the host shows, read from the file beside the body rather than held as a literal here, so the installed
+// catalog proof can find it by its own name and compare the delivered bytes against the file on disk instead of against
+// the code that sent them - the same independence the body already had, and what R9-29 found missing.
+export function shownDescription(id) {
+  const url = descriptions[id];
+  return url ? readFileSync(fileURLToPath(url), 'utf8').replaceAll('\r\n', '\n').trim() : null;
+}
 
 // Prose the host prepends to the skill body. Keep it clear of the loader tokens
 // test/auto-merge-guard.test.mjs scans this file for: its walk fails closed on one it cannot follow.
@@ -156,7 +164,7 @@ export async function install(context, client) {
           const [, name, description, manual, content] = match;
           // A replaced body is the whole of what the model receives after the notice; the shared steps are not sent.
           const body = bodies[id] ? readFileSync(fileURLToPath(bodies[id].url), 'utf8').replaceAll('\r\n', '\n') : content;
-          const entry = { id, name, description: descriptions[id] ?? description, path, content: body };
+          const entry = { id, name, description: shownDescription(id) ?? description, path, content: body };
           if (limits[id]) entry.content = `${limits[id]}\n\n${body}`;
           if (manual || limits[id]) entry.autoinvoke = false;
           editor.add(entry);

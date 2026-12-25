@@ -106,7 +106,7 @@ function prepare({ dir, file, run }, override) {
     },
     verify() {
       assert.deepEqual(snapshot(), before);
-      console.log(override ? `Three project overrides and ${unavailableSkills.length} missing IDs verified.` :
+      console.log(override ? `${calls.length - unavailableSkills.length} project overrides and ${unavailableSkills.length} missing IDs verified.` :
         `${calls.length} installed skills, knowledge reference and maintenance checklist verified.`);
     },
   };

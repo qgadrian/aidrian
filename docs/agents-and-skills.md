@@ -7,9 +7,11 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 `pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
-`persona-audit-triage`, and `skill-writer`.
+`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, and `pr-merge-when-green`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
-Of 40 skills, 29 appear initially, six load only by ID and five are absent. Loading grants no authority.
+Of 40 skills, 29 appear initially, eight load only by ID and three are absent. Loading grants no authority.
+Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
+refuses on OpenCode for want of the merge guard, and offering them changes nothing about that.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

@@ -1313,7 +1313,7 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [35, 8, 1, 6, 5]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [37, 8, 0, 8, 3]);
   assert.deepEqual(classified.sort(), shipped.sort());
 });
 
@@ -1330,6 +1330,29 @@ test('the published OpenCode skill list matches the registered catalog', () => {
   const list = guide.match(/On \[OpenCode\]\(providers\/opencode\.md#limits\), the plugin offers ([^.]+)\./u);
   assert.ok(list);
   assert.deepEqual([...list[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), offeredSkills);
+  // The same sentence names which of them load only by ID, in the order the catalog offers them.
+  const request = list[1].match(/and by explicit request (.+)$/su);
+  assert.ok(request, 'the list says which skills load only by explicit request');
+  assert.deepEqual([...request[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), attended);
+});
+
+// Three counts a reader acts on, so none of them is prose a check skips. The absent skills are the ones a person
+// can start on another host and OpenCode never registers; both merge skills left that set when the catalog
+// started offering them, which granted no authority and is why the sentence says so.
+test('the published OpenCode counts are the catalog it describes', () => {
+  const guide = readFileSync(path.join(PLUGIN, '../../docs/agents-and-skills.md'), 'utf8');
+  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const initial = offeredSkills.length - attended.length;
+  const total = offeredSkills.length + unavailableSkills.length;
+  assert.ok(guide.includes(`Of ${total} skills, ${initial} appear initially, ${words[attended.length]} load only by ID ` +
+    `and ${words[unavailableSkills.length]} are absent.`), 'the counts in docs/agents-and-skills.md follow the catalog');
+  const host = readFileSync(path.join(PLUGIN, '../../docs/providers/opencode.md'), 'utf8');
+  const row = host.match(/^\| Startup and skills \|.*$/mu);
+  assert.ok(row && row[0].includes(`${words[attended.length][0].toUpperCase()}${words[attended.length].slice(1)} skills load by explicit ID`), row?.[0]);
+  for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
+    assert.ok(host.includes(`- \`${id}\`: `), `the attended-skills section states ${id}'s limits`);
+    assert.ok(host.includes(`A project \`${id}\` wins over the plugin's`), `${id}'s project override is disclosed`);
+  }
 });
 
 test('registered plan-review leads to shared quorum triggers and role resolution without running Codex', async t => {
@@ -1417,12 +1440,18 @@ test('the server offers knowledge with its own references, preserves existing sk
   for (const name of ['comment-format', 'recheck-run', 'in-a-flow', 'post-and-ask']) {
     assert.ok(existsSync(path.join(path.dirname(feedback.path), `references/${name}.md`)));
   }
-  assert.equal(skills.has('pr-auto-merge'), false);
-  assert.equal(skills.has('pr-merge-when-green'), false);
+  // Both merge skills are registered, each behind a notice that states the host refusal. Registration is not authority:
+  // test/merge-host-capabilities.test.mjs holds the gate's verdict on OpenCode beside this.
+  for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
+    assert.equal(skills.get(id).autoinvoke, false, id);
+    assert.match(skills.get(id).content, /^OpenCode: explicit Human request only\./u, id);
+    assert.match(skills.get(id).content, /delivers no merge guard/u, id);
+  }
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), attended.includes(id) && !limited.includes(id), id);
+    // A skill only a person can start is registered only as an attended one; a notice may restrict it further.
+    if (manual.has(id)) assert.ok(attended.includes(id), id);
     assert.equal(entry.autoinvoke, attended.includes(id) ? false : undefined, id);
     const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));

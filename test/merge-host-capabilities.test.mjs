@@ -4,6 +4,8 @@ import test from 'node:test';
 import { HOSTS, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { hostRefusalLine, identityRefusalLine, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { cliForge, HEAD, repo } from './merge-trust-fixture.mjs';
+import { offeredSkills } from './opencode-skill-catalog-fixture.mjs';
+import { limits } from '../plugins/aidrian/opencode/install.mjs';
 
 // The standalone case read `[null, true]` until acceptance test T7: a process no adapter claims is a process whose host
 // variables may simply have been unset, which the session itself controls, so the old expectation took the gate's
@@ -209,6 +211,33 @@ test('OpenCode refuses a merge command even with a received review', (t) => {
   assert.equal(code, 1);
   assert.equal(result.reason, 'host');
   assert.equal(result.command, undefined);
+});
+
+// The catalog offers both merge skills on OpenCode so a session reads the correct refusal instead of improvising one.
+// That is legibility, not authority, and the two facts must not drift apart: this case fails if either skill leaves the
+// offered catalog, or if offering it ever coincides with a verdict other than the host refusal.
+test('OpenCode offers both merge skills and the gate still refuses there, with no command', (t) => {
+  // process-proof: the refusal must be the host capability alone, so the record, config and origin it is read over are a real project's.
+  const r = repo(t);
+  r.record((state) => {
+    state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
+  });
+  const runHost = HOSTS.find((host) => host.id === 'opencode');
+  assert.equal(runHost.capabilities?.mergeGuard, false, 'the host declares no merge guard');
+  for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
+    assert.ok(offeredSkills.includes(id), `${id} is offered on OpenCode`);
+    assert.match(limits[id], /cannot merge on OpenCode and must not try/u, `${id} is offered with its limits notice`);
+    for (const args of [['7', '--json'], ['7', '--check', '--json']]) {
+      const lines = [];
+      const { forge } = cliForge(r.text);
+      const code = runAutoMergeCommand(args, r.project, { forge, runHost, session: 'session-1', unattended: () => false,
+        out: { log: (line) => lines.push(line), error: assert.fail } });
+      const result = JSON.parse(lines[0]);
+      const label = `${id}: ${args.join(' ')}`;
+      assert.deepEqual([code, result.effective, result.reason, result.command], [1, false, 'host', undefined], `${label}: ${result.why}`);
+      assert.match(result.why, /does not deliver the merge guard/u, label);
+    }
+  }
 });
 
 test('hosts without merge guard delivery get neither approval nor a merge command', (t) => {

@@ -7,9 +7,19 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 `pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
-`persona-audit-triage`, and `skill-writer`.
+`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, and `pr-merge-when-green`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
-Of 40 skills, 29 appear initially, six load only by ID and five are absent. Loading grants no authority.
+Of 40 skills, 29 appear initially, eight load only by ID and three are absent. Loading grants no authority.
+Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
+refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
+delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
+merge command handed over, since that host has no tool guard that would stop one and neither body establishes
+that a merge is safe. `pr-auto-merge` runs one fixed command, with nothing substituted into it and nothing for
+anyone to fill in, and so answers only for the pull request of the checkout it runs in, reporting the identity
+that answer names; `pr-merge-when-green` runs none and reports no identity, because on that host it can neither
+wait nor judge the checks. It stays offered because it is the only person-facing text at the moment its ID is
+named, and the only text anywhere saying this host cannot judge the checks; a waiting command with validated
+input is tracked separately.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

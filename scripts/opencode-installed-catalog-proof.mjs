@@ -1,7 +1,7 @@
 // Opt-in macOS proof. Only fixed skill lookups and reference reads reach the host.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { attended, checkNotice, limited, offeredSkills, opening, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
@@ -11,15 +11,31 @@ const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const reference = 'references/code-style.md';
 
+// A body OpenCode receives in place of the shared steps, found by its own name rather than by the installer's map, so
+// the expectation is independent of the code it checks. test/opencode-merge-bodies.test.mjs holds the two in agreement.
+const REPLACED = path.join(plugin, 'opencode/skill-bodies');
+export const replacedBody = id => {
+  const file = path.join(REPLACED, `${id}.md`);
+  return existsSync(file) ? read(file) : null;
+};
+// R9-29: the proof checked the body the host returned and took the description from SKILL.md, so a wrong replacement
+// description would have passed the one run quoted as proof that the host received the right bytes. Found by its own
+// name here too, so the comparison stays independent of the installer's own map.
+export const replacedDescription = id => {
+  const file = path.join(REPLACED, `${id}.description`);
+  return existsSync(file) ? read(file).trim() : null;
+};
+
 export function catalog(copy) {
   const skills = path.join(plugin, 'skills');
   const shipped = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
   assert.deepEqual(shipped.map(entry => entry.name).sort(), [...offeredSkills, ...unavailableSkills].sort());
   const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
-    const [, description] = source.match(/^description: (.+)$/mu);
-    const content = source.slice(source.indexOf('\n---\n\n') + 6);
-    return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
+    const [, shared] = source.match(/^description: (.+)$/mu);
+    const description = replacedDescription(id) ?? shared;
+    const content = replacedBody(id) ?? source.slice(source.indexOf('\n---\n\n') + 6);
+    return { id, description, shared, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];
 }
@@ -29,14 +45,20 @@ export function guidance(body, entries) {
   const request = serialized.replaceAll('\\n', '\n');
   const listed = [...request.matchAll(/<skill>\s*<id>(.*?)<\/id>\s*<name>(.*?)<\/name>\s*<description>(.*?)<\/description>/gu)];
   const shipped = new Set(entries.map(entry => entry.id));
+  // What the host did render, compared with what the files say it should: this is the one positive description check a
+  // loopback run can make, and it covers every listed skill. An attended skill is not listed at all, which the loop
+  // below asserts by its absence; its description reaches a person through the TUI, which this run cannot see.
   assert.deepEqual(listed.filter(([, id]) => shipped.has(id)).map(([, id, name, description]) => [id, name, description]).sort(),
     entries.filter(entry => entry.base && (entry.override || !attended.includes(entry.id))).map(({ id, description }) => [id, id, description]).sort());
+  for (const entry of entries.filter(item => attended.includes(item.id) && !item.override)) {
+    assert.ok(!listed.some(([, id]) => id === entry.id), `${entry.id} is listed, and an attended skill must not be`);
+  }
   assert.ok(!serialized.includes(opening));
   // JSON escapes can put a letter immediately before an ID at the start of a line.
   const words = new Set(serialized.replaceAll(/\\(?:[bfnrt]|u[\da-f]{4})/gu, ' ').split(/[^\w-]+/u));
   for (const entry of entries.filter(entry => attended.includes(entry.id) && !entry.override)) {
     if (limited.includes(entry.id)) assert.ok(!words.has(entry.id), entry.id);
-    for (const text of [entry.description, entry.content, `<id>${entry.id}</id>`]) {
+    for (const text of [entry.description, entry.shared, entry.content, `<id>${entry.id}</id>`].filter(Boolean)) {
       assert.ok(!serialized.includes(JSON.stringify(text).slice(1, -1)), entry.id);
     }
   }
@@ -74,6 +96,18 @@ function prepare({ dir, file, run }, override) {
   const writer = entries.find(entry => entry.id === 'skill-writer');
   const checklist = 'references/checklist.md';
   assert.ok(writer.content.includes(checklist));
+  // R10-32: the earlier version filled the entry from the sidecar and then compared it with another read of the same
+  // file, which proves the file equals itself. What this run can honestly establish about a replaced description is
+  // negative, and `guidance` makes it: neither the replacement nor the shared text appears anywhere in the request,
+  // because the host lists no attended skill. Nothing the host returns here carries a description for one - the skill
+  // load gives a body and a base directory - so the rendered form is not observed by this proof at all. The only
+  // evidence for that is a manual reading of the TUI at 2.6.7; the installer's own delivery is checked in process, by
+  // test/opencode-merge-bodies.test.mjs through the real install(). Keep the file read for the expectation and assert
+  // the shape here, where no host output is involved, rather than dressing it as a delivery check.
+  for (const entry of entries.filter(item => replacedDescription(item.id))) {
+    assert.notEqual(entry.description, entry.shared, `${entry.id}: the expectation is still the shared description`);
+    assert.ok(entry.description.startsWith('OpenCode: ') && entry.description.length <= 160, entry.id);
+  }
   if (override) {
     for (const entry of entries.filter(item => item === knowledge || limited.includes(item.id))) {
       Object.assign(entry, { override, base: file(`.opencode/skills/${entry.id}`),
@@ -106,7 +140,7 @@ function prepare({ dir, file, run }, override) {
     },
     verify() {
       assert.deepEqual(snapshot(), before);
-      console.log(override ? `Three project overrides and ${unavailableSkills.length} missing IDs verified.` :
+      console.log(override ? `${calls.length - unavailableSkills.length} project overrides and ${unavailableSkills.length} missing IDs verified.` :
         `${calls.length} installed skills, knowledge reference and maintenance checklist verified.`);
     },
   };

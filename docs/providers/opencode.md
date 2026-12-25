@@ -2678,7 +2678,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Six skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Eight skills load by explicit ID outside initial guidance, both merge skills among them. Loading grants no permission to act, and the merge gate still refuses here. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2693,8 +2693,10 @@ active session context could omit earlier turns after compaction, and agent disc
 tested interfaces and versions.
 
 **Harness safeguards.** The harness keeps automatic continuation, project launch and merging
-disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
-does not enable these features. A person reviews and merges the pull request outside OpenCode.
+disabled on this host. Enabling session guards, installing a merge skill, loading one of the two
+the catalog offers, or using `--standalone` does not enable these features. The two the catalog offers are
+delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
+describes no merge; the gate refuses besides. A person reviews and merges the pull request outside OpenCode.
 
 ### Supervised plan quorum
 
@@ -2829,8 +2831,9 @@ one consistent host version throughout each run.
   Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
   and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
-  and start review. Required product feedback that cannot run leaves the draft open. OpenCode
-  offers neither merge skill. The Human handles merging after review and checks pass.
+  and start review. Required product feedback that cannot run leaves the draft open. OpenCode offers both merge
+  skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced read-only
+  body with no merge step in it. The Human handles merging after review and checks pass.
 - OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
   A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
   of the files, repository, pull request and destination (named body section or new comment).
@@ -2857,7 +2860,8 @@ one consistent host version throughout each run.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
 - Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`,
-  `harness-setup`, `persona-audit-triage` or `skill-writer` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+  `harness-setup`, `persona-audit-triage`, `skill-writer`, `pr-auto-merge` or `pr-merge-when-green` the same way.
+  OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
@@ -2867,7 +2871,7 @@ one consistent host version throughout each run.
 
 #### Attended skills
 
-The last two skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+The last four skills add OpenCode limits before the shared instructions. These are guidance, not authorization
 or enforcement. Verify the installed source first: a project override can supply different instructions.
 
 - `persona-audit-triage`: never use `auto`. From the target checkout run
@@ -2894,15 +2898,163 @@ or enforcement. Verify the installed source first: a project override can supply
   create, update, audit fixes, missing checks or required comparisons. No substitute runner or case claims.
   A project `skill-writer` wins over the plugin's, so it ships without these limits and without
   `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+The two merge skills are the exception to the sentence above: a notice is not all they get. Their shared steps run
+a merge, and this host has no tool guard that would stop one, so OpenCode receives a **replaced body** instead of
+the shared steps — `plugins/aidrian/opencode/skill-bodies/<id>.md`, registered in `bodies` in `install.mjs`. The
+delivered text is the notice and that body, and no command block in it runs a merge, a publication or any other
+consequential command. `test/opencode-merge-bodies.test.mjs` asserts the delivered body, not the installer's input,
+and the [catalog proof](#installed-skill-catalog) observes the same bytes on the real CLI.
+
+Each replaced body is a fork, so it can go stale. `bodies` pins the SHA-256 of the shared `SKILL.md` each was
+written against, and the same test fails when the shared steps change, naming the body to re-read and the new
+digest to set. That catches a changed shared skill; it cannot judge whether the replacement still says the right
+thing, which is a person's call at that point.
+
+**Neither body judges eligibility.** The first version of each tried to, and was wrong in five places at once: it
+read a sign-off record that answers about a flow list rather than about approval, took its snapshot before a
+command that makes several forge reads of its own, called a planned head reviewed, let a bare number resolve
+against a different repository, and expected a refusal shape the gate does not promise.
+Whether a session may merge a pull request unasked is the gate's judgement — permission, not readiness — and on
+this host the gate refuses, so there is no state in which either body could establish that a merge is safe.
+Both therefore ask the gate, check the answer is about the right pull request, quote it as data, say what they
+read and when, and hand over no merge command at all — not even as text.
+A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
+deliberate, and smaller than a command printed without the checks that would justify it.
+
+- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge --check --json` refuses on OpenCode
+  because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
+  impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
+  reports it, instead of improvising an answer or failing on a missing ID. The replaced body runs that one fixed
+  command and nothing else. It reports `reason` as returned — which may be `team`, `local`, `paths` or another
+  check that refuses before the host one — quotes `why` word for word, treats `others` as optional (absent
+  establishes nothing about the other checks; present means `othersComplete` is `false`, so the list is never
+  known to be complete), and takes no step from any of it or from `route`. It reads the outcome from the
+  answer's own fields rather than translating an exit status, names no head reviewed, signed off or eligible,
+  and does not read the pull request's state, draft status, labels or checks at all.
+  A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `pr-merge-when-green`: on OpenCode this skill cannot do what it is for, and its body says so and runs nothing.
+  It cannot merge, because the gate refuses here; it cannot wait, because a polling loop written as prose is a
+  program nothing runs and no test checks, and review found a new defect in one every time it was written; and
+  it cannot judge the checks, because `aidrian pr checks` reads once, returns neither a commit nor a pull
+  request identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body
+  that ran it would attribute a verdict to a pull request the command never named. So the body leads with the
+  person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
+  in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
+  a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
+  opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
+  matters. Where the body names a command a person may run, the caveats travel with it: `aidrian pr checks` can
+  answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
+  own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
+  unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
+  assert. Run bare the command also performs its own selection through `gh`'s default repository and prints
+  neither the pull request it chose nor the head it read, so its verdict may not even be about the pull request
+  in hand. `pr-auto-merge` carries that same disclosure where it names the command.
+  **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
+  only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
+  "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
+  every OpenCode model step, named skill or not, and that prohibition reaches an improvising session a skill
+  body never can. The body's real contribution is narrower: it is the only person-facing text at the moment the
+  ID is named, and the only text anywhere saying this host cannot judge the checks.
+  A clause saying so rode that start line for three rounds and was reverted. A merge prohibition belongs there;
+  a claim about what the host can establish does not, because a session *can* run `aidrian pr checks`, and a
+  session told in its own system prompt that nothing here establishes the checks is being taught to distrust an
+  answer it can get. The cost of reverting is the coverage that justified it: the no-verdict point now reaches
+  only a session that names one of these skills, not every session, and nothing else depended on the clause.
+  A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
+  body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+
+**Neither body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
+findings came from one construct: text telling someone to assemble a shell command around a value. Resolving
+identity from `git remote -v` put a credential in the session's own tool result; substituting a supplied pull
+request URL could pass `&`, or crafted syntax, straight to Bash; and handing the operator a command to fill in
+moved the same vector to their terminal, where a copied URL with `&` backgrounds the invocation and leaves the
+flags outside it. Guards over the construct were tried three times. There is no construct left to guard: the
+permitted commands are an exact list in `test/opencode-merge-bodies.test.mjs` — one for `pr-auto-merge`, none
+for `pr-merge-when-green` — and a command block holding anything else fails, whatever its shape. An exact list
+replaced a pattern because a pattern missed command substitution and positional parameters.
+
+**What that costs, and the residual it leaves.** Only `pr-auto-merge` queries the gate, so only it selects and
+reports a pull request at all; `pr-merge-when-green` runs no command and reports no identity. `pr-auto-merge`
+answers only for the pull request of the checkout it runs in, since its command takes no argument; asked about
+another, the session says this checkout cannot answer and names running the skill from that branch's own
+checkout, which needs no reference. The `pr`, `repo`, `head` and `base` it reports all come from the gate's own
+answer, which requests `baseRefName` and returns `base`; the state, draft status, labels and mergeability are
+read by nothing, and both reports say so — the `gh pr view` those came from was the last place a value was
+interpolated. The residual, stated so it can be checked rather than discovered: with no reference, the lookup
+falls to `gh`'s default repository, which the body cannot verify, so in a clone with a fork and an upstream the
+answer may be about the upstream's pull request of the same branch name. The whole control is disclosure — the
+body reports the `pr`, `repo` and `head` the answer named and stops when that is not the pull request asked
+about — which discloses a wrong answer without being able to establish a right one.
+**That is sufficient only because nothing acts on the identity:** the body reports it and stops, writes nothing,
+publishes nothing, files nothing and hands nothing over, and the gate refuses on this host regardless. The
+condition is the residual's trigger, not a restatement of it. If a step is ever added that files, comments,
+marks, merges or hands over anything on the strength of that identity, disclosure stops being sufficient and the
+unverified repository becomes a defect to fix. The sentence is pinned in the body under the `identity from the
+answer` invariant, and what it asserts is pinned by the invariants that forbid each way of acting — `no
+publication`, `no handover`, `no merge`, `no command construction`. Those are the acting paths that exist today;
+a new one would need its own invariant, which is what the sentence tells a future editor to notice.
+Verifying a reference needs a command the plugin ships, where an ampersand in a URL is a case rather than a
+sentence; that is the next slice, named here rather than implied by a body that cannot do it safely.
+
+
+**What a guard cannot see matters more than what it forbids.** Every gap review found in the last rounds of this
+slice was in an extractor, not in a rule: the fence scanner missed tilde fences, then closed on an invalid fence;
+the code-span reader split a double-backtick span and sees nothing outside a span at all. The rules themselves —
+no command built from a value, no handover to fill in, the caveat travels with the command — have been right
+since the bodies stopped constructing commands. So the question to ask of a new guard here is what it cannot
+see. Two things it cannot, recorded rather than fixed, both checkable by reading the test:
+`CONTRADICTED`'s pattern anchors on a literal substring, so it binds a family of phrasings rather than the claim
+and would miss the same claim in the passive voice or in the project's own agreement wording; and the
+prose-command case reads code spans only, so a command written in plain prose is outside it, though the
+merge-command case scans whole lines and still catches the worst form. Where a guard over prose could not be
+made right — "this description claims no merge", which three absence-shaped patterns each failed by rejecting
+both shipping descriptions — the bytes are pinned instead.
+
+**Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept
+as a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary
+depends on, the file that must carry it, and the phrases that do, and a case fails by name when any invariant is
+unmet in a file it governs. Three rounds had moved text between notice and body, each caught only because some
+phrase happened to name the moved sentence, and two clauses left with no case failing at all. Because a list
+still only names what someone thought of, `bodies[id].delivered` records the SHA-256 of everything the host
+receives for the skill — its description, its notice and its body — and any edit to either fails until a person reads the diff against the invariants and
+sets the new digest. The digest catches movement, not adequacy; the read it forces is the point. When an
+invariant is superseded, as the interpolation guards were by the rule against building commands at all, the entry
+that replaces it says which it replaces, so the index reads as a history rather than quietly shrinking.
+
+The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
+replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`
+and `steps/` included, and those whose packaged files tell a session to follow such a skill's steps — and fails
+when one of them has none, so a future offered skill cannot ship an executable merge workflow to this host.
+A link is followed to the file it names, in either form the catalog uses — `../<skill>/SKILL.md` and
+`../<skill>/references/<file>.md` alike — since a link straight to another skill's reference reaches a fenced
+merge command in one step, and a dotted name such as `merge.v2.md` counts. Every leading `../` is kept and the
+target is resolved relative to the file the link sits in, so a link written in a nested reference reaches the
+sibling it names rather than a path inside its own skill; a target outside the skills tree resolves to nothing.
+What it does not cover, stated rather than implied: a merge reached through a second following link, one a skill
+assembles at run time, and one given only in prose outside a command block. It is a check on packaged command
+blocks, not a proof that no path exists; the delivered-body cases and the catalog proof are what bound the
+consequence when one does.
 
 #### Installed skill catalog
 
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-checks that only 29 appear initially, loads all 35 offered skills by ID, checks the two notices and compares
-shared bodies and base directories. It reads the full code style reference and skill maintenance checklist.
-A second checkout overrides `knowledge` and both restricted skills and checks that all five unavailable IDs fail to load.
+checks that only 29 appear initially, loads all 37 offered skills by ID, checks the four notices and compares
+shared bodies and base directories. For the two merge skills it compares the
+[replaced body](#attended-skills) instead, found by its own file name rather than from the installer's map, so
+the bytes the host returns are checked against the file on disk and not against the code that sent them.
+**What this run does not establish, stated because an earlier version of this paragraph claimed it did:** it
+does not verify a replaced description as rendered. Nothing the host returns here carries one — an attended
+skill is absent from the initial listing, and a skill load returns a body and a base directory — so the run
+checks the two things it can: that the listed descriptions match the files for every skill the host does list,
+and that neither the replacement nor the shared text of an attended skill appears anywhere in the request. That
+the `@`-completion surface renders the description at all rests on a manual reading of the TUI at 2.6.7, not on
+this proof, and the installer's own delivery of it is checked in process by
+`test/opencode-merge-bodies.test.mjs` through the real `install()`.
+It reads the full code style reference and skill maintenance checklist.
+A second checkout overrides `knowledge` and all four restricted skills and checks that all three unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 

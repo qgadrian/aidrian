@@ -74,9 +74,9 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
   // selection — a smaller answer passed off as a whole one, which is the failure this command exists to remove.
   // Git refuses to peel a name with 1 and nothing both for a name that resolves to nothing and for one whose commit
   // object it cannot read, as a pruned object or an interrupted fetch leaves, so resolving the name on its own, which
-  // needs no object, separates a base that is not there from a base git could not read. Only git's own answer for a
-  // name it did not find is absence (git.mjs saidNone): a read that never finished and a ref git found and refused
-  // are both reads it could not finish, and reading either as absence is this same failure one probe deeper.
+  // needs no object, separates a base that is not there from a base git could not read: the name of a pruned commit
+  // resolves, and a name the repository holds nothing for does not (git.mjs saidNone). A read that never finished
+  // answers neither way, and reading it as absence is this command's own failure one probe deeper.
   // Git answers the ancestry question with 0 and the list, or with 1 and nothing for no common ancestor; any other
   // status is a question it could not answer, such as a missing object or a call that timed out.
   // `guard` is for a revision a caller named, which git must not read as an option.

@@ -18,7 +18,6 @@ import {
 } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
-import { runGit } from '../plugins/aidrian/lib/git.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { check as pushFirst, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
@@ -1119,17 +1118,27 @@ test('push-first judges the rest of a line after a lookup git could not finish i
     // process-proof: the commit this folder is blocked for, and the remote copy that lacks it, are git's own.
     held.git(...step);
   }
-  // The lookup in `other` never finishes, as a stopped or refused call leaves it (lib/git.mjs runGit): the rule cannot
-  // judge that folder, and must still judge the call that runs in the folder of the shell, whose state it can read.
-  const unreadable = (args, cwd, options) => (cwd === other.dir
-    ? { status: null, stdout: '', stderr: '' }
-    // process-proof: the readable folder's own answer is git's, so only the folder under the failed lookup differs.
-    : runGit(args, cwd, options));
+  // A folder git cannot answer for at all, through its own reads rather than a stub above them: a config file git
+  // refuses stops every read in that folder with the status it gives for a call it could not finish.
+  writeFileSync(path.join(other.dir, '.git/config'), '[branch "x"\n  bad =\n');
   // Two suites in two folders. The second `cd` leaves the folder unknown to the walk, so that call is judged in the
   // folder of the shell, which is where it runs.
-  const reason = pushFirst(`cd ${other.dir} && npm run check; cd ${held.dir} && npm run check`, { cwd: held.dir, env: {}, now: Date.now() + 3_600_000, git: unreadable });
+  const reason = pushFirst(`cd ${other.dir} && npm run check; cd ${held.dir} && npm run check`, { cwd: held.dir, env: {}, now: Date.now() + 3_600_000 });
   assert.match(reason, /^Blocked: `npm run check` runs the full suite while branch `feat\/x` holds 1 commit\(s\)/u,
     'the folder it could not read takes no other folder down with it');
+});
+
+test('push-first reads the branch and its remote copy while git traces every call', (t) => {
+  const { dir, git } = repo();
+  // The branch has no push remote of its own, so the lookup falls back through settings git answers for with the status
+  // it gives for a setting that is not there, and tracing puts a line on stderr beside each of those answers.
+  // process-proof: only a real push leaves the remote copy whose lookup must still find it under that noise.
+  git('push', '-q', 'origin', 'feat/x');
+  // Tracing writes a line to stderr for every call git makes, including those answers, and the hook must read them as
+  // answers all the same: it is set in the shell of a person looking into git, which is when this rule misfiring costs most.
+  process.env.GIT_TRACE = '1';
+  t.after(() => delete process.env.GIT_TRACE);
+  assert.equal(unpushed(dir), null, 'the copy is there and lacks nothing, rather than a read the rule could not finish');
 });
 
 test('push-first leaves a branch with no remote copy alone', () => {

@@ -3264,7 +3264,9 @@ the whole time. So a project can make a full suite wait for the push. With confi
 arguments, is refused while the branch it runs on has a remote copy that lacks a commit older than that many minutes.
 The remote is the branch's push remote, else `remote.pushDefault`, else its upstream's remote, else `origin`; a branch
 with no remote copy is not judged. Neither is a folder whose git state the rule could not read, and only that folder:
-a line that runs a suite in two folders is still judged in the other one.
+a line that runs a suite in two folders is still judged in the other one. One read is an exception: a git call that had
+to be stopped holds back every later call of that process, so after one the rule judges no folder of the line at all,
+and the command runs.
 The deny says to push, let CI run the suite, run a reviewer's re-check on the pushed head beside CI, and run locally
 only the test files the change touches:
 
@@ -3293,9 +3295,13 @@ ordinary selection. An ancestry question it could not answer is one. A ref whose
 another, told apart from a ref that is not there by resolving the name on its own, which needs no object: git refuses to
 peel either with the same answer, so a pruned object would otherwise read as a default branch that was never fetched and
 hand the base to the pushed copy. A lookup of the branch's own remote copy that git could not finish is the third.
-Only one answer counts as a base that is not there: git's own for a name it did not find, with nothing on either stream.
-A read that never finished, and a ref git found and refused, such as one whose file holds no commit id or a dangling
-symref, which git reports as a broken ref it is ignoring, are reads it could not finish, whatever status they carry. Every run names the commit it compared
+The status git exits with is its answer, and the only thing read as one: a base that is not there is the status git
+gives for a name it has nothing for, whatever it also wrote on stderr, where its own warnings go and where `GIT_TRACE`
+and its relatives put a line for every call. A read that never finished carries no status at all and is no answer.
+A ref git reports as broken, one whose file holds no commit id or a dangling symref, counts as a name holding nothing,
+because that is git's own account of it: `rev-parse` and `show-ref --verify` answer for such a name exactly as they
+answer for one the repository does not hold. The repository is damaged there, the pushed copy becomes the base, and the
+run names the commit it compared against. Every run names the commit it compared
 against, the fork point of the base it was given and not that ref's tip, so `--base`
 is only for a change against something else, such as another branch's head; a revision a caller names is the comparison
 it asked for, with no shared history too.
@@ -3345,10 +3351,11 @@ broken by a different file the branch did change, was selected against the pushe
 name only the restored path never fires, since that path is not in it. Give the rule the file that can break the test —
 one the branch did change, so the diff holds it — or `**`, which fires on any change at all.
 Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
-commit outside it ranks a file. Where git cannot look the remote copy up, finds the copy and refuses it, or cannot read
-the change against it, as when the ref is pruned between the lookup and the diff, the command exits 2 rather than run a
-selection short of this protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to
-protect.
+commit outside it ranks a file. Where git cannot look the remote copy up, or cannot read the change against it, as when
+the ref is pruned between the lookup and the diff, the command exits 2 rather than run a selection short of this
+protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to protect. A copy git
+reports as broken is a branch without one, by the rule above, so the selection is the one the integration branch gives
+on its own, and under a cap a test of an already-pushed commit can take the place of an unpushed one there.
 The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
 runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
 Which files it left out is the difference between `--list` and `--list --all`.

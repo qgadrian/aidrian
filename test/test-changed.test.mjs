@@ -321,12 +321,12 @@ test('the pass against the pushed copy spends its limit only on tests the select
     stubGitSpawn();
   }
 
-  // And a copy git found and could not use is no branch without one either: a ref file holding no commit id answers
-  // with the status of a name that is not there and a warning, which read as absence drops the same protection.
+  // A copy git ignores, a ref file holding no commit id, is a branch with no copy by git's own answer: it answers for
+  // that name as it answers for one it does not hold, so the pass that protects the unpushed change has nothing to
+  // compare against, and the selection is the one the integration branch gives on its own.
   writeFileSync(path.join(dir, '.git/refs/remotes/origin/slice'), 'not-a-commit-id\n');
-  const brokenCopy = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
-  assert.deepEqual([brokenCopy.status, brokenCopy.stdout], [2, ''], 'so the command stops rather than spend the place on a pushed test');
-  assert.match(brokenCopy.stderr, /could not read the branch's remote copy/u);
+  const ignoredCopy = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+  assert.deepEqual([ignoredCopy.status, ignoredCopy.stdout], [0, 'test/aaa-pushed.test.mjs\n'], 'the cap runs with no protected set to keep');
 });
 
 test('a read git could not finish stops the command, and an answer of no common ancestor does not', async (t) => {
@@ -419,16 +419,32 @@ test('a read git could not finish stops the command, and an answer of no common 
   assert.deepEqual([pruned.status, pruned.stdout], [2, ''], 'so the command stops rather than select against the pushed copy');
   assert.match(pruned.stderr, /could not read refs\/remotes\/origin\/main as a commit, so no base was chosen/u);
 
-  // Absence is the answer git gives for a name it did not find, and nothing else. A ref it found and could not use, such
-  // as one whose file holds no commit id, answers with the same status and a warning: git says `ignoring broken ref`,
-  // which is a ref that is there. Read as absence it would hand the base to the pushed copy, the same narrowing again.
+  // Absence is the status git answers with, never the silence around it. A ref whose file holds no commit id is one git
+  // itself ignores: it answers for that name exactly as it answers for a name it does not hold, in `rev-parse` and in
+  // `show-ref --verify` alike, so the name holds nothing and the pushed copy is the base, as it is with no ref at all.
+  // The repository is damaged, and the run names the commit it compared against.
   writeFileSync(path.join(dir, '.git/refs/remotes/origin/main'), 'not-a-commit-id\n');
-  assert.throws(() => changeBase(dir, {}), /could not read refs\/remotes\/origin\/main as a commit/u, 'a ref git found and refused is no absent base');
-  const broken = await list();
-  assert.deepEqual([broken.status, broken.stdout], [2, ''], 'so the command stops there too');
+  assert.equal(changeBase(dir, {}), copy, 'a ref git ignores holds nothing, as git answers for it');
+  const ignored = await list();
+  assert.deepEqual([ignored.status, ignored.stdout], [0, 'test/fresh.test.mjs\n'], 'so the change is read against the pushed copy');
 
-  // Nor is a read that never finished: runGit answers a stopped or refused call with a null status, and the name probe
-  // reaches it on this same broken ref. The reviewer's case of both probes exiting 128 is the other one.
+  // Tracing writes a line to stderr for every call, the one that answers for a name git does not hold included, so a run
+  // that took a quiet stderr for the proof of absence refused the comparison in the very state a person turns tracing on
+  // to look into. The status is git's answer; the streams carry the value and the noise.
+  rmSync(path.join(dir, '.git/refs/remotes/origin/main'));
+  for (const variable of ['GIT_TRACE', 'GIT_TRACE2']) {
+    process.env[variable] = '1';
+    try {
+      assert.equal(changeBase(dir, {}), copy, `${variable} leaves the absent base absent`);
+    } finally {
+      delete process.env[variable];
+    }
+  }
+
+  // A read that never finished is the one that is no answer: runGit gives a stopped or refused call a null status, and
+  // the reviewer's case of both probes exiting 128 is the other one. The ref is back, so the peel fails and the name
+  // probe, the stubbed one, is reached.
+  writeFileSync(path.join(dir, '.git/refs/remotes/origin/main'), 'not-a-commit-id\n');
   for (const status of [null, 128]) {
     const named = (program, args, options) => (args.includes('--verify') && args.at(-1) === 'refs/remotes/origin/main'
       ? { status, stdout: '', stderr: '' }

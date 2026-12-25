@@ -158,13 +158,16 @@ function startGit(args, cwd, options, env) {
   return result;
 }
 
-// Whether `result` is git saying there is nothing of that name: the status it gives for a name it did not find, with
-// nothing on either stream. A read that never finished answers with a null status (runGit above), and a name git found
-// and could not use, such as a ref whose file holds no commit id or a dangling symref, answers with that same status and
-// a warning that it is ignoring a broken ref. Neither is absence, and a caller that reads them as one narrows its base
-// or drops a protection with no signal (test-changed.mjs changeBase, rules/push-first.mjs remoteCopy).
-export function saidNone({ status, stdout = '', stderr = '' }) {
-  return status === 1 && String(stdout).trim() === '' && String(stderr).trim() === '';
+// Whether `result` is git saying there is nothing of that name, such as a ref it does not hold or a setting that is not
+// set: the status is git's answer, and 1 with nothing on stdout is the answer it gives for a name it has nothing for.
+// A read that never finished answers with a null status (runGit above), and any other status is a question git did not
+// answer, which a caller must never read as absence (test-changed.mjs changeBase, rules/push-first.mjs remoteCopy).
+// Only the status says which: stderr carries git's own diagnostics and, with `GIT_TRACE` or one of its relatives set,
+// a line for every call it makes, so a quiet stderr is no part of the answer. A ref git reports as broken, one whose
+// file holds no commit id or a dangling symref, is a name holding nothing by git's own account: `rev-parse` and
+// `show-ref --verify` both answer for it exactly as they answer for a name the repository does not hold.
+export function saidNone({ status, stdout = '' }) {
+  return status === 1 && String(stdout).trim() === '';
 }
 
 // The files of commit `rev`, or with none the tracked files of the working copy, that match `pathspec` under `cwd` and hold

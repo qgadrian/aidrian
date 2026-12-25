@@ -30,7 +30,8 @@ export function check(command, { cwd = process.cwd(), env = process.env, now = D
     const testing = configs.get(where);
     if (!testing?.pushFirstMinutes || !isFullSuite(invocation, testing)) continue;
     // A folder whose git state this rule could not read (remoteCopy) is a folder it cannot judge, and only that one:
-    // the next call of the line may run where the state is readable and a commit is waiting to be pushed.
+    // the next call of the line may run where the state is readable and a commit is waiting to be pushed. After a call
+    // git had to stop, which holds back every later read of the process, no folder of the line is read at all.
     let held = null;
     try {
       held = unpushed(where, git);
@@ -47,18 +48,17 @@ export function check(command, { cwd = process.cwd(), env = process.env, now = D
 
 // The branch at `cwd` and its remote copy, as { branch, remote, ref }, `ref` the full ref, or null when HEAD is no branch
 // or the branch has no remote copy. It throws when git could not finish one of the reads: each answers with 0 and the
-// value, or with git's own answer for a name it did not find when there is none (git.mjs saidNone), so a read that
-// never finished and a ref git found and refused are both no answer, and reading either as a branch with no remote copy
-// would drop a caller's protection in silence (test-changed.mjs recentTests). Its callers judge the folder they could
-// not read not at all, and judge the rest (check above, which keeps going after one folder it could not read).
+// value, or with git's own answer for a name it has nothing for when there is none (git.mjs saidNone), so a read that
+// never finished is no answer, and reading it as a branch with no remote copy would drop a caller's protection in
+// silence (test-changed.mjs recentTests). Its callers judge the folder they could not read not at all, and judge the
+// rest (check above). A read git stopped is the exception: it holds back every later read of the process (git.mjs
+// heldBack), so after one the rule judges no folder at all.
 export function remoteCopy(cwd, git = runGit) {
   const line = (args) => {
     const result = git(args, cwd);
     if (result.status === 0) return result.stdout.trim() === '' ? null : result.stdout.trim();
     if (saidNone(result)) return null;
-    const said = String(result.stderr ?? '').trim();
-    const gave = said === '' ? `exited ${result.status}` : `exited ${result.status} and said ${said}`;
-    throw new Error(`git could not read the branch's remote copy: git ${args.join(' ')} ${gave}`);
+    throw new Error(`git could not read the branch's remote copy: git ${args.join(' ')} exited ${result.status}`);
   };
   const branch = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);
   if (!branch) return null;

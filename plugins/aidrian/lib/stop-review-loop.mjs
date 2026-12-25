@@ -27,15 +27,19 @@ export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || 
 const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? action.pr : null);
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
-export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human' } = {}) {
+export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null } = {}) {
   if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
   const draft = draftReminder(actions, human);
-  const step = actions?.at(-1) ?? input.review_evidence;
+  const fromTranscript = actions?.at(-1);
+  const step = fromTranscript ?? input.review_evidence;
   if (input.stop_hook_active !== false || !pullOf(step) || !['dispatch', 'running'].includes(step.kind) ||
       typeof step.head !== 'string' || !/^[a-f0-9]{40}$/u.test(step.head)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
   const reminder = `${lead}${step.pr}. Recheck scope, ownership and the current head against ${step.head}. ` +
     'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
+  // The reason is this payload's evidence, not the transcript's, so the caller may record the obligation it names: only
+  // a reason this function returns reaches the session, and only this branch names the step (lib/continuation.mjs).
+  if (!fromTranscript) announced?.(step);
   return draft ? `${draft} ${reminder}` : reminder;
 }
 

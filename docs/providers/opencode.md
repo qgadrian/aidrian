@@ -2952,11 +2952,15 @@ deliberate, and smaller than a command printed without the checks that would jus
   in hand. `pr-auto-merge` carries that same disclosure where it names the command.
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
-  "Never merge a pull request on this host, even if a local merge skill is installed, and nothing here
-  establishes whether its checks pass" into the system part of every OpenCode model step, named skill or not,
-  and that clause reaches an improvising session a skill body never can. The body's real contribution is
-  narrower: it is the only person-facing text at the moment the ID is named, and the only text anywhere saying
-  this host cannot judge the checks.
+  "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
+  every OpenCode model step, named skill or not, and that prohibition reaches an improvising session a skill
+  body never can. The body's real contribution is narrower: it is the only person-facing text at the moment the
+  ID is named, and the only text anywhere saying this host cannot judge the checks.
+  A clause saying so rode that start line for three rounds and was reverted. A merge prohibition belongs there;
+  a claim about what the host can establish does not, because a session *can* run `aidrian pr checks`, and a
+  session told in its own system prompt that nothing here establishes the checks is being taught to distrust an
+  answer it can get. The cost of reverting is the coverage that justified it: the no-verdict point now reaches
+  only a session that names one of these skills, not every session, and nothing else depended on the clause.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
@@ -2994,13 +2998,26 @@ Verifying a reference needs a command the plugin ships, where an ampersand in a 
 sentence; that is the next slice, named here rather than implied by a body that cannot do it safely.
 
 
+**What a guard cannot see matters more than what it forbids.** Every gap review found in the last rounds of this
+slice was in an extractor, not in a rule: the fence scanner missed tilde fences, then closed on an invalid fence;
+the code-span reader split a double-backtick span and sees nothing outside a span at all. The rules themselves —
+no command built from a value, no handover to fill in, the caveat travels with the command — have been right
+since the bodies stopped constructing commands. So the question to ask of a new guard here is what it cannot
+see. Two things it cannot, recorded rather than fixed, both checkable by reading the test:
+`CONTRADICTED`'s pattern anchors on a literal substring, so it binds a family of phrasings rather than the claim
+and would miss the same claim in the passive voice or in the project's own agreement wording; and the
+prose-command case reads code spans only, so a command written in plain prose is outside it, though the
+merge-command case scans whole lines and still catches the worst form. Where a guard over prose could not be
+made right — "this description claims no merge", which three absence-shaped patterns each failed by rejecting
+both shipping descriptions — the bytes are pinned instead.
+
 **Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept
 as a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary
 depends on, the file that must carry it, and the phrases that do, and a case fails by name when any invariant is
 unmet in a file it governs. Three rounds had moved text between notice and body, each caught only because some
 phrase happened to name the moved sentence, and two clauses left with no case failing at all. Because a list
-still only names what someone thought of, `bodies[id].delivered` records the SHA-256 of the delivered text —
-notice and body together — and any edit to either fails until a person reads the diff against the invariants and
+still only names what someone thought of, `bodies[id].delivered` records the SHA-256 of everything the host
+receives for the skill — its description, its notice and its body — and any edit to either fails until a person reads the diff against the invariants and
 sets the new digest. The digest catches movement, not adequacy; the read it forces is the point. When an
 invariant is superseded, as the interpolation guards were by the rule against building commands at all, the entry
 that replaces it says which it replaces, so the index reads as a history rather than quietly shrinking.

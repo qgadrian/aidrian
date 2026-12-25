@@ -424,13 +424,21 @@ test('every trust-boundary invariant is carried by an asserted phrase, in the fi
 // any edit to a notice or a body changes the delivered text and fails here, so a clause cannot leave either file
 // unnoticed, whether or not an invariant names it. It catches movement, not adequacy: once it fires, a person reads the
 // diff against the invariants above and sets the new digest deliberately. That read is the point of the check.
+// The description is in the digest with the body and the notice, because a guard shaped as an absence cannot judge a
+// one-line human sentence: three attempts at "claims no merge" each rejected both shipping descriptions, which say
+// "merge gate" and "cannot merge" for good reasons. Bytes can be judged exactly, so the shape checks that remain are
+// cheap and harmless rather than wrong, and a changed description fails here with the digest to set - the same move
+// that took the bodies from guarded interpolation to no interpolation, one surface later.
+const deliveredText = (entry) => `${entry.description}\n${entry.content}`;
+
 test('the delivered text of each merge skill matches its recorded digest', async () => {
   const entries = await delivered();
   for (const id of MERGE_SKILLS) {
-    const digest = createHash('sha256').update(entries.get(id).content).digest('hex');
+    const digest = createHash('sha256').update(deliveredText(entries.get(id))).digest('hex');
     assert.equal(bodies[id].delivered, digest,
-      `the delivered text of ${id} changed. Read the diff against INVARIANTS in this file, check no clause left ` +
-      `opencode/install.mjs or opencode/skill-bodies/${id}.md unanswered, then set \`delivered\` to ${digest}`);
+      `the delivered text of ${id} changed - its description, its notice or its body. Read the diff against ` +
+      `INVARIANTS in this file, check no clause left opencode/install.mjs, opencode/skill-bodies/${id}.md or ` +
+      `opencode/skill-bodies/${id}.description unanswered, then set \`delivered\` to ${digest}`);
   }
 });
 
@@ -450,9 +458,10 @@ test('a replaced body ships a replaced description, whose first clause states th
     assert.ok(shown.startsWith('OpenCode: '), `${id}: the first clause names the host whose position this is`);
     // Both hosts list every description in every session, so the shared limit applies to the replacement too.
     assert.ok(shown.length <= 160, `${id}: ${shown.length} characters`);
-    // The shared description claims a merge; the replacement must not, since this host cannot.
+    // The shared description claims a merge, which is why replacing it is the point. Whether the replacement claims one
+    // is not asked here: three absence-shaped patterns for it each rejected both shipping descriptions, which say
+    // "merge gate" and "cannot merge" legitimately. The digest covers those bytes exactly instead.
     assert.match(shared, /Merge/u, `${id}: the shared description does claim merging, so replacing it is the point`);
-    assert.doesNotMatch(shown, /^(?!.*cannot).*\bmerges?\b/iu, `${id}: the replacement claims merging`);
     // It is one line: a listing shows it on one row, and a newline would split it there.
     assert.doesNotMatch(shown, /\n/u, id);
   }

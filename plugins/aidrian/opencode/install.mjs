@@ -52,15 +52,16 @@ const skills = {
 // The body OpenCode receives in place of the shared steps, for a skill whose shared steps run a merge. A notice alone
 // left the executable workflow in the delivered text, with no tool guard on this host to stop the forge call, so for
 // these two the workflow itself is replaced: what the model receives has no step that runs a writing command.
-// `shared` is the SHA-256 of the shared SKILL.md each body was written against. test/opencode-merge-bodies.test.mjs
+// `delivered` is the SHA-256 of everything the host receives for the skill: its description, its notice and its
+// body. `shared` is the SHA-256 of the shared SKILL.md each body was written against. test/opencode-merge-bodies.test.mjs
 // fails when the shared steps change, so an edit there cannot land without someone re-reading the body here.
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: '416b7658b8fce5960ea3c3d749a80c3d6647b5c4a55f18f95d60ab905a87c188' },
+    delivered: '768c0f7f37f1a2913d6cb902e0fb5335090f294118e392e7b96fe9040996b024' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289',
-    delivered: 'ac31979fa32fdc53115b084bb5af15d95d79dbc1dec714973ed40482a6cc5356' },
+    delivered: '774fc94e9e6a2c2a84462eaddef5aa4c6dba529dac33107655a2427ef7a64a84' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it: on the real TUI at

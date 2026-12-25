@@ -1462,9 +1462,12 @@ test('the server offers knowledge with its own references, preserves existing sk
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
     // A merge skill's description is replaced for this host too, for the same reason as its body: a human-facing
     // surface renders it when the ID is named, so the shared one would advertise a capability this host lacks.
-    const shown = shownDescription(id) ?? entry.description;
-    assert.equal(entry.description, shown, id);
-    const sharedDescription = shownDescription(id) === null ? entry.description
+    // Only the replaced ids are compared here: falling back to the entry's own value made the expectation the actual
+    // for the other 35, an assertion that reads as covering every skill while testing nothing. The rest are covered by
+    // the header comparison below, which takes the description from the file.
+    const shown = shownDescription(id);
+    if (shown !== null) assert.equal(entry.description, shown, id);
+    const sharedDescription = shown === null ? entry.description
       : readFileSync(entry.path, 'utf8').match(/^description: (.+)$/mu)[1];
     const header = `---\nname: ${entry.name}\ndescription: ${sharedDescription}\n${restriction}---\n\n`;
     const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');

@@ -12,8 +12,9 @@ For example, ask “Load the visual-brief skill by ID and summarize this change.
 Of 40 skills, 29 appear initially, eight load only by ID and three are absent. Loading grants no authority.
 Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
 refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
-delivered as a [replaced body](providers/opencode.md#attended-skills) that waits, checks and reports, with no
-merge step in it, since that host has no tool guard that would stop one.
+delivered as a [replaced body](providers/opencode.md#attended-skills) that reads, reports and stops, with no
+merge step in it and no merge command handed over, since that host has no tool guard that would stop one and
+neither body establishes that a merge is safe.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

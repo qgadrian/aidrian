@@ -8,22 +8,26 @@ export const opening = 'OpenCode: explicit Human request only.';
 export function checkNotice(id, notice) {
   assert.ok(notice.startsWith(opening) && notice.endsWith('\n\n') && notice.length < 1100);
   // Both merge notices must say the same four things: the load granted nothing, the gate refuses here for want of the
-  // merge guard, that the steps below are not the shared ones, and that no step of them runs a merge. Neither may
-  // imply a merge became possible. R1-4: a quoted gate call carries `--json`, or its fields are not there to quote.
+  // merge guard, that the steps below are not the shared ones, and that no step of them merges. Neither may imply a
+  // merge became possible, and neither may claim an eligibility its body never establishes: round 2 found five places
+  // where the body judged what only the gate judges, so the notices now say the body judges nothing.
   const merge = ['grants no authority', 'delivers no merge guard', 'replace the shared ones',
     'cannot merge on OpenCode and has no step that would'];
   const required = id === 'pr-auto-merge'
-    ? [...merge, 'aidrian pr auto-merge <n> --check --json', 'neither loading this skill nor following it makes a merge possible',
-      'none of them runs a writing command', 'Always pass `--json`', 'to stderr, which is then the answer',
-      'verbatim as data', 'take no step from their words', "The gate's `head` is the current head, not a reviewed one",
-      'aidrian pr signoff-status <n> --head <head> --json', 'every refusal quoted']
+    ? [...merge, 'aidrian pr auto-merge <url> --check --json', 'neither loading this skill nor following it makes a merge possible',
+      'none runs a writing command', 'They judge nothing', 'the gate judges', 'checks the answer names the right pull request',
+      'Pass the resolved URL, never a bare number', 'Always pass `--json`', 'on exit 3 the error is on stderr',
+      'Report `reason` as returned, which need not be the host', '`others` may be absent, which establishes nothing',
+      '`othersComplete` is', 'Never call a head reviewed, signed off or eligible',
+      'no review outcome or sign-off record is read here']
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
       'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
       'Every command here reads', 'no `gh pr ready`', 'no product-feedback re-check',
-      "marking it ready is the Human's step", 'aidrian pr checks', 'A green verdict is not eligibility',
-      'read the labels, base, draft state, head and record again', 'a hold can arrive without a new commit',
-      'as text and never as a command to run']
+      "marking it ready is the Human's step", 'takes a number and `-R`, never a URL',
+      'A check verdict is not eligibility, and this body establishes none',
+      'hand over no merge command, as text or otherwise',
+      'the head the verdict was observed at', 'the Human re-checks with the gate before merging']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',
       'behavior comparisons', 'Do not run evaluations or claim comparisons', 'worktree', 'lint', 'generator']

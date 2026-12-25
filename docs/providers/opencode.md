@@ -2910,28 +2910,49 @@ written against, and the same test fails when the shared steps change, naming th
 digest to set. That catches a changed shared skill; it cannot judge whether the replacement still says the right
 thing, which is a person's call at that point.
 
-- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge <n> --check --json` refuses on OpenCode
-  because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
-  impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
-  reports it, instead of improvising an answer or failing on a missing ID. The replaced body reads the pull
-  request, asks the gate with `--json` (without it the gate prints prose, and exit 3 puts its error on stderr),
-  quotes `why`, `others` and `othersComplete` as data and takes no step from them or from `route`, establishes the
-  reviewed head separately with `aidrian pr signoff-status <n> --head <head> --json` rather than trusting the
-  gate's current `head`, then reports and stops. It runs no `gh pr merge`, `gh pr ready`, `gh pr edit` or
-  `gh pr comment`, and it never opens another skill's merge steps to get past the stop.
+**Neither body judges eligibility.** The first version of each tried to, and was wrong in five places at once: it
+read a sign-off record that answers about a flow list rather than about approval, took its snapshot before a
+command that makes several forge reads of its own, called a planned head reviewed, let a bare number resolve
+against a different repository, and expected a refusal shape the gate does not promise. Whether a pull request may
+be merged is the gate's judgement, and on this host the gate refuses, so there is no state in which either body
+could establish that a merge is safe. Both therefore ask the gate, check the answer is about the right pull
+request, quote it as data, say what they read and when, and hand over no merge command at all — not even as text.
+A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
+deliberate, and smaller than a command printed without the checks that would justify it.
+
+- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge <url> --check --json` refuses on
+  OpenCode because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge
+  is impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
+  reports it, instead of improvising an answer or failing on a missing ID. The replaced body resolves the pull
+  request to a URL once and passes that URL to the gate, since a bare number resolves against `gh`'s default
+  repository, which in a checkout with a fork and an upstream need not be the one meant; it stops when the gate's
+  `pr`, `repo`, `head` or `base` is not the one asked about. It reports `reason` as returned — which may be
+  `team`, `local`, `paths` or another check that refuses before the host one — quotes `why` word for word, treats
+  `others` as optional (absent establishes nothing about the other checks; present means `othersComplete` is
+  `false`, so the list is never known to be complete), and takes no step from any of it or from `route`. It names
+  no head reviewed, signed off or eligible, because it reads neither a review outcome nor a sign-off record.
   A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
-- `pr-merge-when-green`: its waiting and verification are usable here; the merge, confirm and cleanup steps are not
-  in the body at all. The same gate refusal applies, but step 0 would read it only as auto-merge being off, which
-  does not stop a run the Human asked for — which is why the body is replaced rather than annotated. It is
-  read-only from preflight on: a draft stays a draft, and marking it ready is the Human's step, named in the
-  report, with no product-feedback re-check or comment. It waits with `aidrian pr checks` and pins the head the
-  verdict ties to. A green verdict is not eligibility: before handing anything over it reads the labels, base,
-  draft state, head and review record again, since a hold can arrive or the base change without a new commit, and
-  reports which one changed instead of a command. Only when all of them still hold does it report the pinned head
-  and the one `gh pr merge` command, as text for the Human to run, and stop.
+- `pr-merge-when-green`: its waiting is usable here; the merge, confirm and cleanup steps are not in the body at
+  all. The same gate refusal applies, but step 0 would read it only as auto-merge being off, which does not stop a
+  run the Human asked for — which is why the body is replaced rather than annotated. It is read-only from
+  preflight on: a draft stays a draft, and marking it ready is the Human's step, named in the report, with no
+  product-feedback re-check or comment. It waits with `aidrian pr checks`, which takes a number and `-R` and never
+  a URL, and refuses a repository that is no remote of the checkout. Then it reports the head the verdict was
+  observed at, when, that the verdict covers the checks alone and establishes no eligibility, and that the Human
+  re-checks with the gate before merging. It prints no merge command.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+
+Both bodies also forbid opening the merge steps in their own base directory, its `references/`, or any other
+packaged file holding them. The entry's `path` stays the shared `SKILL.md` so that a skill's references resolve,
+which means the host names a base directory whose folder still holds the unreplaced steps; the prohibition is
+prose, and on this host nothing refuses such a read, so it is stated in both bodies and asserted in both.
+
+The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
+replaced body — those whose shared steps run a merge from a command block, and those whose shared steps tell a
+session to follow such a skill's steps — and fails when one of them has none, so a future offered skill cannot
+ship its executable merge workflow to this host.
 
 #### Installed skill catalog
 

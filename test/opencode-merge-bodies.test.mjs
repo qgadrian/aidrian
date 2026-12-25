@@ -18,8 +18,13 @@ const sharedBody = id => read(path.join(PLUGIN, 'skills', id, 'SKILL.md'));
 
 // What makes a command consequential: it publishes, merges, marks ready, comments, pushes, or writes a record. A
 // delivered body may name one in prose for the Human to run; none may stand in a command block for the model to run.
-// `signoff-status` and `checks` only read the record and the forge, so they are not in it.
-const WRITES = /\bgh pr (merge|ready|edit|comment|review|close|reopen)\b|\bgit push\b|\bgh run rerun\b|\baidrian pr (signoff(?!-status)|settle|ingest|attest|waive|delegate|file-|review\b)|\baidrian pr product-feedback (record|answer|recheck|post)\b|\baidrian worktree (cleanup|new)\b|\bgh api\b/u;
+// `signoff-status` and `checks` only read the record and the forge, so they are not in it. `aidrian pr auto-merge`
+// without `--check` performs the merge, so only the checking form is allowed, and the check is per line.
+const WRITES = /\bgh pr (merge|ready|edit|comment|review|close|reopen)\b|\bgit push\b|\bgh run rerun\b|\baidrian pr (signoff(?!-status)|settle|ingest|attest|waive|delegate|file-|review\b)|\baidrian pr product-feedback (record|answer|recheck|post)\b|\baidrian worktree (cleanup|new)\b|\bgh api\b|\baidrian pr auto-merge\b(?![^\n]*--check)/u;
+
+// A shared skill whose own steps run a merge from a command block. Offering one on OpenCode without replacing its body
+// is the defect R1-1 named, so the rule is not "these two": it is every such skill, now and later.
+const MERGES = /\bgh pr merge\b|\baidrian pr auto-merge\b(?![^\n]*--check)/u;
 
 // Every fenced block of a Markdown body, with the lines inside it.
 function blocks(text) {
@@ -79,24 +84,69 @@ test('no command block of a delivered merge body runs a consequential command', 
   assert.ok(sharedBlocks.some(line => /gh pr merge/u.test(line)), 'the shared skill runs gh pr merge from a block');
 });
 
+// Round 2 narrowed the bodies to hand over no merge command at all, not even as text for a person to run: neither body
+// establishes that one would be safe, and on this host none ever can, since the gate that judges always refuses here.
+// Keeping the command out of command blocks is not enough for that — a handover is prose by design — so the rule is
+// that the command may be named only to forbid it. Without this case the narrowing is unenforced prose.
+test('neither delivered merge body names a merge command except to forbid it', async () => {
+  const entries = await delivered();
+  for (const id of MERGE_SKILLS) {
+    const lines = entries.get(id).content.split('\n').filter(line => /\bgh pr merge\b/u.test(line));
+    assert.ok(lines.length > 0, `${id}: the body does name the command, to rule it out`);
+    // Forbidden either by "never run it" or by listing it among what the body does not do ("no `gh pr merge`").
+    for (const line of lines) {
+      assert.match(line, /\b[Nn]ever\b|\bno `gh pr merge`/u, `${id}: names a merge command without forbidding it: \`${line.trim()}\``);
+    }
+  }
+});
+
 test('each delivered merge body states the prohibitions its steps rely on', async () => {
   const entries = await delivered();
   // R1-2 (no publication from preflight on), R1-3 (the last eligibility read before any handover) and R1-4 (the fields
   // the report needs, and a reviewed head read from the record) are behaviour of the body, so they are asserted in it.
+  // Every body must carry the packaged-steps prohibition, not only the one whose finding named it: each body's own base
+  // directory is the shared skill's folder, so the unreplaced steps sit beside it in both cases.
+  const both = ['Never open the merge steps in this skill\'s own base directory', 'the stop is the outcome, not an obstacle',
+    'It never merges', 'It also judges nothing', 'the Human re-checks before merging'];
   const required = {
-    'pr-auto-merge': ['aidrian pr auto-merge <n> --check --json', 'aidrian pr signoff-status <n> --head <head> --json',
-      'writes its error to stderr', 'means no head is established as reviewed', 'It never merges',
-      'Never run `gh pr merge`, `gh pr ready`', 'Never push', 'Every command above only reads'],
-    'pr-merge-when-green': ['It never merges', 'Every command below only reads', 'Never run `gh pr merge`, however green the verdict',
-      'no `gh pr ready`', 'A draft stays a draft', 'Never mark it ready, and never re-check or comment on product feedback',
-      'A green verdict is not eligibility', 'aidrian pr signoff-status <n> --head <sha> --json',
-      'as text and not as a command to run', 'Running it is theirs'],
+    'pr-auto-merge': [...both, 'aidrian pr auto-merge <url> --check --json', 'Pass `<url>`, never the bare number',
+      'writes its error to stderr', 'Report `reason` as returned, whatever it is', 'Do not expect `host`',
+      '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check',
+      'Never call a head reviewed, signed off, approved or eligible', 'reads no review outcome and no',
+      'Never hand over a merge command, even as text', 'Every command below reads'],
+    'pr-merge-when-green': [...both, 'It never merges and hands over no merge command', 'Never run `gh pr merge`, however green the verdict',
+      'never print one for someone else to run', 'no `gh pr ready`', 'A draft stays a draft',
+      'Never mark it ready, and never re-check or comment on product feedback',
+      'A check verdict is not eligibility', 'establishes none', 'the head the verdict was observed at',
+      'a snapshot of the checks alone', 'takes a number, never a URL', 'Every command below reads'],
   };
   for (const [id, phrases] of Object.entries(required)) {
     const body = read(path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`));
     for (const phrase of phrases) assert.ok(body.includes(phrase), `${id}: ${phrase}`);
     assert.ok(entries.get(id).content.endsWith(`\n\n${body}`), id);
   }
+});
+
+// The durable half of R1-1: the rule is not a list of two skills. Any skill the OpenCode catalog offers whose shared
+// steps run a merge from a command block needs a body of its own, so a future one cannot be offered with the executable
+// workflow intact. A skill that merges and is not offered is outside this, and so is one that only names a merge in prose.
+test('every offered skill whose shared steps reach a merge is delivered a replaced body', () => {
+  // Two limbs, because the two skills qualify for different reasons: pr-merge-when-green runs the merge from a block of
+  // its own, and pr-auto-merge runs none but tells the session to follow that skill's steps from a packaged file.
+  const mergesDirectly = id => blocks(sharedBody(id)).flat().some(line => MERGES.test(line));
+  const followsAMerger = id => [...sharedBody(id).matchAll(/\.\.\/([\w-]+)\/SKILL\.md/gu)]
+    .some(match => existsSync(path.join(PLUGIN, 'skills', match[1], 'SKILL.md')) && mergesDirectly(match[1]));
+  assert.ok(mergesDirectly('pr-merge-when-green') && !mergesDirectly('pr-auto-merge'), 'one limb each, and neither alone suffices');
+  assert.ok(followsAMerger('pr-auto-merge'), 'pr-auto-merge reaches the merge through the other skill');
+  const reaching = offeredSkills.filter(id => mergesDirectly(id) || followsAMerger(id));
+  assert.deepEqual(reaching.sort(), [...MERGE_SKILLS].sort(), 'the offered skills that reach a merge are the ones with bodies');
+  for (const id of reaching) {
+    assert.ok(bodies[id], `${id} reaches a merge from its shared steps and is offered on OpenCode: it needs a replaced body`);
+  }
+  // And the rule discriminates: autopilot names `gh pr merge` only in prose, to forbid it, and so is outside the rule.
+  // A rule that fired on any mention would demand a body for every skill that tells a session not to merge.
+  assert.match(sharedBody('autopilot'), /never `gh pr merge` yourself/u, 'autopilot names a merge in prose');
+  assert.ok(!mergesDirectly('autopilot') && !followsAMerger('autopilot'), 'and runs none, so it would need no body');
 });
 
 // The replaced body is a fork of the shared steps, so it can go stale silently. The pin is the only thing that stops

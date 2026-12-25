@@ -53,9 +53,14 @@ or bare `node scripts/run-tests.mjs` is refused while the pushed branch lacks a 
 With `env -C`, write a literal absolute path: a run in a variable's folder supports no line.
 `npm test -- <files>` runs only those files, and push first leaves it alone. `testing.changedAlso` names the tests
 that read a whole folder, so no changed file's name leads to them. `testing.changedLimit` is 40: when a change touches
-more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest. The ones the change edits and the `changedAlso` ones count
+more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest, and says on stderr how
+many it left and that `--all` runs them. The ones the change edits and the `changedAlso` ones count
 toward the 40 and are always kept, even past it. A file not named as a test is always kept and does not count. Where CI does not run the whole suite on the push, such as on a branch with no pull request or a pull request with a
-merge conflict, run `aidrian test changed --all`. `requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config.
+merge conflict, run `aidrian test changed --all`.
+`requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config,
+so a session on one sees this command fail on the config rather than run, and updates the plugin before trusting it.
+With no `--base`, the change is every commit of the branch since it left `origin/main`, pushed or not,
+and each run names the base it read: pass `--base` only for a change against something else.
 
 `npm test` and `npm run check` run the suite through `scripts/run-tests.mjs`, which runs `node --test` with its arguments
 and passes the runner's output through. After the run it prints on stderr the ten test files that took the most time,

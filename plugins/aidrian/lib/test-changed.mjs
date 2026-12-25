@@ -1,7 +1,7 @@
 // `aidrian test changed`: runs the test files a change touches, the local check the push-first rule
 // (lib/rules/push-first.mjs, docs/hooks.md#push-first) names instead of a full suite, which CI runs on the pushed head.
-// The change is the checkout's files against `--base`, else the branch's remote copy while it is not at HEAD, else the
-// merge base with the default branch on `origin`: committed, uncommitted, and untracked files that git does not ignore. A test file it touches
+// The change is the checkout's files against `--base`, else the merge base with the default branch on `origin`, else the
+// branch's own remote copy: committed, uncommitted, and untracked files that git does not ignore. A test file it touches
 // is one the change itself adds or edits, one that names a changed file (needlesOf), or a Go `_test.go` beside a changed
 // `.go` file. Config.json `testing.changedAlso` adds the ones no name leads to (alsoTests).
 // A nested package's tests are left out, since its own runner runs them. With no `testing.changedCommand`, the
@@ -43,22 +43,21 @@ const listed = (result) => (result.status === 0 ? result.stdout.split('\0').filt
 const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 
 // The base the change is read against, as a revision, or null when none can be found: `base` itself as the commit it names,
-// so a value git would read as an option is none. A remote copy at HEAD, as on a
-// branch just pushed, holds the whole change already, so the base is then the merge base, as with no remote copy, and
-// the remote copy only when git finds no merge base.
+// so a value git would read as an option is none; else the merge base with the default branch on `origin`, where the
+// branch left the integration branch, so the whole branch is the change.
+// The branch's own remote copy is the base only when git finds no merge base, as on a branch whose history is unrelated
+// or whose `origin/<default>` was never fetched: it was once preferred over the merge base while it was behind HEAD, and
+// a branch with more commits than its last push then selected the tests of the unpushed commits alone. A pushed commit's
+// tests are no less part of the change: CI runs the whole suite on the pushed head, and this command is what a session
+// runs instead of that suite, so leaving a pushed commit out made the local check pass on a change it had not read.
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
   if (base) {
     const read = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], root);
     return read.status === 0 ? read.stdout.trim() : null;
   }
-  const copy = remoteCopy(root, git);
-  const commit = (ref) => {
-    const read = git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], root);
-    return read.status === 0 ? read.stdout.trim() : null;
-  };
-  if (copy && commit(copy.ref) !== commit('HEAD')) return copy.ref;
   const merged = git(['merge-base', 'HEAD', `refs/remotes/origin/${defaultBranch}`], root);
-  return merged.status === 0 ? merged.stdout.trim() : (copy?.ref ?? null);
+  if (merged.status === 0) return merged.stdout.trim();
+  return remoteCopy(root, git)?.ref ?? null;
 }
 
 // The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
@@ -326,7 +325,7 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 export const commands = {
   test: {
     usage: `changed [--base <revision>] [--all] [--list] | ${RUN_USAGE}`,
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against the branch\'s remote copy or --base, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones and any file not named as a test; --list prints them; or run one test command, in the background too, and record how it ended for the pull request body rule',
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against --base or where the branch left the default branch, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones and any file not named as a test; --list prints them, with the base and how many the limit left out on stderr; or run one test command, in the background too, and record how it ended for the pull request body rule',
     async run(args) {
       if (args[0] === 'run') return runTest(args.slice(1));
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' }, all: { type: 'boolean' } } });
@@ -381,7 +380,9 @@ export const commands = {
       }
       if (values.list) {
         console.log(tests.join('\n'));
-        if (rest) console.error(`aidrian test changed: ${tests.length} test file(s)${rest}`);
+        // The base too, on stderr beside the count, so a reader of the list sees what the selection was read against:
+        // on stdout it would reach the caller that passes the list to a runner.
+        console.error(`aidrian test changed: ${tests.length} test file(s) against ${base}${rest}`);
         return 0;
       }
       if (!tests.length) {

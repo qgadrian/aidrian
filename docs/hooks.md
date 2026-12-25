@@ -3274,10 +3274,13 @@ aidrian test changed --all      # past testing.changedLimit too
 aidrian test changed --base origin/main
 ```
 
-`aidrian test changed` reads the change against `--base`, else the branch's remote copy, else its merge base with the
-default branch on `origin`, uncommitted and untracked files included. It counts from where the branch left that base, so
-what others merged there since selects no test.
-A remote copy at HEAD, as on a branch just pushed, holds the whole change, so the merge base is the base there, else that copy.
+`aidrian test changed` reads the change against `--base`, else its merge base with the default branch on `origin`,
+uncommitted and untracked files included. It counts from where the branch left that base, so
+what others merged there since selects no test, and every commit of the branch, pushed or not, is part of the change:
+CI runs the whole suite on the pushed head, and this command stands in for that suite, so a commit already pushed selects
+its tests here too. The branch's own remote copy is the base only where git finds no merge base, as on a branch of
+unrelated history or one whose `origin/<default branch>` was never fetched. Every run names the base it read, so `--base`
+is only for a change against something else, such as another branch's head.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
 extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
@@ -3301,7 +3304,9 @@ closest to the change first: the test files it edits and the ones `testing.chang
 after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
 reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
 runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
-takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit. The command says how many it left to CI, and `--all` runs every one.
+takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit. The command never leaves one out in
+silence: the line that names the base says how many it left to CI and that `--all` runs every one, with `--list` too,
+where that line goes to stderr and the files alone to stdout.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

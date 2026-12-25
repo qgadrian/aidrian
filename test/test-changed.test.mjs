@@ -50,7 +50,11 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   // A new test file: nothing names it, and the check that reads the whole folder runs beside it.
   write('test/new.test.mjs', '');
   assert.deepEqual(changedFiles(dir, 'base'), ['test/new.test.mjs'], 'what others merged into the base since is no part of the change');
-  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/new.test.mjs\ntest/setup.test.mjs\n', stderr: '' });
+  // Every list says how many files it holds and the base it was read against, on stderr, so stdout stays the list alone.
+  const counted = (tests, rest = '') => new RegExp(`^aidrian test changed: ${tests} test file\\(s\\) against \\w+${rest.replace(/[().]/gu, '\\$&')}\\n$`, 'u');
+  const first = await changed('--list');
+  assert.deepEqual([first.status, first.stdout], [0, 'test/new.test.mjs\ntest/setup.test.mjs\n']);
+  assert.match(first.stderr, counted(2));
   write('skills/a/SKILL.md', 'x\n');
   assert.equal((await changed('--list')).stdout, 'test/new.test.mjs\ntest/setup.test.mjs\ntest/text.test.mjs\n');
   // A configured command gets them after the touched ones, and its status is the run's.
@@ -98,9 +102,13 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   assert.equal((await changed('--list')).stdout, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', 'a symbolic link too, which git does not search');
   config([], { changedCommand: 'true', changedLimit: 1 });
   const note = '1 more touch the change and are left to CI (testing.changedLimit 1), --all runs them';
-  assert.deepEqual(await changed('--list'), { status: 0, stdout: 'test/helper.mjs\ntest/served.test.mjs\n', stderr: `aidrian test changed: 2 test file(s); ${note}\n` });
+  const capped = await changed('--list');
+  assert.deepEqual([capped.status, capped.stdout], [0, 'test/helper.mjs\ntest/served.test.mjs\n']);
+  assert.match(capped.stderr, counted(2, `; ${note}`), 'the list never leaves a file out in silence');
   assert.match((await changed()).stdout, new RegExp(`^aidrian test changed: 2 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/helper\\.mjs test/served\\.test\\.mjs$`, 'mu'));
-  assert.deepEqual(await changed('--list', '--all'), { status: 0, stdout: 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n', stderr: '' });
+  const all = await changed('--list', '--all');
+  assert.deepEqual([all.status, all.stdout], [0, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n']);
+  assert.match(all.stderr, counted(3), '--all leaves none out, and says so by naming no more');
   config([], { changedCommand: 'c8 node --test' });
   // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
   const listing = (args, cwd, options) => {
@@ -133,6 +141,43 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
     assert.notEqual(bad.status, 0, JSON.stringify(rules));
     assert.match(bad.stderr, /"testing\.changedAlso" must be a list of \{ "paths": \[globs\], "tests": \[test files\] \}/u, JSON.stringify(rules));
   }
+});
+
+test("with no --base the change is read against the integration branch, not the branch's own pushed copy", async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-changed-base-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  write('package.json', JSON.stringify({ scripts: { test: 'true' } }));
+  write('lib/early.mjs', '');
+  write('lib/late.mjs', '');
+  write('test/early.test.mjs', "import '../lib/early.mjs';\n");
+  write('test/late.test.mjs', "import '../lib/late.mjs';\n");
+  // The second update-ref is the copy a push of this branch leaves, which the commit after it puts behind HEAD.
+  for (const step of [['init', '-q', '-b', 'slice'], ['add', '-A'], ['commit', '-q', '-m', 'base'],
+    ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    () => write('lib/early.mjs', 'export const early = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'early'],
+    ['update-ref', 'refs/remotes/origin/slice', 'HEAD'],
+    () => write('lib/late.mjs', 'export const late = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'late']]) {
+    if (typeof step === 'function') {
+      step();
+      continue;
+    }
+    // process-proof: git itself writes this branch's history and the remote-tracking refs a push of it leaves behind.
+    execFileSync('git', step, { cwd: dir });
+  }
+  // process-proof: the base the selection must use is the merge base git itself finds between the two refs above.
+  const forked = execFileSync('git', ['merge-base', 'HEAD', 'refs/remotes/origin/main'], { cwd: dir }).toString().trim();
+
+  assert.equal(changeBase(dir, {}), forked, 'where the branch left the default branch, not refs/remotes/origin/slice');
+  assert.deepEqual(changedFiles(dir, forked), ['lib/early.mjs', 'lib/late.mjs'], 'so a commit already pushed is part of the change');
+  const listed = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+  assert.deepEqual([listed.status, listed.stdout], [0, 'test/early.test.mjs\ntest/late.test.mjs\n'], "the pushed commit's test runs before the next push");
+  assert.equal(listed.stderr, `aidrian test changed: 2 test file(s) against ${forked}\n`, 'the list says which base it was read against');
+  // With no copy of the default branch to fork from, the branch's own remote copy is all git has.
+  assert.equal(changeBase(dir, { defaultBranch: 'never-fetched' }), 'refs/remotes/origin/slice');
 });
 
 // A checkout of `files` with no git: the two calls touchedTests makes, answered from the texts.

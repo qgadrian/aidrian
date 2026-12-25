@@ -36,7 +36,9 @@ export function guardedMain(at) {
   if (project) {
     const { config } = loadConfig(project);
     const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-    // An attempt clone is none of these, linked or not, as in `judged` below.
+    // An attempt clone is none of these, linked or not, as in `judged` below, where the cost of that is written out.
+    // Only an unlinked clone ever reaches it here: a linked clone's main checkout is the run's, so the comparison
+    // beside it already passes over that clone.
     if (roots && !roots.attempt && canonical(roots.current) === canonical(roots.main)) found = { project, config, roots };
   }
   guardedMains.set(at, found);
@@ -86,6 +88,21 @@ function judged(file, failSafe, verb, leadFor) {
   // shares. `unlinked` is the strict answer where a privilege is at stake, such as the machine switches a clone reads
   // off (attempt-clone.mjs confinedMachine); here the strict answer is the wrong one, since the clone is per-attempt
   // and disposable and no other session has work in it.
+  // What that costs: a checkout at `<state>/runs/<run>/attempts/<KEY>.<attempt>/work` is exempt with no run behind it,
+  // so a session that builds that path and clones into it grants itself an opt-out from this guard for its own clone.
+  // That stands because no key separates such a clone from the degraded real one above: the anchor read cannot tell a
+  // mark it failed to read from one that was never filed (attempt-clone.mjs anchoredBy), so a key strict enough to
+  // refuse the self-named clone refuses a real attempt clone whose anchor read failed, and a key that tolerates an
+  // unreadable anchor tolerates an absent one. What is given up is this guard's discipline over a checkout the session
+  // made itself, not its reach over the checkout sessions share: that checkout lies at no such path, a link put at one
+  // fails the clone's real-path check (attempt-clone.mjs attemptClone), and every other reader of `roots.attempt` reads
+  // it restrictively, so naming one's own checkout this way disarms only one's own switches (project.mjs cloneLocal,
+  // switchFileOf).
+  // Fewer checkouts reach this line than the path shape suggests: a plain clone into such a path leaves `work/.git` a
+  // folder, which the clone's own pointer check refuses, so no git call of the plugin answers there, `roots` is null,
+  // and the comparison above allows the write without this line being read. And this line answers only for an unlinked
+  // clone, as the one in `guardedMain` does: a linked clone's main checkout is the run's, so that comparison returns
+  // first.
   if (roots.attempt) return null;
   const root = roots.main;
   const rel = path.relative(canonical(root), file);

@@ -2710,7 +2710,13 @@ the ones it was already told about, at most eight, for a day. A host that keeps 
 forgets it when the process restarts. A record the hook cannot read, a refused store and a session the store cannot
 name each suppress nothing: the obligation is owed again, since a missed reminder costs less than a false send-back.
 Nothing is recorded on a stop a hook caused, where the check never reads the evidence, or with `github.reviewLoop`
-off, where no send-back could follow.
+off, where no send-back could follow. A write the disk refuses records nothing and costs no check its send-back.
+
+Only the send-back that names the obligation records it. The record is read before the checks run and written by the
+review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
+on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the
+next idle still names it. The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
+together; the record backs that answer across a restart rather than replacing it.
 
 The object holds no owner. Discharging a review obligation needs an agent dispatch, and a session cannot dispatch an
 agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a

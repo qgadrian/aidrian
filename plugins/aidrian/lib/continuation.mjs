@@ -4,15 +4,19 @@
 // `{ kind, pr, head }` and nothing else, so no brief, repository or reviewer name is carried.
 //
 // Duplicate prevention is the object's whole job here. A host without a transcript reader cannot tell a repeated idle
-// from a new turn, so it supplies the same evidence again, and a host that keeps that answer in its own process
-// (plugins/aidrian/opencode/bridge.mjs `reviewTurns`) forgets it when the process restarts or the session resumes.
-// The record in the project's continuation store (lib/handoff-markers.mjs `review-<session>.json`) outlives both, so
-// an obligation sends the session back once and a restart does not repeat it. A host with a transcript reader keeps
-// reading its own send-backs instead (lib/transcript.mjs SENT_BACK): the record only governs supplied evidence.
+// from a new turn, so it supplies the same evidence again, and the answer that stops the second send-back lives in that
+// host's own process (plugins/aidrian/opencode/bridge.mjs `reviewTurns`), which forgets it when the process restarts or
+// the session resumes. The record in the project's continuation store (lib/handoff-markers.mjs `review-<session>.json`)
+// backs that answer across a restart; it does not replace it, and the two hold together. A host with a transcript reader
+// keeps reading its own send-backs instead (lib/transcript.mjs SENT_BACK): the record only governs supplied evidence.
 //
-// An obligation is kept conservatively. A record this module cannot read suppresses nothing, and a repeat within a day
-// of the same pull request, stage and head is dropped, while a changed head, a changed stage or another pull request is
-// its own obligation: a false send-back costs more than a missed one (lib/stop-review-loop.mjs).
+// An obligation is kept conservatively. A repeat within a day of the same pull request, stage and head is dropped, while
+// a changed head, a changed stage or another pull request is its own obligation: a false send-back costs more than a
+// missed one (lib/stop-review-loop.mjs). Nothing this module cannot do suppresses an obligation: a record it cannot
+// read, a refused store and a write the disk refuses each leave it owed. Reading and recording are two calls, because
+// the obligation is recorded only by the check that actually names it in a send-back: a check that runs before the
+// review-loop check (hook-stop.mjs) can end the turn first, and a send-back that never mentions the obligation must
+// leave it owed.
 //
 // What the object does not do: it holds no owner. Discharging a review obligation needs an agent dispatch, and a
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
@@ -35,15 +39,29 @@ export function obligationOf(evidence) {
 
 const same = (a, b) => a.kind === b.kind && a.pr === b.pr && a.head === b.head;
 
-// `evidence` when the session `session` has not been told about its obligation yet, and null when it has. Recording it
-// is the taking: a later call of any process reads the record and returns null. `evidence` that names no obligation,
-// and one the record cannot be written for, are returned unchanged, so the check that reads it still fires.
-export function takeObligation(store, session, evidence, { now = Date.now() } = {}) {
+// The obligations the record holds for `session`, and whether `obligation` is among them.
+const seenBy = (store, session, now) => readReviewNote(store, session, { now })?.seen ?? [];
+
+// `evidence` when the session `session` has not been told about its obligation yet, and null when it has. Reads only:
+// an obligation is recorded by recordObligation, once a check names it. `evidence` that names no obligation is returned
+// unchanged, so the check that reads it still fires.
+export function pendingObligation(store, session, evidence, { now = Date.now() } = {}) {
   const obligation = obligationOf(evidence);
   if (!obligation) return evidence;
-  const note = readReviewNote(store, session, { now });
-  const seen = note?.seen ?? [];
+  return seenBy(store, session, now).some((each) => same(each, obligation)) ? null : evidence;
+}
+
+// Records the obligation `evidence` names as one `session` has now been told about, so no later idle names it again.
+// Returns the file, or null when it records nothing: evidence that names no obligation, one already recorded, a refused
+// store, or a write the disk refuses, which leaves the obligation owed rather than costing the turn its send-back.
+export function recordObligation(store, session, evidence, { now = Date.now() } = {}) {
+  const obligation = obligationOf(evidence);
+  if (!obligation) return null;
+  const seen = seenBy(store, session, now);
   if (seen.some((each) => same(each, obligation))) return null;
-  noteReview(store, session, [...seen, obligation], { now });
-  return evidence;
+  try {
+    return noteReview(store, session, [...seen, obligation], { now });
+  } catch {
+    return null;
+  }
 }

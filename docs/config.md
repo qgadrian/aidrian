@@ -371,8 +371,9 @@ team's `default` too. Each row below is on top of that.
 
 So two switches can survive: `github.autoMerge` where it is set explicitly and the error is outside the `github` group,
 and `reviewApprovals` where the error is not its own value. An unknown key is no error and changes nothing. Withdrawing
-consent means `enabled: false` or no file, never a typo: a typo in the wrong place leaves an explicit switch exactly as
-written, and a typo in the right place turns off five other things with it.
+consent means `enabled: false` or no file, never a typo: a typo outside the `github` group leaves an explicitly set
+switch exactly as written, and a typo inside it turns off that switch and the four unattended ones together, while
+`reviewApprovals` stays as written unless the typo is its own value.
 
 The rule lives in `machineSwitches` in `plugins/aidrian/lib/project.mjs`, which states it where it is decided; this
 table is its restatement for an operator, and `test/project.test.mjs` holds the two together.

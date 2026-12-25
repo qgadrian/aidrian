@@ -453,6 +453,20 @@ test('a session no Human attends reads the switch of the checkout its hold names
   assert.ok(fromClone.result.why.includes(path.join(r.dir, '.aidrian.local.json')), fromClone.result.why);
   // And the guard, asked about the same session, says the same, so neither authority is the looser one.
   assert.match(merge(r, MERGE, { trail: trailOf(r.text) }) ?? '', /this machine has not opted in to auto-merge/u);
+  // Run from the clone, under a driver hold that names no start folder, which is the case neither authority's own
+  // project object can see: the guard reads the held checkout's file and must name it by its path, not by the bare
+  // name the operator would find beside them.
+  const heldFile = path.join(r.dir, '.aidrian.local.json');
+  for (const mark of [{ root: r.dir }, { root: r.dir, cwd: r.dir }]) {
+    assert.ok((merge(r, MERGE, { cwd: clone, mark, trail: trailOf(r.text) }) ?? '').includes(heldFile), `from the clone, mark ${JSON.stringify(mark)}`);
+  }
+  // The reciprocal: run from the held checkout itself, the bare name, whether or not the mark names a start folder.
+  // Two project objects of one checkout are still one checkout, so this is the half an identity test gets wrong.
+  for (const mark of [{ root: r.dir }, { root: r.dir, cwd: r.dir }]) {
+    const why = merge(r, MERGE, { mark, trail: trailOf(r.text) }) ?? '';
+    assert.doesNotMatch(why, /the main checkout this session's hold names/u, `from the held checkout, mark ${JSON.stringify(mark)}`);
+    assert.ok(!why.includes(heldFile), `from the held checkout, no full path, mark ${JSON.stringify(mark)}`);
+  }
   // With the hold's own checkout opted in, both allow it again, whatever the clone says.
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
   writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));

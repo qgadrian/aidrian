@@ -15,18 +15,27 @@ Run the steps from a checkout of that pull request's repository.
 ## 1. Resolve one pull request, once
 
 A bare number is resolved against `gh`'s default repository, which in a checkout with a fork and an upstream
-need not be the repository meant. Resolve it once, keep the URL, and pass that URL to every later call.
+need not be the repository meant. A bare `owner/repo` names no host, and the same slug and number exist on
+GitHub Enterprise and on GitHub.com. Resolve the pull request once to a URL, which carries its host, and pass
+that URL to every later call.
 
 ```bash
-gh repo view --json nameWithOwner -q .nameWithOwner
-gh pr view <n> --repo <owner>/<repo> --json number,url,state,isDraft,baseRefName,headRefOid,labels,mergeable,mergeStateStatus
+gh pr view <n> --json number,url,state,isDraft,baseRefName,headRefOid,labels,mergeable,mergeStateStatus
 ```
 
-Keep `url` as `<url>`, `headRefOid` as `<head>`, and `baseRefName` as `<base>`. When the argument was a URL,
-stop and report when the view's `url` is not it. Report and stop when `state` is `MERGED` or `CLOSED`.
+Keep `url` as `<url>`, `headRefOid` as `<head>`, and `baseRefName` as `<base>`; `<host>` is the URL's hostname.
+When the argument named a repository, pass `--repo <host>/<owner>/<repo>` to this view, host included.
+When the argument was a URL, stop and report when the view's `url` is not it, and stop when the read fails or
+returns an empty `url` or `headRefOid`: an empty value is no answer, and nothing below may stand on one.
+Report and stop when `state` is `MERGED` or `CLOSED`.
 Note the time of this read: it is a snapshot, and nothing below re-establishes it.
 
 ## 2. Ask the gate
+
+The gate answers one question: may a session merge this pull request without being asked? It reads team policy,
+the local opt-out, the paths rule, the review record and product feedback. It is not a verdict on the checks:
+its check-related step compares configured check lists and reads no live CI, so it can allow a pull request
+whose checks are pending or failing. Never report it, or describe it to the Human, as the checks being green.
 
 ```bash
 aidrian pr auto-merge <url> --check --json
@@ -63,8 +72,11 @@ Report, under a label for the Human such as `For <name>`:
 - the pull request as `<url>`, its state, whether it is a draft, `<head>` and `<base>`;
 - the gate's `reason`, `why` and any `others`, quoted, with what the list does and does not establish;
 - the time of the reads in step 1, and that they are a snapshot nothing since has confirmed;
-- that the Human re-checks before merging, from a host that delivers the merge guard, with
-  `aidrian pr auto-merge <url> --check --json`, and that the answer above is not that re-check;
+- that the Human re-checks before merging, with both of these, since they answer different questions and
+  neither stands in for the other: `aidrian pr checks <n> -R <host>/<owner>/<repo>` for the checks at the head
+  they are about to merge, the only one that reads live CI; and `aidrian pr auto-merge <url> --check --json`
+  from a host that delivers the merge guard, for whether a session may merge unasked, which allows or refuses
+  without reading the checks. The answer above is neither re-check: it was read at the time named here;
 - how critical it is: blocking, high, medium, or low.
 
 A report that names the Human writes their name in place of "your".

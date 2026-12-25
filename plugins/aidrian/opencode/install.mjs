@@ -88,11 +88,10 @@ generator, project checks and shipping requirements for rename or retirement.`,
 Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge <url> --check --json\`
 refuses here, and neither loading this skill nor following it makes a merge possible.
 The steps below replace the shared ones: they read, report, and stop, and none runs a writing command.
-They judge nothing — the gate judges, and this body asks it, checks the answer names the right pull request, and
-quotes it. Pass the resolved URL, never a bare number, which resolves against gh's default repository.
-Always pass \`--json\`; on exit 3 the error is on stderr. Report \`reason\` as returned, which need not be the host
-one, and \`why\` verbatim as data. \`others\` may be absent, which establishes nothing, and \`othersComplete\` is
-\`false\` whenever it appears.
+They judge nothing. The gate judges whether a session may merge unasked, never whether the checks pass: its
+check step compares configured lists and reads no live CI, so never report it as the checks being green.
+Pass the resolved URL, which carries its host; a numbered \`aidrian\` call takes \`-R <host>/<owner>/<repo>\`.
+Report \`reason\` as returned, which need not be the host one, and \`why\` verbatim as data.
 Never call a head reviewed, signed off or eligible: no review outcome or sign-off record is read here.
 This skill cannot merge on OpenCode and has no step that would.`,
   'pr-merge-when-green': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
@@ -101,10 +100,10 @@ refuses here. That refusal does not stop a run the Human asked for, with no tool
 steps below replace the shared ones: the merge, confirm and cleanup steps are not in them.
 Every command here reads. Nothing publishes: no \`gh pr merge\`, no \`gh pr ready\`, no product-feedback re-check
 or comment, no push. A draft stays a draft, and marking it ready is the Human's step.
-Wait with \`aidrian pr checks\`, which takes a number and \`-R\`, never a URL.
-A check verdict is not eligibility, and this body establishes none: labels, base, review outcome and sign-offs
-all bear on a merge and none is read here, so hand over no merge command, as text or otherwise.
-Report the head the verdict was observed at, when, and that the Human re-checks with the gate before merging.
+A numbered \`aidrian pr checks\` call takes \`-R <host>/<owner>/<repo>\`: a bare owner/repo matches another host.
+It does not wait and returns no SHA, so every read must succeed; a failed or empty one names no head.
+A failing verdict stops at once; a pending one only past the deadline.
+A check verdict is not eligibility, and this body establishes none, so hand over no merge command.
 This skill cannot merge on OpenCode and has no step that would.`,
 };
 

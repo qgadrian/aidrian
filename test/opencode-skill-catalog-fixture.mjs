@@ -15,19 +15,24 @@ export function checkNotice(id, notice) {
     'cannot merge on OpenCode and has no step that would'];
   const required = id === 'pr-auto-merge'
     ? [...merge, 'aidrian pr auto-merge <url> --check --json', 'neither loading this skill nor following it makes a merge possible',
-      'none runs a writing command', 'They judge nothing', 'the gate judges', 'checks the answer names the right pull request',
-      'Pass the resolved URL, never a bare number', 'Always pass `--json`', 'on exit 3 the error is on stderr',
-      'Report `reason` as returned, which need not be the host', '`others` may be absent, which establishes nothing',
-      '`othersComplete` is', 'Never call a head reviewed, signed off or eligible',
+      'none runs a writing command', 'They judge nothing',
+      // R3-10: the gate answers about permission, not about CI, so the notice may not stand in for a check verdict.
+      'The gate judges whether a session may merge unasked, never whether the checks pass',
+      'reads no live CI', 'never report it as the checks being green',
+      // R2-6: the host travels with the identity, on the gate call and on a numbered one alike.
+      'Pass the resolved URL, which carries its host', '`-R <host>/<owner>/<repo>`',
+      'Report `reason` as returned, which need not be the host', 'Never call a head reviewed, signed off or eligible',
       'no review outcome or sign-off record is read here']
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
       'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
       'Every command here reads', 'no `gh pr ready`', 'no product-feedback re-check',
-      "marking it ready is the Human's step", 'takes a number and `-R`, never a URL',
-      'A check verdict is not eligibility, and this body establishes none',
-      'hand over no merge command, as text or otherwise',
-      'the head the verdict was observed at', 'the Human re-checks with the gate before merging']
+      "marking it ready is the Human's step",
+      // R2-6, R3-8 and R3-9: the host on a numbered call, no verdict on an unread head, and one pending rule.
+      '`-R <host>/<owner>/<repo>`', 'a bare owner/repo matches another host',
+      'It does not wait and returns no SHA', 'every read must succeed', 'a failed or empty one names no head',
+      'A failing verdict stops at once; a pending one only past the deadline',
+      'A check verdict is not eligibility, and this body establishes none', 'hand over no merge command']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',
       'behavior comparisons', 'Do not run evaluations or claim comparisons', 'worktree', 'lint', 'generator']

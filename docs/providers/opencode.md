@@ -2938,9 +2938,14 @@ deliberate, and smaller than a command printed without the checks that would jus
   run the Human asked for — which is why the body is replaced rather than annotated. It is read-only from
   preflight on: a draft stays a draft, and marking it ready is the Human's step, named in the report, with no
   product-feedback re-check or comment. It waits with `aidrian pr checks`, which takes a number and `-R` and never
-  a URL, and refuses a repository that is no remote of the checkout. Then it reports the head the verdict was
-  observed at, when, that the verdict covers the checks alone and establishes no eligibility, and that the Human
-  re-checks with the gate before merging. It prints no merge command.
+  a URL, and refuses a repository that is no remote of the checkout. That command reads once and returns no SHA,
+  so the wait and the head the verdict belongs to are the body's own and are the only things it keeps: its block
+  exits 3 on a `gh pr view` that fails or returns an empty SHA, rather than comparing two empty strings and
+  reading them as a head that did not move, and one `--json` poll carries the verdict and its detail from the
+  same observation. A failing verdict stops the run at once; a pending one stops it only once the `--cap`
+  deadline has passed, so a normal wait is not abandoned while CI is still running. Then it reports the head the
+  verdict was observed at, when, that the verdict covers the checks alone and establishes no eligibility, and
+  what the Human must re-check. It prints no merge command.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
@@ -2949,10 +2954,28 @@ packaged file holding them. The entry's `path` stays the shared `SKILL.md` so th
 which means the host names a base directory whose folder still holds the unreplaced steps; the prohibition is
 prose, and on this host nothing refuses such a read, so it is stated in both bodies and asserted in both.
 
+**Neither body is a verdict on the checks, and neither re-check stands in for the other.** `aidrian pr auto-merge
+--check` answers whether a session may merge unasked — team policy, the local opt-out, the paths rule, the review
+record, product feedback — and its check-related step compares configured check lists without reading live CI, so
+it can allow a pull request whose checks are pending or failing. `aidrian pr checks` is the only one of the two
+that reads live CI, and its verdict is stale as soon as anything moves. Both bodies say so, and tell the Human to
+run both, at the head they are about to merge. Describing the gate as "what judges eligibility" was wrong in an
+earlier round; it judges permission, not readiness.
+
+**Identity carries the host.** A bare `owner/repo` names no host, and `aidrian pr checks` compares a bare value
+against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so the same slug and number
+on GitHub Enterprise and on GitHub.com can be confused. Both bodies resolve the pull request once to a URL, which
+carries its host, pass that URL to every `gh` call and to the gate, and pass `-R <host>/<owner>/<repo>` to every
+numbered `aidrian` call.
+
 The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
-replaced body — those whose shared steps run a merge from a command block, and those whose shared steps tell a
-session to follow such a skill's steps — and fails when one of them has none, so a future offered skill cannot
-ship its executable merge workflow to this host.
+replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`
+and `steps/` included, and those whose packaged files tell a session to follow such a skill's steps — and fails
+when one of them has none, so a future offered skill cannot ship an executable merge workflow to this host.
+What it does not cover, stated rather than implied: a merge reached through a second following link, one a skill
+assembles at run time, and one given only in prose outside a command block. It is a check on packaged command
+blocks, not a proof that no path exists; the delivered-body cases and the catalog proof are what bound the
+consequence when one does.
 
 #### Installed skill catalog
 

@@ -14,7 +14,7 @@
 //
 // output.mjs spawns each script, pinned to Node resolved to an absolute file at setup, and reads its bounded answer. A
 // script missing when its call checks it, or gone when it exits 1, is a script that does not start: its route stays
-// registered, and it refuses a subagent's call on a blocking route, while a root's runs. `setup` never throws. Only an
+// registered, and it refuses the call on a blocking route, a root session's own as much as a subagent's. `setup` never throws. Only an
 // execute.before callback rejects, for a refusal (output.mjs); every other callback resolves, and a hook that cannot
 // run leaves the call as it would be without the plugin. EVENTS includes the registered root Stop route (routes.mjs);
 // tests reach tool guards, prompt, and compaction paths through the `events` seam. Every callback that runs
@@ -214,7 +214,7 @@ function takeContext(runner, event) {
 // read is a `skip` with status `routes`, and a route whose script is not on disk an `unregistered` line with status
 // `missing`; each keeps a notice. A missing script's route stays, and each call checks for the script again
 // (output.mjs run), so a script restored after setup runs without a restart; until then its call meets the script's
-// absence as a script that does not start: a blocking route refuses a subagent's call, and a record-only one records
+// absence as a script that does not start: a blocking route refuses the call, whoever made it, and a record-only one records
 // nothing.
 function routesOf(file, scripts, events, trace, notices, guards) {
   const read = readRoutes(file);
@@ -226,7 +226,7 @@ function routesOf(file, scripts, events, trace, notices, guards) {
     .map((route) => ({ ...route, file: path.join(scripts, route.script) }));
   const missing = [...new Set(routes.filter((route) => !isFile(route.file)).map((route) => route.script))];
   for (const script of missing) trace('unregistered', { script, status: 'missing' });
-  if (missing.length > 0) notices.push(`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses a subagent's call on a blocking route: ${missing.join(', ')}.`);
+  if (missing.length > 0) notices.push(`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's: ${missing.join(', ')}.`);
   return routes;
 }
 

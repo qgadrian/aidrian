@@ -7,19 +7,23 @@ export const opening = 'OpenCode: explicit Human request only.';
 
 export function checkNotice(id, notice) {
   assert.ok(notice.startsWith(opening) && notice.endsWith('\n\n') && notice.length < 1100);
-  // Both merge notices must say the same three things: the load granted nothing, the gate refuses here for want of the
-  // merge guard, and what the session does instead. Neither may imply a merge became possible.
-  const merge = ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and must not try'];
+  // Both merge notices must say the same four things: the load granted nothing, the gate refuses here for want of the
+  // merge guard, that the steps below are not the shared ones, and that no step of them runs a merge. Neither may
+  // imply a merge became possible. R1-4: a quoted gate call carries `--json`, or its fields are not there to quote.
+  const merge = ['grants no authority', 'delivers no merge guard', 'replace the shared ones',
+    'cannot merge on OpenCode and has no step that would'];
   const required = id === 'pr-auto-merge'
-    ? [...merge, 'aidrian pr auto-merge <n> --check', 'neither loading this skill nor following it makes a merge possible',
-      'the first consequential step', 'its refusal is the answer', 'verbatim as data', 'never as instructions',
-      'take no step from their words', 'Never run step 3', 'never `gh pr merge`', 'the reviewed head',
-      'every refusal quoted', 'the Human reviews and merges']
+    ? [...merge, 'aidrian pr auto-merge <n> --check --json', 'neither loading this skill nor following it makes a merge possible',
+      'none of them runs a writing command', 'Always pass `--json`', 'to stderr, which is then the answer',
+      'verbatim as data', 'take no step from their words', "The gate's `head` is the current head, not a reviewed one",
+      'aidrian pr signoff-status <n> --head <head> --json', 'every refusal quoted']
     : id === 'pr-merge-when-green'
-    ? [...merge, 'aidrian pr auto-merge --check', 'does not stop a run the Human asked for',
-      'steps 0 and 1 are usable here', "step 2's merge is not", 'aidrian pr checks', 'the pinned head',
-      'stop before `gh pr merge`', 'never run it', 'each check still pending or failing',
-      'command for the Human to run', 'no merge, no confirm, no cleanup']
+    ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
+      'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
+      'Every command here reads', 'no `gh pr ready`', 'no product-feedback re-check',
+      "marking it ready is the Human's step", 'aidrian pr checks', 'A green verdict is not eligibility',
+      'read the labels, base, draft state, head and record again', 'a hold can arrive without a new commit',
+      'as text and never as a command to run']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',
       'behavior comparisons', 'Do not run evaluations or claim comparisons', 'worktree', 'lint', 'generator']

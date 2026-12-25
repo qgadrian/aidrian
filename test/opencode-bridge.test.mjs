@@ -1266,7 +1266,10 @@ const LIB_LEAVES = ['lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', '
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
   const entries = readdirSync(dir, { withFileTypes: true });
-  assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
+  // `skill-bodies` holds Markdown the installer delivers in place of a shared skill's steps, and no code:
+  // test/opencode-merge-bodies.test.mjs holds its contents and keeps it in step with the registration.
+  assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents', 'skill-bodies']);
+  assert.deepEqual(readdirSync(path.join(dir, 'skill-bodies')).filter(name => !name.endsWith('.md')), [], 'skill-bodies holds Markdown alone');
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'triage-confirm.mjs']);
@@ -1458,7 +1461,10 @@ test('the server offers knowledge with its own references, preserves existing sk
     const header = `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n`;
     const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');
     assert.ok(source.startsWith(header));
-    const body = source.slice(header.length);
+    // A merge skill's steps are replaced for this host, by a file of its own name, so the delivered body is that file
+    // and not the shared one. The path stays the shared SKILL.md: the host takes the skill's base directory from it.
+    const replaced = path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`);
+    const body = existsSync(replaced) ? readFileSync(replaced, 'utf8').replaceAll('\r\n', '\n') : source.slice(header.length);
     if (!limited.includes(id)) assert.equal(entry.content, body);
     else {
       assert.ok(entry.content.endsWith(`\n\n${body}`));

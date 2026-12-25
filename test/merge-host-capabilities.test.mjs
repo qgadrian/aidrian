@@ -226,7 +226,7 @@ test('OpenCode offers both merge skills and the gate still refuses there, with n
   assert.equal(runHost.capabilities?.mergeGuard, false, 'the host declares no merge guard');
   for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
     assert.ok(offeredSkills.includes(id), `${id} is offered on OpenCode`);
-    assert.match(limits[id], /cannot merge on OpenCode and must not try/u, `${id} is offered with its limits notice`);
+    assert.match(limits[id], /cannot merge on OpenCode and has no step that would/u, `${id} is offered with its limits notice`);
     for (const args of [['7', '--json'], ['7', '--check', '--json']]) {
       const lines = [];
       const { forge } = cliForge(r.text);

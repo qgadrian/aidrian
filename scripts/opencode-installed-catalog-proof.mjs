@@ -1,7 +1,7 @@
 // Opt-in macOS proof. Only fixed skill lookups and reference reads reach the host.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { attended, checkNotice, limited, offeredSkills, opening, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
@@ -11,6 +11,14 @@ const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const reference = 'references/code-style.md';
 
+// A body OpenCode receives in place of the shared steps, found by its own name rather than by the installer's map, so
+// the expectation is independent of the code it checks. test/opencode-merge-bodies.test.mjs holds the two in agreement.
+const REPLACED = path.join(plugin, 'opencode/skill-bodies');
+export const replacedBody = id => {
+  const file = path.join(REPLACED, `${id}.md`);
+  return existsSync(file) ? read(file) : null;
+};
+
 export function catalog(copy) {
   const skills = path.join(plugin, 'skills');
   const shipped = readdirSync(skills, { withFileTypes: true }).filter(entry => entry.isDirectory());
@@ -18,7 +26,7 @@ export function catalog(copy) {
   const offered = offeredSkills.map(id => {
     const source = read(path.join(skills, id, 'SKILL.md'));
     const [, description] = source.match(/^description: (.+)$/mu);
-    const content = source.slice(source.indexOf('\n---\n\n') + 6);
+    const content = replacedBody(id) ?? source.slice(source.indexOf('\n---\n\n') + 6);
     return { id, description, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];

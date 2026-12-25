@@ -158,6 +158,15 @@ function startGit(args, cwd, options, env) {
   return result;
 }
 
+// Whether `result` is git saying there is nothing of that name: the status it gives for a name it did not find, with
+// nothing on either stream. A read that never finished answers with a null status (runGit above), and a name git found
+// and could not use, such as a ref whose file holds no commit id or a dangling symref, answers with that same status and
+// a warning that it is ignoring a broken ref. Neither is absence, and a caller that reads them as one narrows its base
+// or drops a protection with no signal (test-changed.mjs changeBase, rules/push-first.mjs remoteCopy).
+export function saidNone({ status, stdout = '', stderr = '' }) {
+  return status === 1 && String(stdout).trim() === '' && String(stderr).trim() === '';
+}
+
 // The files of commit `rev`, or with none the tracked files of the working copy, that match `pathspec` under `cwd` and hold
 // the string `text`, as paths from `cwd`, or null when git fails; 1 is git saying there are none.
 export function filesHolding(text, pathspec, cwd, rev, options) {

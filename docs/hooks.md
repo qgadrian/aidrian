@@ -3263,7 +3263,8 @@ the whole time. So a project can make a full suite wait for the push. With confi
 0 (0, the default, turns the rule off), a command of [`testing.fullSuite`](config.md#testing), as written with no more
 arguments, is refused while the branch it runs on has a remote copy that lacks a commit older than that many minutes.
 The remote is the branch's push remote, else `remote.pushDefault`, else its upstream's remote, else `origin`; a branch
-with no remote copy is not judged.
+with no remote copy is not judged. Neither is a folder whose git state the rule could not read, and only that folder:
+a line that runs a suite in two folders is still judged in the other one.
 The deny says to push, let CI run the suite, run a reviewer's re-check on the pushed head beside CI, and run locally
 only the test files the change touches:
 
@@ -3291,7 +3292,10 @@ out leaves, is no answer: the command exits 2 there rather than fall to a narrow
 ordinary selection. An ancestry question it could not answer is one. A ref whose commit object git cannot read is
 another, told apart from a ref that is not there by resolving the name on its own, which needs no object: git refuses to
 peel either with the same answer, so a pruned object would otherwise read as a default branch that was never fetched and
-hand the base to the pushed copy. A lookup of the branch's own remote copy that git could not finish is the third. Every run names the commit it compared
+hand the base to the pushed copy. A lookup of the branch's own remote copy that git could not finish is the third.
+Only one answer counts as a base that is not there: git's own for a name it did not find, with nothing on either stream.
+A read that never finished, and a ref git found and refused, such as one whose file holds no commit id or a dangling
+symref, which git reports as a broken ref it is ignoring, are reads it could not finish, whatever status they carry. Every run names the commit it compared
 against, the fork point of the base it was given and not that ref's tip, so `--base`
 is only for a change against something else, such as another branch's head; a revision a caller names is the comparison
 it asked for, with no shared history too.
@@ -3341,9 +3345,10 @@ broken by a different file the branch did change, was selected against the pushe
 name only the restored path never fires, since that path is not in it. Give the rule the file that can break the test —
 one the branch did change, so the diff holds it — or `**`, which fires on any change at all.
 Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
-commit outside it ranks a file. Where git cannot look the remote copy up, or cannot read the change against it, as when
-the ref is pruned between the lookup and the diff, the command exits 2 rather than run a selection short of this
-protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to protect.
+commit outside it ranks a file. Where git cannot look the remote copy up, finds the copy and refuses it, or cannot read
+the change against it, as when the ref is pruned between the lookup and the diff, the command exits 2 rather than run a
+selection short of this protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to
+protect.
 The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
 runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
 Which files it left out is the difference between `--list` and `--list --all`.

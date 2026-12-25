@@ -320,6 +320,13 @@ test('the pass against the pushed copy spends its limit only on tests the select
   } finally {
     stubGitSpawn();
   }
+
+  // And a copy git found and could not use is no branch without one either: a ref file holding no commit id answers
+  // with the status of a name that is not there and a warning, which read as absence drops the same protection.
+  writeFileSync(path.join(dir, '.git/refs/remotes/origin/slice'), 'not-a-commit-id\n');
+  const brokenCopy = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+  assert.deepEqual([brokenCopy.status, brokenCopy.stdout], [2, ''], 'so the command stops rather than spend the place on a pushed test');
+  assert.match(brokenCopy.stderr, /could not read the branch's remote copy/u);
 });
 
 test('a read git could not finish stops the command, and an answer of no common ancestor does not', async (t) => {
@@ -411,6 +418,31 @@ test('a read git could not finish stops the command, and an answer of no common 
   const pruned = await list();
   assert.deepEqual([pruned.status, pruned.stdout], [2, ''], 'so the command stops rather than select against the pushed copy');
   assert.match(pruned.stderr, /could not read refs\/remotes\/origin\/main as a commit, so no base was chosen/u);
+
+  // Absence is the answer git gives for a name it did not find, and nothing else. A ref it found and could not use, such
+  // as one whose file holds no commit id, answers with the same status and a warning: git says `ignoring broken ref`,
+  // which is a ref that is there. Read as absence it would hand the base to the pushed copy, the same narrowing again.
+  writeFileSync(path.join(dir, '.git/refs/remotes/origin/main'), 'not-a-commit-id\n');
+  assert.throws(() => changeBase(dir, {}), /could not read refs\/remotes\/origin\/main as a commit/u, 'a ref git found and refused is no absent base');
+  const broken = await list();
+  assert.deepEqual([broken.status, broken.stdout], [2, ''], 'so the command stops there too');
+
+  // Nor is a read that never finished: runGit answers a stopped or refused call with a null status, and the name probe
+  // reaches it on this same broken ref. The reviewer's case of both probes exiting 128 is the other one.
+  for (const status of [null, 128]) {
+    const named = (program, args, options) => (args.includes('--verify') && args.at(-1) === 'refs/remotes/origin/main'
+      ? { status, stdout: '', stderr: '' }
+      // process-proof: every other call answers from the real repository, so only the name probe differs.
+      : spawnSync(program, args, options));
+    try {
+      stubGitSpawn(named);
+      assert.throws(() => changeBase(dir, {}), /could not read refs\/remotes\/origin\/main as a commit/u, `status ${status} is no proof of absence`);
+      const unfinished = await list();
+      assert.deepEqual([unfinished.status, unfinished.stdout], [2, ''], `and the command stops on status ${status}`);
+    } finally {
+      stubGitSpawn();
+    }
+  }
 });
 
 test('a base HEAD has more than one best common ancestor with is compared against as it is', (t) => {

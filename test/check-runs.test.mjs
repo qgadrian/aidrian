@@ -18,6 +18,7 @@ import {
 } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
+import { runGit } from '../plugins/aidrian/lib/git.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { check as pushFirst, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
@@ -1108,6 +1109,27 @@ test('push-first and the record read no config for a line of only readers, and d
   git('add', '-A');
   git('commit', '-q', '-m', 'fix');
   assert.match(pushFirst('make ci', { cwd: dir, env: {}, now: Date.now() + 3_600_000 }), /^Blocked: `make ci` runs the full suite/u);
+});
+
+test('push-first judges the rest of a line after a lookup git could not finish in one folder', () => {
+  const held = repo();
+  const other = repo();
+  writeFileSync(path.join(held.dir, 'fix.txt'), 'f\n');
+  for (const step of [['push', '-q', 'origin', 'feat/x'], ['add', '-A'], ['commit', '-q', '-m', 'fix']]) {
+    // process-proof: the commit this folder is blocked for, and the remote copy that lacks it, are git's own.
+    held.git(...step);
+  }
+  // The lookup in `other` never finishes, as a stopped or refused call leaves it (lib/git.mjs runGit): the rule cannot
+  // judge that folder, and must still judge the call that runs in the folder of the shell, whose state it can read.
+  const unreadable = (args, cwd, options) => (cwd === other.dir
+    ? { status: null, stdout: '', stderr: '' }
+    // process-proof: the readable folder's own answer is git's, so only the folder under the failed lookup differs.
+    : runGit(args, cwd, options));
+  // Two suites in two folders. The second `cd` leaves the folder unknown to the walk, so that call is judged in the
+  // folder of the shell, which is where it runs.
+  const reason = pushFirst(`cd ${other.dir} && npm run check; cd ${held.dir} && npm run check`, { cwd: held.dir, env: {}, now: Date.now() + 3_600_000, git: unreadable });
+  assert.match(reason, /^Blocked: `npm run check` runs the full suite while branch `feat\/x` holds 1 commit\(s\)/u,
+    'the folder it could not read takes no other folder down with it');
 });
 
 test('push-first leaves a branch with no remote copy alone', () => {

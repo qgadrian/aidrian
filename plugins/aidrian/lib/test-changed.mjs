@@ -32,7 +32,7 @@ import { parseArgs } from 'node:util';
 import { CODE_FILE, TEST_FILE } from './check-runs.mjs';
 import { commandConfig } from './config.mjs';
 import { isFile } from './fs.mjs';
-import { currentRoot, runGit, WHOLE_TREE_BUFFER } from './git.mjs';
+import { currentRoot, runGit, saidNone, WHOLE_TREE_BUFFER } from './git.mjs';
 import { findProject } from './project.mjs';
 import { pathPattern } from './review/plan.mjs';
 import { remoteCopy } from './rules/push-first.mjs';
@@ -74,7 +74,9 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
   // selection — a smaller answer passed off as a whole one, which is the failure this command exists to remove.
   // Git refuses to peel a name with 1 and nothing both for a name that resolves to nothing and for one whose commit
   // object it cannot read, as a pruned object or an interrupted fetch leaves, so resolving the name on its own, which
-  // needs no object, separates a base that is not there from a base git could not read.
+  // needs no object, separates a base that is not there from a base git could not read. Only git's own answer for a
+  // name it did not find is absence (git.mjs saidNone): a read that never finished and a ref git found and refused
+  // are both reads it could not finish, and reading either as absence is this same failure one probe deeper.
   // Git answers the ancestry question with 0 and the list, or with 1 and nothing for no common ancestor; any other
   // status is a question it could not answer, such as a missing object or a call that timed out.
   // `guard` is for a revision a caller named, which git must not read as an option.
@@ -82,7 +84,7 @@ export function changeBase(root, { base = null, defaultBranch = 'main', git = ru
     const read = git(['rev-parse', '--verify', '--quiet', ...guard, `${rev}^{commit}`], root);
     if (read.status !== 0) {
       const named = git(['rev-parse', '--verify', '--quiet', ...guard, rev], root);
-      if (named.status !== 0) return null;
+      if (saidNone(named)) return null;
       throw new Error(`git could not read ${rev} as a commit`);
     }
     // The commit it resolved to, never `rev` again: a hash is no option, whatever a caller passed.

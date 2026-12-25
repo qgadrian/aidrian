@@ -40,8 +40,8 @@ and `others` the rest known so far, which may not be all:
   With the key on or off, none is one of the files the gate reads its policy from, including a folder `.aidrian.json` names.
   Only `github.autoMerge.includePolicyFiles` true on both branches too lets those policy files through.
 - `local`: this machine opted in, with `"github": { "autoMerge": { "enabled": true } }` in the main checkout's `.aidrian.local.json`,
-  which git must not track, or, for a merge the Human asks for, it has no setting and the default branch's
-  `github.autoMerge.default` is `"on"`.
+  which git must not track, or, for an attended merge, one no unattended mark stands for, it has no setting and the
+  default branch's `github.autoMerge.default` is `"on"`.
   For a merge no Human asks for, that default stands in for nothing and the switch must be set on: unset is off.
   On a merge from another project (below), the switch must be set on too.
 - `author`: the pull request is the gh user's own.

@@ -89,8 +89,8 @@ Machine switch, in `.aidrian.local.json`:
 switch is left to write: a merge no Human asks for rests on this machine's own word, and no committed key, `solo` and
 `github.autoMerge.default` included, supplies it ([Merge trust](review.md#merge-trust)).
 A local `"off"`, or a local file that git tracks or that the plugin cannot read, still wins on that machine. An error
-elsewhere in a readable, untracked file turns those three off and leaves the auto-merge switch, and `reviewApprovals`,
-as written.
+the local file's own check finds turns those three off; an error only `aidrian check` finds leaves every switch as
+written ([Auto-merge](config.md#auto-merge) gives the places).
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
 for the Human at a floor; a team adds the key when it wants that. Without it, a domain whose unreviewed decisions reach
@@ -166,7 +166,7 @@ Machine switches, in `.aidrian.local.json`:
 What it turns on:
 
 - Pull requests are marked ready and merged with no one asking, once `aidrian pr checks` and the review pass
-  ([Auto-merge](config.md#auto-merge)). `default: "on"` opts a machine in only for a merge the Human asks for, so a merge
+  ([Auto-merge](config.md#auto-merge)). `default: "on"` opts a machine in only for an attended merge, so a merge
   with no one asking needs this machine's own `github.autoMerge` switch above, and deleting the local file withdraws it
   ([Merge trust](review.md#merge-trust)).
 - At the review round cap, a judge grants one more round (`extraRounds: "auto"`), and a judge's recorded verdict can

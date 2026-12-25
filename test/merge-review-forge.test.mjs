@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -431,6 +431,49 @@ test('a session no Human attends is held to the projects its mark names, whereve
   // The gate's start folder gives the folder and the records, never the policy: a main checkout that is no project denies.
   assert.match(merge(r, MERGE, { cwd: outside, mark: { root: outside, cwd: r.dir } }) ?? '', /the project its unattended mark names cannot be read/u);
   assert.equal(merge(r, MERGE, { cwd: outside, mark: { root: r.dir, cwd: r.dir } }), null);
+});
+
+test('a session no Human attends reads the switch of the checkout its hold names, not of the clone it runs in', (t) => {
+  // The guard reads the main checkout the hold names (merge-review.mjs markProjects). A session that runs the command
+  // from a second clone of the same repository must read that same checkout, or deleting the local file there withdraws
+  // consent from the guard and not from the command, and the two authorities answer differently about one machine.
+  // process-proof: the two authorities read two real checkouts, so the mismatch shows only in a repository git answers for and a clone of it
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } }));
+  r.record(forged());
+  const clone = path.join(r.root, 'second-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  // The operator withdrew consent where the hold points; the clone they never touched still says "on".
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  const held = () => ({ root: r.dir });
+  const fromClone = autoMerge(t, r, { project: projectAt(clone), held });
+  assert.deepEqual([fromClone.code, fromClone.result.reason], [1, 'local'], JSON.stringify(fromClone.result));
+  // And the guard, asked about the same session, says the same, so neither authority is the looser one.
+  assert.match(merge(r, MERGE, { trail: trailOf(r.text) }) ?? '', /this machine has not opted in to auto-merge/u);
+  // With the hold's own checkout opted in, both allow it again, whatever the clone says.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));
+  assert.equal(autoMerge(t, r, { project: projectAt(clone), held }).code, 0, 'the hold`s checkout decides, not the clone');
+  assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+});
+
+test('an attended refusal of the machine`s switch explains the value that refused, not another', (t) => {
+  // The team refuses on `allow`, so the primary verdict reads the switch under a closed team and gets "unset"; the
+  // secondary check opens `allow`, which makes a tracked file read "off". The sentence must come from the value that
+  // row resolved, or an attended operator is told a merge no Human asks for needs the file set on.
+  // process-proof: a tracked local file is git's answer, and the primary and secondary switch values differ only for one
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false, default: 'on' } } }));
+  r.record(forged());
+  // Tracked, with no switch set on: an on switch in a tracked file is an error, which would read the unset auto-merge
+  // switch as "off" for the primary verdict too and hide the mismatch this case is about.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ names: { ai: 'HAL9K' } }));
+  // process-proof: git must actually track the file, since the switch reader asks git and no fixture flag stands in for that answer
+  r.git('add', '-f', '.aidrian.local.json');
+  const attended = autoMerge(t, r, { unattended: false, project: projectAt(r.dir) });
+  assert.deepEqual([attended.code, attended.result.reason], [1, 'team'], JSON.stringify(attended.result));
+  const row = attended.result.others.find(({ reason }) => reason === 'local')?.why ?? '';
+  assert.match(row, /this machine has not opted in \(github\.autoMerge in /u, JSON.stringify(attended.result.others));
+  assert.doesNotMatch(row, /a merge no Human asks for needs set on/u, row);
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {

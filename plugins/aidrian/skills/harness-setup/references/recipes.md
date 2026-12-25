@@ -26,7 +26,8 @@ also run whole tracker projects with no one watching? Two choices, in this order
   `full-autonomy` recipe.
 - **Yes, solo** (`full-autonomy-solo`): full autonomy, and whole tracker projects run with the `project-autopilot`
   skill. `solo: true` turns the unattended machine switches on, on every machine that leaves them unset, so only
-  auto-merge's switch is left for the local file, since a merge no Human asks for rests on the machine's own word; and
+  auto-merge's switch is left for the local file, since a merge no Human asks for rests on the machine's own word, and
+  the team's `default` opts a machine in for attended sessions alone; and
   `projectRun.allow` lets a run start. Only for a project whose default branch is protected with no bypass.
 
 ## Applying it, in the step 3 brief

@@ -1138,10 +1138,15 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // A merge from another project, only for a project run's driver no Human attends, whose hold names its run's main
   // checkout; B's records are looked for under the name as GitHub's address spells it too.
   let from = null;
+  // The main checkout the session's hold names, for a caller no Human attends, or null: the merge guard reads this
+  // project and no other (merge-review.mjs markProjects), so the command must read its switch there too. Null when the
+  // hold names no readable project, as a project run's attempt clone whose main checkout it cannot read gives, where
+  // the attempt's own project carries the recorded switch instead (project.mjs switchFileOf).
+  let holdHome = null;
   try {
     const driving = unattended() ? source() : null;
-    const holdHome = driving ? markProjects(held())?.home : null;
-    if (holdHome) from = fromProject({ repo: pr.repo, host: pr.host, home: holdHome, source: driving, pr: pr.number, spelled: githubSpelling(view?.url) });
+    holdHome = unattended() ? markProjects(held())?.home ?? null : null;
+    if (driving && holdHome) from = fromProject({ repo: pr.repo, host: pr.host, home: holdHome, source: driving, pr: pr.number, spelled: githubSpelling(view?.url) });
   } catch {}
   // A session no Human attends that takes no route is held to the repository it works in, as the merge guard holds it: a
   // pull request of another, from that repository's checkout, gets no verdict under that checkout's switch and records.
@@ -1206,9 +1211,18 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // (mergeHoldOf). `??=` keeps a memoized `false`, which `??` does not replace.
   let noHumanOnce;
   const noHuman = () => (noHumanOnce ??= readsUnattended(unattended));
+  // The checkout whose switch this decision reads. A merge from another project takes the run's main checkout, as the
+  // merge guard does, set on there. A session no Human attends takes the main checkout its own hold names, for the same
+  // reason: the guard reads that one, so a session that runs this command from a second clone of the same repository
+  // would otherwise be judged on the clone's switch and refused on the hold's checkout's, and withdrawing consent where
+  // the hold points would withdraw it from one authority and not the other. An attended caller reads its own checkout,
+  // as it always has, since the guard judges no attended merge and there is no second reading to agree with.
+  // RESIDUAL, recorded: a hold that names no readable project falls back to this checkout. For a project run's attempt
+  // clone that is the answer, since its own project holds the recorded switch and its `switchFile` says so. For a
+  // second clone whose hold names a main checkout this process cannot read, the guard denies outright while this
+  // command answers on the clone's switch; closing that needs a refusal of its own row, which is not this change.
   // A tracked local file is no machine's own, so it follows no default of "on". Read only when that default would apply.
-  // A merge from another project takes the switch of the run's main checkout, as the merge guard does, set on there.
-  const machine = from ? from.source.home : project;
+  const machine = from ? from.source.home : (holdHome ?? project);
   const local = mergeSwitch(machine, team, from);
   // A merge no Human asks for needs this machine's own "on": the team's `default` opts a machine in for the Human's own
   // merges and stands in for nothing here, so an absent local file is off and deleting it withdraws the machine's
@@ -1232,7 +1246,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let route = null;
   const awaitBot = () => ({ kind: 'await-bot', command: `aidrian pr await-review ${pr.number} --request${repoFlag(project, pr.repo)}` });
   const allowLine = `the team does not allow it (github.autoMerge.allow on ${pr.repo} ${refusing.join(' and ')})`;
-  const localLine = `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)}${teamDefaultTail(local, team)})`;
+  // The sentence names the file and, when that switch was leaning on the team's default, why the default does not
+  // stand in. It takes the switch value the asking row resolved, never the primary verdict's: the secondary check below
+  // opens `allow`, under which a tracked file reads "off" where the primary read "unset", and a prebuilt sentence would
+  // then give an attended operator the explanation for a merge no Human asks for.
+  const localLineOf = (value) => `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)}${teamDefaultTail(value, team)})`;
+  const localLine = localLineOf(local);
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.
   // Its files that supply that list are regular files on both branches: the forge's file read follows a link.
@@ -1596,9 +1615,12 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       ['local', () => {
         if (!BEFORE_LOCAL.has(reason)) return null;
         const open = { ...team, allow: true };
-        // The same attendance the primary verdict read, so a verdict stopped at an earlier row still reports this row
-        // as the merge would find it, and a reader of the others list is told the same thing as a reader of `reason`.
-        return resolveAutoMerge({ autoMerge: open }, mergeSwitch(machine, open, from), { unattended: noHuman() }).effective ? null : localLine;
+        // The switch as this row resolves it, under an allow the team refused: a tracked file reads "off" here where
+        // the primary verdict read "unset". The same attendance the primary verdict read, so a verdict stopped at an
+        // earlier row still reports this row as the merge would find it, and a reader of the others list is told the
+        // same thing as a reader of `reason`; and the sentence comes from this value, not the primary's.
+        const opened = mergeSwitch(machine, open, from);
+        return resolveAutoMerge({ autoMerge: open }, opened, { unattended: noHuman() }).effective ? null : localLineOf(opened);
       }],
       ['outsider', () => outsiders.map(outsiderLine)],
       ['review', () => requestedChanges(pr)],

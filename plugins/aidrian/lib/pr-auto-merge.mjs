@@ -141,6 +141,7 @@ import path from 'node:path';
 
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
+import { resolvedPath } from './fs.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
@@ -1031,7 +1032,17 @@ export function runAutoMergeCommand(argv, project, options = {}) {
 // The local file whose switch the gate read, as its refusal names it: for a merge from another project, the project
 // run's main checkout's, by its full path, which must set it on: unset there follows no team default, since the default
 // read is the other repository's, and that team's default never opts in this machine.
-export const localFileOf = (machine, from) => (from ? `${path.join(machine.root, machine.paths.local)}, the project run's main checkout, which a merge from another project needs set on: unset is off` : machine.switchFile ?? machine.paths.local);
+// `elsewhere`: the switch was read from a checkout other than the one this process runs in, as a session no Human
+// attends reads the main checkout its hold names. The bare name would then send the operator to the file beside them,
+// which in a second clone of the same repository is a different file of the same name that may well say "on". So the
+// refusal names the full path and says whose checkout it is.
+export const switchElsewhere = (machine, project) => resolvedPath(machine.root) !== resolvedPath(project.root);
+
+export const localFileOf = (machine, from, { elsewhere = false } = {}) => {
+  if (from) return `${path.join(machine.root, machine.paths.local)}, the project run's main checkout, which a merge from another project needs set on: unset is off`;
+  if (elsewhere) return `${path.join(machine.root, machine.paths.local)}, the main checkout this session's hold names, which is the only one its switch is read from`;
+  return machine.switchFile ?? machine.paths.local;
+};
 
 // What a refusal of the machine's switch adds when the machine was leaning on the team's `default` of "on": that the
 // default is the team's permission for every machine and not this machine's consent, so the sentence says which file to
@@ -1039,7 +1050,7 @@ export const localFileOf = (machine, from) => (from ? `${path.join(machine.root,
 // an unset switch is already "off" and `localFileOf` says why. The gate and the merge guard (merge-review.mjs
 // policyProblem) both read it, so the command and the guard cannot come to say different things about the same file.
 export const teamDefaultTail = (local, team) => (local === 'unset' && team?.default === 'on'
-  ? ', which a merge no Human asks for needs set on: the team\'s github.autoMerge.default of "on" is the team\'s permission for every machine, not this machine\'s consent to merge with nobody there'
+  ? ', which a merge from a session no Human attends needs set on: the team\'s github.autoMerge.default of "on" is the team\'s permission for every machine, and it covers every session a Human attends, an agent session under no unattended mark included, but never a session no Human attends'
   : '');
 
 // The machine's switch a merge no Human asks for resolves under `team`, from the local file of `machine`: its own value,
@@ -1250,7 +1261,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // stand in. It takes the switch value the asking row resolved, never the primary verdict's: the secondary check below
   // opens `allow`, under which a tracked file reads "off" where the primary read "unset", and a prebuilt sentence would
   // then give an attended operator the explanation for a merge no Human asks for.
-  const localLineOf = (value) => `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from)}${teamDefaultTail(value, team)})`;
+  const localLineOf = (value) => `this machine has not opted in (github.autoMerge in ${localFileOf(machine, from, { elsewhere: switchElsewhere(machine, project) })}${teamDefaultTail(value, team)})`;
   const localLine = localLineOf(local);
   let why = { team: allowLine, local: localLine }[reason] ?? null;
   // The other repository's team must list this run's repository, on both branches, before anything else counts.

@@ -199,14 +199,22 @@ test('.aidrian.local.json: which switches an error turns off depends on where th
   const ALL_ON = 'on on on on on on';
   // [what it sets, the six switches as autoMerge reviewApprovals waiver signoff background fullAutonomy, errors the
   // file's own check finds, errors only loadConfig finds]
+  // The same places again with `autoMerge` unset, since the shared effect turns an unset switch off and that is what
+  // stops an attended session following the team's default. Every row is the measured answer, not the documented one.
+  const UNSET = { ...ON, github: { unattendedWaiver: { enabled: true } } };
   const places = [
-    ['no error at all', ON, ALL_ON, 0, 0],
-    ['an unknown key, which is no error', { ...ON, stray: 1 }, ALL_ON, 0, 0],
-    ['an error only loadConfig finds, which the switches resolve before', { ...ON, decisions: false }, ALL_ON, 0, 1],
-    ['an error outside the github group and outside a switch`s own value', { ...ON, unattendedSignoff: 'sometimes' }, 'on on off off off off', 1, 0],
-    ['an error in the github group, which takes both of its switches', { ...ON, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: 'true' } } }, 'off on off off off off', 1, 0],
-    ['a bad value in this switch`s own group key', { ...ON, github: { autoMerge: { enabled: 'yes' }, unattendedWaiver: { enabled: true } } }, 'off on off off off off', 1, 0],
-    ['a bad value of reviewApprovals itself, which no error elsewhere reaches', { ...ON, reviewApprovals: 'maybe' }, 'on off off off off off', 1, 0],
+    ['explicit: no error at all', ON, ALL_ON, 0, 0],
+    ['explicit: an unknown key, which is no error', { ...ON, stray: 1 }, ALL_ON, 0, 0],
+    ['explicit: an error only loadConfig finds, which the switches resolve before', { ...ON, decisions: false }, ALL_ON, 0, 1],
+    ['explicit: an error outside the github group and outside a switch`s own value', { ...ON, unattendedSignoff: 'sometimes' }, 'on on off off off off', 1, 0],
+    ['explicit: an error in the github group, which takes both of its switches', { ...ON, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: 'true' } } }, 'off on off off off off', 1, 0],
+    ['explicit: a bad value in this switch`s own group key', { ...ON, github: { autoMerge: { enabled: 'yes' }, unattendedWaiver: { enabled: true } } }, 'off on off off off off', 1, 0],
+    ['explicit: a bad value of reviewApprovals itself, which no error elsewhere reaches', { ...ON, reviewApprovals: 'maybe' }, 'on off off off off off', 1, 0],
+    ['unset: no error at all, so the team default is still followed', UNSET, 'unset on on on on on', 0, 0],
+    ['unset: an error only loadConfig finds leaves it unset, default still followed', { ...UNSET, decisions: false }, 'unset on on on on on', 0, 1],
+    ['unset: an error outside the github group takes it off, so no default is followed', { ...UNSET, unattendedSignoff: 'sometimes' }, 'off on off off off off', 1, 0],
+    ['unset: an error in the github group takes it off too', { ...UNSET, github: { unattendedWaiver: { enabled: 'true' } } }, 'off on off off off off', 1, 0],
+    ['unset: a bad reviewApprovals takes that switch and this one', { ...UNSET, reviewApprovals: 'maybe' }, 'off off off off off off', 1, 0],
   ];
   for (const [where, raw, switches, own, checked] of places) {
     assert.deepEqual(read(raw), { switches, own, checked }, where);

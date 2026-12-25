@@ -553,6 +553,24 @@ const OFF_SWITCHES = Object.freeze({ autoMerge: 'off', unattendedWaiver: 'off', 
 // turns merging on, nor lets a verdict stand in for the Human. A key the plugin does not read is no error: the switches
 // resolve as if it were not there, and the check's warning names it.
 // `tracked` gives git's status for the question whether it tracks the file (readLocal).
+//
+// What an error turns off, in one place, because it is decided in four and three documents each restated it wrongly.
+// The rule is cumulative, a shared effect plus what the error's own place adds, and an error can sit in four places:
+//   1. The file cannot be read or parsed: every switch reads "off" (OFF_SWITCHES above), whatever it holds.
+//   2. Git tracks the file: each switch that says on reads "off" and the tracking is itself an error (untrackedSwitch).
+//   3. Anywhere the local file's own check finds it (`file.problems` here, plus the `problems` this function
+//      collects). SHARED EFFECT: the four unattended switches read "off", whatever they say, and an *unset*
+//      `autoMerge` reads "off" too, so an attended session stops following the team's default. On top of that, an
+//      error in the `github` group takes `autoMerge` and `unattendedWaiver` even where each is set (localAutoMerge
+//      and localUnattendedWaiver return "off" on any group problem, before this function sees a value), and a
+//      switch's own bad value takes that switch (its own local* reader returns "off").
+//      So exactly two can survive: an explicitly set `autoMerge`, while the error is outside the `github` group, and
+//      `reviewApprovals`, while the error is not its own value.
+//   4. Only loadConfig finds it, such as a bad `decisions`: nothing reads "off", the shared effect included, since the
+//      switches resolve before that check runs. An operator then sees `aidrian check` fail with every switch on.
+// An unknown key is no error at all and changes nothing (splitUnknownKeys).
+// docs/config.md#auto-merge restates this for an operator and test/project.test.mjs holds the two together, one case
+// per place; a change here that the table does not match fails that test.
 function machineSwitches(file, tracked, errors) {
   if (file === undefined) return UNSET_SWITCHES;
   if (!file) return OFF_SWITCHES;

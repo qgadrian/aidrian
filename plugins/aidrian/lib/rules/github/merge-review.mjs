@@ -982,7 +982,7 @@ export function markProjects(mark) {
 // team commits, so no pull request changes the list that lets it merge; the plugin's own repository's release script is
 // refused even under `includeGuardedPaths`, as the gate's paths check does; and the switch must be set on in the run's
 // main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
-export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null }) {
+export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
   const team = { ...policies.policy.github.autoMerge, allow: true };
@@ -993,7 +993,7 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   // resolveAutoMerge). The refusal names the team's default where that is what the machine was leaning on, so the
   // sentence says which file to write rather than which key the team already set.
   if (!resolveAutoMerge({ autoMerge: team }, local, { unattended: true }).effective) {
-    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)}${teamDefaultTail(local, team)})`;
+    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere })}${teamDefaultTail(local, team)})`;
   }
   const github = policies.policy.github;
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
@@ -1042,6 +1042,9 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // never lifted, and then every check above, the main checkout `home`'s switch included, and its review record as
 // `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem).
 export function unattendedProblem({ project, home = project, merge, mark, forge = null, startedAt, now = Date.now, memo = {}, planted = null, from = null }) {
+  // Whether the switch this guard reads is in a checkout other than the one the call runs in, for the refusal's own
+  // sentence: `home` is the main checkout the hold names, and a session may run from a second clone of the repository.
+  const switchElsewhere = home !== project;
   const { pr, head } = merge;
   const deny = (why) => `Blocked: no Human attends this session, and this ${merge.unsure ? 'may merge' : 'merges'} ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
     'A merge no Human asks for rests on the forge as well as this machine\'s review record: the team\'s auto-merge policy, the review bot\'s verdict on exactly the head, ' +
@@ -1105,7 +1108,7 @@ export function unattendedProblem({ project, home = project, merge, mark, forge 
     // The trail with its renames judged by both paths, as policyProblem judged them, for every check after it.
     const judged = () => wholeTrail(reads, trail, { repo, host: pinned.host, number: pr });
     const problem = (from ? fromProjectsProblem(policies, base, from) ?? policyLinkProblem((sha) => reads.tree(repo, sha, { host: pinned.host }), policies, base, repo) : null)
-      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from })
+      ?? policyProblem({ trail, head, policies, base, prefix, docs, home, reads, repo, host: pinned.host, pr, from, elsewhere: switchElsewhere })
       ?? mergeQueueProblem(trail, base ?? policies.main)
       ?? (from ? routeReviewProblem({ state: state(), head, trail: judged(), policies, base, prefix, docs, reads, repo, host: pinned.host, from }) : null)
       ?? trustProblem({

@@ -86,7 +86,7 @@ Machine switch, in `.aidrian.local.json`:
 
 [`solo`](config.md#solo) turns on each of the three that full autonomy names, the unattended waiver,
 `unattendedSignoff`, and `handoff.background`, on every machine whose local file leaves it unset, so only auto-merge's
-switch is left to write: a merge no Human asks for rests on this machine's own word, and no committed key, `solo` and
+switch is left to write: a merge no Human attends rests on this machine's own word, and no committed key, `solo` and
 `github.autoMerge.default` included, supplies it ([Merge trust](review.md#merge-trust)).
 A local `"off"`, or a local file that git tracks or that the plugin cannot read, still wins on that machine. An error
 the local file's own check finds turns those three off; an error only `aidrian check` finds leaves every switch as

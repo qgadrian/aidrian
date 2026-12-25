@@ -448,6 +448,9 @@ test('a session no Human attends reads the switch of the checkout its hold names
   const held = () => ({ root: r.dir });
   const fromClone = autoMerge(t, r, { project: projectAt(clone), held });
   assert.deepEqual([fromClone.code, fromClone.result.reason], [1, 'local'], JSON.stringify(fromClone.result));
+  // The refusal must name the file it read, by its full path: the clone this session runs in holds a file of the same
+  // name that says "on", so a bare name sends the operator to the one that is not the answer.
+  assert.ok(fromClone.result.why.includes(path.join(r.dir, '.aidrian.local.json')), fromClone.result.why);
   // And the guard, asked about the same session, says the same, so neither authority is the looser one.
   assert.match(merge(r, MERGE, { trail: trailOf(r.text) }) ?? '', /this machine has not opted in to auto-merge/u);
   // With the hold's own checkout opted in, both allow it again, whatever the clone says.
@@ -516,7 +519,10 @@ test('for a session no Human attends, a committed github.autoMerge.default of "o
   // by the guard, and project-stops.mjs acts on the approving answer. The two are asserted together for that reason.
   const cli = autoMerge(t, r, { project: projectAt(r.dir) });
   assert.deepEqual([cli.code, cli.result.reason], [1, 'local'], JSON.stringify(cli.result));
+  // The bare name, since the switch came from this very checkout: every reader of a project holds its own object, so a
+  // sameness test by object identity would call this "elsewhere" and print an absolute path nobody needed.
   assert.match(cli.result.why, /this machine has not opted in \(github\.autoMerge in \.aidrian\.local\.json/u, cli.result.why);
+  assert.doesNotMatch(cli.result.why, /the main checkout this session's hold names/u, cli.result.why);
   assert.match(cli.result.why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, cli.result.why);
   // A verdict stopped at an earlier row still reports this one as the merge would find it, so the secondary refusal in
   // the `others` list reads the same attendance as the primary verdict; otherwise a reader of the list is told the

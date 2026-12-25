@@ -42,7 +42,7 @@ and `others` the rest known so far, which may not be all:
 - `local`: this machine opted in, with `"github": { "autoMerge": { "enabled": true } }` in the main checkout's `.aidrian.local.json`,
   which git must not track, or, for an attended merge, one no unattended mark stands for, it has no setting and the
   default branch's `github.autoMerge.default` is `"on"`.
-  For a merge no Human asks for, that default stands in for nothing and the switch must be set on: unset is off.
+  For a merge from a session no Human attends, that default stands in for nothing and the switch must be set on: unset is off.
   On a merge from another project (below), the switch must be set on too.
 - `author`: the pull request is the gh user's own.
 - `outsider`: every comment and review on the pull request is by an owner, member, or collaborator, or by the `github.reviewer` bot.

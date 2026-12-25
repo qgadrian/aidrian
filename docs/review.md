@@ -2149,11 +2149,12 @@ nobody marked: it is the team's permission for every machine, and consent an
 absent file could supply could not be withdrawn by deleting that file. [`solo`](config.md#solo) supplies it no more
 than the default does. So on this path an absent local file is off, one the plugin cannot read is off, one git tracks
 is off whatever it holds, and a misspelt switch is unset and so off; and removing the file withdraws the consent for
-every later merge. An error in a readable, untracked file withdraws it only when the error is in the `github` group or
-in this switch's own value; an error anywhere else leaves it exactly as written, and an error only `aidrian check`
-finds, such as a bad `decisions`, leaves every switch as written, since the switches resolve before that check runs
-([the table under Auto-merge](config.md#auto-merge) gives each place). So withdrawal is `enabled: false` or no file,
-never a typo.
+every later merge. An error in a readable, untracked file withdraws it whenever the error is in the `github` group, and
+leaves it as written only where this switch is set explicitly and the error is outside that group: an **unset** switch
+reads `off` on any error the file's own check finds, along with the four unattended switches. An error only
+`aidrian check` finds, such as a bad `decisions`, leaves every switch as written, since the switches resolve before that
+check runs ([the table under Auto-merge](config.md#auto-merge) gives each place and what it adds). So withdrawal is
+`enabled: false` or no file, never a typo.
 
 What that switch still is not: the file sits inside the checkout, the main session writes it directly
 ([the config guard](hooks.md#agent-gates) exempts the session with no agent of its own), and it records no issuer, no

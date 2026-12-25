@@ -72,12 +72,20 @@ export function descriptionProblems(description, notice) {
   const problems = [];
   const text = String(description);
   // Naming a word is not claiming it: every shipping description has to be able to say what the skill does *not* do,
-  // and `pr-merge-when-green`'s says "cannot merge" for good reason. So a word inside a denial in its own clause is not
-  // read as a claim - a clause ending at `.` or `;`, since that is what separates "it neither merges nor marks ready"
-  // from a later sentence that would claim one. The first version omitted this and rejected the very description it was
-  // written to correct, which is how an absence-shaped check starts passing on prose that says neither thing.
-  const claims = (pattern) => pattern.test(text)
-    && !new RegExp(`(?:neither|nor|never|not|no|cannot|does not|without)[^.;]*${pattern.source}`, 'iu').test(text);
+  // and `pr-merge-when-green`'s says "cannot merge" for good reason. But the first fix for that went too wide in the
+  // mirror direction - it excused any forbidden word with a negation anywhere earlier in the sentence, and on this
+  // surface *every* description states a missing capability, so a negation in the sentence is the norm. A line that
+  // denied one thing and claimed a verdict in the same breath passed clean, while the same claim after a semicolon was
+  // caught.
+  //
+  // So the negation must govern the word, not merely precede it. The text is cut into the spans a negation can scope
+  // over: a sentence boundary ends one, and so does a coordination that starts a fresh predication - `, and`, `, but`,
+  // `, then`, and a bare `but` or `yet`, which are adversative and always start a new claim. A bare `and` or `or` does
+  // not cut, because a negation does scope across those: "does not merge or mark ready" denies both. A word is claimed
+  // when it appears in a span that holds no negation of its own.
+  const spans = text.split(/[.;]|,\s+(?:and|but|then|while|yet|so)\s+|\s+(?:but|yet)\s+/iu);
+  const NEGATION = /\b(?:neither|nor|never|not|no|none|cannot|can't|without|before|instead of|rather than)\b/iu;
+  const claims = (pattern) => spans.some((span) => pattern.test(span) && !NEGATION.test(span));
   for (const word of VERDICT_WORDS) {
     if (claims(new RegExp(`\\b${word.replace('-', '[- ]')}\\b`, 'iu'))) problems.push(`claims the verdict word "${word}"`);
   }
@@ -85,7 +93,11 @@ export function descriptionProblems(description, notice) {
   // that skill, so a description may not sell past it.
   const denied = /[Nn]ever (?:run )?`?gh pr (?:merge|ready)|refuses|grants no authority|stops at the draft|no phase of it proceeds/u
     .test(String(notice));
-  for (const [act, pattern] of [['merge', /\bmerges?\b/iu], ['mark ready', /\bmarks? (?:it )?ready\b/iu],
+  // The verb, not the noun: `pr-auto-merge`'s description names "the merge gate's answer", and "merge guard" and "a
+  // merge" appear across this surface as things talked about rather than done. Matching the bare word read every one of
+  // those as a claim, which is the same over-wide shape this helper was just corrected for in the other direction.
+  for (const [act, pattern] of [['merge', /\bmerges\b|\bmerge (?:it|them|this|the pull request)\b/iu],
+    ['mark ready', /\bmarks? (?:it |them |the pull request )?ready\b/iu],
     ['run unattended', /\bunattended\b/iu]]) {
     if (denied && claims(pattern)) problems.push(`claims it can ${act} while its notice denies it`);
   }

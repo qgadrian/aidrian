@@ -197,6 +197,8 @@ export function fold(rows) {
   const byKey = new Map();
   // Every `key` and `once` pair already recorded: a later row with the same pair is the same event.
   const events = new Set();
+  // Rows this fold would not take, counted so a reader hears about them. See the refusal below.
+  let refused = 0;
   const find = (id) => {
     let current = id;
     for (let hops = 0; alias.has(current) && hops < 100; hops += 1) current = alias.get(current);
@@ -220,7 +222,18 @@ export function fold(rows) {
     // Fails closed on the shape: a row whose id could carry shell syntax never becomes a lesson, so it can never be
     // listed, resolved, dispatched or substituted into a command. The inbox is a file, and this is the only path out of
     // it, so this is where the guarantee every id-bearing command depends on is actually made.
-    if (!safeId(row.id)) continue;
+    // Counted, not silent. Failing closed is right; vanishing without a word is not, in the one store whose purpose is
+    // that a problem is not lost and which every project on the machine writes into. `readRows` already returns the
+    // count of lines it could not parse, and this follows it: a count, never a per-row error and never the row's own
+    // contents, since another project wrote them. At zero it costs nothing and makes a future non-zero visible.
+    // A row with no id at all is a structurally incomplete row, not an id that failed the shape: it is skipped as it
+    // always was, and it is not counted below, because the count's line says an id was refused and that would be false
+    // of it. The torn and idless rows a reader can already see are `readRows`' own `skipped`.
+    if (typeof row.id !== 'string' || row.id === '') continue;
+    if (!safeId(row.id)) {
+      refused += 1;
+      continue;
+    }
     const event = row.event ?? (byId.has(row.id) || alias.has(row.id) ? null : 'add');
     if (event === 'add' && !byId.has(row.id) && !alias.has(row.id)) {
       const owner = typeof row.key === 'string' && byKey.has(row.key) ? find(byKey.get(row.key)) : null;
@@ -261,7 +274,7 @@ export function fold(rows) {
       if (lesson && !lesson.mergedInto) applyResolution(lesson, row, find, alias);
     }
   }
-  return { lessons: [...byId.values()], find };
+  return { lessons: [...byId.values()], find, refused };
 }
 
 function newLesson(row) {

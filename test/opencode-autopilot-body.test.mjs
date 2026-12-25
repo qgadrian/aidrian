@@ -64,28 +64,28 @@ test('the phase this body stops at is decided by a capability of this host, and 
   for (const id of named) assert.ok(offeredSkills.includes(id), `${id} is named by the shared steps and must be offered`);
 });
 
-// The work of each phase belongs to the skill that phase names, so this body coordinates and reports. The one command
-// it runs is the shared skill's own pre-run check, which the first version dropped while keeping the phases that push
-// and publish: this host answers `unknown` for push permission, so without it a run could reach the draft phase before
-// a refusal surfaced. It takes no argument - bare, it asks about the folder it runs in - so it is fixed text, and the
-// rule stays the exact list rather than a pattern over what a command may hold.
-const COMMANDS = ['aidrian push-preflight'];
+// It runs nothing. The work of each phase belongs to the skill that phase names, so this body coordinates and reports,
+// and running nothing is what makes an injected instruction unable to reach a shell by construction rather than by
+// rule. One round traded that for the shared skill's pre-run push check, and the trade was wrong on this host:
+// `pushPermission` answers `unknown` unconditionally (lib/hosts/opencode.mjs), so the command could only ever print
+// `unknown` and exit zero, and the "start no phase" branch written beside it was unreachable here. The body states
+// that the host cannot answer and names where the push is actually attempted, with no command at all.
+const COMMANDS = [];
 
-test('the delivered body runs only its one fixed pre-run command, and names none with a blank to fill', async () => {
+test('the delivered body runs no command, and names none with a blank to fill', async () => {
   const entry = await delivered();
   const lines = blocks(entry.content).flat().map(line => line.trim()).filter(Boolean);
-  assert.deepEqual(lines, COMMANDS, 'a command block holds something other than the permitted command');
-  for (const command of COMMANDS) {
-    assert.doesNotMatch(command, UNSAFE_IN_A_COMMAND, `${command} is not fixed text`);
-  }
-  // The shapes the shared step carries, each rejected: its own `--cwd <dir>` form is the one that would ask a model or
-  // a person to fill a path in.
-  for (const was of ['aidrian push-preflight --cwd <dir>', 'aidrian push-preflight --cwd "$PWD"',
-    'aidrian push-preflight --cwd $(pwd)']) {
-    assert.ok(!COMMANDS.includes(was), `${was} is not permitted`);
-    assert.match(was, UNSAFE_IN_A_COMMAND, `${was} would be rejected`);
-  }
-  assert.ok(shared().includes('aidrian push-preflight --cwd <dir>'), 'the shared skill really carries the argument form');
+  assert.deepEqual(lines, COMMANDS, 'a command block appeared in a body that must run nothing');
+  // The command the reversal removed, and the reason it could not do its job here: the answer is fixed, so neither the
+  // refusal branch nor the check itself could ever fire. Read from the adapter, so a host that starts answering for
+  // real fails this and the question is reopened deliberately.
+  const { default: opencode } = await import('../plugins/aidrian/lib/hosts/opencode.mjs');
+  assert.deepEqual(opencode.capabilities.pushPermission(), { answer: 'unknown' },
+    'this host answers unknown for push permission, whatever is asked of it');
+  assert.ok(!entry.content.includes('aidrian push-preflight'),
+    'the body names a check this host cannot answer, whose refusal branch cannot fire');
+  assert.ok(shared().includes('aidrian push-preflight --cwd <dir>'),
+    'the shared skill really carries the step, with the argument form that would need filling in');
   // A table is not a command block, and the body does carry one, so the absence above is not the absence of content.
   assert.match(body(), /^\| Phase \| On this host \|$/mu, 'the body still states what runs where');
   const named = codeSpans(entry.content)
@@ -136,8 +136,7 @@ const INVARIANTS = {
     phrases: ['Never run `gh pr merge`', 'Never run `gh pr ready`', 'a draft stays a draft',
       'the shared phase that marks it ready is not in this body'] },
   'no command construction': { why: 'every command is fixed text; nothing is substituted into one, by a model or a person', in: 'either',
-    phrases: ['It runs one command, before phase 1 and before anything else, and no other',
-      'there are no commands here to assemble', 'Run it bare', 'there is nothing to fill in',
+    phrases: ['This body runs no command at all', 'there are no commands here to assemble',
       'Never substitute a pull request reference, a repository, a host, a branch, a SHA or any other value into a',
       'Never hand over a\ncommand with a blank for anyone to fill'] },
   'the Human attends': { why: 'no question is parked for the run to answer later, because the run decides nothing alone', in: 'either',
@@ -177,11 +176,13 @@ const INVARIANTS = {
   'the takeover mode does not run here': { why: 'the shared skill accepts --continue, and nothing on this host can take over work under way', in: 'either',
     phrases: ['`--continue`', 'does not run here', 'keeps no transcript of the work under way',
       'and no\ncontinuation route', 'Report that it cannot run here and stop'] },
-  // Low 5: the shared skill's only pre-run check, dropped while the phases that push and publish were kept.
-  'the push preflight survives': { why: 'this host answers unknown for push permission, so the one pre-run check must still run and the run stops if it refuses', in: 'body',
-    phrases: ['aidrian push-preflight', 'before phase 1 and before anything else',
-      'answers `unknown` on this host rather than `allowed`', 'start no phase',
-      'tell the Human the line it printed'] },
+  // The push question, answered without a command: this host cannot say whether a push will be allowed, so the body
+  // says that and names where the attempt actually happens rather than running a check whose answer is fixed.
+  'the push question is named, not checked': { why: 'this host answers unknown unconditionally, so a pre-run check cannot fire; the body says so and names where the push is attempted', in: 'body',
+    phrases: ['cannot answer\nwhether a push will be allowed', 'answers `unknown` whatever it is asked',
+      'none whose refusal could fire', 'the first push happens inside phase 1',
+      'a refusal surfaces there, as that skill reports it',
+      'Do not run a check here whose answer is fixed'] },
 };
 
 test('every trust-boundary invariant is carried by an asserted phrase, in the text that must carry it', async () => {

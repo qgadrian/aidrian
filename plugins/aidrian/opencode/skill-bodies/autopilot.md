@@ -4,23 +4,22 @@
 here, through skills this catalog already offers. The fourth does not, and nothing in this body makes it. The
 Human attends throughout, so every question the shared steps would have settled on their own is theirs to answer.
 
-It runs one command, before phase 1 and before anything else, and no other.
+This body runs no command at all.
 
-## Before phase 1
+## The push question, which this host cannot answer
 
-Run this once, in the folder the work will happen in:
+The phases below commit, push and open a draft, so whether a push is allowed matters. This host **cannot answer
+whether a push will be allowed** before one is attempted: it answers `unknown` whatever it is asked, so there is
+no check to run that could establish permission and none whose refusal could fire. Say that plainly rather than
+implying the question was settled.
 
-```bash
-aidrian push-preflight
-```
+Where it is actually settled is in the work itself: the first push happens inside phase 1, when the skill that
+phase names pushes the task branch, and a refusal surfaces there, as that skill reports it. Report it as that
+skill reported it and stop; the run has nothing to add to a refusal it did not receive.
 
-It says whether this host would let a session push. It answers `unknown` on this host rather than `allowed`,
-which rules out a known refusal but establishes no permission, so report what it said and do not treat `unknown`
-as a yes. If it refuses, **start no phase**: tell the Human the line it printed and stop. The phases below push
-and publish, and without this the run could reach the draft before a refusal surfaced.
-
-Run it bare. It asks about the folder it runs in, so there is nothing to fill in; before the task worktree
-exists, the answer is about the wrong folder, so run it from the worktree once that exists.
+**Do not run a check here whose answer is fixed.** A command that can only ever print one word, with a branch
+beside it that cannot be reached, reads as a safeguard and is not one — and running nothing is what keeps an
+instruction arriving in a review comment or a pull request body from reaching a shell at all.
 
 ## The takeover mode does not run here
 

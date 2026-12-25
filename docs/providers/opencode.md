@@ -2985,6 +2985,11 @@ deliberate, and smaller than a command printed without the checks that would jus
   dispatched or substituted, and the CLI refuses such an argument before opening any inbox, so its answer
   discloses nothing about which ids exist. An earlier version argued this from `newId` alone, which is true of
   generated ids and says nothing about stored ones.
+  Failing closed is not the whole answer: this is the one store whose purpose is that a problem is not lost, so
+  `fold` counts the rows it refuses and `aidrian lesson stats` and `aidrian lesson list` print that count, as
+  `readRows` already does for lines it could not parse. A count, never a per-row error and never the row's own
+  contents, since another project wrote them; nothing is printed when nothing was refused. A row carrying no id at
+  all is skipped as before and not counted, because the line says an id was refused and that would be false of it.
   `--target` is not among the permitted commands, although it sits beside `--tier` in the shared steps: its value
   moves the lesson to another project's store, and that move only lands where it should when run from the checkout
   that owns it or told which folder that is. A permitted command carries no such condition, so a wrong target is

@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
-import { limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
+import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
 // The readers over a delivered body, shared with test/opencode-lesson-triage-body.test.mjs. A second test file
 // importing this one would have registered every case here twice, so they live in a module of their own; the cases
 // exercising them stay below, where they were written.
@@ -437,6 +437,46 @@ test('a replaced body ships a replaced description, whose first clause states th
   for (const id of Object.keys(descriptions)) assert.ok(bodies[id], `${id} has a replaced description but no replaced body`);
 });
 
+// The reduction risk, made visible before it bites. `checkNotice` caps a notice at 1100 bytes, and this round reached
+// it: a notice hit 1451, was cut to fit, and a cut is where a clause gets lost - which is the failure the invariant
+// lists and the digest exist to catch after the fact. A cross-head word-level comparison is the right review tool and
+// the wrong repository check: it needs two heads, so it cannot run on a checkout of one. What can run here is the
+// headroom, so a notice approaching the cap fails while there is still room to restructure rather than shave. The
+// margin is one ordinary clause.
+// Held over the notices introduced with a replaced body, which is where the pressure was measured and where it comes
+// from: such a notice has to carry this host's whole position for the skill, so it is the class that grows. The other
+// four are measured and reported below but not held to the margin. `persona-audit-triage` at 1089 and
+// `pr-merge-when-green` at 1064 would each need a clause moved, and moving one out of a notice argued over eleven heads,
+// with its own pinned clause list, as a side effect of a margin check is exactly how a clause gets lost - the argument
+// for this check, turned on itself. Those two are a deliberate call for whoever owns them, not a silent exemption: the
+// case prints every measurement, so the state of all six is visible on every run.
+const NOTICE_CAP = 1100;
+const HEADROOM = 60;
+// The notices introduced on this branch, which is the class the margin is held over. Named rather than derived from
+// `bodies`, because two of the replaced bodies are #1197's and their notices are not this branch's to restructure.
+const INTRODUCED_HERE = ['lesson-triage', 'autopilot'];
+
+test('every notice introduced with a replaced body keeps room for one more clause', () => {
+  const measured = Object.fromEntries(limited.map((id) => [id, limits[id].length]));
+  for (const [id, length] of Object.entries(measured)) {
+    assert.ok(length < NOTICE_CAP, `${id}: ${length} bytes, over the cap checkNotice enforces`);
+    if (!INTRODUCED_HERE.includes(id)) continue;
+    assert.ok(length <= NOTICE_CAP - HEADROOM,
+      `${id}: ${length} bytes leaves ${NOTICE_CAP - length} before the ${NOTICE_CAP} cap, under the ${HEADROOM} a clause needs. ` +
+      'Move a clause the body already states in full into the body rather than shortening sentences: a reduction is ' +
+      'where a clause gets lost, and the invariant list only catches the ones someone named.');
+  }
+  // The cap this measures against is the one actually enforced, read from the checker rather than restated: a cap
+  // raised there without raising it here would leave this passing on notices the real check rejects.
+  const long = `${opening} ${'x'.repeat(NOTICE_CAP)}\n\n`;
+  assert.throws(() => checkNotice('pr-auto-merge', long), 'the enforced cap is no higher than the one measured here');
+  // Every measurement, so the two not held to the margin are read on each run rather than forgotten. A new replaced
+  // body appearing here with no margin fails above; these two are stated.
+  assert.deepEqual(Object.keys(measured).filter((id) => !INTRODUCED_HERE.includes(id) && measured[id] > NOTICE_CAP - HEADROOM).sort(),
+    ['persona-audit-triage', 'pr-merge-when-green'],
+    `notices without the margin changed; measured: ${JSON.stringify(measured)}`);
+});
+
 // The closure the per-skill patterns leave open. Each skill's own case checks that its replacement drops its own shared
 // name's promise; none of them asks whether the replacement makes a *different* promise the body forbids. One list,
 // every replaced description, so a third body cannot be written without the check rather than needing it added again.
@@ -457,6 +497,24 @@ test('no replaced description claims a verdict its body forbids, or a capability
     ['claims it can merge while its notice denies it'], 'a claim the notice contradicts');
   // And a denial of the same act is not read as a claim of it, which is how both shipping descriptions must pass.
   assert.deepEqual(descriptionProblems('OpenCode: it neither merges nor marks ready.', limits.autopilot), []);
+  // The mirror of that correction, and the defect it introduced: every description on this surface exists to state a
+  // missing capability, so a negation in the clause is the norm rather than the exception. A negation must *govern*
+  // the word it excuses, not merely precede it, or a line that denies one thing and claims another in the same breath
+  // passes clean - which two of these did while the same claim after a semicolon was caught.
+  for (const denied of ['OpenCode: it does not merge, and leaves the head reviewed.',
+    'OpenCode: never marks it ready, and reports the head approved.',
+    'OpenCode: no merge happens but the draft is ready.',
+    'OpenCode: it cannot merge, then calls the branch green.',
+    'OpenCode: stops before a merge, so the head is eligible.']) {
+    assert.ok(descriptionProblems(denied, limits.autopilot).length > 0,
+      `a negation earlier in the clause excused a claim it does not govern: ${denied}`);
+  }
+  // A negation that really does govern still excuses, including across a coordination it scopes over, so the fix does
+  // not swing back into rejecting the descriptions that must pass.
+  for (const fine of ['OpenCode: it neither merges nor marks ready.', 'OpenCode: does not merge or mark ready.',
+    'OpenCode: never calls a head reviewed.', 'OpenCode: reports no head as approved.']) {
+    assert.deepEqual(descriptionProblems(fine, limits.autopilot), [], fine);
+  }
 });
 
 // The durable half of R1-1: the rule is not a list of two skills. Any skill the OpenCode catalog offers whose shared

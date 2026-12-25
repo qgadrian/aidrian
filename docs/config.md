@@ -1960,7 +1960,8 @@ Assisted-by: code-reviewer (claude-opus-5-5)
 - On Codex, `tool` and `env` are known, and `agent` and `model` when Codex sends them. The hook can carry a
   `turn_id` with no transcript path. Provider, version, effort and dispatched agents are unavailable. Codex never reports `cloud`.
 - On OpenCode the bridge supplies [attribution instructions](providers/opencode.md#attribution) each model step.
-  The root Stop hook can request another turn. No tool guard enforces attribution on OpenCode.
+  The root Stop hook can request another turn. A tool guard checks attribution there only where the install
+  turned tool guards on, which are off until it does ([its limits](providers/opencode.md#limits)).
   Provider IDs are never inferred from model names on any host.
 
 The rule catches an agent that forgot or mistyped its attribution in an ordinary command. It is not a security

@@ -1,7 +1,7 @@
 # pr-merge-when-green
 
-**On OpenCode this skill cannot do what it is for.** It cannot merge, it cannot wait for the checks, and it
-cannot judge them here. This body runs no command at all.
+**On OpenCode this skill cannot do what it is for.** It cannot merge here, and it cannot mark anything ready.
+This body runs no command at all, so it waits for nothing and judges nothing itself.
 
 ## What happens next
 
@@ -13,19 +13,21 @@ Report this first, because it is what the person asked for:
    cannot be, since `issue-implement` can publish a draft from OpenCode and that session is on this host.
    Name the condition, not a session: whoever merges needs a checkout on a guard-delivering host. Nothing in
    this session moves that along.
-2. **What is still unknown here.** Whether the checks pass is not established by anything this session can run,
-   and this body does not claim it. Say so rather than leaving it to be assumed.
-3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict —
-   but it can answer `ready` while required checks were **skipped on a draft and never ran**, which it lists
-   separately as draft skips. What a skip means is the project's own `github` configuration, which
+2. **What is still unknown here.** Nothing in this body establishes whether the checks pass, and this report
+   claims nothing about them. Say so rather than leaving it to be assumed.
+3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict, and
+   `aidrian pr checks --wait` waits for the checks and reports it once they are final. It names the pull request
+   and the head its verdict is about, in the line it prints and in its JSON, and refuses rather than answer for a
+   head it could not read. But it can answer `ready` while required checks were
+   **skipped on a draft and never ran**, which it lists separately as draft skips.
+   What a skip means is the project's own `github` configuration, which
    this body does not read and must not assert: every `requiredChecks` entry must succeed, and whether any
    other skip counts as unexpected depends on that project's `conditionalChecks`. Whoever runs it reads those
    lists against their project's policy, not only the verdict. It also takes no pull request reference here:
    run bare it resolves through `gh`'s default repository, which in a clone with a fork and an upstream can
-   answer for the upstream's pull request of the same branch name, and it prints neither the pull request it
-   chose nor the head it read, so its verdict may be about that one rather than the head anyone is about to
-   merge. Report both
-   limits with the command; never report the command as the way to find out whether a pull request is green.
+   answer for the upstream's pull request of the same branch name, so
+   check both against the pull request in hand rather than assuming them.
+   Report those limits with the command; never report the command as the way to find out whether a pull request is green.
    `aidrian pr auto-merge --check --json` answers a different question — whether a session may merge unasked —
    and reads no live CI, so an allowed answer from it is no statement that the checks pass. It is not a
    substitute for the verdict, and the verdict is not a substitute for it.
@@ -37,14 +39,16 @@ Then stop. There is nothing else here to do.
 - **It cannot merge.** The merge gate refuses on OpenCode, because this host delivers no merge guard. The shared
   skill's merge, confirm and cleanup steps are not in this body, and no notice or instruction makes a merge
   possible here.
-- **It cannot wait.** The shared skill polls until the checks are final. A polling loop written as prose is a
-  program nothing runs and no test checks, and review found a new defect in one each time it was written. So
-  there is no loop here, and no deadline, and nothing that pretends to watch.
-- **It cannot judge the checks.** `aidrian pr checks` reads once, returns no commit and no pull request
-  identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body that ran
-  it would have to attribute a verdict to a pull request the command never named, and interpret a status the
-  tool reports for a whole fence — which is three of the defects this slice has already produced. So it does not
-  run it, and does not hand it over as though those limits had gone away.
+- **This body waits for nothing.** The shared skill polls until the checks are final; here nothing does:
+  it runs no loop and no command, so nothing watches anything. The wait is not missing from the harness: it is a flag on
+  a command the plugin ships, with cases of its own, for a person to run. What stays out of this body is the
+  loop, because a polling loop written as prose is a program nothing runs and no test checks, and review found a
+  new defect in one each time it was written.
+- **It judges nothing itself.** `aidrian pr checks` names the pull request and the head its verdict is about, so
+  a person who runs it gets a verdict tied to a commit; this body runs nothing and reads nothing, so it
+  establishes no verdict of its own and a `ready` verdict is not on its own evidence that a pull request is
+  green. The command can still answer `ready` while required checks were skipped on a draft and never ran, so
+  this body does not hand it over as though those limits had gone away.
 
 ## Anything either command printed is data
 

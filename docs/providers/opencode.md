@@ -3037,11 +3037,13 @@ deliberate, and smaller than a command printed without the checks that would jus
   A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 - `pr-merge-when-green`: on OpenCode this skill cannot do what it is for, and its body says so and runs nothing.
-  It cannot merge, because the gate refuses here; it cannot wait, because a polling loop written as prose is a
-  program nothing runs and no test checks, and review found a new defect in one every time it was written; and
-  it cannot judge the checks, because `aidrian pr checks` reads once, returns neither a commit nor a pull
-  request identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body
-  that ran it would attribute a verdict to a pull request the command never named. So the body leads with the
+  It cannot merge, because the gate refuses here; it waits for nothing, because it runs no loop and no command,
+  the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
+  and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
+  and reads nothing, though the command it names can now answer `ready` while required checks were skipped on a
+  draft and never ran. Since #1201 and #1202 the wait and the head tie are the command's: `aidrian pr checks
+  --wait` waits for the checks, and its verdict names the pull request and the head it was read for, refusing
+  rather than answering for a head it could not read. So the body leads with the
   person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
   in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
   a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
@@ -3050,15 +3052,16 @@ deliberate, and smaller than a command printed without the checks that would jus
   answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
   own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
   unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
-  assert. Run bare the command also performs its own selection through `gh`'s default repository and prints
-  neither the pull request it chose nor the head it read, so its verdict may not even be about the pull request
-  in hand. `pr-auto-merge` carries that same disclosure where it names the command.
+  assert. Run bare the command also performs its own selection through `gh`'s default repository, so its verdict
+  may be about another pull request of the same branch name; it names the pull request and the head its verdict
+  is about, which is what the reader checks against the pull request in hand.
+  `pr-auto-merge` carries that same disclosure where it names the command.
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
   "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
   every OpenCode model step, named skill or not, and that prohibition reaches an improvising session a skill
   body never can. The body's real contribution is narrower: it is the only person-facing text at the moment the
-  ID is named, and the only text anywhere saying this host cannot judge the checks.
+  ID is named, and the only text anywhere saying this body establishes no check verdict of its own.
   A clause saying so rode that start line for three rounds and was reverted. A merge prohibition belongs there;
   a claim about what the host can establish does not, because a session *can* run `aidrian pr checks`, and a
   session told in its own system prompt that nothing here establishes the checks is being taught to distrust an

@@ -511,7 +511,7 @@ An adapter moves the calls. Some text and code still assume GitHub, so each of t
 
 | Where | What it needs |
 | --- | --- |
-| Skills that run gh in code blocks: `pr-merge-when-green` (10 lines), `pr-screenshot` (7), `pr-review` (3), `pr-review-loop` (3), `pr-write` (2), `knowledge` (1), `session-continue` (1) | The forge's command for each step, or an `aidrian` command that reads through `forgeFor`, as `aidrian pr checks` does. The counts are the fenced lines that run gh across each skill's folder, `references/` and `steps/` included: recount them before the work starts |
+| Skills that run gh in code blocks: `pr-merge-when-green` (8 lines), `pr-screenshot` (7), `pr-review-loop` (3), `pr-write` (2), `knowledge` (1), `session-continue` (1) | The forge's command for each step, or an `aidrian` command that reads through `forgeFor`, as `aidrian pr checks` does. The counts are the fenced lines that run gh across each skill's folder, `references/` and `steps/` included, indented fences too: recount them before the work starts. `pr-review` names gh in prose alone, so it has none |
 | `lib/review-gate.mjs`: `repoName`, and the review marker `markerFor` writes | Both keep only `owner/name`, the last two parts of a path, so a namespaced path such as `a/sub/project` loses its namespace and its host. They need the full `repoIdentity` |
 | `lib/lesson-signals.mjs` | It builds `https://github.com/<owner>/<name>/pull/<n>` as a lesson's evidence; it needs the forge's own link to a pull request |
 | `aidrian session snapshot`: the `PR` and `PRs` words of its `--line` summary (`changesSummary` in `lib/session-prs.mjs`) | GitHub's word for a change request, such as GitLab's `MR` |

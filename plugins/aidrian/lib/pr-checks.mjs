@@ -1,5 +1,9 @@
-// `aidrian pr checks`: one line and an exit code for a pull request's checks, so a watch loop costs one line per poll
-// instead of the whole check table. The policy comes from config.json `github`:
+// `aidrian pr checks [PR] [-R owner/repo] [--head SHA] [--wait [--timeout-sec N] [--interval-sec N]] [--json]`: one line
+// and an exit code for a pull request's checks, so a watch loop costs one line per poll instead of the whole check
+// table. The line and the `--json` object name the pull request and the head the verdict is about, read before the
+// rows: a verdict always belongs to a commit a read of this command established, never to one a caller's shell read
+// left empty. With `--wait` the command polls while the verdict is pending, every `--interval-sec` (30 by default) up
+// to `--timeout-sec` (840 by default), so no skill writes that loop as prose. The policy comes from config.json `github`:
 //   - FAILURE, TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE, or an unknown terminal state: failing.
 //   - CANCELLED: failing, unless the name contains an `ignoreCancelledChecks` entry (a routine cancel, such as a
 //     preview deploy skipped by an ignored build); those are listed as skipped.
@@ -16,8 +20,9 @@
 // The policy is this checkout's, so `-R` may name only a repository that is a remote of this checkout, by its host and
 // full path (namesRemote; a bare `owner/repo`, an SSH alias remote, or a local remote compares the path alone): for a
 // pull request in another repository, run the command from that repository's checkout.
-// Exit 0 ready, 1 failing, 2 pending, 3 error (gh missing, no pull request, unreadable output, another repository, or a
-// config.json with errors).
+// Exit 0 ready, 1 failing, 2 pending, 3 error (gh missing, no pull request, unreadable output, another repository, a
+// config.json with errors, a head no read established, or a head that moved while the checks were read). The two head
+// reasons are worded apart, so a caller retries the moving branch and stops on the unreadable one.
 
 import { forgeFor, remoteIdentity, repoIdentity } from './forges/index.mjs';
 import { runGit } from './git.mjs';
@@ -25,6 +30,11 @@ import { runGit } from './git.mjs';
 const NON_TERMINAL = new Set(['IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED']);
 const HARD_FAIL = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 const EXIT_BY_VERDICT = { ready: 0, failing: 1, pending: 2 };
+const SHA = /^[0-9a-f]{40}$/u;
+// A foreground Claude Code Bash call stops at 900 s, as `aidrian pr ready-wait` reads it; the poll matches the 30 s the
+// merge steps polled by hand.
+export const WAIT_DEFAULTS = Object.freeze({ timeoutSec: 840, intervalSec: 30 });
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The rows that still speak for the head, before any policy: a row from an older run of the same workflow file and event
 // than the newest one listed is from a superseded run, such as the run started while the pull request was a draft, and a
@@ -79,24 +89,77 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
   return { verdict: 'ready', reason: [`${passed} pass`, ...notes].join('; '), ...lists };
 }
 
-// [PR] [-R owner/repo] [--json]. `-R` needs an explicit number: a branch lookup in another repository is ambiguous.
+// [PR] [-R owner/repo] [--head SHA] [--wait] [--timeout-sec N] [--interval-sec N] [--json]. `-R` needs an explicit
+// number: a branch lookup in another repository is ambiguous. Every value is checked here, at the argument it arrives
+// on and before any forge call, so a value no read of the caller's established - an empty `--head` from a `gh pr view
+// -q` whose status was dropped, say - is a usage error rather than something gh is asked about.
 export function parseCliArgs(argv) {
-  let repo = null;
-  let usage = null;
+  const options = { repo: null, head: null, wait: false, usage: null, ...WAIT_DEFAULTS };
   const rest = [];
   for (let i = 0; i < argv.length; i += 1) {
-    const inline = argv[i].startsWith('--repo=');
-    if (!inline && argv[i] !== '-R' && argv[i] !== '--repo') {
-      rest.push(argv[i]);
-      continue;
-    }
-    const flag = inline ? '--repo' : argv[i];
-    repo = inline ? argv[i].slice('--repo='.length) : argv[++i] ?? null;
-    // A missing value, or the next flag taken for one, is a usage error, not this checkout's repository.
-    if (!repo || repo.startsWith('-')) usage ??= `${flag} needs owner/repo`;
+    const arg = argv[i];
+    const cut = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const [flag, inline] = cut > 0 ? [arg.slice(0, cut), arg.slice(cut + 1)] : [arg, null];
+    const value = () => inline ?? argv[++i] ?? null;
+    if (flag === '-R' || flag === '--repo') {
+      options.repo = value();
+      // A missing value, or the next flag taken for one, is a usage error, not this checkout's repository.
+      if (!options.repo || options.repo.startsWith('-')) options.usage ??= `${flag} needs owner/repo`;
+    } else if (flag === '--head') {
+      options.head = String(value() ?? '').toLowerCase();
+      if (!SHA.test(options.head)) options.usage ??= '--head needs a 40-character commit SHA';
+    } else if (flag === '--timeout-sec' || flag === '--interval-sec') {
+      const seconds = Number(value());
+      if (Number.isFinite(seconds) && seconds > 0) options[flag === '--timeout-sec' ? 'timeoutSec' : 'intervalSec'] = seconds;
+      else options.usage ??= `${flag} needs a number of seconds above 0`;
+    } else if (flag === '--wait') options.wait = true;
+    else rest.push(arg);
   }
-  const unknown = rest.find((arg) => arg !== '--json' && !/^#?\d+$/.test(arg));
-  return { repo, asJson: rest.includes('--json'), prNumber: rest.find((arg) => /^#?\d+$/.test(arg))?.replace('#', '') ?? null, unknown, usage };
+  const other = rest.find((arg) => arg !== '--json' && !/^#?\d+$/.test(arg));
+  // A URL or `owner/repo#n` is a shape a person copies: name what the command takes instead of calling it unknown.
+  if (other !== undefined && /^(?:https?:\/\/\S+\/pull\/\d+|[^\s/]+\/[^\s/]+#\d+)/u.test(other)) {
+    options.usage ??= 'the pull request must be a number here: pass its number, and -R <owner>/<repo> for another checkout';
+  }
+  return { ...options, asJson: rest.includes('--json'), prNumber: rest.find((arg) => /^#?\d+$/.test(arg))?.replace('#', '') ?? null, unknown: other };
+}
+
+// The pull request's number and head as `{ number, sha }`, or `{ error }` saying which read failed and what it lacked:
+// gh's own first line, or the field it did not give. A head the read did not return is no head (docs/review.md#merge-trust),
+// so nothing downstream may read an empty value as an answer.
+export function headReader(forge, prNumber, repo) {
+  return () => {
+    let view;
+    try {
+      view = forge.change(prNumber ?? undefined, 'number,headRefOid', { repo });
+    } catch (error) {
+      return { error: String(error?.message ?? error).split('\n')[0] };
+    }
+    const sha = String(view?.headRefOid ?? '').toLowerCase();
+    if (!SHA.test(sha)) return { error: 'gh gave no 40-character commit SHA' };
+    if (!Number.isInteger(view?.number)) return { error: 'gh gave no pull request number' };
+    return { number: view.number, sha };
+  };
+}
+
+// The verdict over the pull request's check rows as `{ result }`, or `{ error }`. Only a skip can read differently on a
+// draft, so the pull request is read only then. A view that fails reads as not a draft: the strict rules.
+export function verdictNow(forge, prNumber, repo, github) {
+  let rows;
+  try {
+    rows = forge.checks(prNumber, { repo });
+  } catch (error) {
+    return { error: `could not read the checks with gh (${String(error?.message ?? error).split('\n')[0]})` };
+  }
+  if (!Array.isArray(rows) || rows.length === 0) return { error: 'gh returned no checks for this pull request' };
+  let draft = false;
+  if (rows.some((row) => String(row.state ?? '').toUpperCase() === 'SKIPPED')) {
+    try {
+      draft = forge.change(prNumber ?? undefined, 'isDraft', { repo })?.isDraft === true;
+    } catch {
+      draft = false;
+    }
+  }
+  return { result: computeVerdict(rows, github, { draft }) };
 }
 
 // One remote URL as `{ host, path }` to match a `-R` value against, or null. `host` is null when the remote names
@@ -151,43 +214,58 @@ export function checkoutRemotes(cwd) {
   return [...new Set(stdout.split('\n').filter(Boolean).map((line) => remoteKey(line.split(/\s+/)[1] ?? '')).filter(Boolean))];
 }
 
-// The CLI body. `forge` and `remotes` are the test seams: the forge facade, and () → checkoutRepos.
-export function runChecks(
+// What is wrong with the arguments, before anything is asked of the forge, or null: a usage error from parseCliArgs, an
+// argument it did not read, and a `-R` this checkout has no remote for, whose config.json would then not be the policy.
+export function argumentProblem({ usage, unknown, prNumber, repo }, remotes) {
+  if (usage) return usage;
+  if (unknown) return `unknown argument: ${unknown}`;
+  if (repo && !prNumber) return '-R/--repo needs an explicit pull request number';
+  if (repo && !namesRemote(repo, remotes())) {
+    return `${repo} is not a remote of this checkout, and the check policy comes from this checkout's config.json: ` +
+      `run aidrian pr checks from a checkout of ${repo}`;
+  }
+  return null;
+}
+
+// The CLI body. `forge` and `remotes` are the test seams: the forge facade, and () → checkoutRepos; `sleep` and `now`
+// are the wait's clock. The head is read before the rows, and again only when the verdict would be `ready`, since a
+// failing or a pending verdict ends no merge: that keeps one extra gh read a call, and two on the call that lands.
+export async function runChecks(
   argv,
   config,
   forge = forgeFor(undefined),
   remotes = () => checkoutRepos(process.cwd()),
+  { sleep = pause, now = Date.now } = {},
 ) {
-  const { prNumber, repo, asJson, unknown, usage } = parseCliArgs(argv);
+  const options = parseCliArgs(argv);
+  const { prNumber, repo, asJson } = options;
   const fail = (message) => {
     console.error(`error: ${message}`);
     return 3;
   };
-  if (usage) return fail(usage);
-  if (unknown) return fail(`unknown argument: ${unknown}`);
-  if (repo && !prNumber) return fail('-R/--repo needs an explicit pull request number');
-  if (repo && !namesRemote(repo, remotes())) {
-    return fail(`${repo} is not a remote of this checkout, and the check policy comes from this checkout's config.json: ` +
-      `run aidrian pr checks from a checkout of ${repo}`);
-  }
-  let rows;
-  try {
-    rows = forge.checks(prNumber, { repo });
-  } catch (error) {
-    return fail(`could not read the checks with gh (${String(error?.message ?? error).split('\n')[0]})`);
-  }
-  if (!Array.isArray(rows) || rows.length === 0) return fail('gh returned no checks for this pull request');
-  // Only a skip can read differently on a draft, so the pull request is read only then. A view that fails reads as not a
-  // draft: the strict rules.
-  let draft = false;
-  if (rows.some((row) => String(row.state ?? '').toUpperCase() === 'SKIPPED')) {
-    try {
-      draft = forge.change(prNumber ?? undefined, 'isDraft', { repo })?.isDraft === true;
-    } catch {
-      draft = false;
+  const moved = (from, to) => fail(`the head moved while the checks were read (${from} → ${to})`);
+  const problem = argumentProblem(options, remotes);
+  if (problem) return fail(problem);
+  const head = headReader(forge, prNumber, repo);
+  const first = head();
+  if (first.error) return fail(`the head could not be read (${first.error})`);
+  if (options.head && options.head !== first.sha) return moved(options.head, first.sha);
+  const deadline = now() + options.timeoutSec * 1000;
+  for (;;) {
+    const read = verdictNow(forge, prNumber, repo, config.github);
+    if (read.error) return fail(read.error);
+    const { result } = read;
+    if (result.verdict === 'pending' && options.wait && deadline - now() > options.intervalSec * 1000) {
+      await sleep(options.intervalSec * 1000);
+      continue;
     }
+    if (result.verdict === 'ready') {
+      const again = head();
+      if (again.error) return fail(`the head could not be read (${again.error})`);
+      if (again.sha !== first.sha) return moved(first.sha, again.sha);
+    }
+    const named = { ...result, number: first.number, head: first.sha };
+    console.log(asJson ? JSON.stringify(named) : `${result.verdict}: ${result.reason} (#${first.number} head ${first.sha})`);
+    return EXIT_BY_VERDICT[result.verdict];
   }
-  const result = computeVerdict(rows, config.github, { draft });
-  console.log(asJson ? JSON.stringify(result) : `${result.verdict}: ${result.reason}`);
-  return EXIT_BY_VERDICT[result.verdict];
 }

@@ -69,10 +69,10 @@ const skills = {
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: '768c0f7f37f1a2913d6cb902e0fb5335090f294118e392e7b96fe9040996b024' },
+    delivered: '33316a29eaa0d54463669697a69befba0cc642c082561e5edff730ebeea7124c' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
-    shared: '97358e29e9e76eff5890104b3ac49c18848c5e9d5922007e98e99ea458b9e50c',
-    delivered: '774fc94e9e6a2c2a84462eaddef5aa4c6dba529dac33107655a2427ef7a64a84' },
+    shared: '879b75fa9dc8c3d7a9faab99c5cbc9aeb55d92839d23aac7660728640bb0bd10',
+    delivered: 'bd24260965e6cb9729a5610e99611c917298810ec1c9e514e02dca75d6149633' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
     shared: '3ed1fd5a8a6b1bb70f18b8e1e4a3dff226110bab7026422cd287bf92711ac5d5',
     delivered: '10fd6f5b23f6aed3e551dec58115e45c9b9787ec07eb92fb99bb930b4fb2d99b' },
@@ -137,8 +137,8 @@ This skill cannot merge on OpenCode and has no step that would.`,
   'pr-merge-when-green': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
 Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge --check --json\`
 refuses here, and on this host the skill cannot do what it is for.
-The body below replaces the shared steps and runs no command at all: it cannot merge, cannot wait, and cannot
-judge the checks here. Report the next step first, then those three facts, and stop.
+The body below replaces the shared steps and runs no command at all: it cannot merge or mark ready here, and it
+waits for nothing and judges nothing itself. Report the next step first, then those three facts, and stop.
 A merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens in a session there,
 not necessarily the one that opened the pull request and never one here.
 Never run \`gh pr merge\`, never print one for anyone else, and never hand over a command with a blank to fill.

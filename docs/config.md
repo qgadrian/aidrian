@@ -3669,11 +3669,23 @@ When a changed file, a removed one included, matches one of an entry's `paths`, 
 shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
 checkout. A test there that is no file, or that the default `npm test --` does not load, such as a `.ts` one, stops the command
 with exit 2, so a rule never guards nothing in silence. Each entry runs before every push that matches it: give `**` only tests that take about a second.
+A rule matches a path of the change, so one whose `paths` name a file the change does not hold, such as a path a commit
+edited and a later one restored ([Push first](hooks.md#push-first)), never fires: name the file that can break the test,
+or `**`.
 
 `testing.changedLimit` caps how many test files `aidrian test changed` runs, for a suite where one common file brings
 half of the tests ([Push first](hooks.md#push-first) gives the order). The test files the change edits, the ones
-`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit. Set it only where CI runs the whole suite on every
-pushed head, since a test past the limit then fails there and not before the push.
+`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit.
+Set it only where CI runs the whole suite on every pushed head, since a test past the limit then fails there and not
+before the push.
+The tests of the change the unpushed part also selects, read against the branch's remote copy, run past the limit
+too, and come first where two are equally close: the limit then never drops a test because a commit the branch already
+pushed selects one of the same closeness. It promises that and no more; which tests the change holds at all is the base's
+doing ([Push first](hooks.md#push-first) names the one case it leaves uncovered). With `--base` the caller named the
+comparison, so no commit outside it ranks a file and this pass does not run.
+A run that left one out says so, with how many and that `--all` runs them, beside the base it read.
+It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone,
+so which files it left is the difference between `--list` and `--list --all`.
 
 ## Session snapshot
 

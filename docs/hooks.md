@@ -3263,7 +3263,12 @@ the whole time. So a project can make a full suite wait for the push. With confi
 0 (0, the default, turns the rule off), a command of [`testing.fullSuite`](config.md#testing), as written with no more
 arguments, is refused while the branch it runs on has a remote copy that lacks a commit older than that many minutes.
 The remote is the branch's push remote, else `remote.pushDefault`, else its upstream's remote, else `origin`; a branch
-with no remote copy is not judged.
+with no remote copy is not judged, and a copy git reports as broken, or one behind a ref file the session may not read,
+is a branch with no copy, by the rule the selection reads it by below. Neither is a folder whose git state the rule
+could not read, and only that folder: a line that runs a suite in two folders is still judged in the other one. One read
+is an exception: a git call that had to be stopped holds back every later call of that process that sets no time of its
+own, so after one of those the rule judges no folder of the line at all, and the command runs. A call stopped under a
+time it set for itself holds back nothing.
 The deny says to push, let CI run the suite, run a reviewer's re-check on the pushed head beside CI, and run locally
 only the test files the change touches:
 
@@ -3274,10 +3279,42 @@ aidrian test changed --all      # past testing.changedLimit too
 aidrian test changed --base origin/main
 ```
 
-`aidrian test changed` reads the change against `--base`, else the branch's remote copy, else its merge base with the
-default branch on `origin`, uncommitted and untracked files included. It counts from where the branch left that base, so
-what others merged there since selects no test.
-A remote copy at HEAD, as on a branch just pushed, holds the whole change, so the merge base is the base there, else that copy.
+`aidrian test changed` reads the change against `--base`, else its merge base with the default branch on `origin`,
+uncommitted and untracked files included. It counts from where the branch left that base, so
+what others merged there since selects no test, and a commit the branch already pushed is part of the change as much as
+an unpushed one: CI runs the whole suite on the pushed head, and this command stands in for that suite.
+The change is the checkout's net difference from that base, a diff of two trees and not a walk of the commits between
+them, so a file one commit edited and a later one restored differs from neither tree and selects no test, with `--all` too.
+The branch's own remote copy is the base where that default branch shares no commit with HEAD at all, as on a branch of
+unrelated history, an orphan branch, a shallow checkout, or one whose `origin/<default branch>` was never fetched: an
+unrelated tree is no base, since comparing against it selects unrelated tests and misses the ones the change needs.
+The copy serves there as it is, with no ancestry between it and the checkout in view, as a shallow checkout holding both
+trees gives: it is the same line of work either way, and git compares the checkout with the pushed tree whether or not it
+can see how they are joined. With no remote copy either, the command reads no change and says to pass `--base`.
+Those are the bases for an answer git gave. A read git could not finish at all, as a missing object or a call that timed
+out leaves, is no answer: the command exits 2 there rather than fall to a narrower base, or to none, and report an
+ordinary selection. An ancestry question it could not answer is one. A ref whose commit object git cannot read is
+another, told apart from a ref that is not there by resolving the name on its own, which needs no object: git refuses to
+peel either with the same answer, so a pruned object would otherwise read as a default branch that was never fetched and
+hand the base to the pushed copy. A lookup of the branch's own remote copy that git could not finish is the third.
+The status git exits with is its answer, and the only thing read as one: a base that is not there is the status git
+gives for a name it has nothing for, whatever it also wrote on stderr, where its own warnings go and where `GIT_TRACE`
+and its relatives put a line for every call. A read that never finished carries no status at all and is no answer.
+Every state git answers for that way counts as a name holding nothing, and more than one of them is a state of the
+repository rather than a name it lacks: a ref git reports as broken, one whose file holds no commit id or a dangling
+symref, and a ref file or a folder on the way to it below `.git/refs` that the session may not read, which git reports
+nothing about at all. No answer separates those from a name the repository does not hold: `rev-parse` and
+`show-ref --verify` answer the same for each, and a look at the ref's file would be wrong wherever refs are not files.
+So on a repository damaged or closed off in one of those ways the pushed copy becomes the base. `.git/refs` itself
+unreadable is not among them: the repository is then not found, and that is a read the command refuses.
+Every run names the commit it compared against, the fork point of the base it was given and not that ref's tip, so
+`--base` is only for a change against something else, such as another branch's head; a revision a caller names is the
+comparison it asked for, with no shared history too.
+Where HEAD and that base have more than one best common ancestor, as criss-cross merges leave, the base is the revision
+itself: git refuses `diff --merge-base` there, and nothing says which ancestor to pick. That is a different comparison,
+not a wider one. It counts what others merged into that branch since, and it can also be smaller: where both tips changed
+a file to the same contents after the ancestors, the checkout does not differ from the tip in that file, so its test is
+left out, `--all` included, where a comparison with either ancestor would select it.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
 extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
@@ -3301,7 +3338,32 @@ closest to the change first: the test files it edits and the ones `testing.chang
 after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
 reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
 runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
-takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit. The command says how many it left to CI, and `--all` runs every one.
+takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit.
+The tests of the change the unpushed part also selects, read against the branch's remote copy, run past the limit
+too, and come before the rest where two are equally close: a test of a commit pushed days ago would otherwise take the
+place of one the next push adds, and the local run would be short of exactly the test the push needs. So the limit never
+drops a test of the change in favour of one only an already-pushed commit selects, and a selection it touched says so.
+That is the limit's whole promise. What the change holds is the base's doing, by the rule above: the change counts from
+where the branch left the base, so a file that does not differ from the base selects no test. A file the branch changed
+and changed back is that rule applied to the branch's own commits — it stands where it did when the branch started, so
+nothing about it is being pushed. Its test is not selected, `--all` included, and no notice names it, because no limit
+left it out. To see it: push a commit that changes a source file, restore that file to the base's contents, and commit
+again. **A path restored to the base's contents selects nothing**, so a run that names no test for a file you remember
+touching is this rule, not a broken selection; `aidrian test changed --base <the pushed copy>` shows the other comparison.
+One narrowing comes with it, where the restored file itself costs nothing: a test that names only that path, and is
+broken by a different file the branch did change, was selected against the pushed copy and is not selected now.
+[`testing.changedAlso`](config.md#testing) pins such a test, but a rule fires on a path of the change: one whose `paths`
+name only the restored path never fires, since that path is not in it. Give the rule the file that can break the test —
+one the branch did change, so the diff holds it — or `**`, which fires on any change at all.
+Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
+commit outside it ranks a file. Where git cannot look the remote copy up, or cannot read the change against it, as when
+the ref is pruned between the lookup and the diff, the command exits 2 rather than run a selection short of this
+protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to protect. A copy git
+reports as broken is a branch without one, by the rule above, so the selection is the one the integration branch gives
+on its own, and under a cap a test of an already-pushed commit can take the place of an unpushed one there.
+The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
+runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
+Which files it left out is the difference between `--list` and `--list --all`.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

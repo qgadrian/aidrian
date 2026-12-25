@@ -51,6 +51,27 @@ export function pendingObligation(store, session, evidence, { now = Date.now() }
   return seenBy(store, session, now).some((each) => same(each, obligation)) ? null : evidence;
 }
 
+// The obligations `session` was already told about that the obligation `evidence` names does not supersede: those of
+// another pull request, one for each, the one the session was told of last. A send-back that names a new obligation
+// names these beside it, so one that is blocked, and that the session stopped working on, is not forgotten by the one
+// reminder it ever got (lib/stop-review-loop.mjs). No settlement signal exists to read, so none of them is known to be
+// unfinished: the send-back asks for the same recheck of each rather than claiming it is still open. A later stage or
+// head of the same pull request is that pull request's current obligation, so the two never stand side by side.
+// The order is the record's, which is append-ordered, at each pull request's last entry, so the one named longest ago
+// and never settled comes first. Reads only, and an empty list wherever the record is empty, refused, unreadable or
+// another session's: a sibling is only ever named in a send-back a new obligation already earned.
+export function blockedSiblings(store, session, evidence, { now = Date.now() } = {}) {
+  const obligation = obligationOf(evidence);
+  if (!obligation) return [];
+  const byPull = new Map();
+  for (const each of seenBy(store, session, now)) {
+    if (each.pr === obligation.pr) continue;
+    byPull.delete(each.pr);
+    byPull.set(each.pr, each);
+  }
+  return [...byPull.values()];
+}
+
 // Records the obligation `evidence` names as one `session` has now been told about, so no later idle names it again.
 // Returns the file, or null when it records nothing: evidence that names no obligation, one already recorded, a refused
 // store, or a write the disk refuses, which leaves the obligation owed rather than costing the turn its send-back.

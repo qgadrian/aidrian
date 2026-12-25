@@ -2700,7 +2700,9 @@ On a host with no transcript to read, the review step reaches the hook as the pa
 which carries the stage, the pull request and the commit and nothing else. Each such obligation sends the turn back
 once: the [continuation object](#the-continuation-object) records it in the project's continuation store, so the same
 evidence after the host's own process restarted, or after the session resumed, adds no second send-back. A changed
-commit, a changed stage or another pull request is its own obligation and is still named.
+commit, a changed stage or another pull request is its own obligation and is still named. That send-back also names
+the pull requests the session was told of earlier and this obligation does not supersede, by number, so one the session
+stopped working on is not left with the single reminder it got.
 
 ### The continuation object
 
@@ -2718,9 +2720,23 @@ on a host with no transcript from the turn's last message alone, ends the turn w
 next idle still names it. The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
 together; the record backs that answer across a restart rather than replacing it.
 
+A send-back a new obligation earns names the blocked siblings beside it: one entry a pull request, each as the session
+was last told of it, oldest mention first, and never the pull request of the step itself, whose later stage or commit
+supersedes its own earlier entry. Only numbers are named, no commit and no stage, and nothing is recorded for a sibling,
+which is in the record already. No settlement signal exists to read, so none of them is known to be unfinished and the
+sentence asks for the same recheck of each rather than calling it open. A sibling adds no send-back of its own: an
+obligation already recorded reaches the check as null, so a stop with nothing new owed stays quiet.
+
+Compaction needs no mechanism of its own, and gets none. The record lives in the store rather than the transcript, so it
+survives a compaction that drops the review result at the source; what compaction costs is the session's own memory of
+an obligation the record calls told. Reviving it on a compaction would make the object announce rather than suppress,
+and no compaction signal reaches this hook to key that on. The blocked siblings cover the case instead: the next
+obligation's send-back names the earlier ones again.
+
 The object holds no owner. Discharging a review obligation needs an agent dispatch, and a session cannot dispatch an
 agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a
-coordinator by hand.
+coordinator by hand. Two behaviours stay out for want of evidence: a child's obligation, which needs a `SubagentStop`
+payload no host here supplies, and cancellation, which has no settlement signal to read.
 
 ## Merge hand-back check
 

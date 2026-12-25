@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { OBLIGATION_CAP, obligationOf, pendingObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
+import { blockedSiblings, OBLIGATION_CAP, obligationOf, pendingObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
 import { openStore, readReviewNote } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -84,6 +84,31 @@ test('reading an obligation records nothing', (t) => {
   }
 });
 
+test('the obligations a new one does not supersede come back in its order', (t) => {
+  const state = base(t, 'aidrian-continuation-siblings-');
+  const siblings = (evidence) => blockedSiblings(store(state), 'ses_root', evidence).map((each) => each.pr);
+  const evidence = { kind: 'dispatch', pr: 42, head: HEAD };
+  // Nothing was recorded yet, so the first obligation of a session has no sibling.
+  assert.deepEqual(siblings(evidence), []);
+  take(state, 'ses_root', evidence);
+  take(state, 'ses_root', { kind: 'dispatch', pr: 7, head: HEAD });
+  // The record's own order, so the one named longest ago comes first, and the pull request of the obligation asked
+  // about is never its own sibling.
+  assert.deepEqual(siblings({ kind: 'dispatch', pr: 43, head: HEAD }), [42, 7]);
+  assert.deepEqual(siblings({ kind: 'dispatch', pr: 7, head: OTHER }), [42]);
+  // A later stage or head of the same pull request supersedes the entry before it: one sibling a pull request, carrying
+  // what the session was told last, and at the place it was told.
+  take(state, 'ses_root', { kind: 'running', pr: 42, head: OTHER });
+  assert.deepEqual(siblings({ kind: 'dispatch', pr: 43, head: HEAD }), [7, 42]);
+  assert.deepEqual(blockedSiblings(store(state), 'ses_root', { kind: 'dispatch', pr: 43, head: HEAD }).at(-1),
+    { kind: 'running', pr: 42, head: OTHER });
+  // Evidence that names no obligation names no sibling, nor does another session's record, a refused store or one
+  // the hook cannot read.
+  for (const none of [null, { kind: 'received', pr: 42, head: HEAD }]) assert.deepEqual(siblings(none), []);
+  assert.deepEqual(blockedSiblings(store(state), 'ses_other', evidence), []);
+  assert.deepEqual(blockedSiblings({ refused: true }, 'ses_root', evidence), []);
+});
+
 test('the record stays bounded and never grows past its cap', (t) => {
   const state = base(t, 'aidrian-continuation-cap-');
   const file = path.join(state, 'handoffs', '.continue', 'review-ses_root.json');
@@ -154,6 +179,17 @@ test('the Stop hook reminds a session of a review obligation once, across host r
   assert.equal(other.status, 2);
   assert.match(other.stderr, /unfinished split review for #43/u);
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [42, 43]);
+  // The obligation of #42 was never discharged, and no signal says it was, so the send-back that names #43 names it
+  // beside it rather than leaving the blocked sibling to be forgotten. It is named by number alone.
+  assert.match(other.stderr, /told of #42 earlier/u);
+  assert.doesNotMatch(other.stderr, new RegExp(`${HEAD}[\\s\\S]*${HEAD}`, 'u'));
+  // Naming a sibling records nothing: #42 stays recorded once, and #44 arrives with both of its siblings in order.
+  const third = await stop({ ...evidence, pr: 44 });
+  assert.match(third.stderr, /told of #42 and #43 earlier/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [42, 43, 44]);
+  // An obligation already recorded sends nothing back, so no sibling of it is named either.
+  const repeat = await stop({ ...evidence, pr: 44 });
+  assert.deepEqual([repeat.status, repeat.stderr], [0, '']);
 });
 
 test('a send-back by an earlier check leaves the review obligation owed', async (t) => {

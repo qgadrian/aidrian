@@ -110,7 +110,11 @@ Each field merges on its own, and the most specific value wins:
    the source's `deny` tools, then the `"*"` defaults, each once ([Claude Code tools](#claude-code-tools)).
    OpenCode appends the source's `deny` and read-only rules after provider permissions because the last matching rule wins.
 4. Project [model settings](config.md#models), overridden by `.aidrian.local.json`, apply to new Claude Code
-   sessions and to Codex roles after reinstallation. OpenCode does not yet read these settings at runtime.
+   sessions and to Codex roles after reinstallation. OpenCode's installed agents take neither file: `scripts/opencode-project-agents.mjs`
+   prints the team's `models.opencode.agents` choices into definitions a person copies into OpenCode's settings
+   ([project model defaults](providers/opencode.md#project-model-defaults)), and with the `orchestration: true` plugin option the
+   cockpit reads both files to assign a role's model and effort at a coordinated launch
+   ([coordinated sessions](providers/opencode.md#coordinated-sessions-and-personal-settings)).
 
 The build fails when a Claude Code entry undoes `access`:
 a `read-only` agent that can still use `Write`, `Edit`, or `NotebookEdit`, or a `write` agent that can use neither `Write` nor `Edit`.

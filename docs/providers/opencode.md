@@ -2925,39 +2925,49 @@ deliberate, and smaller than a command printed without the checks that would jus
   because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
   impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
   reports it, instead of improvising an answer or failing on a missing ID. The replaced body runs that one fixed
-  command, reports `reason` as returned — which may be `team`, `local`, `paths` or another check that refuses
-  before the host one — quotes `why` word for word, treats `others` as optional (absent establishes nothing about
-  the other checks; present means `othersComplete` is `false`, so the list is never known to be complete), and
-  takes no step from any of it or from `route`. It names no head reviewed, signed off or eligible, because it
-  reads neither a review outcome nor a sign-off record.
+  command and nothing else. It reports `reason` as returned — which may be `team`, `local`, `paths` or another
+  check that refuses before the host one — quotes `why` word for word, treats `others` as optional (absent
+  establishes nothing about the other checks; present means `othersComplete` is `false`, so the list is never
+  known to be complete), and takes no step from any of it or from `route`. It reads the outcome from the
+  answer's own fields rather than translating an exit status, names no head reviewed, signed off or eligible,
+  and does not read the pull request's state, draft status, labels or checks at all.
   A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
-- `pr-merge-when-green`: it reports the current check verdict once; the merge, confirm, cleanup and waiting
-  steps are not in the body at all. The same gate refusal applies, but the shared step 0 would read it only as
-  auto-merge being off, which does not stop a run the Human asked for — which is why the body is replaced rather
-  than annotated. It runs two fixed commands, `aidrian pr checks --json` and `aidrian pr auto-merge --check
-  --json`, and reports each as its own observation at its own moment. The checks call returns no commit, so its
-  verdict names no head; the gate returns the head it read. The body may not tie the two together, because
-  nothing establishes that they saw the same commit, and a branch can move and move back between them.
+- `pr-merge-when-green`: on OpenCode this skill cannot do what it is for, and its body says so and runs nothing.
+  It cannot merge, because the gate refuses here; it cannot wait, because a polling loop written as prose is a
+  program nothing runs and no test checks, and review found a new defect in one every time it was written; and
+  it cannot judge the checks, because `aidrian pr checks` reads once, returns neither a commit nor a pull
+  request identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body
+  that ran it would attribute a verdict to a pull request the command never named. So the body reports those
+  three facts, names the complete commands the Human runs themselves, and stops. Whether a skill named for
+  merging when green still serves the person asking, with no state and no wait, is a product question and not
+  settled here.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
-**Neither body builds a command, and that is the point.** Three of this slice's high-severity findings came from
-one construct: a body telling a model to assemble a shell command by interpolating a value. A session resolving
-identity from `git remote -v` put a credential in its own tool result; a session substituting a supplied pull
-request URL could pass `&`, or crafted shell syntax, straight to Bash. Guarding the interpolation was tried and
-did not reach the cause, so the construct is gone: every command in either body is fixed text, run character for
-character, and a case rejects any command block holding a placeholder or a shell expansion at all.
+**Neither body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
+findings came from one construct: text telling someone to assemble a shell command around a value. Resolving
+identity from `git remote -v` put a credential in the session's own tool result; substituting a supplied pull
+request URL could pass `&`, or crafted syntax, straight to Bash; and handing the operator a command to fill in
+moved the same vector to their terminal, where a copied URL with `&` backgrounds the invocation and leaves the
+flags outside it. Guards over the construct were tried three times. There is no construct left to guard: the
+permitted commands are an exact list in `test/opencode-merge-bodies.test.mjs` — one for `pr-auto-merge`, none
+for `pr-merge-when-green` — and a command block holding anything else fails, whatever its shape. An exact list
+replaced a pattern because a pattern missed command substitution and positional parameters.
 
-The consequence, stated rather than glossed: **both bodies now work only on the pull request of the checkout they
-run in**, because the commands take no argument. Asked about any other pull request, the session hands over the
-command with a placeholder for the Human to fill, and fills in nothing itself. Neither body reads the pull
-request's state, draft status, labels, mergeability or base any more — the `gh pr view` those came from was the
-last place a value was interpolated — so a closed, merged, blocked, conflicting or draft pull request looks the
-same to them as an open one, and both reports say the state was not read rather than implying it was fine.
-Validating a reference and reporting that state belong in a command the plugin ships, with cases where an
-ampersand in a URL is a test rather than a sentence; that is the next slice, named here rather than implied by a
-body that cannot do it safely.
+**What that costs, and the residual it leaves.** Both skills answer only for the pull request of the checkout
+they run in, since the command takes no argument; asked about another, the session says this checkout cannot
+answer and names running the skill from that branch's own checkout, which needs no reference. Neither reads the
+pull request's state, draft status, labels, mergeability or base — the `gh pr view` those came from was the last
+place a value was interpolated. The residual, stated so it can be checked rather than discovered: with no
+reference, the lookup falls to `gh`'s default repository, which neither body can verify, so in a clone with a
+fork and an upstream the answer may be about the upstream's pull request of the same branch name. The whole
+control is disclosure — the body reports the `pr`, `repo` and `head` the answer named and stops when that is not
+the pull request asked about — which discloses a wrong answer without being able to establish a right one.
+Verifying a reference needs a command the plugin ships, where an ampersand in a URL is a case rather than a
+sentence; that is the next slice, named here rather than implied by a body that cannot do it safely.
+
+
 **Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept
 as a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary
 depends on, the file that must carry it, and the phrases that do, and a case fails by name when any invariant is

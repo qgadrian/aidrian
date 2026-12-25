@@ -10,7 +10,11 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
-import { limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
+import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
+// The readers over a delivered body, shared with test/opencode-lesson-triage-body.test.mjs. A second test file
+// importing this one would have registered every case here twice, so they live in a module of their own; the cases
+// exercising them stay below, where they were written.
+import { blocks, codeSpans, descriptionProblems, NAMES_COMMAND, UNSAFE_IN_A_COMMAND, VERDICT_WORDS } from './opencode-delivered-text.mjs';
 
 const PLUGIN = path.join(import.meta.dirname, '../plugins/aidrian');
 const MERGE_SKILLS = ['pr-auto-merge', 'pr-merge-when-green'];
@@ -27,43 +31,6 @@ const WRITES = /\bgh pr (merge|ready|edit|comment|review|close|reopen)\b|\bgit p
 // is the defect R1-1 named, so the rule is not "these two": it is every such skill, now and later.
 const MERGES = /\bgh pr merge\b|\baidrian pr auto-merge\b(?![^\n]*--check)/u;
 
-// Every fenced block of a Markdown body, with the lines inside it.
-// R8-24: a fence may be written with tildes as well as backticks, and Markdown treats them alike. Recognising only
-// backticks meant a tilde-fenced block could hold an extra command while the compared list stayed unchanged, so the
-// exact comparison would have seen nothing. A fence closes on the same character it opened with, as Markdown requires,
-// so an inner fence of the other character is content rather than a terminator.
-function blocks(text) {
-  const found = [];
-  let open = null;
-  let marker = null;
-  // The opener's length lives here, not on `open`: an own property on the array would show up in a deep comparison of
-  // the extracted lines, which is how the first version of this fix failed its own case.
-  let markerLength = 0;
-  for (const line of text.split('\n')) {
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line);
-    // R9-28: a closing fence is valid only when it uses the opening character, is at least as long, and carries
-    // nothing after it. Closing on any line with the opening character dropped a run that Markdown keeps inside the
-    // block - a four-marker opener, a three-marker line, an extra command, a four-marker closer - so the extra command
-    // left the compared list while still being inside the fence for a reader.
-    const closes = open !== null && fence
-      && fence[1][0] === marker && fence[1].length >= markerLength && fence[2].trim() === '';
-    if (fence && (open === null || closes)) {
-      if (open) {
-        found.push(open);
-        open = null;
-        marker = null;
-      } else {
-        open = [];
-        markerLength = fence[1].length;
-        marker = fence[1][0];
-      }
-      continue;
-    }
-    if (open) open.push(line);
-  }
-  if (open) found.push(open);
-  return found;
-}
 
 test('the block extractor sees a fence of either character, so neither hides a command', () => {
   assert.deepEqual(blocks('```bash\naidrian pr checks\n```'), [['aidrian pr checks']], 'backtick fence');
@@ -170,16 +137,7 @@ test('each delivered merge body holds exactly its permitted fixed commands, and 
 // command the delivered text names in a code span must be complete - no placeholder, no shell metacharacter - wherever
 // it appears. Backticks delimit the span rather than being shell syntax, so the span's contents are what is tested, and
 // a span like `For <name>` is skipped because it names no command.
-const NAMES_COMMAND = /^(?:aidrian|gh|git)\s+[a-z]/u;
-// One class, and it must hold every character that changes what a shell does with the line - separators and
-// redirections included. An earlier version omitted `&`, `>` and `<` on their own, so a named command that chained or
-// redirected would have passed the case that exists to stop exactly that, and `&` is the character that caused the
-// first high. It is the same set the exact-command check uses, so neither can drift wider than the other.
-const UNSAFE_IN_A_COMMAND = /<[^>]*>|\[[^\]]*\]|[<>&$`|;(){}*?!~\\'"]/u;
-// R8-23's second half, which round 8 did not close: a single-backtick extractor splits a valid double-backtick span
-// around the backtick inside it, so it tested only the harmless prefix and the substitution went unexamined. A
-// double-backtick span is matched first, whole, and only then the single form.
-const codeSpans = (text) => [...text.matchAll(/``(.+?)``|`([^`\n]+)`/gu)].map((match) => match[1] ?? match[2]);
+
 // Commands named only so the body can forbid them. Exact, not a rule about surrounding words, so a handover cannot hide
 // behind the word "never" on its line. `git config --get remote.*` holds a glob and is named to rule it out.
 const FORBIDDEN_EXAMPLES = ['git config --get remote.*'];
@@ -448,6 +406,12 @@ test('the delivered text of each merge skill matches its recorded digest', async
 // alone, which the catalog proof already covers; the `@`-completion mapper and the keybound selector read the list
 // unfiltered. So a replaced body needs a replaced description, or the one line a person sees when they name the ID
 // still advertises the shared capability - and the installer passed `description` through untouched.
+// What each shared description promises that this host withholds: the merge for the two merge skills and the unattended
+// run for `autopilot`, whose replacement stops at the draft with the Human attending, and draining the inbox for
+// `lesson-triage`, whose replacement records only the two ends needing no written reason.
+const PROMISED = { 'pr-auto-merge': /Merge/u, 'pr-merge-when-green': /Merge/u, 'lesson-triage': /Drain the lesson inbox/u,
+  autopilot: /unattended/u };
+
 test('a replaced body ships a replaced description, whose first clause states the position', async () => {
   const entries = await delivered();
   for (const id of Object.keys(bodies)) {
@@ -459,16 +423,98 @@ test('a replaced body ships a replaced description, whose first clause states th
     assert.ok(shown.startsWith('OpenCode: '), `${id}: the first clause names the host whose position this is`);
     // Both hosts list every description in every session, so the shared limit applies to the replacement too.
     assert.ok(shown.length <= 160, `${id}: ${shown.length} characters`);
-    // The shared description claims a merge, which is why replacing it is the point. Whether the replacement claims one
-    // is not asked here: three absence-shaped patterns for it each rejected both shipping descriptions, which say
-    // "merge gate" and "cannot merge" legitimately. The digest covers those bytes exactly instead.
-    assert.match(shared, /Merge/u, `${id}: the shared description does claim merging, so replacing it is the point`);
+    // The shared description claims the capability this host withholds, which is why replacing it is the point. Whether
+    // the replacement claims one is not asked here: three absence-shaped patterns for it each rejected both shipping
+    // merge descriptions, which say "merge gate" and "cannot merge" legitimately. The digest covers those bytes exactly
+    // instead. What the shared one promises differs per skill, so the claim is asserted per skill rather than as one
+    // pattern over all of them; a body whose shared description promised nothing would need no replacement.
+    assert.match(shared, PROMISED[id], `${id}: the shared description does claim what this host withholds, so replacing it is the point`);
     // It is one line: a listing shows it on one row, and a newline would split it there.
     assert.doesNotMatch(shown, /\n/u, id);
   }
   // Every replaced description belongs to a replaced body: a description alone would change what a person is told
   // without changing what the model receives.
   for (const id of Object.keys(descriptions)) assert.ok(bodies[id], `${id} has a replaced description but no replaced body`);
+});
+
+// The reduction risk, made visible before it bites. `checkNotice` caps a notice at 1100 bytes, and this round reached
+// it: a notice hit 1451, was cut to fit, and a cut is where a clause gets lost - which is the failure the invariant
+// lists and the digest exist to catch after the fact. A cross-head word-level comparison is the right review tool and
+// the wrong repository check: it needs two heads, so it cannot run on a checkout of one. What can run here is the
+// headroom, so a notice approaching the cap fails while there is still room to restructure rather than shave. The
+// margin is one ordinary clause.
+// Held over the notices introduced with a replaced body, which is where the pressure was measured and where it comes
+// from: such a notice has to carry this host's whole position for the skill, so it is the class that grows. The other
+// four are measured and reported below but not held to the margin. `persona-audit-triage` at 1089 and
+// `pr-merge-when-green` at 1064 would each need a clause moved, and moving one out of a notice argued over eleven heads,
+// with its own pinned clause list, as a side effect of a margin check is exactly how a clause gets lost - the argument
+// for this check, turned on itself. Those two are a deliberate call for whoever owns them, not a silent exemption: the
+// case prints every measurement, so the state of all six is visible on every run.
+const NOTICE_CAP = 1100;
+const HEADROOM = 60;
+// The notices introduced on this branch, which is the class the margin is held over. Named rather than derived from
+// `bodies`, because two of the replaced bodies are #1197's and their notices are not this branch's to restructure.
+const INTRODUCED_HERE = ['lesson-triage', 'autopilot'];
+
+test('every notice introduced with a replaced body keeps room for one more clause', () => {
+  const measured = Object.fromEntries(limited.map((id) => [id, limits[id].length]));
+  for (const [id, length] of Object.entries(measured)) {
+    assert.ok(length < NOTICE_CAP, `${id}: ${length} bytes, over the cap checkNotice enforces`);
+    if (!INTRODUCED_HERE.includes(id)) continue;
+    assert.ok(length <= NOTICE_CAP - HEADROOM,
+      `${id}: ${length} bytes leaves ${NOTICE_CAP - length} before the ${NOTICE_CAP} cap, under the ${HEADROOM} a clause needs. ` +
+      'Move a clause the body already states in full into the body rather than shortening sentences: a reduction is ' +
+      'where a clause gets lost, and the invariant list only catches the ones someone named.');
+  }
+  // The cap this measures against is the one actually enforced, read from the checker rather than restated: a cap
+  // raised there without raising it here would leave this passing on notices the real check rejects.
+  const long = `${opening} ${'x'.repeat(NOTICE_CAP)}\n\n`;
+  assert.throws(() => checkNotice('pr-auto-merge', long), 'the enforced cap is no higher than the one measured here');
+  // Every measurement, so the two not held to the margin are read on each run rather than forgotten. A new replaced
+  // body appearing here with no margin fails above; these two are stated.
+  assert.deepEqual(Object.keys(measured).filter((id) => !INTRODUCED_HERE.includes(id) && measured[id] > NOTICE_CAP - HEADROOM).sort(),
+    ['persona-audit-triage', 'pr-merge-when-green'],
+    `notices without the margin changed; measured: ${JSON.stringify(measured)}`);
+});
+
+// The closure the per-skill patterns leave open. Each skill's own case checks that its replacement drops its own shared
+// name's promise; none of them asks whether the replacement makes a *different* promise the body forbids. One list,
+// every replaced description, so a third body cannot be written without the check rather than needing it added again.
+test('no replaced description claims a verdict its body forbids, or a capability its notice denies', async () => {
+  const entries = await delivered();
+  for (const id of Object.keys(bodies)) {
+    const problems = descriptionProblems(shownDescription(id), limits[id]);
+    assert.deepEqual(problems, [], `${id}: ${problems.join('; ')} — ${JSON.stringify(shownDescription(id))}`);
+    assert.equal(entries.get(id).description, shownDescription(id), id);
+  }
+  // Non-vacuous, and each limb on its own: a verdict word is caught, and a claim its notice denies is caught.
+  assert.deepEqual(descriptionProblems('OpenCode: drives one task to a reviewed draft.', limits['pr-auto-merge']),
+    ['claims the verdict word "reviewed"'], 'the word autopilot\'s first description shipped with');
+  for (const word of VERDICT_WORDS) {
+    assert.ok(descriptionProblems(`OpenCode: leaves the head ${word}.`, '').length > 0, word);
+  }
+  assert.deepEqual(descriptionProblems('OpenCode: merges the pull request once the checks pass.', limits.autopilot),
+    ['claims it can merge while its notice denies it'], 'a claim the notice contradicts');
+  // And a denial of the same act is not read as a claim of it, which is how both shipping descriptions must pass.
+  assert.deepEqual(descriptionProblems('OpenCode: it neither merges nor marks ready.', limits.autopilot), []);
+  // The mirror of that correction, and the defect it introduced: every description on this surface exists to state a
+  // missing capability, so a negation in the clause is the norm rather than the exception. A negation must *govern*
+  // the word it excuses, not merely precede it, or a line that denies one thing and claims another in the same breath
+  // passes clean - which two of these did while the same claim after a semicolon was caught.
+  for (const denied of ['OpenCode: it does not merge, and leaves the head reviewed.',
+    'OpenCode: never marks it ready, and reports the head approved.',
+    'OpenCode: no merge happens but the draft is ready.',
+    'OpenCode: it cannot merge, then calls the branch green.',
+    'OpenCode: stops before a merge, so the head is eligible.']) {
+    assert.ok(descriptionProblems(denied, limits.autopilot).length > 0,
+      `a negation earlier in the clause excused a claim it does not govern: ${denied}`);
+  }
+  // A negation that really does govern still excuses, including across a coordination it scopes over, so the fix does
+  // not swing back into rejecting the descriptions that must pass.
+  for (const fine of ['OpenCode: it neither merges nor marks ready.', 'OpenCode: does not merge or mark ready.',
+    'OpenCode: never calls a head reviewed.', 'OpenCode: reports no head as approved.']) {
+    assert.deepEqual(descriptionProblems(fine, limits.autopilot), [], fine);
+  }
 });
 
 // The durable half of R1-1: the rule is not a list of two skills. Any skill the OpenCode catalog offers whose shared
@@ -565,12 +611,16 @@ test('every offered skill whose shared steps reach a merge is delivered a replac
 // that: an edit to the shared SKILL.md changes its digest and fails here, naming the body to re-read. It catches a
 // changed shared skill; it cannot judge whether the replacement still says the right thing, which a person must.
 test('each replaced body pins the shared skill it was written against', () => {
-  assert.deepEqual(Object.keys(bodies).sort(), [...MERGE_SKILLS].sort());
+  // Every skill whose shared steps reach a merge has a body; `autopilot` has one for the same flag, since its phase 4
+  // merges, and `lesson-triage` for the other reason a body exists on this host. So `bodies` is a superset and the
+  // merge skills are all still in it.
+  for (const id of MERGE_SKILLS) assert.ok(bodies[id], `${id} has no replaced body`);
+  assert.deepEqual(Object.keys(bodies).sort(), [...MERGE_SKILLS, 'lesson-triage', 'autopilot'].sort());
   const folder = path.join(PLUGIN, 'opencode/skill-bodies');
   // A body and the one line shown beside it, per skill. Both are found by name, by the installer and by the catalog
   // proof alike, so the folder holds exactly these two files for each registration and nothing else.
   assert.deepEqual(readdirSync(folder).sort(),
-    MERGE_SKILLS.flatMap(id => [`${id}.description`, `${id}.md`]).sort(),
+    Object.keys(bodies).flatMap(id => [`${id}.description`, `${id}.md`]).sort(),
     'every file in opencode/skill-bodies is registered, and every registration has its files');
   for (const [id, entry] of Object.entries(bodies)) {
     assert.ok(offeredSkills.includes(id) && limited.includes(id), `${id} is offered with a notice`);

@@ -2682,7 +2682,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Eight skills load by explicit ID outside initial guidance, both merge skills among them. Loading grants no permission to act, and the merge gate still refuses here. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the merge gate still refuses here. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2875,7 +2875,7 @@ one consistent host version throughout each run.
 
 #### Attended skills
 
-The last four skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+The last six skills add OpenCode limits before the shared instructions. These are guidance, not authorization
 or enforcement. Verify the installed source first: a project override can supply different instructions.
 
 - `persona-audit-triage`: never use `auto`. From the target checkout run
@@ -2968,8 +2968,65 @@ deliberate, and smaller than a command printed without the checks that would jus
   only a session that names one of these skills, not every session, and nothing else depended on the clause.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `lesson-triage`: a replaced body for the other reason one exists here. Its shared steps run no merge; what they
+  run is the command line. The lesson inbox is one store every project on this machine writes into, so a lesson's
+  `title`, `note`, `evidence` and stored `expect` are text from outside the session, and the shared steps put two
+  to five words taken from them on a `git grep` and a `gh pr list --search` line, put a lesson's evidence on a
+  `--link` argument, and in `references/recheck.md` **run the command a stored `expect` line names**. With tool
+  guards off by default, that last one executes whatever an earlier session in any project wrote. Quoting is the
+  shared steps' own mitigation, and a mitigation written as prose on a guardless shell is what #1197 learned not
+  to rely on, so the body drops those steps rather than guarding them. What it keeps is the judging, which is the
+  whole of triage and needs no command: it reads the batch with two fixed commands, decides an end per lesson, and
+  records only the two ends that carry no written reason — a duplicate merge and a tier — substituting a lesson id
+  and nothing else. The safety of that substitution is a property of the read path, not of the generator: the
+  inbox is a file, and every id a session handles comes back out of it, so `safeId` in `lib/lesson-inbox.mjs` is
+  enforced where rows are replayed (`fold`) and again where a command takes an id as an argument. A row whose id
+  could carry shell syntax, a leading `-` or a path segment never becomes a lesson, so it can never be listed,
+  dispatched or substituted, and the CLI refuses such an argument before opening any inbox, so its answer
+  discloses nothing about which ids exist. An earlier version argued this from `newId` alone, which is true of
+  generated ids and says nothing about stored ones.
+  Failing closed is not the whole answer: this is the one store whose purpose is that a problem is not lost, so
+  `fold` counts the rows it refuses and `aidrian lesson stats` and `aidrian lesson list` print that count, as
+  `readRows` already does for lines it could not parse. A count, never a per-row error and never the row's own
+  contents, since another project wrote them; nothing is printed when nothing was refused. A row carrying no id at
+  all is skipped as before and not counted, because the line says an id was refused and that would be false of it.
+  `--target` is not among the permitted commands, although it sits beside `--tier` in the shared steps: its value
+  moves the lesson to another project's store, and that move only lands where it should when run from the checkout
+  that owns it or told which folder that is. A permitted command carries no such condition, so a wrong target is
+  reported with its id for the Human instead.
+  The residual is deliberate and stated in the body: an `issue` or `rejected` end needs a written reason on
+  `--link`, and the triage record needs a JSON object holding the lesson's own words, so both are reported with
+  their ids for the Human instead of recorded. `Fix now` lessons are routed by dispatch, where the ids travel in a
+  brief that no shell reads, and `harness-mechanic` and `harness-librarian` resolve what they fix from their own
+  sessions. The permitted commands are an exact list in that test, as the merge bodies' are in theirs.
+  A project `lesson-triage` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `autopilot`: a replaced body for the merge skills' reason — its phase 4 merges and marks a pull request ready,
+  and the gate refuses here for want of `capabilities.mergeGuard`. What differs is that it has work to do on this
+  host. Its phases 1 to 3 run through skills the catalog already offers: the entry through `issue-implement`,
+  `plan-implement` or `orchestration`, the draft through `pr-write`, and the review rounds through
+  `pr-review-loop` and `pr-review`. So the body keeps those three, stops at the draft, and reports; it runs no
+  command of its own, because the work of each phase belongs to the skill that phase names.
+  It was absent for one round on the reading that `capabilities.unguarded` ending "Never run unattended" removed
+  its central job. That reading proved too much: attendance is the condition every offered skill here already
+  runs under — `issue-implement` publishes a draft from this host — so it is a condition and not a missing
+  capability, and the one flag genuinely absent is `mergeGuard`, which is `pr-merge-when-green`'s too. That skill
+  is offered, so the precedent governs and this one is offered on the same basis. The honestly absent case is
+  `project-autopilot`, where `capabilities.projectStart` is unavailable, every issue of a run needs a session of
+  its own that nothing here can start, and there is no partial outcome to report.
+  The body states that the Human attends every phase and answers what the shared steps would have settled for
+  themselves, that the pull request stays a draft because marking it ready is a publication and the Human's step,
+  and that no brief written in the session resumes by itself, so the report is what a resume reads. Who merges is
+  stated as a condition on the host, never as a session: a merge needs a checkout on a host that delivers the
+  merge guard, Claude Code or Codex, and because `issue-implement` can publish a draft from here, the session
+  that opened the pull request may be the one forbidden to merge. `test/opencode-autopilot-body.test.mjs` pins
+  that claim as the wrong form's absence across both texts a session receives, with the wrong sentence and the
+  correction each checked against the pattern, which is the shape #1197 arrived at after a correction landed in
+  one text while a fixture held the stale claim in the other.
+  A project `autopilot` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
-**Neither body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
+**Neither merge body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
 findings came from one construct: text telling someone to assemble a shell command around a value. Resolving
 identity from `git remote -v` put a credential in the session's own tool result; substituting a supplied pull
 request URL could pass `&`, or crafted syntax, straight to Bash; and handing the operator a command to fill in
@@ -3204,8 +3261,9 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage`, remain unavailable
-  unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
+  `lesson-triage` is now offered, as a [replaced body](#attended-skills) that reads the inbox and records only the
+  two ends needing no written reason, and so is `autopilot`, whose body stops at the draft. `project-autopilot`
+  remains unavailable unless installed separately. [Startup reminders](../hooks.md) also give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
   that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.

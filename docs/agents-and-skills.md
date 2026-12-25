@@ -7,9 +7,9 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 `pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
-`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, and `pr-merge-when-green`.
+`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, `pr-merge-when-green`, and `lesson-triage`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
-Of 40 skills, 29 appear initially, eight load only by ID and three are absent. Loading grants no authority.
+Of 40 skills, 29 appear initially, nine load only by ID and two are absent. Loading grants no authority.
 Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
 refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
 delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
@@ -21,6 +21,14 @@ that answer names; `pr-merge-when-green` runs none and reports no identity, beca
 wait nor judge the checks. It stays offered because it is the only person-facing text at the moment its ID is
 named, and the only text anywhere saying this host cannot judge the checks; a waiting command with validated
 input is tracked separately.
+`lesson-triage` is delivered as a replaced body for the other reason a body exists on that host: the lesson inbox
+is one store every project on the machine writes into, and the shared steps put words taken from a lesson's title
+and note on a `git grep` line, a lesson's evidence on a `--link` argument, and run the command a stored `expect`
+line names. The replacement reads the inbox, decides each end, and records only the two that need no written
+reason, a merge and a label, substituting a lesson id and nothing else; an `issue` or `rejected` end and the
+triage record are reported with their ids for the Human, because each carries the lesson's own words.
+The two absent skills are `autopilot`, whose central job is the run the Human is away from, which this host's own
+limits refuse, and `project-autopilot`, whose project run cannot start there at all.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

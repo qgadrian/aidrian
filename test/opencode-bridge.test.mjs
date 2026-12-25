@@ -19,7 +19,7 @@ import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
 import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
-import { attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1320,8 +1320,33 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [37, 8, 0, 8, 3]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [38, 8, 0, 9, 2]);
   assert.deepEqual(classified.sort(), shipped.sort());
+});
+
+// A skill left out needs a reason that outlives the session that left it out, and the only reason that holds is a
+// capability this host does not deliver. Prose in a doc drifts; a key of `capabilities` does not, so each entry names
+// one and the field is read from the adapter rather than restated. Without this case an absence is a judgement call
+// nobody can re-check, which is how `lesson-triage` sat out of the catalog with no stated reason at all.
+test('every skill OpenCode is not offered names a capability of this host that decides it', async () => {
+  const { default: opencode } = await import('../plugins/aidrian/lib/hosts/opencode.mjs');
+  assert.deepEqual(absent.map(([id]) => id).sort(), [...unavailableSkills].sort(),
+    'the stated absences are exactly the skills the catalog leaves out');
+  for (const [id, capability, why] of absent) {
+    assert.ok(Object.hasOwn(opencode.capabilities, capability) || capability === 'projectStart',
+      `${id}: capabilities.${capability} is not a field of the OpenCode adapter`);
+    assert.ok(why.length > 80, `${id}: the reason is too short to be read as one`);
+    assert.ok(!offeredSkills.includes(id), id);
+  }
+  // The two capabilities decide in opposite ways, and both readings are checked against the adapter rather than taken
+  // on trust: one is a field whose value states the position, the other is a field that is simply not there.
+  assert.match(opencode.capabilities.unguarded.what, /Never run unattended/u,
+    'the adapter still states that nothing here runs unattended, which is what excludes autopilot');
+  assert.equal(opencode.capabilities.mergeGuard, false, 'and still delivers no merge guard');
+  assert.deepEqual(opencode.capabilities.handoffContinue.routes, [], 'and no continuation route, so no checkpoint resumes');
+  assert.equal(opencode.capabilities.transcripts, false, 'and no transcript, so --continue has nothing to read');
+  assert.ok(!Object.hasOwn(opencode.capabilities, 'projectStart'),
+    'and supplies no projectStart, which is what excludes project-autopilot');
 });
 
 test('knowledge update researchers named by the evidence guide are exportable on OpenCode', async () => {

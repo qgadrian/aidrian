@@ -15,7 +15,7 @@ const offered = entries.filter(entry => entry.base && !attended.includes(entry.i
 const missing = entries.find(entry => !entry.base);
 
 test('only the limited loads need attended limits before the complete shared body', () => {
-  assert.deepEqual([offered.length, attended.length, limited.length, unavailableSkills.length], [29, 8, 4, 3]);
+  assert.deepEqual([offered.length, attended.length, limited.length, unavailableSkills.length], [29, 9, 5, 2]);
   for (const id of limited) {
     const entry = entries.find(item => item.id === id);
     const { content, base } = entry;
@@ -90,7 +90,7 @@ function fakeCatalog(lines, started) {
     const refs = override ? [] : [['knowledge', 'references/code-style.md'], ['skill-writer', 'references/checklist.md']];
     assert.equal(project.expectedSteps, ids.length + refs.length + 1);
     // 37 loads, two reference reads and the initial guidance; five overrides and three missing IDs.
-    assert.equal(project.expectedSteps, override ? 9 : 40);
+    assert.equal(project.expectedSteps, override ? 9 : 41);
     for (const [step, id] of ids.entries()) {
       assert.deepEqual(project.call({ messages }, step), ['skill', { id }]);
       const { content, base, override: local } = expected.find(entry => entry.id === id);

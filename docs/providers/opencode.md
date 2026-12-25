@@ -2964,6 +2964,14 @@ reference, the lookup falls to `gh`'s default repository, which neither body can
 fork and an upstream the answer may be about the upstream's pull request of the same branch name. The whole
 control is disclosure — the body reports the `pr`, `repo` and `head` the answer named and stops when that is not
 the pull request asked about — which discloses a wrong answer without being able to establish a right one.
+**That is sufficient only because nothing acts on the identity:** the body reports it and stops, writes nothing,
+publishes nothing, files nothing and hands nothing over, and the gate refuses on this host regardless. The
+condition is the residual's trigger, not a restatement of it. If a step is ever added that files, comments,
+marks, merges or hands over anything on the strength of that identity, disclosure stops being sufficient and the
+unverified repository becomes a defect to fix. The sentence is pinned in the body under the `identity from the
+answer` invariant, and what it asserts is pinned by the invariants that forbid each way of acting — `no
+publication`, `no handover`, `no merge`, `no command construction`. Those are the acting paths that exist today;
+a new one would need its own invariant, which is what the sentence tells a future editor to notice.
 Verifying a reference needs a command the plugin ships, where an ampersand in a URL is a case rather than a
 sentence; that is the next slice, named here rather than implied by a body that cannot do it safely.
 

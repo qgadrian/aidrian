@@ -57,7 +57,7 @@ const skills = {
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: '33422fee499a60c124fc13aa4cb9275a5fbe610df82d6d9e237670ebe31c13b0' },
+    delivered: '87031e24aaf941a142aea32636b8438e84c013b4fcbbe024f4dbeedbde802fe5' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289',
     delivered: '5b4b9d00e0ec15c2567d172efc19492b704bdefaca965a1ccde2df4c01e835f9' },

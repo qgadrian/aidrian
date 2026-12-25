@@ -46,6 +46,12 @@ instead: it reports the identity the answer gave, and stops when that is not the
 discloses a wrong answer; it cannot establish a right one. Verifying a reference belongs in a command the plugin
 ships, with cases of its own.
 
+**Disclosure is enough here only because nothing acts on that identity.** This body reports it and stops: it
+writes nothing, publishes nothing, files nothing, hands nothing over, and the gate refuses on this host whatever
+the answer says. If a step is ever added that files, comments, marks, merges or hands over anything on the
+strength of this identity, disclosure stops being enough, and the unverified repository becomes a defect to fix
+rather than a residual to state.
+
 **Read the answer, not the exit status.** The JSON says the outcome in its own fields: `effective` is `false`
 here and `reason` names what refused. When no JSON was printed, report the text that was printed instead,
 whatever it was and wherever it appeared, as the answer, and stop. Never translate a process status into a

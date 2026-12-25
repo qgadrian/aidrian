@@ -114,13 +114,17 @@ test('each delivered merge body holds exactly its permitted fixed commands, and 
   // Every permitted command is literally fixed: no expansion of any kind, which an exact list enforces without a
   // pattern needing to anticipate the shapes. These are the shapes earlier bodies carried, each now unrepresentable.
   for (const command of Object.values(COMMANDS).flat()) {
-    assert.doesNotMatch(command, /[<>$`|&;(){}\[\]*?!~\\'"]/u, command);
+    assert.doesNotMatch(command, UNSAFE_IN_A_COMMAND, command);
   }
   for (const was of ['aidrian pr auto-merge <url> --check --json', 'aidrian pr checks <n> -R <host>/<owner>/<repo> --json',
     'head=$(gh pr view <url> --json headRefOid -q .headRefOid)', 'aidrian pr checks "$1" --json',
-    'aidrian pr auto-merge `cat ref` --check --json', 'aidrian pr checks ${PR} --json']) {
+    'aidrian pr auto-merge `cat ref` --check --json', 'aidrian pr checks ${PR} --json',
+    // Separators and redirections, the class the earlier version let through.
+    'aidrian pr auto-merge --check --json & gh pr merge', 'aidrian pr auto-merge --check --json && gh pr merge',
+    'aidrian pr auto-merge --check --json > /tmp/out', 'aidrian pr checks --json < /tmp/in',
+    'aidrian pr auto-merge --check --json >> log']) {
     assert.ok(!Object.values(COMMANDS).flat().includes(was), was);
-    assert.match(was, /[<>$`|&;(){}\[\]*?!~\\'"]/u, `${was} would be rejected as a command, and as an exact match`);
+    assert.match(was, UNSAFE_IN_A_COMMAND, `${was} would be rejected as a command, and as an exact match`);
   }
 });
 
@@ -130,7 +134,11 @@ test('each delivered merge body holds exactly its permitted fixed commands, and 
 // it appears. Backticks delimit the span rather than being shell syntax, so the span's contents are what is tested, and
 // a span like `For <name>` is skipped because it names no command.
 const NAMES_COMMAND = /^(?:aidrian|gh|git)\s+[a-z]/u;
-const UNSAFE_IN_A_COMMAND = /<[^>]*>|[$`|;(){}*?~\\]|\[[^\]]*\]/u;
+// One class, and it must hold every character that changes what a shell does with the line - separators and
+// redirections included. An earlier version omitted `&`, `>` and `<` on their own, so a named command that chained or
+// redirected would have passed the case that exists to stop exactly that, and `&` is the character that caused the
+// first high. It is the same set the exact-command check uses, so neither can drift wider than the other.
+const UNSAFE_IN_A_COMMAND = /<[^>]*>|\[[^\]]*\]|[<>&$`|;(){}*?!~\\'"]/u;
 const codeSpans = (text) => [...text.matchAll(/`([^`\n]+)`/gu)].map((match) => match[1]);
 // Commands named only so the body can forbid them. Exact, not a rule about surrounding words, so a handover cannot hide
 // behind the word "never" on its line. `git config --get remote.*` holds a glob and is named to rule it out.
@@ -150,7 +158,10 @@ test('every command either body names in prose is complete and fixed', async () 
   // Non-vacuous: the handover forms earlier heads carried are each rejected, and each is caught on its own, so no
   // example passes for the wrong reason - the vacuity R7-21 found in the pattern this replaces.
   for (const was of ['aidrian pr auto-merge <the pull request URL> --check --json', 'aidrian pr checks <n> -R <host>/<owner>/<repo>',
-    'aidrian pr checks "$PR" --json', 'aidrian pr auto-merge $(cat ref) --check', 'gh pr view ${URL} --json url']) {
+    'aidrian pr checks "$PR" --json', 'aidrian pr auto-merge $(cat ref) --check', 'gh pr view ${URL} --json url',
+    // A named command that chains or redirects is as unsafe as one with a blank, and was not caught before.
+    'aidrian pr auto-merge --check --json & gh pr merge 7', 'aidrian pr auto-merge --check --json; gh pr merge 7',
+    'aidrian pr auto-merge --check --json | sh', 'aidrian pr auto-merge --check --json > ~/out']) {
     assert.ok(NAMES_COMMAND.test(was), was);
     assert.match(was, UNSAFE_IN_A_COMMAND, was);
   }
@@ -216,7 +227,14 @@ const INVARIANTS = {
     phrases: { 'pr-auto-merge': ['The identity comes from the answer, never from an assumption', 'never as the one the Human mentioned',
       'say so plainly and stop', 'This body cannot verify which repository that is',
       'the same branch name can have a pull request in each',
-      'discloses a wrong answer; it cannot establish a right one'] } },
+      'discloses a wrong answer; it cannot establish a right one',
+      // The residual's trigger, not a restatement of it: disclosure suffices only while nothing acts on the identity.
+      // The sentence is pinned here; the fact it asserts is pinned by the invariants that forbid each way of acting -
+      // `no publication`, `no handover`, `no merge`, `no command construction`. Those are the acting paths that exist
+      // today, so a new one would need its own invariant, which is what the sentence tells a future editor to notice.
+      'Disclosure is enough here only because nothing acts on that identity',
+      'writes nothing, publishes nothing, files nothing, hands nothing over',
+      'disclosure stops being enough'] } },
   'state not read': { why: 'the state, draft status, labels and base are not read, and the report says so rather than implying they were fine', in: 'body',
     phrases: { 'pr-auto-merge': ['What is not read here, and so is not reported', 'to this body than an open one',
       'Say that the state was not read, rather than implying it was'] } },

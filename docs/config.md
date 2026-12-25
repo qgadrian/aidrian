@@ -254,6 +254,19 @@ They refuse a checkout at the folder the records go in the same way, with `state
 A state folder whose path holds a line break gets the same warning and refusal wherever it lies.
 The other local state has fixed places in the state folder; [project-folder.md](project-folder.md#local-state) lists them.
 
+`aidrian pr checks` names the pull request and the head its verdict is about: the printed line keeps its `<verdict>: `
+prefix and ends with `(#<n> head <sha>)`, and `--json` gains `number` and `head`. It reads that head before the check
+rows, and again when the verdict would be `ready`, the verdict a merge acts on; a `failing` or `pending` verdict ends no
+merge, so it costs no second read. A head it cannot establish is never a verdict: the command exits 3 with
+`the head could not be read (<why>)`, where `<why>` is gh's own first line or the field gh did not give, and a head that
+differs between the two reads, or from a `--head <sha>` the caller pins, exits 3 with
+`the head moved while the checks were read (<a> → <b>)`. The two reasons are worded apart so a caller retries the moving
+branch and stops on the unreadable one. `--head` is checked for its 40-character shape at the argument, before gh is
+asked anything, so an empty value a caller's own failed read produced is a usage error rather than a comparison that
+holds. With `--wait` the command polls while the verdict is pending, every `--interval-sec` seconds (30 by default) up to
+`--timeout-sec` (840 by default), and prints the pending verdict when that runs out: no skill writes that loop in shell.
+A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is refused with what to pass instead.
+
 Once `github.conditionalChecks` has an entry, `aidrian pr checks` fails on any other skip; `[]` lets every skip pass, named in the output.
 On a draft, a `SKIPPED` check that this rule or `github.requiredChecks` would fail reads as not run yet instead: it is
 named after "not run on the draft" and under `draft_skips` in `--json`, and does not fail the verdict, since a workflow

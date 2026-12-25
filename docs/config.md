@@ -3669,6 +3669,9 @@ When a changed file, a removed one included, matches one of an entry's `paths`, 
 shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
 checkout. A test there that is no file, or that the default `npm test --` does not load, such as a `.ts` one, stops the command
 with exit 2, so a rule never guards nothing in silence. Each entry runs before every push that matches it: give `**` only tests that take about a second.
+A rule matches a path of the change, so one whose `paths` name a file the change does not hold, such as a path a commit
+edited and a later one restored ([Push first](hooks.md#push-first)), never fires: name the file that can break the test,
+or `**`.
 
 `testing.changedLimit` caps how many test files `aidrian test changed` runs, for a suite where one common file brings
 half of the tests ([Push first](hooks.md#push-first) gives the order). The test files the change edits, the ones

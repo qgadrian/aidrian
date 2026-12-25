@@ -3283,7 +3283,12 @@ them, so a file one commit edited and a later one restored differs from neither 
 The branch's own remote copy is the base where that default branch shares no commit with HEAD at all, as on a branch of
 unrelated history, an orphan branch, a shallow checkout, or one whose `origin/<default branch>` was never fetched: an
 unrelated tree is no base, since comparing against it selects unrelated tests and misses the ones the change needs.
-With no remote copy either, the command reads no change and says to pass `--base`. Every run names the commit it compared
+The copy serves there as it is, with no ancestry between it and the checkout in view, as a shallow checkout holding both
+trees gives: it is the same line of work either way, and git compares the checkout with the pushed tree whether or not it
+can see how they are joined. With no remote copy either, the command reads no change and says to pass `--base`.
+Those are the bases for an answer git gave. An ancestry question git could not answer at all, as a missing object or a
+call that timed out leaves, is no answer: the command exits 2 there rather than fall to a narrower base and report an
+ordinary selection. Every run names the commit it compared
 against, the fork point of the base it was given and not that ref's tip, so `--base`
 is only for a change against something else, such as another branch's head; a revision a caller names is the comparison
 it asked for, with no shared history too.
@@ -3328,8 +3333,10 @@ left it out. To see it: push a commit that changes a source file, restore that f
 again. **A path restored to the base's contents selects nothing**, so a run that names no test for a file you remember
 touching is this rule, not a broken selection; `aidrian test changed --base <the pushed copy>` shows the other comparison.
 One narrowing comes with it, where the restored file itself costs nothing: a test that names only that path, and is
-broken by a different file the branch did change, was selected against the pushed copy and is not selected now. Name
-such a test in [`testing.changedAlso`](config.md#testing), which runs it whatever the change holds.
+broken by a different file the branch did change, was selected against the pushed copy and is not selected now.
+[`testing.changedAlso`](config.md#testing) pins such a test, but a rule fires on a path of the change: one whose `paths`
+name only the restored path never fires, since that path is not in it. Give the rule the file that can break the test —
+one the branch did change, so the diff holds it — or `**`, which fires on any change at all.
 Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
 commit outside it ranks a file. Where git cannot read the change against the remote copy, as when the ref is pruned
 between the lookup and the diff, the command exits 2 rather than run a selection short of this protection.

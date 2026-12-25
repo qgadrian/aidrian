@@ -303,6 +303,61 @@ test('the pass against the pushed copy spends its limit only on tests the select
   assert.ok(!capped.stdout.includes('test/restored.test.mjs'), 'and the restored test file is no part of the change, so it took no place');
 });
 
+test('an ancestry question git could not answer stops the command, and one it answered with no ancestor does not', async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-ancestry-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  write('package.json', JSON.stringify({ scripts: { test: 'true' } }));
+  write('lib/pushed.mjs', '');
+  write('lib/fresh.mjs', '');
+  write('test/pushed.test.mjs', "import '../lib/pushed.mjs';\n");
+  write('test/fresh.test.mjs', "import '../lib/fresh.mjs';\n");
+  const made = [];
+  for (const step of [['init', '-q', '-b', 'slice'], ['add', '-A'], ['commit', '-q', '-m', 'base'],
+    ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    () => write('lib/pushed.mjs', 'export const pushed = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'pushed'],
+    ['update-ref', 'refs/remotes/origin/slice', 'HEAD'], ['rev-parse', 'HEAD'],
+    () => write('lib/fresh.mjs', 'export const fresh = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'unpushed']]) {
+    if (typeof step === 'function') {
+      step();
+      continue;
+    }
+    // process-proof: both the integration ref and the pushed copy must be git's own for the ancestry to be real.
+    made.push(execFileSync('git', step, { cwd: dir }).toString().trim());
+  }
+  const copy = made.find((out) => /^[0-9a-f]{40}$/u.test(out));
+  const list = () => cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+
+  // Git answers the ancestry question with 1 and nothing when it sees no common ancestor, and with any other status
+  // when it could not answer: a missing object, or a call that timed out. The first is an answer, the second is not.
+  // The plugin's calls carry its gate settings, so the subcommand is an argument among them, never the first.
+  const ancestry = (status) => (program, args, options) => (args.includes('merge-base')
+    ? { status, stdout: '', stderr: '' }
+    // process-proof: every call but the ancestry question answers from the real repository, so only that one differs.
+    : spawnSync(program, args, options));
+  try {
+    // The status git gives for a question it could not answer, such as a missing object.
+    stubGitSpawn(ancestry(128));
+    assert.equal(changeBase(dir, {}), null, 'a question git could not answer is no licence to narrow the base');
+    const stopped = await list();
+    assert.deepEqual([stopped.status, stopped.stdout], [2, ''], 'so the command stops, rather than selecting against the pushed copy');
+    assert.match(stopped.stderr, /git cannot read the change against a base; pass --base <revision>/u);
+    assert.equal(changeBase(dir, { base: 'refs/remotes/origin/main' }), null, 'nor does a named base fall back to a tip comparison');
+
+    // And the one it gives when it sees no common ancestor, which a shallow checkout leaves for both refs.
+    stubGitSpawn(ancestry(1));
+    assert.equal(changeBase(dir, {}), copy, 'the pushed copy is usable with no ancestry between them in view');
+    const shallow = await list();
+    assert.deepEqual([shallow.status, shallow.stdout], [0, 'test/fresh.test.mjs\n'], 'so the change against it is read, rather than no change at all');
+  } finally {
+    stubGitSpawn();
+  }
+  assert.equal((await list()).stdout, 'test/fresh.test.mjs\ntest/pushed.test.mjs\n', 'and with the ancestry readable again, the whole branch');
+});
+
 test('a base HEAD has more than one best common ancestor with is compared against as it is', (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-criss-cross-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

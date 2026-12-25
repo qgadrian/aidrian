@@ -9,8 +9,14 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { judgeTrackerWrite } from '../plugins/aidrian/lib/tracker-guard.mjs';
+import { hookCall } from './hook-call.mjs';
+
+const PRE = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-tracker-pre.mjs');
 
 const SHORT = { enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'NOTES', values: ['Notes'] } };
 
@@ -20,10 +26,14 @@ function folder(t) {
   return dir;
 }
 
-function load(t, tracker) {
-  const dir = folder(t);
+function writeKey(dir, tracker) {
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, tracker }));
+}
+
+function load(t, tracker) {
+  const dir = folder(t);
+  writeKey(dir, tracker);
   return loadConfig({ root: dir, paths: { config: '.aidrian/config.json' } });
 }
 
@@ -59,7 +69,7 @@ test('the guard judges a short key as it judges a key written out', (t) => {
 
 // The key differs from the name, so only the name's own comparison can pass these.
 const TEAM = { key: 'NTS', values: ['acme'], createFields: ['team', 'addTeams'], keyFields: ['id'] };
-const teamJudge = (tracker, server = 'linear') => (input) => judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, `mcp__${server}__save_issue`, input, null)?.match ?? null;
+const teamJudge = (tracker, server = 'linear', host = claudeCode) => (input) => judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, `mcp__${server}__save_issue`, input, null, { host })?.match ?? null;
 const LINEAR_TEAM = { enabled: true, provider: 'linear', team: { key: TEAM.key, values: TEAM.values } };
 const REFUSED = 'team is "Acme", and tracker.team.values allows "acme"';
 
@@ -75,13 +85,47 @@ test('Linear takes a listed team name in any case, alone or in an array, and sti
   assert.match(judge({ project: 'launch' }), /project is "launch"/u, 'a project name stays exact text');
 });
 
-test('a team name passes in any case on every server the provider is known by, and on one `servers` adds', (t) => {
+// Each server as the host's hook names it: `own` are Linear's there, with the `acme-box` the project adds, and `other` are
+// names only another host gives a Linear connection, so on this one they are some other connector's.
+const SERVERS_BY_HOST = [
+  { host: claudeCode, own: ['linear', 'linear-server', 'plugin_linear_linear', 'claude_ai_Linear', 'acme-box'], other: ['linear_server', 'codex_apps_linear', 'acme_box'] },
+  { host: codex, own: ['linear', 'linear_server', 'codex_apps_linear', 'acme_box'], other: ['plugin_linear_linear', 'claude_ai_Linear'] },
+  { host: opencode, own: ['linear', 'linear-server', 'acme-box'], other: ['linear_server', 'codex_apps_linear', 'plugin_linear_linear', 'acme_box'] },
+  { host: UNKNOWN_HOST, own: [], other: ['linear', 'linear-server', 'linear_server', 'plugin_linear_linear', 'codex_apps_linear', 'acme-box'] },
+];
+
+test('a team name passes in any case only on the servers that are the provider\'s on the host that runs', (t) => {
   const { config, errors } = load(t, { ...LINEAR_TEAM, servers: ['acme-box'] });
   assert.deepEqual(errors, []);
-  for (const server of ['linear', 'plugin_linear_linear', 'codex_apps_linear', 'acme-box', 'acme_box']) {
-    const judge = teamJudge(config.tracker, server);
-    assert.equal(judge({ team: 'Acme' }), null, server);
-    assert.match(judge({ team: 'Other' }), /team is "Other"/u, server);
+  for (const { host, own, other } of SERVERS_BY_HOST) {
+    for (const server of [...own, ...other]) {
+      const judge = teamJudge(config.tracker, server, host);
+      assert.equal(judge({ team: 'Acme' }), own.includes(server) ? null : REFUSED, `${server} on ${host.id}`);
+      assert.equal(judge({ team: 'acme' }), null, `${server} on ${host.id}`);
+      assert.match(judge({ team: 'Other' }), /team is "Other"/u, `${server} on ${host.id}`);
+    }
+  }
+});
+
+test('the pre hook knows Linear\'s servers by the host that sent the call', async (t) => {
+  const dir = folder(t);
+  writeKey(dir, LINEAR_TEAM);
+  const base = { ...process.env, XDG_STATE_HOME: path.join(dir, 'state') };
+  const call = (server, fields = {}, env = {}) => hookCall(PRE, {
+    cwd: dir, env: { ...base, ...env },
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', cwd: dir, session_id: 's', tool_name: `mcp__${server}__save_issue`, tool_input: { team: 'Acme' }, ...fields }),
+  });
+  const onClaudeCode = (server) => call(server, {}, { CLAUDECODE: '1' });
+  const onCodex = (server) => call(server, { turn_id: 't' });
+  const onOpenCode = (server) => call(server, { tool_name: `${server}_save_issue`, opencode: { version: '2.6.4', info: { name: 'save_issue', namespace: server } } });
+
+  for (const server of ['linear', 'plugin_linear_linear']) assert.deepEqual(await onClaudeCode(server), { status: 0, stderr: '', stdout: '' }, server);
+  assert.equal((await onCodex('linear_server')).status, 0);
+  assert.equal((await onOpenCode('linear')).status, 0);
+  for (const [name, on] of Object.entries({ onClaudeCode, onOpenCode })) {
+    const refused = await on('linear_server');
+    assert.equal(refused.status, 2, name);
+    assert.ok(refused.stderr.includes(REFUSED), refused.stderr);
   }
 });
 

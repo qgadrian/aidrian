@@ -248,7 +248,7 @@ function checkTracker(raw, file, errors, defaults) {
     team,
     project,
     ...(provided ? { provider: provided.id } : {}),
-    // The servers the file says are this provider's too, for tracker-guard.mjs trackerOfTool. Beside the file's own `writeTools` they are an error.
+    // The servers the file says are this provider's too, for tracker-guard.mjs. Beside the file's own `writeTools` they are an error.
     ...(provided && raw.writeTools === undefined && raw.servers?.length ? { servers: raw.servers } : {}),
     ...(perCall && paired ? { workspaceInput: value.workspaceInput } : {}),
     ...(isText(value.idHint) ? { idHint: value.idHint } : {}),

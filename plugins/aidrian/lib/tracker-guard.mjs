@@ -9,7 +9,7 @@ import { nameMatches } from './agent-gates.mjs';
 import { textProblem } from './clean-text.mjs';
 import { UNKNOWN_HOST } from './hosts/index.mjs';
 import { hookCountsFolder } from './project.mjs';
-import { knownServers, TRACKERS, trackerById, writeToolsOf } from './trackers/index.mjs';
+import { knownServers, serversOn, TRACKERS, trackerById, writeToolsOf } from './trackers/index.mjs';
 
 // An issue key, <KEY>-<n>. The prefix follows config-types.mjs `teamKey`: no hyphen and no whitespace.
 const ISSUE_KEY = /^([^\s-]+)-\d+$/u;
@@ -35,13 +35,14 @@ const text = (value) => (typeof value === 'string' && value.trim() !== '' ? valu
 // session can hold no record passes `skipMissingRecord`. A refusal with `routine: true` is the step every writing session
 // takes, which alone says nothing about the session: the caller counts it only when the session ends with no read recorded.
 // `rawTool` is what the host sent when it differs from `tool`, since a pattern may name either (lib/hosts/index.mjs toolNames),
-// and `host` names the read a refusal asks for as its model sees that tool. `trackers` are the adapters to know a server by.
+// and `host` names the read a refusal asks for as its model sees that tool, and tells which servers are the provider's there.
+// `trackers` are the adapters to know a server by.
 export function judgeTrackerWrite({ tracker, names }, tool, input, record, { skipMissingRecord = false, rawTool, host = UNKNOWN_HOST, trackers = TRACKERS } = {}) {
   if (tracker?.enabled !== true || typeof tool !== 'string') return null;
   const called = rawTool ? [tool, rawTool] : [tool];
   if (!tracker.writeTools.some((pattern) => called.some((name) => nameMatches(pattern, name)))) return null;
   const workspace = tracker.workspaceInput ? inputWorkspaceRefusal(tracker, input, names.human) : workspaceRefusal(tracker, tool, record, names.human, skipMissingRecord, host);
-  return workspace ?? teamRefusal(tracker, input, names.human, teamNamesAnyCase(tracker, tool, trackers)) ?? projectRefusal(tracker.project, input, names.human);
+  return workspace ?? teamRefusal(tracker, input, names.human, teamNamesAnyCase(tracker, tool, host, trackers)) ?? projectRefusal(tracker.project, input, names.human);
 }
 
 // The `mcp__<server>__` that starts a tool's name, or null when it has none. The server ends at the first double
@@ -137,12 +138,15 @@ const withoutTrailingSlash = (value) => (value.endsWith('/') ? value.slice(0, -1
 // What a refused issue key tells the agent to do when the write is on something else (`tracker.idHint`, from the adapter).
 const ID_HINT = "pass the item's UUID when it is not an issue";
 
-// Whether the connector that receives `tool` takes a team's name in any case: its server is known as the provider's, whose
-// adapter says so. `writeTools` is left out, since a list may also name another tracker's server, and that one may hold two
-// teams whose names differ only in case.
-function teamNamesAnyCase({ provider, servers }, tool, trackers) {
-  const adapter = trackerOfTool(tool, { provider, servers }, trackers);
-  return adapter !== null && adapter.id === provider && adapter.teamNamesAnyCase === true;
+// Whether the connector that receives `tool` takes a team's name in any case: the provider's adapter says so, and the server
+// is one it knows on `host`, or one of the project's `servers`, as that host spells it. Another host's name for the
+// provider, or a server only `writeTools` names, may be another tracker's, which may hold two teams whose names differ only
+// in case. An unknown host tells no server apart, so names compare exactly there.
+function teamNamesAnyCase({ provider, servers = [] }, tool, host, trackers) {
+  const adapter = trackerById(provider, trackers);
+  if (host === UNKNOWN_HOST || adapter?.teamNamesAnyCase !== true) return false;
+  const server = serverPrefix(tool);
+  return [...serversOn(adapter, host.id), ...servers].some((name) => `mcp__${host.serverSpelling(name)}__` === server);
 }
 
 function teamRefusal({ team, idHint = ID_HINT }, input, human, anyCase) {

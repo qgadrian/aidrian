@@ -128,14 +128,20 @@ function staleCitations(page, name, value) {
   });
 }
 
+// How many lines cite `<name>: <value>` at all. The guide may cite one declaration from more than one section: #1230
+// gave the continuation row `transcripts: false` beside the payload row that had it alone. A red control that counts
+// them holds every citation live, where a fixed one holds the first and breaks on the second.
+const citations = (page, name) => staleCitations(page, name, '\u0000 no value a citation carries').length;
+
 // No declared value is pinned below: a pin would fail first and say only that the value changed, where the pair says
 // which guide line the change left behind.
 test('the guide cites `transcripts` with the value the adapter declares', () => {
   assert.ok(PAGE.includes('`transcripts: '), 'the Payload fields row for `transcript_path` gives the declaration as its reason');
   assert.deepEqual(staleCitations(PAGE, 'transcripts', caps.transcripts), [],
     `the guide cites a transcripts value the adapter no longer declares (${caps.transcripts})`);
-  // Red: the row cited against the other value is the row flagged, so the comparison is live, not vacuous.
-  assert.equal(staleCitations(PAGE, 'transcripts', !caps.transcripts).length, 1);
+  // Red: every row that cites it is compared, so each one cited against the other value is flagged, and the comparison
+  // stays live however many sections cite the declaration.
+  assert.equal(staleCitations(PAGE, 'transcripts', !caps.transcripts).length, citations(PAGE, 'transcripts'));
 });
 
 test('the guide cites the `byDesign` answer the background-session wrapper gives for this host', () => {
@@ -144,7 +150,7 @@ test('the guide cites the `byDesign` answer the background-session wrapper gives
   assert.ok(PAGE.includes('`byDesign: '), 'the Limits section gives the wrapper\'s answer');
   assert.deepEqual(staleCitations(PAGE, 'byDesign', answer.byDesign), [],
     `the guide cites a byDesign the wrapper no longer answers (${answer.byDesign})`);
-  assert.equal(staleCitations(PAGE, 'byDesign', !answer.byDesign).length, 1);
+  assert.equal(staleCitations(PAGE, 'byDesign', !answer.byDesign).length, citations(PAGE, 'byDesign'));
 });
 
 // Whether the Limits section blames a capability for what the host cannot do, against whether the host delivers it: a

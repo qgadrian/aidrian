@@ -2576,9 +2576,12 @@ The check reads a server's name and the scheme, host and port of its endpoint al
 header, environment, OAuth record, userinfo, path or query of a definition reaches its output. A name a file disables
 everywhere is left out, and one any file leaves running is named, since a server that may run is a write path.
 A `{env:NAME}` reference standing for the whole value or for the host leaves the endpoint unresolved: the warning says
-so and still names the uncovered write verbs, since they are uncovered either way. A config file that exists and cannot
-be read or parsed gets its own line, naming the file and which read failed, whether or not that host counts as set up
-here, because the same read decides that too and its silence would read as "that host is not set up here".
+so and still names the uncovered write verbs, since they are uncovered either way, and asks for the reference to be
+resolved before the name is added, since a server that is no tracker's would then have its own calls refused as tracker
+writes. A config file that exists and cannot be read or parsed gets a `host.config:` line of its own, a subject apart
+from these, naming the file and which read failed, whether or not that host counts as set up here, because the same
+read decides that too and its silence would read as "that host is not set up here". A path that cannot exist, such as
+a name under a file, is an absent config and no failed read.
 
 | Key | Default | Meaning |
 | --- | --- | --- |

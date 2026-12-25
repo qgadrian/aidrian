@@ -3523,13 +3523,18 @@ The probe does not follow skill instructions or test model selection.
 - Two answers of that check are not "no server here". A `{env:NAME}` reference, which this repository tells a team to
   write for a secret in an argument or a URL ([project folder](../project-folder.md)), is never resolved: where it
   stands for the whole value or for the host, the warning says the endpoint a variable reference leaves unresolved, and
-  whether that server is the tracker's cannot be told, so its uncovered write verbs are named anyway; where it stands
-  for a part past the host, such as a query, the endpoint is known and the ordinary warning follows.
-  A config file that exists and cannot be read whole gets its own line, naming the file and which read failed: it is no
-  regular file, it is over 1 MiB, it could not be opened, it is no JSONC document, its `mcp` key holds no object, it
-  defines more than 64 MCP servers, or it names one in over 64 characters. The same read backs `capabilities.setUp`, so
-  such a file also leaves OpenCode counted as not set up here, and that line is what keeps its silence from reading as
-  "OpenCode is not set up here". At most eight such lines, so a folder the walk cannot enter does not fill the screen.
+  whether that server is the tracker's cannot be told, so its uncovered write verbs are named anyway, and the line asks
+  for the reference to be resolved before the name is added to `tracker.servers`, since a server that is no tracker's
+  would then have its own calls refused as tracker writes; where it stands for a part past the host, such as a query,
+  the endpoint is known and the ordinary warning follows.
+  A config file that exists and cannot be read whole gets a `host.config:` line of its own, a subject apart from
+  `tracker.servers:`, naming the file and which read failed: it is no regular file, it is over 1 MiB, it could not be
+  opened, it is no JSONC document, its `mcp` key holds no object, it defines more than 64 MCP servers, or it names one
+  in over 64 characters. A path that cannot exist is no such failure: no entry of that name, a path through something
+  that is no folder, such as an `.opencode` file where the walk expects the folder, and a name no filesystem can hold
+  are each an absent config. The same read backs `capabilities.setUp`, so a file it could not read also leaves OpenCode
+  counted as not set up here, and that line is what keeps its silence from reading as "OpenCode is not set up here".
+  At most eight such lines, so one unreadable folder does not fill the screen; a ninth failed read is dropped unsaid.
   A connection outside those files, such as one a later plugin registers, is still invisible to this check.
 - `node scripts/opencode-tracker-read-proof.mjs` tests direct calls with session guards on and explicit
   tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the

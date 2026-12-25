@@ -79,9 +79,14 @@ export function namesThisPlugin(spec) {
   return plain === 'aidrian' || plain.startsWith('aidrian@') || /(?:^|[/:])plugins\/aidrian$/u.test(plain);
 }
 
+// Each error of a path that cannot exist, which is a config absent and no read that failed: no entry of that name, a
+// path through something that is no folder, such as an `.opencode` file where the walk expects the folder, and a name
+// no filesystem can hold. A warning an operator cannot act on costs the warnings they can their place under UNREAD_MAX.
+const ABSENT = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG']);
+
 // The text of the config file `file`, read through the one descriptor whose kind and size were checked, so a file swapped
 // after the check is never what is read: { text } for one that was read, { why } for one that exists and could not be,
-// in the words a warning uses, and null for one that is missing, which is no failure. A named pipe opens without
+// in the words a warning uses, and null for one that cannot exist (ABSENT), which is no failure. A named pipe opens without
 // waiting (O_NONBLOCK) and is refused. A link is followed: a person's config may live in a dotfiles folder.
 function configRead(file) {
   let fd;
@@ -93,7 +98,7 @@ function configRead(file) {
     const buffer = Buffer.alloc(stat.size);
     return { text: buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8') };
   } catch (error) {
-    return error?.code === 'ENOENT' ? null : { why: 'it could not be opened' };
+    return ABSENT.has(error?.code) ? null : { why: 'it could not be opened' };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

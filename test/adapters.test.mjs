@@ -821,7 +821,7 @@ test('a host\'s unguarded routes are told only where that host is set up, so ano
   const unparsed = told({ CLAUDECODE: '1' }, { root: undefined });
   assert.deepEqual(unparsed.filter((line) => route.test(line)), [], 'a config it cannot parse counts as none, and throws nothing');
   assert.deepEqual(unparsed.map((line) => line.replace(/config \S+ could/u, 'config … could')), [
-    'tracker.servers: OpenCode\'s config … could not be read whole (it is no JSONC document), so whether it sets this plugin up here, ' +
+    'host.config: OpenCode\'s config … could not be read whole (it is no JSONC document), so whether it sets this plugin up here, ' +
     'and whether it defines a tracker connection no pattern covers, is unknown; read it, or remove it, and run this check again',
   ]);
   const trusting = (answer) => ({ ...opencode, capabilities: { ...opencode.capabilities, setUp: () => false, trackerGuard: { ...opencode.capabilities.trackerGuard, hookTrust: () => answer, trustStep: 'trust it', offStep: 'turn it on' } } });
@@ -871,10 +871,10 @@ test('the check names a tracker server a host has configured under its own name,
   assert.ok(!JSON.stringify(kept).includes('lin_api_SECRET'), JSON.stringify(kept));
   assert.ok(!JSON.stringify(kept).includes('Authorization'), JSON.stringify(kept));
   write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer SECRET-TOKEN' } } });
-  // A server no warning names, whether or not the file it sits in is read whole: the caps are told as an unread file.
+  // A server no warning names. A read that failed has its own subject, so this stays a test of the whole prefix.
   const quiet = (servers, why) => {
     write(servers);
-    assert.deepEqual(told().filter((line) => line.includes(' has an MCP server ')), [], why);
+    assert.deepEqual(told().filter((line) => line.startsWith('tracker.servers:')), [], why);
   };
   quiet({ 'linear-off': { type: 'remote', url: 'https://mcp.linear.app/mcp', disabled: true } }, 'a disabled server runs no call');
   quiet({ 'linear-off': { type: 'remote', url: 'https://mcp.linear.app/mcp', enabled: false } }, 'nor one turned off');
@@ -904,11 +904,17 @@ test('the check says which config read it could not make, and reads a server pas
   mkdirSync(config);
   const file = path.join(config, 'opencode.json');
   const key = expandTracker({ enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' } }, linear);
-  const told = () => trackerWarnings(key, { env: { OPENCODE_CONFIG_DIR: config }, hosts: [opencode], trackers: [linear] });
-  const unread = () => told().filter((line) => line.includes('could not be read whole'));
+  const project = path.join(root, 'project');
+  mkdirSync(project);
+  const told = (ask = {}) => trackerWarnings(key, { env: { OPENCODE_CONFIG_DIR: config }, hosts: [opencode], trackers: [linear], ...ask });
+  const unread = (ask) => told(ask).filter((line) => line.startsWith('host.config:'));
   writeFileSync(file, '{ "plugins": [ "aidrian" ');
   assert.equal(unread().length, 1, told().join('\n') || 'an unparseable config said nothing at all');
-  assert.match(unread()[0], /OpenCode's config .*opencode\.json could not be read whole \(it is no JSONC document\), so whether it sets this plugin up here, and whether it defines a tracker connection no pattern covers, is unknown/u);
+  assert.match(unread()[0], /^host\.config: OpenCode's config .*opencode\.json could not be read whole \(it is no JSONC document\), so whether it sets this plugin up here, and whether it defines a tracker connection no pattern covers, is unknown/u);
+  // A path that cannot exist is no config this check could not read: a `.opencode` file where the walk expects a folder
+  // leaves every name under it unreachable, and a warning that an operator cannot act on costs the real ones their cap.
+  writeFileSync(path.join(project, '.opencode'), 'not a folder');
+  assert.deepEqual(unread({ root: project }).filter((line) => line.includes('.opencode')), [], 'a path under a file is absent, not unread');
   rmSync(file);
   mkdirSync(file);
   assert.match(unread()[0] ?? '', /could not be read whole \(it is no regular file\)/u, 'a config that is no file is no absent config');
@@ -945,6 +951,13 @@ test('a variable reference that leaves an endpoint unresolved is named, and one 
   write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp?key={env:LINEAR_TOKEN}' } });
   assert.match(servers()[0] ?? '', /whose endpoint is Linear's/u, 'a reference past the host leaves the endpoint known');
   assert.ok(!servers().join('\n').includes('LINEAR_'), servers().join('\n'));
+  // A server whose endpoint the reference hides may be no tracker at all: telling an operator to add it to
+  // tracker.servers would make the guard screen its tools as tracker writes and refuse legitimate calls.
+  write({ 'internal-db': { type: 'remote', url: '{env:MY_DB_URL}' } });
+  assert.match(servers()[0] ?? '', /resolve the reference so this check can tell its endpoint, and add "internal-db" to tracker\.servers only if it is Linear's/u);
+  assert.ok(!/; add "internal-db" to tracker\.servers$/u.test(servers()[0] ?? ''), servers()[0]);
+  write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp' } });
+  assert.match(servers()[0] ?? '', /; add "linear-work" to tracker\.servers$/u, 'a known endpoint still gets the plain instruction');
   write({ 'linear-work': { type: 'remote', url: '{env:LINEAR_MCP_URL}' }, linear: { type: 'remote', url: 'https://mcp.linear.app/mcp' } });
   const whole = expandTracker({ enabled: true, provider: 'linear', servers: ['linear-work'], workspace: { expect: 'https://linear.app/acme' } }, linear);
   assert.deepEqual(trackerWarnings(whole, { env: { OPENCODE_CONFIG_DIR: config }, hosts: [opencode], trackers: [linear] })

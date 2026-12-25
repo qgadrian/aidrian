@@ -2977,10 +2977,18 @@ deliberate, and smaller than a command printed without the checks that would jus
   shared steps' own mitigation, and a mitigation written as prose on a guardless shell is what #1197 learned not
   to rely on, so the body drops those steps rather than guarding them. What it keeps is the judging, which is the
   whole of triage and needs no command: it reads the batch with two fixed commands, decides an end per lesson, and
-  records only the two ends that carry no written reason — a merge and a label — substituting a lesson id and
-  nothing else. An id is safe to substitute because the harness generates it as eight hexadecimal characters
-  (`newId` in `lib/lesson-inbox.mjs`), which `test/opencode-lesson-triage-body.test.mjs` checks against the
-  generator rather than assuming; a later id format with a separator or a prefix fails there.
+  records only the two ends that carry no written reason — a duplicate merge and a tier — substituting a lesson id
+  and nothing else. The safety of that substitution is a property of the read path, not of the generator: the
+  inbox is a file, and every id a session handles comes back out of it, so `safeId` in `lib/lesson-inbox.mjs` is
+  enforced where rows are replayed (`fold`) and again where a command takes an id as an argument. A row whose id
+  could carry shell syntax, a leading `-` or a path segment never becomes a lesson, so it can never be listed,
+  dispatched or substituted, and the CLI refuses such an argument before opening any inbox, so its answer
+  discloses nothing about which ids exist. An earlier version argued this from `newId` alone, which is true of
+  generated ids and says nothing about stored ones.
+  `--target` is not among the permitted commands, although it sits beside `--tier` in the shared steps: its value
+  moves the lesson to another project's store, and that move only lands where it should when run from the checkout
+  that owns it or told which folder that is. A permitted command carries no such condition, so a wrong target is
+  reported with its id for the Human instead.
   The residual is deliberate and stated in the body: an `issue` or `rejected` end needs a written reason on
   `--link`, and the triage record needs a JSON object holding the lesson's own words, so both are reported with
   their ids for the Human instead of recorded. `Fix now` lessons are routed by dispatch, where the ids travel in a

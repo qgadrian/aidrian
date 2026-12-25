@@ -25,12 +25,20 @@ input is tracked separately.
 is one store every project on the machine writes into, and the shared steps put words taken from a lesson's title
 and note on a `git grep` line, a lesson's evidence on a `--link` argument, and run the command a stored `expect`
 line names. The replacement reads the inbox, decides each end, and records only the two that need no written
-reason, a merge and a label, substituting a lesson id and nothing else; an `issue` or `rejected` end and the
-triage record are reported with their ids for the Human, because each carries the lesson's own words.
+reason, a duplicate merge and a tier, substituting a lesson id and nothing else; an `issue` or `rejected` end,
+the triage record and a wrong `target` are reported with their ids for the Human, the first two because each
+carries the lesson's own words and the last because changing a target moves the lesson to another project's store,
+which only lands correctly when run from the checkout that owns it.
 `autopilot` is delivered as a replaced body for the merge skills' reason: its phase 4 merges and marks a pull
 request ready, and the gate refuses there. What differs is that it has work to do on that host — phases 1 to 3
 run through skills the catalog already offers — so the body keeps them, stops at the draft, and reports, with the
-Human attending every phase and answering what the shared steps would have settled for themselves. A merge then
+Human attending every phase and answering what the shared steps would have settled for themselves. Its report
+never recommends a merge or names one as the next step, since the stop establishes nothing about the checks, the
+rounds or the findings it has just listed. The shared `--continue` launch, which takes over work under way, does
+not run there at all: that host keeps no transcript of the work under way and no continuation route, so the body
+says so and stops rather than improvising a takeover. It runs one command, the shared skill's own
+`aidrian push-preflight`, before any phase, because that host answers `unknown` for push permission and the kept
+phases push and publish. A merge then
 needs a checkout on a host that delivers the merge guard; that is a condition on the host and not on a session,
 because `issue-implement` can publish a draft from OpenCode, so the session that opened the pull request may be
 the one forbidden to merge.

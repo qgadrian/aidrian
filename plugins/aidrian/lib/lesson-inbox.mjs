@@ -115,6 +115,16 @@ export function addRow({ note, evidence = [], tier = 'P2', kind = null, target =
 
 export const newId = () => randomBytes(4).toString('hex');
 
+// An id this store will carry. `newId` makes eight hex characters, but the inbox is a file: a row's id is whatever is
+// written there, and every id a session ever handles comes back out of it through `fold` rather than out of the
+// generator. Ids reach command lines - `aidrian lesson list <id>`, and the OpenCode body whose one permitted
+// substitution is an id - so the shape is enforced where rows are read and where a command takes one as an argument,
+// not where they are made. Deliberately wider than `newId`'s output, since older rows and project fixtures hold shorter
+// and hyphenated ids, and narrow enough that no id can carry a character a shell reads as syntax, a leading `-` that
+// would be read as an option, or a path segment.
+const ID = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/u;
+export const safeId = (id) => typeof id === 'string' && ID.test(id) && !id.includes('..');
+
 // Moves the lessons `ids` from the inbox `from` to the inbox `to`: copies every row that belongs to each, the rows of the
 // ids keyed or merged into it included, in their order, then appends a `move` row for each to `from`, which takes it out
 // of that inbox. `project` is stamped on each copied row that names none. A row a lesson in `to` already holds is not
@@ -207,7 +217,10 @@ export function fold(rows) {
     byId.delete(lesson.id);
   };
   for (const row of rows) {
-    if (typeof row.id !== 'string' || row.id === '') continue;
+    // Fails closed on the shape: a row whose id could carry shell syntax never becomes a lesson, so it can never be
+    // listed, resolved, dispatched or substituted into a command. The inbox is a file, and this is the only path out of
+    // it, so this is where the guarantee every id-bearing command depends on is actually made.
+    if (!safeId(row.id)) continue;
     const event = row.event ?? (byId.has(row.id) || alias.has(row.id) ? null : 'add');
     if (event === 'add' && !byId.has(row.id) && !alias.has(row.id)) {
       const owner = typeof row.key === 'string' && byKey.has(row.key) ? find(byKey.get(row.key)) : null;

@@ -14,7 +14,7 @@ import { limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
 // The readers over a delivered body, shared with test/opencode-lesson-triage-body.test.mjs. A second test file
 // importing this one would have registered every case here twice, so they live in a module of their own; the cases
 // exercising them stay below, where they were written.
-import { blocks, codeSpans, NAMES_COMMAND, UNSAFE_IN_A_COMMAND } from './opencode-delivered-text.mjs';
+import { blocks, codeSpans, descriptionProblems, NAMES_COMMAND, UNSAFE_IN_A_COMMAND, VERDICT_WORDS } from './opencode-delivered-text.mjs';
 
 const PLUGIN = path.join(import.meta.dirname, '../plugins/aidrian');
 const MERGE_SKILLS = ['pr-auto-merge', 'pr-merge-when-green'];
@@ -435,6 +435,28 @@ test('a replaced body ships a replaced description, whose first clause states th
   // Every replaced description belongs to a replaced body: a description alone would change what a person is told
   // without changing what the model receives.
   for (const id of Object.keys(descriptions)) assert.ok(bodies[id], `${id} has a replaced description but no replaced body`);
+});
+
+// The closure the per-skill patterns leave open. Each skill's own case checks that its replacement drops its own shared
+// name's promise; none of them asks whether the replacement makes a *different* promise the body forbids. One list,
+// every replaced description, so a third body cannot be written without the check rather than needing it added again.
+test('no replaced description claims a verdict its body forbids, or a capability its notice denies', async () => {
+  const entries = await delivered();
+  for (const id of Object.keys(bodies)) {
+    const problems = descriptionProblems(shownDescription(id), limits[id]);
+    assert.deepEqual(problems, [], `${id}: ${problems.join('; ')} — ${JSON.stringify(shownDescription(id))}`);
+    assert.equal(entries.get(id).description, shownDescription(id), id);
+  }
+  // Non-vacuous, and each limb on its own: a verdict word is caught, and a claim its notice denies is caught.
+  assert.deepEqual(descriptionProblems('OpenCode: drives one task to a reviewed draft.', limits['pr-auto-merge']),
+    ['claims the verdict word "reviewed"'], 'the word autopilot\'s first description shipped with');
+  for (const word of VERDICT_WORDS) {
+    assert.ok(descriptionProblems(`OpenCode: leaves the head ${word}.`, '').length > 0, word);
+  }
+  assert.deepEqual(descriptionProblems('OpenCode: merges the pull request once the checks pass.', limits.autopilot),
+    ['claims it can merge while its notice denies it'], 'a claim the notice contradicts');
+  // And a denial of the same act is not read as a claim of it, which is how both shipping descriptions must pass.
+  assert.deepEqual(descriptionProblems('OpenCode: it neither merges nor marks ready.', limits.autopilot), []);
 });
 
 // The durable half of R1-1: the rule is not a list of two skills. Any skill the OpenCode catalog offers whose shared

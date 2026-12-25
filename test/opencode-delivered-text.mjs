@@ -54,3 +54,40 @@ export const UNSAFE_IN_A_COMMAND = /<[^>]*>|\[[^\]]*\]|[<>&$`|;(){}*?!~\\'"]/u;
 // so it tested only the harmless prefix and the substitution went unexamined. A double-backtick span is matched first,
 // whole, and only then the single form.
 export const codeSpans = (text) => [...text.matchAll(/``(.+?)``|`([^`\n]+)`/gu)].map((match) => match[1] ?? match[2]);
+
+// The words a delivered body forbids the run from applying to its own work, because nothing it reads establishes any of
+// them. A replaced description is the one line a person reads before choosing the skill, and nothing downstream
+// observes it - the catalog proof returns no description for an attended skill - so a promise made there is never
+// contradicted by anything a session sees. `autopilot`'s first description promised a *reviewed* draft while its body
+// forbade the run from calling a head reviewed; a run whose bot review timed out, ran out of quota or found no reviewer
+// still reaches that draft. The per-skill digest catches movement, not truth, and each skill's own `doesNotMatch`
+// covers only its own shared name's promise, so the closure lives here instead: every replaced description, checked
+// against one list.
+export const VERDICT_WORDS = ['reviewed', 'approved', 'signed off', 'sign-off', 'green', 'eligible', 'merged', 'ready'];
+
+// What a replaced description may not claim: a verdict word above, or a capability the skill's own notice denies. The
+// notice is the authority, since it states this host's position for that skill; the description must not sell past it.
+// Returns the problems found, so a caller can name each rather than asserting a bare boolean.
+export function descriptionProblems(description, notice) {
+  const problems = [];
+  const text = String(description);
+  // Naming a word is not claiming it: every shipping description has to be able to say what the skill does *not* do,
+  // and `pr-merge-when-green`'s says "cannot merge" for good reason. So a word inside a denial in its own clause is not
+  // read as a claim - a clause ending at `.` or `;`, since that is what separates "it neither merges nor marks ready"
+  // from a later sentence that would claim one. The first version omitted this and rejected the very description it was
+  // written to correct, which is how an absence-shaped check starts passing on prose that says neither thing.
+  const claims = (pattern) => pattern.test(text)
+    && !new RegExp(`(?:neither|nor|never|not|no|cannot|does not|without)[^.;]*${pattern.source}`, 'iu').test(text);
+  for (const word of VERDICT_WORDS) {
+    if (claims(new RegExp(`\\b${word.replace('-', '[- ]')}\\b`, 'iu'))) problems.push(`claims the verdict word "${word}"`);
+  }
+  // A claim of an act the skill's own notice denies. The notice is the authority: it states this host's position for
+  // that skill, so a description may not sell past it.
+  const denied = /[Nn]ever (?:run )?`?gh pr (?:merge|ready)|refuses|grants no authority|stops at the draft|no phase of it proceeds/u
+    .test(String(notice));
+  for (const [act, pattern] of [['merge', /\bmerges?\b/iu], ['mark ready', /\bmarks? (?:it )?ready\b/iu],
+    ['run unattended', /\bunattended\b/iu]]) {
+    if (denied && claims(pattern)) problems.push(`claims it can ${act} while its notice denies it`);
+  }
+  return problems;
+}

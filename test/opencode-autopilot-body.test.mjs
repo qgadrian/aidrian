@@ -64,15 +64,28 @@ test('the phase this body stops at is decided by a capability of this host, and 
   for (const id of named) assert.ok(offeredSkills.includes(id), `${id} is named by the shared steps and must be offered`);
 });
 
-// It runs nothing, like `pr-merge-when-green`: the work of each phase belongs to the skill that phase names, and this
-// body coordinates and reports. So there is no command block at all, and the rule is the empty list rather than a
-// pattern over what a command may hold.
-const COMMANDS = [];
+// The work of each phase belongs to the skill that phase names, so this body coordinates and reports. The one command
+// it runs is the shared skill's own pre-run check, which the first version dropped while keeping the phases that push
+// and publish: this host answers `unknown` for push permission, so without it a run could reach the draft phase before
+// a refusal surfaced. It takes no argument - bare, it asks about the folder it runs in - so it is fixed text, and the
+// rule stays the exact list rather than a pattern over what a command may hold.
+const COMMANDS = ['aidrian push-preflight'];
 
-test('the delivered body runs no command, and names none with a blank to fill', async () => {
+test('the delivered body runs only its one fixed pre-run command, and names none with a blank to fill', async () => {
   const entry = await delivered();
   const lines = blocks(entry.content).flat().map(line => line.trim()).filter(Boolean);
-  assert.deepEqual(lines, COMMANDS, 'a command block appeared in a body that must run nothing');
+  assert.deepEqual(lines, COMMANDS, 'a command block holds something other than the permitted command');
+  for (const command of COMMANDS) {
+    assert.doesNotMatch(command, UNSAFE_IN_A_COMMAND, `${command} is not fixed text`);
+  }
+  // The shapes the shared step carries, each rejected: its own `--cwd <dir>` form is the one that would ask a model or
+  // a person to fill a path in.
+  for (const was of ['aidrian push-preflight --cwd <dir>', 'aidrian push-preflight --cwd "$PWD"',
+    'aidrian push-preflight --cwd $(pwd)']) {
+    assert.ok(!COMMANDS.includes(was), `${was} is not permitted`);
+    assert.match(was, UNSAFE_IN_A_COMMAND, `${was} would be rejected`);
+  }
+  assert.ok(shared().includes('aidrian push-preflight --cwd <dir>'), 'the shared skill really carries the argument form');
   // A table is not a command block, and the body does carry one, so the absence above is not the absence of content.
   assert.match(body(), /^\| Phase \| On this host \|$/mu, 'the body still states what runs where');
   const named = codeSpans(entry.content)
@@ -109,7 +122,7 @@ const INVARIANTS = {
   'phases 1 to 3 run, phase 4 does not': { why: 'the reader is told which of the four phases this host runs, not only that something is missing', in: 'either',
     phrases: ['Phases 1 to 3 run here, through skills this catalog already offers', 'phase 4 does not',
       '| 4. Sign-off, mark ready, merge | **Does not run.** The run stops at the draft and reports |',
-      'drives one task to a reviewed draft and stops there', 'Three of its four phases run'] },
+      'drives one task to a draft pull request and stops there', 'Three of its four phases run'] },
   'the stop is a capability, not a setting': { why: 'the stop is not something a person can configure away, and the body says which capability decides it', in: 'body',
     phrases: ['not a matter of configuration', 'the merge gate refuses on\nOpenCode, because this host does not deliver the merge guard',
       'No notice, no option and no instruction changes'] },
@@ -123,11 +136,12 @@ const INVARIANTS = {
     phrases: ['Never run `gh pr merge`', 'Never run `gh pr ready`', 'a draft stays a draft',
       'the shared phase that marks it ready is not in this body'] },
   'no command construction': { why: 'every command is fixed text; nothing is substituted into one, by a model or a person', in: 'either',
-    phrases: ['This body runs no command at all', 'there are no commands here to assemble',
+    phrases: ['It runs one command, before phase 1 and before anything else, and no other',
+      'there are no commands here to assemble', 'Run it bare', 'there is nothing to fill in',
       'Never substitute a pull request reference, a repository, a host, a branch, a SHA or any other value into a',
       'Never hand over a\ncommand with a blank for anyone to fill'] },
   'the Human attends': { why: 'no question is parked for the run to answer later, because the run decides nothing alone', in: 'either',
-    phrases: ['the Human answers every question the shared steps', 'Nothing is parked to be decided',
+    phrases: ['is theirs to answer', 'Nothing is parked to be decided',
       'there is no later in which the run decides anything', 'Never approve one',
       'A decision that cannot be undone is never guessed'] },
   // Behaviour, not the name of a setting: `handoffContinue.routes` is a field, and a pinned clause states what happens.
@@ -148,6 +162,26 @@ const INVARIANTS = {
     phrases: ["Never open the shared phase 4 in this skill's own base directory", 'the stop is the outcome, not an obstacle'] },
   'no authority': { why: 'the notice states that offering and loading grant nothing', in: 'notice',
     phrases: ['grants no authority', 'for want of the merge guard'] },
+  // The report's last item recommended merging from a guard-delivering host as the Human's next step, with no condition
+  // on the checks, the rounds, or the findings the same report lists as open - and the shared skill's own report rule
+  // says never to suggest a merge beyond asking for a review. The replacement had dropped that rule and added the
+  // suggestion, three lines after saying that reaching the stop establishes nothing. It now says where a merge would
+  // have to happen if the Human chooses one, and carries the shared rule.
+  'the report recommends no merge': { why: 'the stop justifies no recommendation, so the report names where a merge would happen and never that it should', in: 'body',
+    phrases: ['the next step is the Human\'s: review the draft', 'Never recommend a merge, or name one as the next step',
+      'If the Human chooses to merge, that happens on a host',
+      'Nothing this run read\nestablishes that it should be merged'] },
+  // The shared skill takes a takeover mode as well as a task, and the first version answered neither: no inputs, no
+  // mention, and prose describing a task run only, so a session given that flag would improvise a takeover of work
+  // under way. This host declares no transcript and no continuation route, so the takeover cannot be performed here.
+  'the takeover mode does not run here': { why: 'the shared skill accepts --continue, and nothing on this host can take over work under way', in: 'either',
+    phrases: ['`--continue`', 'does not run here', 'keeps no transcript of the work under way',
+      'and no\ncontinuation route', 'Report that it cannot run here and stop'] },
+  // Low 5: the shared skill's only pre-run check, dropped while the phases that push and publish were kept.
+  'the push preflight survives': { why: 'this host answers unknown for push permission, so the one pre-run check must still run and the run stops if it refuses', in: 'body',
+    phrases: ['aidrian push-preflight', 'before phase 1 and before anything else',
+      'answers `unknown` on this host rather than `allowed`', 'start no phase',
+      'tell the Human the line it printed'] },
 };
 
 test('every trust-boundary invariant is carried by an asserted phrase, in the text that must carry it', async () => {
@@ -181,6 +215,16 @@ const CONTRADICTED = [
     wrong: 'Take one task from implementation to a reviewed pull request while the Human is away, then report.',
     right: 'The Human attends throughout, so every question the shared steps would have settled on their own is theirs to answer.',
     pattern: /\bwhile the Human is away\b|\bcontinues? alone\b/iu },
+  { claim: 'merging is the next step the report recommends',
+    why: 'the stop establishes nothing about the checks, the rounds or the open findings, and the shared report rule forbids suggesting a merge',
+    wrong: 'and the next step, which is the Human\'s — review the draft, and merge it from a host that delivers the merge guard.',
+    right: 'the next step is the Human\'s: review the draft.',
+    pattern: /next step[^.]*\bmerge it\b|\bmerge it from a host\b/iu },
+  { claim: 'the takeover mode runs here',
+    why: 'this host declares no transcript and no continuation route, so nothing can take over work under way',
+    wrong: 'With `--continue`, it takes over the work this session has under way.',
+    right: 'That **does not run here**',
+    pattern: /`--continue`[^.]*\bit takes over\b|\btakes over the work this session has under way\b/iu },
   { claim: 'this run merges or marks the pull request ready',
     why: 'phase 4 is not in this body: the run stops at the draft and both steps are the Human\'s',
     wrong: 'Stop at sign-off, or at a bound; merge as § 4 allows.',

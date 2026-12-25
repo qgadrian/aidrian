@@ -75,10 +75,10 @@ export const bodies = {
     delivered: '774fc94e9e6a2c2a84462eaddef5aa4c6dba529dac33107655a2427ef7a64a84' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
     shared: '3ed1fd5a8a6b1bb70f18b8e1e4a3dff226110bab7026422cd287bf92711ac5d5',
-    delivered: '3a01c60e1745f90aee8749f37f0e8227535c40d7767b815267caaf073aeb72dc' },
+    delivered: '180a708f3b9e8c5226ddcc2d7142f058a757875fe4cd1675fad54bea87d6a109' },
   autopilot: { url: new URL('./skill-bodies/autopilot.md', import.meta.url),
     shared: '2514d4c5f2076c28e8b37ee8842388a32655241bd188688b711ee3a6b715c76d',
-    delivered: '00a58f855d1f95a5d867b39f13b97400e1414442263dd4c03c10ea6dbef3b620' },
+    delivered: 'aa981c9f39cf95403264621ad415cef6dfef7ddc907aa81c1c59b61b8769d592' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it: on the real TUI at
@@ -167,17 +167,17 @@ Never publish, never push, and commit nothing: each fix commits through its owne
   // the host, never as a session: `issue-implement` can publish a draft from here, so the opener may be the session
   // forbidden to merge - the correction R9-26 paid for on the sibling body.
   autopilot: `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
-Offering this skill grants no authority, and no phase of it proceeds with no Human attending: its position is
-that nothing here is left to run by itself, so the Human answers every question the shared steps
-would have settled for themselves.
+Offering this skill grants no authority, and no phase of it proceeds with no Human attending.
 The steps below replace the shared ones. Phases 1 to 3 run here, through skills this catalog already offers, and
 phase 4 does not: the merge gate refuses on OpenCode for want of the merge guard, so the run stops at the draft.
-A merge needs a checkout on a host that delivers the merge guard, Claude Code or Codex. Name that condition and
+A merge needs a checkout on a host that delivers the merge guard, Claude Code or Codex. Name the condition,
 not a session: \`issue-implement\` can publish a draft from here, so the session that opened the pull request may
 be the very one forbidden to merge.
-Never run \`gh pr merge\`, and never \`gh pr ready\`: a draft stays a draft, and marking it ready is the Human's step.
+Never run \`gh pr merge\`, and never \`gh pr ready\`: marking it ready is the Human's step.
+The report never recommends a merge, or names one as the next step.
+The shared \`--continue\` launch does not run here: no transcript, no continuation route.
 No brief written here resumes by itself, so the report carries what a resume needs.
-It builds no command and hands none over; it runs none at all.`,
+It builds no command and hands none over beyond \`aidrian push-preflight\`, run bare.`,
 };
 
 export function projectSkillId(source) {

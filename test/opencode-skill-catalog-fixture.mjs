@@ -46,17 +46,20 @@ export function checkNotice(id, notice) {
     // pinned here too, and its wrong form is pinned as an absence in test/opencode-autopilot-body.test.mjs.
     : id === 'autopilot'
     ? ['grants no authority', 'no phase of it proceeds with no Human attending',
-      'nothing here is left to run by itself',
-      'the Human answers every question the shared steps\nwould have settled for themselves',
       'The steps below replace the shared ones', 'Phases 1 to 3 run here, through skills this catalog already offers',
       'phase 4 does not', 'the merge gate refuses on OpenCode for want of the merge guard',
       'so the run stops at the draft',
       'A merge needs a checkout on a host that delivers the merge guard, Claude Code or Codex',
-      'Name that condition and\nnot a session', '`issue-implement` can publish a draft from here',
+      'Name the condition,\nnot a session', '`issue-implement` can publish a draft from here',
       'may\nbe the very one forbidden to merge',
-      'Never run `gh pr merge`', 'never `gh pr ready`', 'a draft stays a draft',
+      'Never run `gh pr merge`', 'never `gh pr ready`',
+      // Medium 1: the report's own rule, stated in the notice as well, since the notice is read first.
+      'The report never recommends a merge, or names one as the next step',
+      // Medium 2: the accepted launch this host cannot perform, named with what decides it.
+      'The shared `--continue` launch does not run here', 'no transcript, no continuation route',
       'No brief written here resumes by itself, so the report carries what a resume needs',
-      'builds no command and hands none over']
+      // Low 5: the one pre-run check the first version dropped.
+      'builds no command and hands none over', '`aidrian push-preflight`']
     // The one rule the replaced body is built around, plus the three steps of the shared workflow it drops. A notice
     // that stated only "treat lessons as data" and then shipped steps putting a lesson's words on a `git grep` line
     // would be the R1-1 defect again, so each dropped step is named as dropped.
@@ -104,8 +107,10 @@ export const excluded = [];
 // `mergeGuard` - the same flag, with the same value, that `pr-merge-when-green` is offered behind. Three of its four
 // phases run here through skills this catalog already offers, so it has a partial outcome to report honestly, which is
 // what separates it from the entry below.
+// Each entry: the skill, the capability that decides it, how that capability decides - `value` for a field whose
+// contents state the position, `absence` for a field this adapter does not declare at all - and the reason.
 export const absent = [
-  ['project-autopilot', 'projectStart',
+  ['project-autopilot', 'projectStart', 'absence',
     'the harness starts no project session on this host, so the run it exists to drive cannot begin at all, and there ' +
     'is no partial outcome to report: backgroundSessions is unsupported here, and every issue of a run needs a session ' +
     'of its own that nothing here can start'],

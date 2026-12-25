@@ -1328,25 +1328,40 @@ test('OpenCode classifies every shipped skill exactly once', () => {
 // capability this host does not deliver. Prose in a doc drifts; a key of `capabilities` does not, so each entry names
 // one and the field is read from the adapter rather than restated. Without this case an absence is a judgement call
 // nobody can re-check, which is how `lesson-triage` sat out of the catalog with no stated reason at all.
+// A skill left out needs a reason that outlives the session that left it out, and the only reason that holds is a
+// capability this host does not deliver. An earlier version of this case demanded that every entry name a field the
+// adapter *has*, then exempted the one name in the list - for its only member it reduced to a string equal to itself.
+// The structure was inverted as well: an absence decided by a field the adapter does not declare can never satisfy a
+// presence test, so every future entry of that kind would have needed another exemption. So an entry says how its
+// capability decides - `value`, a field whose contents state the position, or `absence`, a field the adapter does not
+// declare at all - and each is checked the way it claims, with nothing exempted.
 test('every skill OpenCode is not offered names a capability of this host that decides it', async () => {
   const { default: opencode } = await import('../plugins/aidrian/lib/hosts/opencode.mjs');
   assert.deepEqual(absent.map(([id]) => id).sort(), [...unavailableSkills].sort(),
     'the stated absences are exactly the skills the catalog leaves out');
-  for (const [id, capability, why] of absent) {
-    assert.ok(Object.hasOwn(opencode.capabilities, capability) || capability === 'projectStart',
-      `${id}: capabilities.${capability} is not a field of the OpenCode adapter`);
+  assert.ok(absent.length > 0, 'there is at least one absence to check');
+  for (const [id, capability, by, why] of absent) {
+    assert.ok(['value', 'absence'].includes(by), `${id}: ${by} is not how a capability can decide`);
+    const declared = Object.hasOwn(opencode.capabilities, capability);
+    if (by === 'value') assert.ok(declared, `${id}: capabilities.${capability} is not a field of the OpenCode adapter`);
+    else assert.ok(!declared, `${id}: capabilities.${capability} is declared, so its absence cannot be the reason`);
     assert.ok(why.length > 80, `${id}: the reason is too short to be read as one`);
     assert.ok(!offeredSkills.includes(id), id);
   }
-  // The two capabilities decide in opposite ways, and both readings are checked against the adapter rather than taken
-  // on trust: one is a field whose value states the position, the other is a field that is simply not there.
+  // Both limbs really discriminate, checked against this adapter: a declared field fails the absence test and an
+  // undeclared one fails the presence test, so neither reduces to a name equal to itself.
+  assert.ok(Object.hasOwn(opencode.capabilities, 'mergeGuard') && !Object.hasOwn(opencode.capabilities, 'projectStart'),
+    'the adapter declares one of these and not the other, so the two limbs are told apart');
+  // `mergeGuard` is what makes `autopilot` stop at the draft rather than what keeps it out: it is offered, with a body
+  // that keeps the phases needing nothing absent. The reading that once excluded it - `unguarded` ending "Never run
+  // unattended" - is retracted, because attendance is the condition every offered skill here already runs under, so it
+  // is asserted below as the condition the body runs under and never as a reason to exclude anything.
+  assert.equal(opencode.capabilities.mergeGuard, false, 'this host delivers no merge guard, so a body stops before a merge');
   assert.match(opencode.capabilities.unguarded.what, /Never run unattended/u,
-    'the adapter still states that nothing here runs unattended, which is what excludes autopilot');
-  assert.equal(opencode.capabilities.mergeGuard, false, 'and still delivers no merge guard');
-  assert.deepEqual(opencode.capabilities.handoffContinue.routes, [], 'and no continuation route, so no checkpoint resumes');
-  assert.equal(opencode.capabilities.transcripts, false, 'and no transcript, so --continue has nothing to read');
-  assert.ok(!Object.hasOwn(opencode.capabilities, 'projectStart'),
-    'and supplies no projectStart, which is what excludes project-autopilot');
+    'and states the attendance condition every offered skill here runs under');
+  for (const id of ['autopilot', 'pr-merge-when-green', 'pr-auto-merge']) {
+    assert.ok(offeredSkills.includes(id), `${id} is offered despite that flag, which is why it is not an absence`);
+  }
 });
 
 test('knowledge update researchers named by the evidence guide are exportable on OpenCode', async () => {

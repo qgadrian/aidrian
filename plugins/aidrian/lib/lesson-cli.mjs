@@ -11,7 +11,7 @@ import { commandConfig } from './config.mjs';
 import { appendRow, readRows, realFile, withLocks } from './jsonl.mjs';
 import {
   addRow, ageDays, days, firstLine, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
-  pluginInboxPath, projectInboxPath, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder,
+  pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder,
 } from './lesson-inbox.mjs';
 import { pluginProjectId, projectAt, projectId, stateRoot } from './project.mjs';
 import { usageLines } from './usage.mjs';
@@ -60,6 +60,11 @@ export const commands = {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const [action, ...ids] = positionals;
       if (!Object.hasOwn(ACTIONS, action ?? '')) return fail(usageLines('lesson', commands.lesson.usage, 'usage: ').join('\n'));
+      // The same shape the read path enforces, at the one place an id arrives from outside: refused before any inbox is
+      // opened, so the answer says nothing about which ids exist, and so no command further in handles one that could
+      // carry shell syntax (lesson-inbox.mjs safeId).
+      const unsafe = ids.find((id) => !safeId(id));
+      if (unsafe !== undefined) return fail(`not a lesson id: ${JSON.stringify(unsafe)}`);
       const project = projectAt(path.resolve(values.project ?? '.'));
       const config = commandConfig(project);
       // Real paths, as homeInbox returns, so one inbox is one string here whatever symlinks its folder goes through.

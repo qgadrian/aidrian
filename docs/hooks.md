@@ -2696,6 +2696,26 @@ starts reviewers or approves work. The session must recheck scope, ownership and
 against the reported commit before continuing the existing review, never duplicating a dispatch.
 An earlier request to pause or only report still governs, even if a reminder appears.
 
+On a host with no transcript to read, the review step reaches the hook as the payload's `review_evidence` instead,
+which carries the stage, the pull request and the commit and nothing else. Each such obligation sends the turn back
+once: the [continuation object](#the-continuation-object) records it in the project's continuation store, so the same
+evidence after the host's own process restarted, or after the session resumed, adds no second send-back. A changed
+commit, a changed stage or another pull request is its own obligation and is still named.
+
+### The continuation object
+
+`lib/continuation.mjs` reads the formal workflow obligations a session still owes from the evidence the session itself
+produced, as `{ kind, pr, head }`, and `review-<session>.json` in the [continuation store](handoff.md#continue) holds
+the ones it was already told about, at most eight, for a day. A host that keeps that answer in its own process alone
+forgets it when the process restarts. A record the hook cannot read, a refused store and a session the store cannot
+name each suppress nothing: the obligation is owed again, since a missed reminder costs less than a false send-back.
+Nothing is recorded on a stop a hook caused, where the check never reads the evidence, or with `github.reviewLoop`
+off, where no send-back could follow.
+
+The object holds no owner. Discharging a review obligation needs an agent dispatch, and a session cannot dispatch an
+agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a
+coordinator by hand.
+
 ## Merge hand-back check
 
 When the main session ends a turn in which [`aidrian pr auto-merge`](config.md#auto-merge) refused a pull request because

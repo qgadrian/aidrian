@@ -10,7 +10,9 @@
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
 //   updated a draft pull request and ran no review after it, as lib/transcript.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
-//   owes comes before the wording of its report. It reads Claude Code transcripts only.
+//   owes comes before the wording of its report. It reads Claude Code transcripts only. A host with no transcript reader
+//   supplies the turn's review step as `review_evidence` instead, and the continuation object (lib/continuation.mjs)
+//   takes each obligation once, so the same evidence after the host's process restarted sends the turn back no second time.
 // - The merge hand-back check (lib/stop-handback.mjs mergeHandBack): an `aidrian pr auto-merge` run in the same turn
 //   refused a pull request because it changes a path the gate never merges, no merge of it ran after, and no report of
 //   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It comes fourth: before the hand-back
@@ -95,7 +97,7 @@ export async function handle(input) {
   // A stop no hook sent back reads the transcript for the checks and the reminder, and a stop a hook caused for the checks.
   const text = (settled || caused) && typeof input.transcript_path === 'string' ? readText(input.transcript_path) : null;
   if (settled || caused) {
-    const reason = checkReason(input, host.capabilities.transcripts === false ? null : text, config, host);
+    const reason = checkReason(await taken(project, config, input), host.capabilities.transcripts === false ? null : text, config, host);
     if (reason) deny(reason);
   }
   const marker = stopMarkerPath(input.session_id);
@@ -123,6 +125,19 @@ export async function handle(input) {
 }
 
 if (isMain(import.meta.url)) await runHook(handle);
+
+// The payload the checks read. On a host that supplies the turn's review step as `review_evidence`, because it has no
+// transcript to read it from, the continuation object takes that obligation once (lib/continuation.mjs): the first
+// payload carries it, and every payload after it, including one a restarted host process supplied again, carries null
+// in its place. Nothing is taken on a stop a hook caused, where the review-loop check never reads the evidence, or with
+// the review loop off, where no send-back could follow. Every other payload is the host's own.
+async function taken(project, config, input) {
+  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return input;
+  const { projectStore } = await import('../lib/handoff-continue.mjs');
+  const { takeObligation } = await import('../lib/continuation.mjs');
+  const review_evidence = takeObligation(projectStore(project, config), input.session_id, input.review_evidence);
+  return review_evidence === input.review_evidence ? input : { ...input, review_evidence };
+}
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is null on a host whose transcripts lib/transcript.mjs cannot read.

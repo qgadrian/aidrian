@@ -31,7 +31,8 @@ export function check(command, { cwd = process.cwd(), env = process.env, now = D
     if (!testing?.pushFirstMinutes || !isFullSuite(invocation, testing)) continue;
     // A folder whose git state this rule could not read (remoteCopy) is a folder it cannot judge, and only that one:
     // the next call of the line may run where the state is readable and a commit is waiting to be pushed. After a call
-    // git had to stop, which holds back every later read of the process, no folder of the line is read at all.
+    // git had to stop under no time of its own, which holds back every later read of the process that sets none
+    // (git.mjs heldBack), no folder of the line is read at all; one stopped under its own time holds back nothing.
     let held = null;
     try {
       held = unpushed(where, git);
@@ -51,8 +52,8 @@ export function check(command, { cwd = process.cwd(), env = process.env, now = D
 // value, or with git's own answer for a name it has nothing for when there is none (git.mjs saidNone), so a read that
 // never finished is no answer, and reading it as a branch with no remote copy would drop a caller's protection in
 // silence (test-changed.mjs recentTests). Its callers judge the folder they could not read not at all, and judge the
-// rest (check above). A read git stopped is the exception: it holds back every later read of the process (git.mjs
-// heldBack), so after one the rule judges no folder at all.
+// rest (check above). A read git stopped under no time of its own is the exception: it holds back every later read of
+// the process that sets none (git.mjs heldBack), so after one the rule judges no folder at all.
 export function remoteCopy(cwd, git = runGit) {
   const line = (args) => {
     const result = git(args, cwd);

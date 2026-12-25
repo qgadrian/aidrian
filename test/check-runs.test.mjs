@@ -20,7 +20,7 @@ import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
-import { check as pushFirst, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
+import { check as pushFirst, remoteCopy, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
 import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { changeBase, literalPattern, needlesOf, testCommand, testRunner, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -1138,7 +1138,10 @@ test('push-first reads the branch and its remote copy while git traces every cal
   // answers all the same: it is set in the shell of a person looking into git, which is when this rule misfiring costs most.
   process.env.GIT_TRACE = '1';
   t.after(() => delete process.env.GIT_TRACE);
-  assert.equal(unpushed(dir), null, 'the copy is there and lacks nothing, rather than a read the rule could not finish');
+  // The copy it found, not merely that nothing threw: a lookup that read any of those answers as a branch with no copy
+  // also gives `unpushed` null, so only naming the copy tells the two apart.
+  assert.deepEqual(remoteCopy(dir), { branch: 'feat/x', remote: 'origin', ref: 'refs/remotes/origin/feat/x' }, 'the copy git holds, read through answers tracing wrote beside');
+  assert.equal(unpushed(dir), null, 'and it lacks no commit of the branch');
 });
 
 test('push-first leaves a branch with no remote copy alone', () => {

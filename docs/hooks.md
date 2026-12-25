@@ -3263,10 +3263,12 @@ the whole time. So a project can make a full suite wait for the push. With confi
 0 (0, the default, turns the rule off), a command of [`testing.fullSuite`](config.md#testing), as written with no more
 arguments, is refused while the branch it runs on has a remote copy that lacks a commit older than that many minutes.
 The remote is the branch's push remote, else `remote.pushDefault`, else its upstream's remote, else `origin`; a branch
-with no remote copy is not judged. Neither is a folder whose git state the rule could not read, and only that folder:
-a line that runs a suite in two folders is still judged in the other one. One read is an exception: a git call that had
-to be stopped holds back every later call of that process, so after one the rule judges no folder of the line at all,
-and the command runs.
+with no remote copy is not judged, and a copy git reports as broken, or one behind a ref file the session may not read,
+is a branch with no copy, by the rule the selection reads it by below. Neither is a folder whose git state the rule
+could not read, and only that folder: a line that runs a suite in two folders is still judged in the other one. One read
+is an exception: a git call that had to be stopped holds back every later call of that process that sets no time of its
+own, so after one of those the rule judges no folder of the line at all, and the command runs. A call stopped under a
+time it set for itself holds back nothing.
 The deny says to push, let CI run the suite, run a reviewer's re-check on the pushed head beside CI, and run locally
 only the test files the change touches:
 
@@ -3298,13 +3300,16 @@ hand the base to the pushed copy. A lookup of the branch's own remote copy that 
 The status git exits with is its answer, and the only thing read as one: a base that is not there is the status git
 gives for a name it has nothing for, whatever it also wrote on stderr, where its own warnings go and where `GIT_TRACE`
 and its relatives put a line for every call. A read that never finished carries no status at all and is no answer.
-A ref git reports as broken, one whose file holds no commit id or a dangling symref, counts as a name holding nothing,
-because that is git's own account of it: `rev-parse` and `show-ref --verify` answer for such a name exactly as they
-answer for one the repository does not hold. The repository is damaged there, the pushed copy becomes the base, and the
-run names the commit it compared against. Every run names the commit it compared
-against, the fork point of the base it was given and not that ref's tip, so `--base`
-is only for a change against something else, such as another branch's head; a revision a caller names is the comparison
-it asked for, with no shared history too.
+Every state git answers for that way counts as a name holding nothing, and more than one of them is a state of the
+repository rather than a name it lacks: a ref git reports as broken, one whose file holds no commit id or a dangling
+symref, and a ref file or a folder on the way to it below `.git/refs` that the session may not read, which git reports
+nothing about at all. No answer separates those from a name the repository does not hold: `rev-parse` and
+`show-ref --verify` answer the same for each, and a look at the ref's file would be wrong wherever refs are not files.
+So on a repository damaged or closed off in one of those ways the pushed copy becomes the base. `.git/refs` itself
+unreadable is not among them: the repository is then not found, and that is a read the command refuses.
+Every run names the commit it compared against, the fork point of the base it was given and not that ref's tip, so
+`--base` is only for a change against something else, such as another branch's head; a revision a caller names is the
+comparison it asked for, with no shared history too.
 Where HEAD and that base have more than one best common ancestor, as criss-cross merges leave, the base is the revision
 itself: git refuses `diff --merge-base` there, and nothing says which ancestor to pick. That is a different comparison,
 not a wider one. It counts what others merged into that branch since, and it can also be smaller: where both tips changed

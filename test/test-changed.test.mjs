@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -457,6 +457,26 @@ test('a read git could not finish stops the command, and an answer of no common 
       assert.deepEqual([unfinished.status, unfinished.stdout], [2, ''], `and the command stops on status ${status}`);
     } finally {
       stubGitSpawn();
+    }
+  }
+
+  // The limit of reading the status alone, as docs/hooks.md#push-first states it: every state git answers for that way
+  // counts as a name holding nothing, including one it says nothing at all about, such as a ref file this session may
+  // not read, where the base falls to the pushed copy. With `.git/refs` itself unreadable the repository is not found,
+  // git answers otherwise, and the command refuses. Root reads every file, so it meets neither state.
+  if (process.getuid?.() !== 0) {
+    const refs = path.join(dir, '.git/refs');
+    chmodSync(path.join(refs, 'remotes/origin/main'), 0o000);
+    try {
+      assert.equal(changeBase(dir, {}), copy, 'a ref file git may not read holds nothing, as git answers for it');
+    } finally {
+      chmodSync(path.join(refs, 'remotes/origin/main'), 0o644);
+    }
+    chmodSync(refs, 0o000);
+    try {
+      assert.throws(() => changeBase(dir, {}), /could not read refs\/remotes\/origin\/main as a commit/u, 'while a refs folder it may not read leaves git no repository to answer for');
+    } finally {
+      chmodSync(refs, 0o755);
     }
   }
 });

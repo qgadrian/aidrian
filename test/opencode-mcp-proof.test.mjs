@@ -28,7 +28,10 @@ test('a probe nested under an aidrian project shadows its tracker, telemetry and
   assert.equal(stateDir(project, { env }), path.join(stateRoot(env), 'probe'));
 });
 
-test('the bridge blocks the wrapper too; only the inner-only run can demonstrate an allowed MCP control', () => {
+// The inner-only shape is the one the bridge's code implies for a refused code-mode call, not a recorded run
+// (scripts/opencode-mcp-proof.mjs): the verifier must reject the old successful shape, and accept the refusal with or
+// without the after-call callbacks, whose delivery for a refused call is unconfirmed.
+test('the bridge blocks the wrapper, and refuses the inner code-mode call in the inner-only run too', () => {
   const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
   const denied = JSON.stringify({ error: { message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } });
   const setup = { step: 'setup', status: 2 };
@@ -37,10 +40,11 @@ test('the bridge blocks the wrapper too; only the inner-only run can demonstrate
     innerOnly: false, events: [outer, events[2]], received: [], trace: [setup, refusal, refusal],
     results: [{ tool_call_id: 'call_0', content: denied }, { tool_call_id: 'call_1', content: denied }],
   };
+  const coded = { step: 'refuse', status: 'codemode' };
   const inner = {
     innerOnly: true, events: [outer, events[0], events[1], { ...outer, hook: 'execute.after' }, events[2]],
-    received: ['control'], trace: [setup, { step: 'run', script: 'hook-tracker-pre.mjs', status: 0 }, refusal],
-    results: [{ tool_call_id: 'call_0', content: 'inert-probe-complete' }, full.results[1]],
+    received: [], trace: [setup, coded, refusal],
+    results: [{ tool_call_id: 'call_0', content: 'the code-mode refusal, whatever Code Mode makes of it' }, full.results[1]],
   };
   for (const proof of [full, inner]) {
     verifyEnforcement(proof);
@@ -50,8 +54,10 @@ test('the bridge blocks the wrapper too; only the inner-only run can demonstrate
       { results: [proof.results[0], { tool_call_id: 'call_1', content: '{"error":{"message":"unrelated"}}' }] },
     ]) assert.throws(() => verifyEnforcement({ ...proof, ...change }), assert.AssertionError);
   }
-  assert.throws(() => verifyEnforcement({ ...inner, received: [] }), assert.AssertionError);
-  assert.throws(() => verifyEnforcement({ ...inner, results: full.results }), assert.AssertionError);
+  verifyEnforcement({ ...inner, events: [outer, events[0], events[2]] });
+  assert.throws(() => verifyEnforcement({ ...inner, received: ['control'] }), assert.AssertionError);
+  assert.throws(() => verifyEnforcement({ ...inner, trace: full.trace }), assert.AssertionError);
+  assert.throws(() => verifyEnforcement({ ...inner, results: [{ tool_call_id: 'call_0', content: 'inert-probe-complete' }, full.results[1]] }), assert.AssertionError);
 });
 
 test('only the repaired MCP call lacks before-hook identity, despite both calls reporting Code Mode', () => {

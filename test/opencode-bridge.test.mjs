@@ -2110,14 +2110,16 @@ test('a child that exits 2 but never closes its pipes is read at the kill time w
   assert.deepEqual(calls[0].killed, [], 'an exited child is not killed');
 });
 
-test('a route runner that throws or rejects never drops a peer`s answer: the call fails closed, a root caller`s as much as a subagent`s', async () => {
+test('a route runner that throws or rejects never drops a peer`s answer: its exit 2 still refuses with its own reason, a root caller`s call as much as a subagent`s', async () => {
   const routes = [{ event: 'PreToolUse', script: 'hook-a.mjs' }, { event: 'PreToolUse', script: 'hook-b.mjs' }];
   for (const broken of [() => { throw new Error('runner'); }, async () => { throw new Error('runner'); }]) {
-    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }) });
-    // A caller with no agent is a root session. The script that did not start is unread either way, so the
-    // fail-closed refusal stands in for the peer's own reason for both.
-    await assert.rejects(transform('execute.before', steps(null))({}), { message: SPAWN_REFUSAL });
-    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: SPAWN_REFUSAL });
+    const traces = [];
+    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }), trace: (step, fields) => traces.push([step, fields.status]) });
+    // A caller with no agent is a root session. One guard denied this call and said why, so that denial reaches the
+    // operator whoever called: the generic startup refusal stands in only where nothing denied.
+    await assert.rejects(transform('execute.before', steps(null))({}), { message: 'peer refused' });
+    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: 'peer refused' });
+    assert.deepEqual(traces, [['refuse', 'hook'], ['refuse', 'hook']], 'the denial is recorded as the hook`s, not as a startup failure');
     const applied = [];
     await transform('experimental.idle', { ...steps(null), routes: undefined, run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'back' }), select: () => ({ routes: [{ event: 'Stop', script: 'hook-a.mjs' }, { event: 'Stop', script: 'hook-b.mjs' }] }), apply: (event, verdict) => { applied.push(verdict.reason); } })({});
     assert.deepEqual(applied, ['back']);

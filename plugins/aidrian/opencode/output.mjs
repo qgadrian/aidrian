@@ -34,7 +34,8 @@ export const BLOCKING_HOOK = 'execute.before';
 export const CAPTURE_BYTES = 256 * 1024;
 
 // The fail-closed refusals of a call on a blocking route, which hold whoever made it: a check that cannot run is never
-// read as an allow, and a root session, which carries no agent, is refused as a subagent is.
+// read as an allow, and a root session, which carries no agent, is refused as a subagent is. SPAWN_REFUSAL is the
+// reason for a call no guard denied in words: a peer guard's own denial comes first where there is one.
 export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so the call does not run.';
 export const CODEMODE_REFUSAL = 'No recorded OpenCode session shows aidrian\'s hooks reading a code-mode call as they read a direct one, so a code-mode call does not run.';
 
@@ -283,7 +284,9 @@ async function answer(steps, event, blocking) {
     // caller that merges unguarded.
     if (blocking && event?.codemode === true) return { refusal: { status: 'codemode', reason: CODEMODE_REFUSAL } };
     const { verdict, blocked, failed } = await answered(routes, (route) => steps.run(route, call));
-    if (blocking && failed) return { refusal: { status: 'spawn', reason: SPAWN_REFUSAL } };
+    // A call can match several guards. Where one of them denied it, that denial names the policy and what to do about
+    // it, so it is what the caller is told; the startup refusal stands in only where nothing denied. Both fail closed.
+    if (blocking && failed && !verdict.block) return { refusal: { status: 'spawn', reason: SPAWN_REFUSAL } };
     return { verdict, call, blocked };
   } catch {
     return null;

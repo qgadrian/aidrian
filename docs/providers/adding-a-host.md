@@ -59,8 +59,9 @@ it: it was not run here, is not supported, and its case has no code yet. Check i
 A bridge host's blocking route takes four things of the host: a callback that runs before the call and that the host
 awaits, so a script can finish first; a way for that callback to refuse the call with a message the model reads, as
 OpenCode fails a call whose `execute.before` callback rejects; an input the callback can replace, for `updatedInput`;
-and who made the call, so a subagent's call can fail closed when a script does not start. Its kill time is no sooner
-than 1 s past the longest guard budget a script gives itself, so the script's own refusal comes first.
+and who made the call, which its payload names as the session and the agent a record belongs to. A call whose guard
+script does not start fails closed whoever made it, a root session's own as much as a subagent's. Its kill time is no
+sooner than 1 s past the longest guard budget a script gives itself, so the script's own refusal comes first.
 
 ### Before a bridge host routes a blocking event
 

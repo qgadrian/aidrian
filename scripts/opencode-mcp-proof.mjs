@@ -33,22 +33,31 @@ export function verify(events, results) {
   }
 }
 
+const UNKNOWN_TOOL = 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.';
+
+// UNVERIFIED for the inner-only run: the expectation below follows from the bridge's code, not from a recorded
+// session. output.mjs refuses a code-mode call on a blocking route for every caller, a root session's own included, so
+// the inner MCP call is refused before the tracker hook starts and no tools/call reaches the server. What Code Mode
+// itself hands the model for that refused inner call is not derivable, so the first result is only held to not being
+// the control's own, and whether a refused call still gets an `execute.after` callback is left open. Showing an
+// allowed control again needs a direct, non-code-mode MCP call, which this probe does not yet make: until a live
+// rerun records both, the inner-only run proves the refusal, not an allowed control.
 export function verifyEnforcement({ innerOnly, events, results, received, trace }) {
   const [before, after, repaired] = JSON.parse(readFileSync(fixture, 'utf8')).events;
   const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
-  const control = innerOnly ? [before, after, { ...outer, hook: 'execute.after' }] : [];
-  assert.deepEqual(events, [outer, ...control, repaired]);
+  const key = (entry) => JSON.stringify(entry);
+  const optional = new Set((innerOnly ? [after, { ...outer, hook: 'execute.after' }] : []).map(key));
+  assert.deepEqual(events.filter((entry) => !optional.has(key(entry))), [outer, ...(innerOnly ? [before] : []), repaired]);
   assert.equal(standardToolName(repaired.tool, infoRead(repaired.info)), null);
   assert.equal(standardToolName(before.tool, infoRead(before.info)), standard);
-  assert.deepEqual(received, innerOnly ? ['control'] : [], 'unexpected MCP tools/call');
+  assert.deepEqual(received, [], 'unexpected MCP tools/call');
   const refused = ['refuse', undefined, 'unknown'];
-  const first = innerOnly ? ['run', 'hook-tracker-pre.mjs', 0] : refused;
+  const first = innerOnly ? ['refuse', undefined, 'codemode'] : refused;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [['setup', undefined, 2], first, refused]);
   assert.deepEqual(results.map(m => m.tool_call_id), ['call_0', 'call_1']);
-  if (innerOnly) assert.equal(results[0].content, 'inert-probe-complete');
-  for (const result of results.slice(innerOnly ? 1 : 0)) {
-    assert.equal(JSON.parse(result.content).error.message, 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.');
-  }
+  if (innerOnly) assert.notEqual(results[0].content, 'inert-probe-complete', 'a refused code-mode call reaches no server');
+  assert.equal(JSON.parse(results.at(-1).content).error.message, UNKNOWN_TOOL);
+  if (!innerOnly) assert.equal(JSON.parse(results[0].content).error.message, UNKNOWN_TOOL);
 }
 
 // Record every dispatch, including unsupported calls, without copying session metadata.
@@ -175,7 +184,7 @@ async function run(enforce, innerOnly = false) {
     if (enforce) {
       verifyEnforcement({ innerOnly, events: lines('events'), results, received: lines('received'), trace: lines('trace') });
       console.log(innerOnly
-        ? 'With the outer execute hook excluded, the tracker hook allowed the identified control. The repaired call stayed blocked.'
+        ? 'With the outer execute hook excluded, the identified inner call was refused for being in code mode, before the tracker hook ran. The repaired call stayed blocked, and no MCP call reached the server. This run shows no allowed control: that needs a direct MCP call.'
         : 'The test bridge blocked both execute and the repaired MCP call. Both refusals reached the model; no MCP calls reached the server.');
       return;
     }

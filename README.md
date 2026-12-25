@@ -102,8 +102,8 @@ Installing from a private fork or mirror: [Codex](docs/providers/codex.md#privat
 
 On OpenCode 2.0 and later the plugin runs each session's start lines, the hooks after a tool call, the session ledger
 among them, and a root session's end. At root idle, the Stop hook can request another model turn.
-No aidrian tool guard holds an OpenCode session
-([its limits](docs/providers/opencode.md#limits)).
+No aidrian tool guard holds an OpenCode session until the plugin option `sessionGuards: true` adds them
+([optional session guards](docs/providers/opencode.md#optional-session-guards), [its limits](docs/providers/opencode.md#limits)).
 Run this in a terminal:
 
 ```sh

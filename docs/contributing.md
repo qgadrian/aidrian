@@ -368,6 +368,7 @@ as `aidrian`'s does in a clone with no tags. Tag the commit that set the version
 
 ## Not included
 
-- Tool guards on [OpenCode](providers/opencode.md#limits) and trackers other than Linear. The OpenCode root Stop
-  hook can request another turn. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) says what each needs.
+- Trackers other than Linear. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) says what each needs.
+- Tool guards on [OpenCode](providers/opencode.md#limits) by default: the root Stop hook can request another turn, and the
+  plugin option `sessionGuards: true` adds the tool gates and child Stop ([optional session guards](providers/opencode.md#optional-session-guards)).
 - A band for Codex: the optional Claude mod, `aidrian-mod`, is a Claude Code mod alone.

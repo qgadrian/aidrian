@@ -130,6 +130,18 @@ test('a split review reminder expires with the current successful step', () => {
   assert.equal(reviewLoopOwed({ review_evidence, stop_hook_active: false }, null, { reviewLoop: 'auto' }), owed(turn));
   assert.ok(owed(turn).includes(review_evidence.head));
   assert.doesNotMatch(owed(turn), /private|poll/i);
+  // Siblings are named only where the payload's own evidence is the step: a transcript step is read from the turn, and
+  // the record governs supplied evidence alone.
+  const supplied = (siblings) => reviewLoopOwed({ review_evidence, stop_hook_active: false }, null,
+    { reviewLoop: 'auto', siblings });
+  assert.equal(supplied([]), owed(turn));
+  assert.equal(reviewLoopOwed({ stop_hook_active: false }, turnActions(jsonl(...turn)),
+    { reviewLoop: 'auto', siblings: [{ kind: 'dispatch', pr: 7, head: 'b'.repeat(40) }] }), owed(turn));
+  const beside = supplied([{ kind: 'dispatch', pr: 7, head: 'b'.repeat(40) }, { kind: 'running', pr: 42, head: 'c'.repeat(40) }]);
+  assert.ok(beside.startsWith(owed(turn)), 'the obligation of this payload is still named first, unchanged');
+  assert.match(beside, /told of #7 earlier/u);
+  // The sibling of the same pull request is superseded by the step, and no sibling's own head is named.
+  assert.doesNotMatch(beside, /#42 earlier|b{40}|c{40}/u);
   assert.equal(owed(turn, true), null);
   assert.equal(owed([...loop, result('r', step, true), DONE]), null);
   for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {

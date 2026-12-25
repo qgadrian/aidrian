@@ -27,7 +27,7 @@ export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || 
 const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? action.pr : null);
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
-export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null } = {}) {
+export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [] } = {}) {
   if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
   const draft = draftReminder(actions, human);
   const fromTranscript = actions?.at(-1);
@@ -36,11 +36,29 @@ export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human'
       typeof step.head !== 'string' || !/^[a-f0-9]{40}$/u.test(step.head)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
   const reminder = `${lead}${step.pr}. Recheck scope, ownership and the current head against ${step.head}. ` +
-    'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.';
+    'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.' +
+    // The siblings are the record's, which governs supplied evidence alone, so a transcript step names none: the turn
+    // it reads is the whole evidence there.
+    (fromTranscript ? '' : besides(siblings, step.pr));
   // The reason is this payload's evidence, not the transcript's, so the caller may record the obligation it names: only
   // a reason this function returns reaches the session, and only this branch names the step (lib/continuation.mjs).
   if (!fromTranscript) announced?.(step);
   return draft ? `${draft} ${reminder}` : reminder;
+}
+
+// The sentence naming the obligations the session was told of before this one, or the empty string when there are none
+// (lib/continuation.mjs blockedSiblings gives them, oldest first). They are named by number alone, never by head or
+// stage: nothing says any of them finished, so the sentence asks for the same recheck instead of calling it open, and
+// it is part of a send-back the step of `pr` already earned, so it adds no send-back of its own. Nothing is recorded
+// for a sibling: it is in the record already.
+function besides(siblings, pr) {
+  const numbers = [...new Set(siblings.map(pullOf).filter((each) => each !== null && each !== pr))];
+  if (!numbers.length) return '';
+  const several = numbers.length > 1;
+  const names = numbers.map((each) => `#${each}`);
+  return ` This session was told of ${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} earlier` +
+    ` and nothing says ${several ? 'any of them' : 'it'} finished, so check ${several ? 'each' : 'it'} the same way` +
+    ' before you continue, and dispatch nothing again.';
 }
 
 function draftReminder(actions, human) {

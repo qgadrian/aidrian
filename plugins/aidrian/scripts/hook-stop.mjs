@@ -99,7 +99,7 @@ export async function handle(input) {
   const text = (settled || caused) && typeof input.transcript_path === 'string' ? readText(input.transcript_path) : null;
   if (settled || caused) {
     const review = await obligations(project, config, input);
-    const reason = checkReason(review.input, host.capabilities.transcripts === false ? null : text, config, host, review.announced);
+    const reason = checkReason(review.input, host.capabilities.transcripts === false ? null : text, config, host, review);
     if (reason) deny(reason);
   }
   const marker = stopMarkerPath(input.session_id);
@@ -128,29 +128,34 @@ export async function handle(input) {
 
 if (isMain(import.meta.url)) await runHook(handle);
 
-// The payload the checks read, and the callback that records the obligation it names, as `{ input, announced }`. On a
+// The payload the checks read, the callback that records the obligation it names, and the obligations the session was
+// told of before that this one does not supersede, as `{ input, announced, siblings }`. On a
 // host that supplies the turn's review step as `review_evidence`, because it has no transcript to read it from, the
 // continuation object (lib/continuation.mjs) carries that obligation in the payload only while the session has not been
 // told about it: an obligation already recorded, including one a restarted host process supplied again, reaches the
 // checks as null. The record itself is written by `announced`, which only the branch of the review-loop check that
 // names the obligation calls, so a send-back by a check before it, such as the announce check, leaves the obligation
-// owed for the next idle. Nothing is read or recorded on a stop a hook caused, where that check never reads the
+// owed for the next idle. The siblings ride in that same send-back, so an obligation the session stopped working on is
+// named again by the reminder a newer one earns; naming one records nothing, since it is in the record already.
+// Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
 async function obligations(project, config, input) {
-  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return { input, announced: null };
+  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return { input, announced: null, siblings: [] };
   const { projectStore } = await import('../lib/handoff-continue.mjs');
-  const { pendingObligation, recordObligation } = await import('../lib/continuation.mjs');
+  const { blockedSiblings, pendingObligation, recordObligation } = await import('../lib/continuation.mjs');
   const store = projectStore(project, config);
   const review_evidence = pendingObligation(store, input.session_id, input.review_evidence);
   return {
     input: review_evidence === input.review_evidence ? input : { ...input, review_evidence },
     announced: (step) => recordObligation(store, input.session_id, step),
+    // Read before the check runs, as the record is, so the reason names what the record held before this obligation.
+    siblings: blockedSiblings(store, input.session_id, review_evidence),
   };
 }
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is null on a host whose transcripts lib/transcript.mjs cannot read.
-function checkReason(input, transcript, config, host, announced = null) {
+function checkReason(input, transcript, config, host, review = { announced: null, siblings: [] }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -172,7 +177,7 @@ function checkReason(input, transcript, config, host, announced = null) {
   if (spent === null) return null;
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, transcript, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
-    [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced })],
+    [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced, siblings: review.siblings })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, transcript, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, transcript, { human: names.human }) ?? (unread() ? inboxOwed(input, transcript, { human: names.human }) : null)],
   ];

@@ -2938,10 +2938,20 @@ deliberate, and smaller than a command printed without the checks that would jus
   program nothing runs and no test checks, and review found a new defect in one every time it was written; and
   it cannot judge the checks, because `aidrian pr checks` reads once, returns neither a commit nor a pull
   request identity, and can answer `ready` while required checks were skipped on a draft and never ran. A body
-  that ran it would attribute a verdict to a pull request the command never named. So the body reports those
-  three facts, names the complete commands the Human runs themselves, and stops. Whether a skill named for
-  merging when green still serves the person asking, with no state and no wait, is a product question and not
-  settled here.
+  that ran it would attribute a verdict to a pull request the command never named. So the body leads with the
+  person's next step — Claude Code and Codex deliver the merge guard, and the merge happens there, in the session
+  that opened the pull request — then gives those three facts as the reason, and stops. Where it names a command
+  a person may run, the caveats travel with it: `aidrian pr checks` can answer `ready` while required checks were
+  skipped on a draft, which this repository's merge policy treats as a hard fail with no `conditionalChecks` set,
+  and run bare it resolves through `gh`'s default repository, so its verdict may not even be about the pull
+  request in hand.
+  **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
+  only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
+  "Never merge a pull request on this host, even if a local merge skill is installed, and nothing here
+  establishes whether its checks pass" into the system part of every OpenCode model step, named skill or not,
+  and that clause reaches an improvising session a skill body never can. The body's real contribution is
+  narrower: it is the only person-facing text at the moment the ID is named, and the only text anywhere saying
+  this host cannot judge the checks.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
@@ -2955,15 +2965,18 @@ permitted commands are an exact list in `test/opencode-merge-bodies.test.mjs` �
 for `pr-merge-when-green` — and a command block holding anything else fails, whatever its shape. An exact list
 replaced a pattern because a pattern missed command substitution and positional parameters.
 
-**What that costs, and the residual it leaves.** Both skills answer only for the pull request of the checkout
-they run in, since the command takes no argument; asked about another, the session says this checkout cannot
-answer and names running the skill from that branch's own checkout, which needs no reference. Neither reads the
-pull request's state, draft status, labels, mergeability or base — the `gh pr view` those came from was the last
-place a value was interpolated. The residual, stated so it can be checked rather than discovered: with no
-reference, the lookup falls to `gh`'s default repository, which neither body can verify, so in a clone with a
-fork and an upstream the answer may be about the upstream's pull request of the same branch name. The whole
-control is disclosure — the body reports the `pr`, `repo` and `head` the answer named and stops when that is not
-the pull request asked about — which discloses a wrong answer without being able to establish a right one.
+**What that costs, and the residual it leaves.** Only `pr-auto-merge` queries the gate, so only it selects and
+reports a pull request at all; `pr-merge-when-green` runs no command and reports no identity. `pr-auto-merge`
+answers only for the pull request of the checkout it runs in, since its command takes no argument; asked about
+another, the session says this checkout cannot answer and names running the skill from that branch's own
+checkout, which needs no reference. The `pr`, `repo`, `head` and `base` it reports all come from the gate's own
+answer, which requests `baseRefName` and returns `base`; the state, draft status, labels and mergeability are
+read by nothing, and both reports say so — the `gh pr view` those came from was the last place a value was
+interpolated. The residual, stated so it can be checked rather than discovered: with no reference, the lookup
+falls to `gh`'s default repository, which the body cannot verify, so in a clone with a fork and an upstream the
+answer may be about the upstream's pull request of the same branch name. The whole control is disclosure — the
+body reports the `pr`, `repo` and `head` the answer named and stops when that is not the pull request asked
+about — which discloses a wrong answer without being able to establish a right one.
 **That is sufficient only because nothing acts on the identity:** the body reports it and stops, writes nothing,
 publishes nothing, files nothing and hands nothing over, and the gate refuses on this host regardless. The
 condition is the residual's trigger, not a restatement of it. If a step is ever added that files, comments,

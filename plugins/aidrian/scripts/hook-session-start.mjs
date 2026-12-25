@@ -106,7 +106,7 @@ export async function handle(input) {
   const commands = commandsLine();
   const host = detectHost({ input });
   const manualMerge = host.capabilities.mergeGuard === false
-    ? 'Never merge a pull request on this host, even if a local merge skill is installed. Report the reviewed head for manual merge.'
+    ? 'Never merge a pull request on this host, even if a local merge skill is installed, and nothing here establishes whether its checks pass. Report the reviewed head for manual merge.'
     : null;
   const lines = [line, names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config), manualMerge].filter(Boolean).join('\n');
 

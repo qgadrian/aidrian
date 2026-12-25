@@ -15,8 +15,11 @@ refuses on OpenCode for want of the merge guard, and offering them changes nothi
 delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
 merge command handed over, since that host has no tool guard that would stop one and neither body establishes
 that a merge is safe. `pr-auto-merge` runs one fixed command, with nothing substituted into it and nothing for
-anyone to fill in, and so answers only for the pull request of the checkout it runs in; `pr-merge-when-green`
-runs none, because on that host it can neither wait nor judge the checks, and its body says so.
+anyone to fill in, and so answers only for the pull request of the checkout it runs in, reporting the identity
+that answer names; `pr-merge-when-green` runs none and reports no identity, because on that host it can neither
+wait nor judge the checks. It stays offered because it is the only person-facing text at the moment its ID is
+named, and the only text anywhere saying this host cannot judge the checks; a waiting command with validated
+input is tracked separately.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

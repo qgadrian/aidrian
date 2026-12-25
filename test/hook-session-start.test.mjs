@@ -129,7 +129,9 @@ test('a host without a merge guard reserves merges for the Human even with a loc
   const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE, opencode: {} });
   const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null });
   assert.equal(status, 0);
-  assert.match(stdout, /Never merge a pull request on this host, even if a local merge skill is installed/u);
+  // The no-verdict clause rides this line rather than a skill body: it is host-gated, in the system part of every step,
+  // and so reaches a session that never names a merge skill - which a body cannot.
+  assert.match(stdout, /Never merge a pull request on this host, even if a local merge skill is installed, and nothing here establishes whether its checks pass\./u);
   assert.ok(checkAssignment(stdout).includes(`${ASSIGNMENT}\n${FORMAT}`));
 });
 

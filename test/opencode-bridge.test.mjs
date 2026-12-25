@@ -18,6 +18,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
+import { descriptions as openCodeDescriptions } from '../plugins/aidrian/opencode/install.mjs';
 import { attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -1458,7 +1459,13 @@ test('the server offers knowledge with its own references, preserves existing sk
     assert.equal(entry.autoinvoke, attended.includes(id) ? false : undefined, id);
     const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
-    const header = `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n`;
+    // A merge skill's description is replaced for this host too, for the same reason as its body: a human-facing
+    // surface renders it when the ID is named, so the shared one would advertise a capability this host lacks.
+    const shownDescription = openCodeDescriptions[id] ?? entry.description;
+    assert.equal(entry.description, shownDescription, id);
+    const sharedDescription = openCodeDescriptions[id] === undefined ? entry.description
+      : readFileSync(entry.path, 'utf8').match(/^description: (.+)$/mu)[1];
+    const header = `---\nname: ${entry.name}\ndescription: ${sharedDescription}\n${restriction}---\n\n`;
     const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');
     assert.ok(source.startsWith(header));
     // A merge skill's steps are replaced for this host, by a file of its own name, so the delivered body is that file

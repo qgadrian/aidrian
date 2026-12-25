@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { bodies, install, limits } from '../plugins/aidrian/opencode/install.mjs';
+import { bodies, descriptions, install, limits } from '../plugins/aidrian/opencode/install.mjs';
 import { limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
 
 const PLUGIN = path.join(import.meta.dirname, '../plugins/aidrian');
@@ -27,13 +27,25 @@ const WRITES = /\bgh pr (merge|ready|edit|comment|review|close|reopen)\b|\bgit p
 const MERGES = /\bgh pr merge\b|\baidrian pr auto-merge\b(?![^\n]*--check)/u;
 
 // Every fenced block of a Markdown body, with the lines inside it.
+// R8-24: a fence may be written with tildes as well as backticks, and Markdown treats them alike. Recognising only
+// backticks meant a tilde-fenced block could hold an extra command while the compared list stayed unchanged, so the
+// exact comparison would have seen nothing. A fence closes on the same character it opened with, as Markdown requires,
+// so an inner fence of the other character is content rather than a terminator.
 function blocks(text) {
   const found = [];
   let open = null;
+  let marker = null;
   for (const line of text.split('\n')) {
-    if (/^\s*```/u.test(line)) {
-      if (open) found.push(open);
-      open = open ? null : [];
+    const fence = /^\s*(`{3,}|~{3,})/u.exec(line);
+    if (fence && (open === null || fence[1][0] === marker)) {
+      if (open) {
+        found.push(open);
+        open = null;
+        marker = null;
+      } else {
+        open = [];
+        marker = fence[1][0];
+      }
       continue;
     }
     if (open) open.push(line);
@@ -41,6 +53,15 @@ function blocks(text) {
   if (open) found.push(open);
   return found;
 }
+
+test('the block extractor sees a fence of either character, so neither hides a command', () => {
+  assert.deepEqual(blocks('```bash\naidrian pr checks\n```'), [['aidrian pr checks']], 'backtick fence');
+  assert.deepEqual(blocks('~~~bash\ngh pr merge 7\n~~~'), [['gh pr merge 7']], 'tilde fence');
+  assert.deepEqual(blocks('```\nfirst\n```\n\n~~~\nsecond\n~~~'), [['first'], ['second']], 'both, in one document');
+  // A fence closes on its own character, so the other kind inside it is content and cannot end the block early.
+  assert.deepEqual(blocks('~~~\n```\ninner\n```\n~~~'), [['```', 'inner', '```']], 'an inner fence of the other character is content');
+  assert.deepEqual(blocks('````\nfour\n````'), [['four']], 'a longer fence still opens and closes');
+});
 
 // The transform the installer runs, with no project definition of anything: the entries the host would receive.
 async function delivered() {
@@ -139,10 +160,22 @@ const NAMES_COMMAND = /^(?:aidrian|gh|git)\s+[a-z]/u;
 // redirected would have passed the case that exists to stop exactly that, and `&` is the character that caused the
 // first high. It is the same set the exact-command check uses, so neither can drift wider than the other.
 const UNSAFE_IN_A_COMMAND = /<[^>]*>|\[[^\]]*\]|[<>&$`|;(){}*?!~\\'"]/u;
-const codeSpans = (text) => [...text.matchAll(/`([^`\n]+)`/gu)].map((match) => match[1]);
+// R8-23's second half, which round 8 did not close: a single-backtick extractor splits a valid double-backtick span
+// around the backtick inside it, so it tested only the harmless prefix and the substitution went unexamined. A
+// double-backtick span is matched first, whole, and only then the single form.
+const codeSpans = (text) => [...text.matchAll(/``(.+?)``|`([^`\n]+)`/gu)].map((match) => match[1] ?? match[2]);
 // Commands named only so the body can forbid them. Exact, not a rule about surrounding words, so a handover cannot hide
 // behind the word "never" on its line. `git config --get remote.*` holds a glob and is named to rule it out.
 const FORBIDDEN_EXAMPLES = ['git config --get remote.*'];
+
+test('the code-span extractor reads a double-backtick span whole, so none hides a substitution', () => {
+  assert.deepEqual(codeSpans('see `aidrian pr checks` now'), ['aidrian pr checks'], 'the single form');
+  // The span a single-backtick extractor split into a harmless prefix and suffix, losing the substitution between them.
+  assert.deepEqual(codeSpans('see ``aidrian pr auto-merge `cat ref` --check`` now'),
+    ['aidrian pr auto-merge `cat ref` --check'], 'the double form, with its contents intact');
+  assert.match(codeSpans('see ``aidrian pr auto-merge `cat ref` --check`` now')[0], UNSAFE_IN_A_COMMAND,
+    'and what it contains is then rejected, which the split form never saw');
+});
 
 test('every command either body names in prose is complete and fixed', async () => {
   const entries = await delivered();
@@ -196,11 +229,17 @@ const INVARIANTS = {
   'no merge': { why: 'the body merges nothing and has no step that could', in: 'body',
     phrases: { 'pr-auto-merge': ['It never merges', 'Never run `gh pr merge`, `gh pr ready`', 'Never push'],
       'pr-merge-when-green': ['It cannot merge', 'Never run `gh pr merge`', 'no push'] } },
+  // Adrian's decision: the skill stays offered, so the body must answer the person's actual question - who merges this,
+  // and where - rather than only refusing. Named hosts, nothing substituted.
+  'names who merges and where': { why: 'the reader is told the hosts that deliver the merge guard and the session that merges there', in: 'body',
+    phrases: { 'pr-merge-when-green': ['Claude Code and Codex deliver the merge guard', 'OpenCode does not',
+      'in the session that opened the pull request', 'through its own merge skill',
+      'Nothing in this\n   session moves that along'] } },
   'no handover': { why: 'no merge command is handed over, and no command with a blank for anyone to fill', in: 'body',
     phrases: { 'pr-auto-merge': ['Never hand over a merge command, even as text', 'hands none over',
       'do not hand over a command with a blank to fill'],
       'pr-merge-when-green': ['never print one for someone else to run',
-        'never hand over a command'] } },
+        'Never hand over a command with a blank'] } },
   // Round 7: removing interpolation from the agent's own shell moved the same vector to the person pasting the command.
   // The construct is gone from both sides, so the rule is the exact command list above, not a pattern (R7-21).
   'no command construction': { why: 'every command is fixed text; nothing is substituted into one, by a model or a person', in: 'body',
@@ -257,11 +296,21 @@ const INVARIANTS = {
   'refusal shape': { why: 'reason is reported as returned, and others/othersComplete claim no complete list', in: 'body',
     phrases: { 'pr-auto-merge': ['Report `reason` as returned, whatever it is', 'Do not expect `host`',
       '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check'] } },
-  'no wait, and no check verdict': { why: 'the skill says plainly that this host cannot wait and cannot judge the checks, and names the follow-up', in: 'body',
+  // The follow-up is no longer named in the body: a skill body is not a tracker, so the waiting command is issue #1201
+  // and the guide names it. What stays pinned here is the three things the body must say it cannot do, and - after the
+  // critic found the body disqualifying `aidrian pr checks` and then handing a person that same command with the
+  // caveat stripped - that both of its limits travel with the command wherever the body names it.
+  'no wait, and no check verdict': { why: 'the skill says plainly that this host cannot wait and cannot judge the checks', in: 'body',
     phrases: { 'pr-merge-when-green': ['It cannot wait', 'It cannot judge the checks',
       'program nothing runs and no test checks',
-      'returns no commit and no pull request', 'skipped on a draft and never ran',
-      'a waiting command the plugin provides, with its own tests, is a separate change'] } },
+      'returns no commit and no pull request', 'skipped on a draft and never ran'] } },
+  'the caveat travels with the command': { why: 'a command the body disqualifies is not handed to a person as though its limits had gone', in: 'body',
+    phrases: { 'pr-merge-when-green': ['skipped on a draft and never ran**, which it lists',
+      'this repository sets no `conditionalChecks`', 'the merge policy treats as a hard fail',
+      'must read those skips, not only the', 'run bare it resolves through `gh`\'s default',
+      'the verdict may not even be about the pull request in hand',
+      'never report the command as the way to find out whether a pull request is green',
+      'does not hand it over as though those limits had gone away'] } },
   'no authority': { why: 'the notice states that offering and loading grant nothing', in: 'notice',
     phrases: { 'pr-auto-merge': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'],
       'pr-merge-when-green': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'] } },
@@ -305,6 +354,30 @@ test('the delivered text of each merge skill matches its recorded digest', async
       `the delivered text of ${id} changed. Read the diff against INVARIANTS in this file, check no clause left ` +
       `opencode/install.mjs or opencode/skill-bodies/${id}.md unanswered, then set \`delivered\` to ${digest}`);
   }
+});
+
+// A probe on the real TUI at 2.6.7 settled the open question: typing `@skill-writer` rendered its frontmatter
+// description, truncated to the pane width and tagged `skill`. The `autoinvoke === false` filter is in the guidance path
+// alone, which the catalog proof already covers; the `@`-completion mapper and the keybound selector read the list
+// unfiltered. So a replaced body needs a replaced description, or the one line a person sees when they name the ID
+// still advertises the shared capability - and the installer passed `description` through untouched.
+test('a replaced body ships a replaced description, whose first clause states the position', async () => {
+  const entries = await delivered();
+  for (const id of Object.keys(bodies)) {
+    assert.ok(descriptions[id], `${id} has a replaced body, so it needs a description of its own`);
+    const shared = read(path.join(PLUGIN, 'skills', id, 'SKILL.md')).match(/^description: (.+)$/mu)[1];
+    assert.notEqual(descriptions[id], shared, `${id}: the delivered description is still the shared one`);
+    assert.equal(entries.get(id).description, descriptions[id], `${id}: the installer delivers the replaced description`);
+    assert.ok(descriptions[id].startsWith('OpenCode: '), `${id}: the first clause names the host whose position this is`);
+    // Both hosts list every description in every session, so the shared limit applies to the replacement too.
+    assert.ok(descriptions[id].length <= 160, `${id}: ${descriptions[id].length} characters`);
+    // The shared description claims a merge; the replacement must not, since this host cannot.
+    assert.match(shared, /Merge/u, `${id}: the shared description does claim merging, so replacing it is the point`);
+    assert.doesNotMatch(descriptions[id], /^(?!.*cannot).*\bmerges?\b/iu, `${id}: the replacement claims merging`);
+  }
+  // Every replaced description belongs to a replaced body: a description alone would change what a person is told
+  // without changing what the model receives.
+  for (const id of Object.keys(descriptions)) assert.ok(bodies[id], `${id} has a replaced description but no replaced body`);
 });
 
 // The durable half of R1-1: the rule is not a list of two skills. Any skill the OpenCode catalog offers whose shared

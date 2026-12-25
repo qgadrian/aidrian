@@ -248,8 +248,8 @@ function checkTracker(raw, file, errors, defaults) {
     team,
     project,
     ...(provided ? { provider: provided.id } : {}),
-    // The adapter's alone, so the same key in a file is an unknown key: the file cannot know how its tracker compares names.
-    ...(provided?.teamNamesAnyCase === true ? { teamNamesAnyCase: true } : {}),
+    // The servers the file says are this provider's too, for tracker-guard.mjs trackerOfTool. Beside the file's own `writeTools` they are an error.
+    ...(provided && raw.writeTools === undefined && raw.servers?.length ? { servers: raw.servers } : {}),
     ...(perCall && paired ? { workspaceInput: value.workspaceInput } : {}),
     ...(isText(value.idHint) ? { idHint: value.idHint } : {}),
     ...(isTexts(value.readVerbs) ? { readVerbs: value.readVerbs } : {}),

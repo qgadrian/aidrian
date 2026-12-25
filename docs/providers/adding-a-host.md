@@ -253,7 +253,7 @@ file a subagent's grant record under that thread, where the grant hook does not 
 | `writeVerbs` | Its write tools, as patterns after `mcp__<server>__` |
 | `readVerbs` | Optional: tools that only read under names the plugin's first-word check does not know, so no lesson asks about them |
 | `team` | `createFields`, the inputs that put a write in a team, and `keyFields`, the inputs that name an issue |
-| `teamNamesAnyCase` | Optional: `true` when the tracker itself takes a team's name in any letter case, so the guard matches `team.values` in any case. Leave it out unless a live connection shows it: on a tracker that holds `Notes` and `NOTES` as two teams, it would let a write reach the unlisted one. A project's file cannot set it |
+| `teamNamesAnyCase` | Optional: `true` when the tracker itself takes a team's name in any letter case, so the guard matches `team.values` in any case for a write on one of its servers, under a key whose `provider` is this adapter. Leave it out unless a live connection shows it: on a tracker that holds `Notes` and `NOTES` as two teams, it would let a write reach the unlisted one. A project's file cannot set it |
 | `project` | Optional: `field`, the input that names a project |
 | `idHint` | Optional: what a refused issue key tells the agent to do when the write is on something else |
 | `unguardedRoutes` | `[{ name, reason }]`: each way a write reaches no judgment, such as a tool whose arguments nest the real one. `aidrian check` warns of each |

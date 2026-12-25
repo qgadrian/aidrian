@@ -2648,7 +2648,8 @@ The values compare like this:
 - **Exact text**: `workspace.expect`, `team.values`, and `project.values` compare with case and spaces counted.
   The one exception is a single trailing `/`, ignored on either side of the workspace comparison.
 - **Team names in any case**: with a `provider` whose adapter says its tracker ignores the case of team names, `linear` now,
-  a `createFields` field matches `team.values` in any case, with spaces counted. No key in the file turns this on.
+  a `createFields` field matches `team.values` in any case, with spaces counted, on that tracker's own servers only:
+  the names the adapter knows, and those in `servers`. A write on any other server in `writeTools` compares exactly.
 - **The team key**: in a `createFields` field the value of `team.key` passes too, in any case. An issue key's prefix also compares
   in any case. The team key does not stand in for a project value.
 - **UUIDs**: a UUID, in either case, skips the check of that one field, in `createFields`, `keyFields`, or `project.field`,

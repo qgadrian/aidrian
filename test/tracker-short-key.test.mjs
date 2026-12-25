@@ -59,10 +59,12 @@ test('the guard judges a short key as it judges a key written out', (t) => {
 
 // The key differs from the name, so only the name's own comparison can pass these.
 const TEAM = { key: 'NTS', values: ['acme'], createFields: ['team', 'addTeams'], keyFields: ['id'] };
-const teamJudge = (tracker) => (input) => judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, 'mcp__linear__save_issue', input, null)?.match ?? null;
+const teamJudge = (tracker, server = 'linear') => (input) => judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, `mcp__${server}__save_issue`, input, null)?.match ?? null;
+const LINEAR_TEAM = { enabled: true, provider: 'linear', team: { key: TEAM.key, values: TEAM.values } };
+const REFUSED = 'team is "Acme", and tracker.team.values allows "acme"';
 
 test('Linear takes a listed team name in any case, alone or in an array, and still refuses another team', (t) => {
-  const { config, errors } = load(t, { enabled: true, provider: 'linear', team: { key: TEAM.key, values: TEAM.values }, project: { values: ['Launch'] } });
+  const { config, errors } = load(t, { ...LINEAR_TEAM, project: { values: ['Launch'] } });
   assert.deepEqual(errors, []);
   const judge = teamJudge(config.tracker);
   assert.equal(judge({ team: 'Acme' }), null);
@@ -73,6 +75,32 @@ test('Linear takes a listed team name in any case, alone or in an array, and sti
   assert.match(judge({ project: 'launch' }), /project is "launch"/u, 'a project name stays exact text');
 });
 
+test('a team name passes in any case on every server the provider is known by, and on one `servers` adds', (t) => {
+  const { config, errors } = load(t, { ...LINEAR_TEAM, servers: ['acme-box'] });
+  assert.deepEqual(errors, []);
+  for (const server of ['linear', 'plugin_linear_linear', 'codex_apps_linear', 'acme-box', 'acme_box']) {
+    const judge = teamJudge(config.tracker, server);
+    assert.equal(judge({ team: 'Acme' }), null, server);
+    assert.match(judge({ team: 'Other' }), /team is "Other"/u, server);
+  }
+});
+
+test('beside Linear, a write on a connector not known as Linear\'s compares a team name exactly', (t) => {
+  const { config, errors } = load(t, { ...LINEAR_TEAM, writeTools: ['mcp__linear__save_*', 'mcp__other__save_*'] });
+  assert.deepEqual(errors, []);
+  assert.equal(teamJudge(config.tracker)({ team: 'Acme' }), null);
+  const other = teamJudge(config.tracker, 'other');
+  assert.equal(other({ team: 'Acme' }), REFUSED);
+  assert.equal(other({ addTeams: ['acme', 'Acme'] }), 'addTeams has "Acme", and tracker.team.values allows "acme"');
+  assert.equal(other({ team: 'acme' }), null);
+  assert.equal(other({ team: 'nts' }), null, 'the team key passes in any case');
+
+  const wide = load(t, { ...LINEAR_TEAM, writeTools: ['mcp__*'] });
+  assert.deepEqual(wide.errors, []);
+  assert.equal(teamJudge(wide.config.tracker)({ team: 'Acme' }), null);
+  assert.equal(teamJudge(wide.config.tracker, 'other')({ team: 'Acme' }), REFUSED);
+});
+
 test('a key with no provider compares a listed team name exactly, and the file cannot say otherwise', (t) => {
   const whole = { enabled: true, writeTools: ['mcp__linear__save_*'], team: TEAM };
   const plain = load(t, whole);
@@ -81,7 +109,7 @@ test('a key with no provider compares a listed team name exactly, and the file c
   assert.match(forced.errors.join('\n'), /unknown key "tracker\.teamNamesAnyCase"/u);
   for (const { config } of [plain, forced]) {
     const judge = teamJudge(config.tracker);
-    assert.equal(judge({ team: 'Acme' }), 'team is "Acme", and tracker.team.values allows "acme"');
+    assert.equal(judge({ team: 'Acme' }), REFUSED);
     assert.equal(judge({ addTeams: ['acme', 'Acme'] }), 'addTeams has "Acme", and tracker.team.values allows "acme"');
     assert.match(judge({ team: 'Other' }), /team is "Other"/u);
     assert.equal(judge({ team: 'acme' }), null);

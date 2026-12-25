@@ -57,7 +57,8 @@ more test files than that, `aidrian test changed` keeps the closest 40 and leave
 many it left and that `--all` runs them: in the run line on stdout, and on stderr under `--list`, whose stdout is the
 file list alone. Which ones it left is the difference between `--list` and `--list --all`.
 The ones the change edits and the `changedAlso` ones count toward the 40 and are always kept, even past it,
-and so are the ones the unpushed part of the change selects on its own.
+and so are the ones of the change the unpushed part also selects, so the 40 are never spent on an already-pushed commit's
+tests ahead of the next push's.
 A file not named as a test is always kept and does not count. Where CI does not run the whole suite on the push, such as on a branch with no pull request or a pull request with a
 merge conflict, run `aidrian test changed --all`.
 `requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config,

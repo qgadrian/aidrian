@@ -14,9 +14,12 @@
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // A common file is named by half the tests of a big suite, so config.json `testing.changedLimit` caps how many run: the
 // closest to the change (closestTests), with a line that says how many are left to CI, on stdout in the run line and on
-// stderr under `--list`. The test files the change edits, the ones `testing.changedAlso` adds, the ones the unpushed
-// part of the change selects on its own (recentTests), and a file not named as a test run past it too.
+// stderr under `--list`. The test files the change edits, the ones `testing.changedAlso` adds, the ones of the change
+// the unpushed part also selects (recentTests), and a file not named as a test run past it too.
 // `--all` runs every one, so what a limit left out is the difference between the two lists.
+// What the limit promises, and no more: it never drops a test of the change in favour of one only an already-pushed
+// commit selects. What the change holds is the base's business, above (changeBase), and a selection no limit touched is
+// the same with `--all`.
 // The command is config.json `testing.changedCommand`, else `npm test --` when package.json has a test script, with the
 // files after it; its exit status is the command's, and it records its own row (lib/test-run.mjs recordedRun).
 // When that command ends in jest or `node --test` (testRunner), which read a file as a pattern, each file goes with its
@@ -57,24 +60,28 @@ const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 // commit out made the local check pass on a change it had not read.
 // Every answer is the commit changedFiles compares against, never a tip it reads a merge base from: the base a run
 // names is then the base it used.
+// Where HEAD and a revision have more than one best common ancestor, as criss-cross merges leave, the revision itself is
+// the base, and changedFiles compares against it as it is: git refuses `diff --merge-base` there, and choosing one of
+// the ancestors would pick between selections that differ, with nothing to say which. Comparing against the revision
+// counts what others merged into it since, so such a branch selects more tests than its fork point would, never fewer.
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
-  // The commit `rev` and HEAD share, else null: changedFiles reads from there, and from `rev` itself when they share none.
-  const forkPoint = (rev) => {
-    const merged = git(['merge-base', 'HEAD', rev], root);
-    return merged.status === 0 ? merged.stdout.trim() : null;
-  };
-  if (base) {
-    const read = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`], root);
+  // The commit of `rev` that changedFiles compares against, or null when git cannot read `rev` as a commit: the one
+  // ancestor it shares with HEAD where there is exactly one, else `rev` itself, as with no common ancestor at all.
+  // `guard` is for a revision a caller named, which git must not read as an option.
+  const against = (rev, guard = []) => {
+    const read = git(['rev-parse', '--verify', '--quiet', ...guard, `${rev}^{commit}`], root);
     if (read.status !== 0) return null;
+    // The commit it resolved to, never `rev` again: a hash is no option, whatever a caller passed.
     const commit = read.stdout.trim();
-    return forkPoint(commit) ?? commit;
-  }
-  const merged = forkPoint(`refs/remotes/origin/${defaultBranch}`);
+    const merged = git(['merge-base', '--all', 'HEAD', commit], root);
+    const shared = merged.status === 0 ? merged.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
+    return shared.length === 1 ? shared[0] : commit;
+  };
+  if (base) return against(base, ['--end-of-options']);
+  const merged = against(`refs/remotes/origin/${defaultBranch}`);
   if (merged) return merged;
   const copy = remoteCopy(root, git);
-  if (!copy) return null;
-  const read = git(['rev-parse', '--verify', '--quiet', `${copy.ref}^{commit}`], root);
-  return read.status === 0 ? (forkPoint(copy.ref) ?? read.stdout.trim()) : null;
+  return copy ? against(copy.ref) : null;
 }
 
 // The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
@@ -207,10 +214,14 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
 // `keep` is what the part of the change no push carries yet selects on its own (recentTests). A limit ranks a test the
 // branch pushed days ago level with one the next push adds, and sorted by name the older one then took the newer one's
 // place: reading the whole branch would have removed a test from the local run, the failure this selection exists to
-// prevent, in a new place. So the narrower selection is kept whole, and the wider one can only add to it.
+// prevent, in a new place. So the limit never spends a place on a test only an already-pushed commit selects.
+// It orders and holds back files the selection already has: a `keep` file outside `ranks` and `also` is no part of the
+// change and is not added. The change is a net difference from the base, so a file one commit edited and a later one
+// restored is not in it, though it differs from the pushed copy; the base decides that, never the limit
+// (docs/hooks.md#push-first names the case).
 export function closestTests(ranks, also, limit, keep = []) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);
-  const kept = new Set(keep);
+  const kept = new Set(keep.filter((file) => all.has(file)));
   const order = (file) => (kept.has(file) ? 0 : 1);
   const counted = [...all.keys()].filter((file) => COUNTED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || order(a) - order(b) || (a < b ? -1 : 1));
   const must = (file) => all.get(file) === 0 || kept.has(file);
@@ -222,10 +233,17 @@ export function closestTests(ranks, also, limit, keep = []) {
 // against the branch's remote copy, under the same `limit`. None with no limit, since nothing is then left out, and none
 // on a branch with no remote copy, where every commit is unpushed and the two selections are the same.
 // It costs one more pass of rankedTests, over the smaller set of files, and only where a limit can leave a test out.
+// Only for the base this command chooses itself: with `--base` the caller named the comparison, nothing widened, and a
+// commit outside that comparison must not rank its files, least of all while the run names that base as the one it used.
+// It throws when git cannot read the change, which an empty answer would pass off as a branch with nothing unpushed,
+// dropping this protection in silence under an ordinary truncation notice. A remote-tracking ref pruned between the
+// lookup and the diff reaches it.
 export function recentTests(root, { limit, nodeOnly, rules, git = runGit }) {
   const copy = limit ? remoteCopy(root, git) : null;
-  const files = copy ? changedFiles(root, copy.ref, git) : null;
-  if (!files?.length) return [];
+  if (!copy) return [];
+  const files = changedFiles(root, copy.ref, git);
+  if (!files) throw new Error(`git could not read the change against ${copy.remote}/${copy.branch}`);
+  if (!files.length) return [];
   return closestTests(rankedTests(root, files, git, { nodeOnly }), alsoTests(files, rules), limit).tests;
 }
 
@@ -401,7 +419,7 @@ export const commands = {
       let recent;
       try {
         ranks = rankedTests(root, files, runGit, { nodeOnly });
-        recent = recentTests(root, { limit, nodeOnly, rules: config?.testing?.changedAlso });
+        recent = values.base ? [] : recentTests(root, { limit, nodeOnly, rules: config?.testing?.changedAlso });
       } catch (error) {
         console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
         return 2;

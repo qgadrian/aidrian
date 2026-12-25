@@ -3284,6 +3284,9 @@ The branch's own remote copy is the base only where git finds no merge base, as 
 unrelated history or one whose `origin/<default branch>` was never fetched. Every run names the commit it compared
 against, the fork point of the base it was given and not that ref's tip, so `--base`
 is only for a change against something else, such as another branch's head.
+Where HEAD and that base have more than one best common ancestor, as criss-cross merges leave, the base is the revision
+itself: git refuses `diff --merge-base` there, and nothing says which ancestor to pick. The run then counts what others
+merged into that branch since, so it selects more tests than a fork point would, never fewer.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
 extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
@@ -3308,10 +3311,18 @@ after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones
 reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
 runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
 takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit.
-The tests the unpushed part of the change selects on its own, read against the branch's remote copy, run past the limit
-too, and come before the rest where two are equally close: reading the whole branch would otherwise let a test of a
-commit pushed days ago take the place of one the next push adds, and remove from the local run a test the narrower
-comparison ran. So widening the base only ever adds to the selection.
+The tests of the change the unpushed part also selects, read against the branch's remote copy, run past the limit
+too, and come before the rest where two are equally close: a test of a commit pushed days ago would otherwise take the
+place of one the next push adds, and the local run would be short of exactly the test the push needs. So the limit never
+drops a test of the change in favour of one only an already-pushed commit selects, and a selection it touched says so.
+That is the limit's whole promise. What the change holds is the base's doing, and one case is left uncovered there:
+a file one commit edited and a later one restored is no part of the change, since the change is a net difference, though
+it does differ from the pushed copy. Its test is not selected, `--all` included, and no notice names it, because no
+limit left it out. The file then matches the integration branch, which CI's whole-suite run on the pushed head covers.
+To see it: push a commit that changes a source file, restore that file to the base's contents, and commit again.
+Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
+commit outside it ranks a file. Where git cannot read the change against the remote copy, as when the ref is pruned
+between the lookup and the diff, the command exits 2 rather than run a selection short of this protection.
 The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
 runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
 Which files it left out is the difference between `--list` and `--list --all`.

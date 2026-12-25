@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "requires": { "aidrian": "0.165.0" },
+  "requires": { "aidrian": "0.168.0" },
   "names": { "human": "the Human", "ai": "Aidrian" },
   "attribution": {
     "commit": ["tool", "model"]
@@ -19,6 +19,24 @@
       "Check (Node 22)",
       "Check (Node 24)",
       "Check (Node 26)",
+      "Tests (Node 22, 1/6)",
+      "Tests (Node 22, 2/6)",
+      "Tests (Node 22, 3/6)",
+      "Tests (Node 22, 4/6)",
+      "Tests (Node 22, 5/6)",
+      "Tests (Node 22, 6/6)",
+      "Tests (Node 24, 1/6)",
+      "Tests (Node 24, 2/6)",
+      "Tests (Node 24, 3/6)",
+      "Tests (Node 24, 4/6)",
+      "Tests (Node 24, 5/6)",
+      "Tests (Node 24, 6/6)",
+      "Tests (Node 26, 1/6)",
+      "Tests (Node 26, 2/6)",
+      "Tests (Node 26, 3/6)",
+      "Tests (Node 26, 4/6)",
+      "Tests (Node 26, 5/6)",
+      "Tests (Node 26, 6/6)",
       "Conventional Commit title"
     ],
     "autoMerge": { "allow": true, "strategy": "squash", "deleteBranch": true, "includeGuardedPaths": true, "fromProjects": ["sha256:8241788784462aff1032e9a363ff71fff1b18a153465577d47b779c4ebf68663"] }
@@ -28,6 +46,7 @@
   "testing": {
     "fullSuite": ["npm run check", "npm test", "npm run test", "node scripts/run-tests.mjs"],
     "pushFirstMinutes": 5,
+    "changedLimit": 40,
     "changedAlso": [
       { "paths": ["**"], "tests": ["test/repository-contracts.test.mjs"] },
       { "paths": ["test/**"], "tests": ["test/test-state.test.mjs", "test/test-process-growth.test.mjs", "test/unattended-mark.test.mjs"] },

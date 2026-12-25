@@ -3270,6 +3270,7 @@ only the test files the change touches:
 ```bash
 aidrian test changed            # the touched test files, through testing.changedCommand
 aidrian test changed --list     # only print them
+aidrian test changed --all      # past testing.changedLimit too
 aidrian test changed --base origin/main
 ```
 
@@ -3295,6 +3296,12 @@ its file name, so the tests that name it run instead of the fixture itself. A co
 in a test folder as it is, beside the tests that name it, unless it is no longer a file on disk, staged or not, or is in a nested package.
 A project with `.ts` tests sets `testing.changedCommand`. `testing.changedAlso` adds the tests
 that name none of the files they read, by changed path.
+A file that much of a suite uses can bring half of its tests. `testing.changedLimit` above 0 caps how many run, the
+closest to the change first: the test files it edits and the ones `testing.changedAlso` adds, which run past the limit too; then the ones named
+after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
+reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
+runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
+takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit. The command says how many it left to CI, and `--all` runs every one.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

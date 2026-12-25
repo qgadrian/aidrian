@@ -23,7 +23,7 @@ There is no budget on seconds, since one commit's time varies by more than half 
 Each entry is 1.5 times the largest count seen for the file, rounded up to the next 50, and only a file above 300 has one.
 An `other` entry is 1.5 times that count, rounded up to the next 25, and only a file whose entry would be above the default, 100, has one.
 The counts come from one local run of the branch merged with main, since CI checks that merge, and from the pull
-request's `Tests (Node N, S/2)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
+request's `Tests (Node N, S/6)` jobs with the budget on. A file's count is in its over-budget line, or in the table of
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,
 and a machine with `claude` and `codex` on PATH, which runs more of `test/hosts.test.mjs`.
 
@@ -39,8 +39,19 @@ answers the common ones in the test's process: `init -q`, `add`, `commit -q -m`,
 holds the two to the same ids, index, refs, logs, and config. They count as no child process.
 
 Any other shape starts git: another option or setting, a hook, an ignore rule past plain names, an attributes file, a linked worktree, a call
-from a subfolder, a set date, or a fake `git` on `PATH`. The code under test always runs git, since the plugin's calls carry settings the
-helper does not take. So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
+from a subfolder, a set date, or a fake `git` on `PATH`.
+A `GIT_` variable the helper does not know starts git too, so the preload deletes every one the shell carries,
+such as the `GIT_SEQUENCE_EDITOR` a developer's shell often sets (`scripts/test-state.mjs`).
+Without that, every plain call in the file would start git, and a count taken in that shell would be hundreds
+above the same file's count on a runner.
+A test that needs such a variable sets it itself, and pays the git calls of the calls it covers.
+So write fixture calls in the plain shape, and add a shape to the helper only with its case in that test.
+
+The code under test has its own reads, known by the settings each of them carries (`lib/git.mjs` `GATE_CONFIG`), and
+`scripts/quick-reads.mjs` answers the plain ones at the top of a plain repository: where the repository is, what a full ref name or commit id
+names, a file or the names at a commit, and a remote or its URL. How commits are related stays git's, as
+[test practice](test-practice.md) asks. Every write the code under test makes runs git, and
+so does a read that git answers with a message, or one of packed objects or a linked worktree. The same test compares each with git.
 
 `AIDRIAN_TEST_GIT=real npm test` sends every call to git, and holds no file to its budget. CI runs Node 22 that way,
 so a difference between the helper and git fails there: when a test passes locally and fails only on Node 22, run it so.
@@ -93,9 +104,14 @@ stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's proces
 while one runs throws. An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
 command that calls `process.exit` throws to the test instead of ending the test run. A write from outside the call,
 such as the test runner reporting an earlier test, goes to the stream as before. A command that reads stdin, with
-`readFileSync(0)` or `readFileSync('/dev/stdin')`, throws to the test too: the test runner's stdin never closes, so the
-read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
+`readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input`, text alone, once, and nothing after, as from a pipe. With none it throws to the test: the test
+runner's stdin never closes, so the read would hang the file until CI stops it. `cliCall` swaps `fs.readFileSync` for the call and back, with
 `syncBuiltinESMExports` so a module's own `import { readFileSync } from 'node:fs'` sees both swaps.
+
+A helper many tests call without `await`, such as one that gives a project's state folder, uses
+`commandCall(args, { cwd, env })` (`test/command-call.mjs`): it calls the command's own `run`
+and returns the same result at once. It holds the two synchronous commands it runs, and it is not `runCli`, so
+a test of bad arguments or of the command table uses `cliCall`.
 
 Each command's module is imported once per test file, so a cache it keeps lasts across calls, where each process run
 started fresh: `codexAvailable` (`lib/review/reviewers.mjs`) asks once whether Codex runs here, `guardedMain`
@@ -103,8 +119,7 @@ started fresh: `codexAvailable` (`lib/review/reviewers.mjs`) asks once whether C
 (`lib/rules/main-checkout/directory-change.mjs`) each folder's checkout roots once. A test that changes what one of
 them reads between two calls keeps a process run.
 
-A test still runs `bin/aidrian` as a process where only a process shows the behaviour: a command that reads stdin
-(`cliCall` throws when given `input`, or when the command reads it), exit timing, a signal or `timeout` it relies on, a deadline it measures, what
+A test still runs `bin/aidrian` as a process where only a process shows the behaviour: exit timing, a signal or `timeout` it relies on, a deadline it measures, what
 the test preload records about the processes a file starts, or output a child writes straight to the terminal's
 descriptors. Keep at least one process run for each command a file tests, so the command's own entry stays tested;
 a command the file only touches in passing, such as a row in a table of config errors, needs none.

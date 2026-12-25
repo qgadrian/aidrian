@@ -11,7 +11,6 @@
     "hook-bash-post.test.mjs": 650,
     "hook-session-start.test.mjs": 450,
     "issue-forge-guard.test.mjs": 1950,
-    "lesson-inbox.test.mjs": 350,
     "main-commits.test.mjs": 400,
     "merge-review-forge.test.mjs": 800,
     "merge-review.test.mjs": 1000,
@@ -54,7 +53,8 @@
     "review-waiver.test.mjs": 1850,
     "rule-github-pr-body.test.mjs": 450,
     "rule-main-checkout.test.mjs": 700,
-    "session-snapshot.test.mjs": 500,
+    "session-snapshot-links.test.mjs": 500,
+    "session-snapshot.test.mjs": 1500,
     "unattended-made-worktrees.test.mjs": 400,
     "unattended-write-allowlist.test.mjs": 2450,
     "version.test.mjs": 400,
@@ -63,11 +63,7 @@
   "other": {
     "default": 100,
     "files": {
-      "dispatch-log.test.mjs": 150,
-      "guard-budget.test.mjs": 125,
       "jsonl.test.mjs": 150,
-      "lesson-inbox.test.mjs": 175,
-      "lesson-signals.test.mjs": 125,
       "project-kept.test.mjs": 150,
       "project-limit.test.mjs": 175,
       "project-parallel.test.mjs": 125,
@@ -77,9 +73,7 @@
       "project-start-gate.test.mjs": 400,
       "project-start-sandbox.test.mjs": 125,
       "review-settled.test.mjs": 275,
-      "session-length.test.mjs": 175,
-      "session-snapshot-links.test.mjs": 125,
-      "session-snapshot.test.mjs": 400,
+      "session-snapshot.test.mjs": 125,
       "shell-init.test.mjs": 175,
       "version.test.mjs": 175
     }

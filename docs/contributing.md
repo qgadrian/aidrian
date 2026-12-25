@@ -9,14 +9,14 @@ Read the [working agreement](working-agreement.md) first. See the [repository ma
 npm ci
 make hooks       # once per clone, run by the Human in the main checkout: the hooks in .githooks/
 npm run build    # after editing plugins/aidrian/agents-src/<group>/, providers/, agent-addons/, or hooks/hooks.json
-aidrian test changed  # before a push: the test files the change touches
-npm run check    # npm run check:static && npm test, what CI runs on the pushed head
+aidrian test changed  # before a push: the test files closest to the change
+npm run check    # npm run check:static && npm test, what CI runs on a pull request and on main
 ```
 
 `npm run check:static` is everything but the tests: the generated-files check, `aidrian check` on the example and on
 this repository, `npm run lint`, the version check, and the code-shape scan. For each of Node 22, 24, and 26, CI runs it
-as `Static checks (Node N)` and the tests as `Tests (Node N, 1/2)` and `Tests (Node N, 2/2)`, half the test files each,
-every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
+as `Static checks (Node N)` and the tests as `Tests (Node N, 1/6)` to `Tests (Node N, 6/6)`, a sixth of the test files
+each, every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
 that passes uploads a record of it, `passed-tests-nodeN-shardS` or `passed-static-nodeN`. `Check (Node N)`, the required
 check, passes only when every one of those jobs passed and it finds every one's record: a matrix job's result can read
 success when one of its jobs was cancelled before a runner took it, so a missing record fails the check instead.
@@ -24,7 +24,7 @@ A record is kept 30 days, the time GitHub allows a rerun in, so a partial rerun 
 the jobs that passed earlier left. `test/ci-workflow.test.mjs` holds the list the check looks for to the jobs' matrices,
 and each record's retention to those 30 days.
 
-Before recording success, `Tests (Node 24, 1/2)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
+Before recording success, `Tests (Node 24, 1/6)` also downloads the official OpenCode 2.6.6 Linux x64 baseline archive,
 checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
 CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
 as a pass when no test matches, so the pass count alone cannot prove registration.
@@ -51,8 +51,11 @@ This repository opts into [push first](hooks.md#push-first) and the [check-run r
 since `npm test` and the script behind it run the whole suite here too. So a session's `npm run check`, bare `npm test`,
 or bare `node scripts/run-tests.mjs` is refused while the pushed branch lacks a commit older than 5 minutes, and a `## Tests run` line that says one of them passed needs a finished run of it.
 With `env -C`, write a literal absolute path: a run in a variable's folder supports no line.
-`npm test -- <files>` runs only those files, and push first leaves it alone. Its `requires.aidrian` asks for 0.165.0, the first release that
-reads `testing.changedAlso`, which names the tests that read a whole folder, so no changed file's name leads to them; an older installed plugin rejects the config.
+`npm test -- <files>` runs only those files, and push first leaves it alone. `testing.changedAlso` names the tests
+that read a whole folder, so no changed file's name leads to them. `testing.changedLimit` is 40: when a change touches
+more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest. The ones the change edits and the `changedAlso` ones count
+toward the 40 and are always kept, even past it. A file not named as a test is always kept and does not count. Where CI does not run the whole suite on the push, such as on a branch with no pull request or a pull request with a
+merge conflict, run `aidrian test changed --all`. `requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config.
 
 `npm test` and `npm run check` run the suite through `scripts/run-tests.mjs`, which runs `node --test` with its arguments
 and passes the runner's output through. After the run it prints on stderr the ten test files that took the most time,

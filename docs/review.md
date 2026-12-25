@@ -2100,6 +2100,50 @@ the review bot, waives only this machine's reviewers' findings of `medium` sever
 bot passed the head, so a waived merge meets both checks below as any other does. The guard reads the review trail once
 for both: the waiver's read serves merge trust.
 
+A session proves who it is, or it is one no Human attends. The session id comes from the host's adapter, and a process
+whose host variables were unset gives none and is claimed by no adapter; the session controls its own environment, so an
+absent variable is no proof of a Human. Such a caller is therefore held as a session with an unreadable mark, and the gate
+refuses it for its host, since nothing can deliver the merge guard to a host that cannot be named. It is refused
+*before* the checks below, not by them: a hold that names no checkout settles nothing about the bot's verdict or the
+Human's sign-offs, so the gate says what it knows and stops, which is the strictest answer available to it.
+`aidrian pr auto-merge --standalone` is how a caller that is no agent session says so. It authorizes no merge and lifts
+no refusal; it changes the sentence, and it is the seam a later local grant would attach to. The refusal names no
+command and no shell: a stop that needs the Human is asked in the session, and this gate has no such question of its own
+to name, so it says what is missing and stops. Its sentence describes the answer and nothing about what ran,
+and it points at the refusal the answer opens with, which is the one that stopped the merge in every reading: the gate
+refuses at the first row that holds, but it goes on to run the checkout and path checks even after a host refusal, which
+replace the primary reason with `checks` or `paths`; the same sentence is read among `others` when another row refused
+first; and the plain answer prints no field names at all, so no field is named in it. The additional refusals it lists are
+refusals and not results, and the claim is scoped to that list rather than to the answer, which also carries the
+strategy, the head and the paths a lift let through. An entry's absence there is therefore no evidence either way: a check that ran and found nothing
+is absent from the list, as the review record is on a passing record, while a check that cannot tell is left out as
+well, which is why the list says of itself that it may not be all (`othersComplete: false`, and "which may not be all"
+in the plain answer). Every listed refusal can be resolved while an outsider's comment is still unread or the review of
+that head is incomplete, so whoever merges confirms the merge's conditions, and the head, independently of this answer.
+The same holds when a `team` or `paths` refusal is the primary one and this row's sentence appears among the others.
+
+**What an identity check here does not establish.** Both the host's mark and the session id are read from the calling
+process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as
+a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust. The
+refusals above remove the accidental case - an absent or unreadable identity - and not a forged one, and the host
+capability says that such a host delivers the guard, never that the guard ran for this process. Closing that needs
+evidence the host writes itself, a per-session guard receipt the capability reads; until it exists this is a bounded,
+recorded residual rather than a closed hole.
+
+A change under `.github/workflows` or `.github/actions`, at the repository root or the project root, never merges
+through `aidrian pr auto-merge` while [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on, whoever
+attends the session: those files emit the check conclusions the gate's whole verdict is read from, so a pull request
+that changes one and merges on the green it wrote for itself would be its own witness. The gate refuses it with one
+sentence that names the file, before it reads a single check conclusion, and no key, branch, or lift turns that off.
+The merge guard refuses the same change through the same function, for a session no Human attends; an attended
+session's own merge reaches no path check there, since an attended merge is answered with no file list read, so for it
+the gate is the only check and a Human is present to see the refusal. Every other guarded path the key releases still
+merges under it. What this closes is the two folders that define the checks, not the commands those checks run: a change
+to the repository root's `package.json` or `scripts/`, which the required jobs execute, passes the `paths` check with
+[`includeGuardedPaths`](config.md#auto-merge) on or off, since the guarded set holds the plugin folder's own `scripts/`
+and `package.json` and not the repository root's. Neither setting protects that chain; a forge-side rule over those
+paths does, and a local check of the validation entry points is a later change.
+
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
 cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. The guard reads the
@@ -2258,7 +2302,8 @@ alone, and a merge that names its number and full head, with no `--auto` and no 
 No judge's verdict at the round cap stands for it: the waiver's switches and budget are another repository's.
 No closing-word check holds it: the pull request is of no issue of the run, so its closing words are B's own.
 B's `includeGuardedPaths` still lifts B's other guarded paths for a listed project's driver, so it may merge a change
-to B's workflows, hooks, and merge guard: a team lists only projects it trusts to change those paths.
+to B's hooks and merge guard, though never to one of B's workflows or actions, which no lift releases on any route: a
+team lists only projects it trusts to change those paths.
 
 The machine's switch is A's: the run's main checkout's `github.autoMerge`, which must be set on there. Unset is off on
 this route, since the team default read with it is B's, and B's team never opts this machine in. The guard has

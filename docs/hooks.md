@@ -5,6 +5,9 @@ How each host runs them: [Claude Code](providers/claude-code.md#hooks), [Codex](
 [OpenCode](providers/opencode.md#hooks), which runs each session's start, the hooks after a tool call, and a root session's
 Stop and end hooks through a bridge plugin. Stop can request another model turn.
 [Optional session guards](providers/opencode.md#optional-session-guards) cover identified session tools.
+Its [hook inventory](providers/opencode.md#hooks) records, for every hook of this page, the route the build installs
+there, the host behaviour that covers the same ground where the script does not run, and the work or the missing input
+that is left.
 
 Every hook lets the action run when it cannot read its input, so a hook never breaks a session.
 Two exceptions: the [merge guard](#merge-guard) refuses a merge whose pull request or head it cannot read,

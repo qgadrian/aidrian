@@ -1785,8 +1785,31 @@ function hookRows(page) {
   const lines = section.slice(start, end === -1 ? undefined : end);
   const cells = (line) => line.slice(1, -1).split('|').map((cell) => cell.trim());
   const header = cells(lines[0]);
-  assert.deepEqual(header, ['Script', 'Runs on OpenCode', 'Verified', 'Why not']);
-  return lines.slice(2).map(cells).map(([script, runs, verified, why]) => ({ script: script.replaceAll('`', ''), runs, verified, why }));
+  assert.deepEqual(header, ['Script', 'Installed route', 'Runs on OpenCode', 'Native equivalent', 'Verified', 'Outstanding or why none']);
+  return lines.slice(2).map(cells).map(([script, route, runs, native, verified, why]) =>
+    ({ script: script.replaceAll('`', ''), route, runs, native, verified, why }));
+}
+
+// The Installed route cell of a row, from the routes `npm run build` wrote for that script and the OpenCode callback
+// each event registers on (HOOKS), so a route added, dropped, or moved to another callback fails the page instead of
+// diverging from it unread. The cell carries no matcher, which for the GitHub hook is 700 characters of names: it
+// carries how many matchers an event has, which is what changes when a matcher is added or removed.
+// A matcher that is a plain list of tool names, as the build writes it (`^(?:A|B)$`), and holds no name the leaf
+// returns can match no call here, which the cell says: the route ships and nothing reaches its script. A matcher of
+// any other shape, such as the MCP patterns, is read as reachable, since no table here says which servers an install
+// connects. What the cell does not carry: the matcher text itself, a route's timeout, and its arguments, so a changed
+// matcher that keeps its count, a changed timeout, and a changed flag all pass.
+const NAME_LIST = /^\^\(\?:([A-Za-z0-9_|-]+)\)\$$/u;
+const unmatchable = (routes) => routes.every((route) => {
+  const names = NAME_LIST.exec(route.matcher ?? '')?.[1].split('|');
+  return names ? names.every((name) => !STANDARD_NAMES.includes(name)) : false;
+});
+function routeCell(routes) {
+  const counts = new Map();
+  for (const route of routes) counts.set(route.event, (counts.get(route.event) ?? 0) + 1);
+  const entries = [...counts].map(([event, count]) =>
+    `\`${event}\` on \`${OPENCODE_HOOKS[event]}\`${count > 1 ? ` (${count} matchers)` : ''}`);
+  return `${entries.join(', ')}${unmatchable(routes) ? ', no call matches' : ''}`;
 }
 
 test('the bridge can run the session start and the after-hooks of the tools the leaf names alone on OpenCode', () => {
@@ -1816,10 +1839,57 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   }
 });
 
+// The inventory the page owes every shared hook: the route this host installs for it, what the host does in its place,
+// and either the work that is left or the input the host does not supply. The route column is derived, so the page
+// cannot drift from the shipped list; the last two are prose, held to the shape a reader can act on.
+test('the OpenCode page`s Hooks table states each script`s installed route, its native equivalent, and what is left', () => {
+  const rows = hookRows(PAGE);
+  assert.deepEqual(rows.map((row) => row.script).sort(), [...new Set(GENERATED.map((route) => route.script))].sort(),
+    'one row for each script of the shipped route list');
+  for (const row of rows) {
+    const routes = GENERATED.filter((route) => route.script === row.script);
+    assert.equal(row.route, routeCell(routes), `${row.script}: the installed route`);
+    assert.equal(row.native === '—', row.runs === 'yes', `${row.script}: only a script whose route runs has no stand-in`);
+    assert.notEqual(row.native, '', `${row.script}: what the host does in its place`);
+    // A hook that never runs and has nothing in its place names the input OpenCode does not supply, in its own words:
+    // the check reads only that the cell says something is missing and names it exactly, not whether the name is right.
+    if (row.runs === 'no' && row.native === 'none') {
+      assert.match(row.why, /\bMissing (?:input|evidence)\b/u, `${row.script} names what is missing`);
+      assert.match(row.why, /`[^`]+`/u, `${row.script} names the missing input exactly`);
+    }
+  }
+  assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
+    ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
+  assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
+    ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
+});
+
+test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {
+  const route = (row) => hookRows(PAGE).find((each) => each.script === row).route;
+  const of = (script) => GENERATED.filter((each) => each.script === script);
+  assert.equal(routeCell(of('hook-stop.mjs')), route('hook-stop.mjs'));
+  const moved = of('hook-stop.mjs').map((each) => ({ ...each, event: 'SubagentStop' }));
+  assert.notEqual(routeCell(moved), route('hook-stop.mjs'), 'the same script on another event');
+  assert.notEqual(routeCell([...of('hook-bash.mjs'), { event: 'PostToolUse', matcher: '^(?:Bash)$', script: 'hook-bash.mjs' }]),
+    route('hook-bash.mjs'), 'a second route');
+  assert.notEqual(routeCell(of('hook-mcp-github.mjs').slice(0, 1)), route('hook-mcp-github.mjs'), 'a dropped matcher');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: '^(?:EnterWorktree)$' }]), '`PreToolUse` on `execute.before`, no call matches');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: '^(?:EnterWorktree|Bash)$' }]), '`PreToolUse` on `execute.before`');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: 'mcp__.*' }]), '`PreToolUse` on `execute.before`');
+});
+
+test('the OpenCode page says what an opt-in route does and where the install makes that choice', () => {
+  const flat = sectionLines(PAGE, 'Hooks').join(' ').replace(/\s+/gu, ' ');
+  assert.match(flat, /A row marked `opt-in` registers its callback only in an install whose plugin entry carries the \[extra checks\]\(#optional-session-guards\)/u);
+  const hooks = readFileSync(path.join(REPO, 'docs/hooks.md'), 'utf8');
+  assert.match(hooks, /\[hook inventory\]\(providers\/opencode\.md#hooks\)/u, 'the shared page points at the inventory');
+});
+
 test('the hook table check fails on a missing script and on a yes row the bridge cannot run', () => {
   const rows = hookRows(PAGE.replace(/^\| `hook-stop\.mjs` .*\n/mu, ''));
   assert.notDeepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
-  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | opt-in |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
+  const bash = '| `hook-bash.mjs` | `PreToolUse` on `execute.before` |';
+  const yes = hookRows(PAGE.replace(`${bash} opt-in |`, `${bash} yes |`)).filter((row) => row.runs === 'yes').map((row) => row.script);
   assert.notDeepEqual(yes.sort(), DELIVERED);
 });
 

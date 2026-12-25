@@ -146,7 +146,7 @@ function teamRefusal({ team, idHint = ID_HINT }, input, human) {
   for (const field of team.keyFields) {
     const value = input?.[field];
     const prefix = typeof value === 'string' ? ISSUE_KEY.exec(value)?.[1] : undefined;
-    if (prefix !== undefined && !sameKey(prefix, team.key)) {
+    if (prefix !== undefined && !sameInAnyCase(prefix, team.key)) {
       return refused(`${field} is ${JSON.stringify(value)}, whose prefix is not tracker.team.key ${JSON.stringify(team.key)}`, `Write to an issue of that team, ${idHint}, or tell ${human} this write belongs elsewhere, and do not edit the key`);
     }
   }
@@ -157,14 +157,16 @@ function projectRefusal(project, input, human) {
   return project ? listRefusal({ field: project.field, value: input?.[project.field], allowed: project.values, key: 'tracker.project.values', human }) : null;
 }
 
-const sameKey = (one, other) => one.toLowerCase() === other.toLowerCase();
+const sameInAnyCase = (one, other) => one.toLowerCase() === other.toLowerCase();
 
 // The refusal of a value, or the first entry of an array, that is not listed, not a UUID, and not `teamKey` when given.
+// With `teamKey`, the listed values are team names, which compare in any case as the key does.
 // An absent field, null, or an empty array names no value to check, so no wrong team or project can be set.
 function listRefusal({ field, value, allowed, key, human, teamKey }) {
   if (value === undefined || value === null) return null;
+  const anyCase = teamKey === undefined ? [] : [...allowed, teamKey];
   const accepted = (entry) => allowed.includes(entry)
-    || (typeof entry === 'string' && (UUID.test(entry) || (teamKey !== undefined && sameKey(entry, teamKey))));
+    || (typeof entry === 'string' && (UUID.test(entry) || anyCase.some((each) => sameInAnyCase(entry, each))));
   const wrong = (Array.isArray(value) ? value : [value]).filter((entry) => !accepted(entry));
   if (wrong.length === 0) return null;
   const listed = allowed.map((each) => JSON.stringify(each)).join(', ');

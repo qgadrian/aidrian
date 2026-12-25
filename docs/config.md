@@ -2645,8 +2645,9 @@ A server whose own name holds a double underscore reads as the part before it, s
 
 The values compare like this:
 
-- **Exact text**: `workspace.expect`, `team.values`, and `project.values` compare with case and spaces counted.
+- **Exact text**: `workspace.expect` and `project.values` compare with case and spaces counted.
   The one exception is a single trailing `/`, ignored on either side of the workspace comparison.
+- **Team names**: a `createFields` field matches `team.values` in any case, with spaces counted.
 - **The team key**: in a `createFields` field the value of `team.key` passes too, in any case. An issue key's prefix also compares
   in any case. The team key does not stand in for a project value.
 - **UUIDs**: a UUID, in either case, skips the check of that one field, in `createFields`, `keyFields`, or `project.field`,

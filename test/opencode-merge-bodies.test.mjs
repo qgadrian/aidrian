@@ -327,21 +327,72 @@ const INVARIANTS = {
   // R9-27: the body asserted this project's configuration without reading any, and had the empty-list meaning backwards.
   // It now says what the verdict means in terms of the consuming project's own configuration. R8-22 holds in both
   // bodies: the sibling told a person the command reads the head they are about to merge, which it does not.
+  // R10-33 asked whether this belongs in one place both bodies draw from. The prose stays in each, because composing a
+  // delivered body from fragments would add machinery to the file class that produced every high on this slice; what
+  // lives in one place is the guarantee. CHECKS_CAVEAT below is required of every body that names `aidrian pr checks`,
+  // so a third body cannot be written without it rather than needing it added a third time.
   'the caveat travels with the command': { why: 'a command the body disqualifies is not handed to a person as though its limits had gone', in: 'body',
     phrases: { 'pr-merge-when-green': ['skipped on a draft and never ran**, which it lists',
       "the project's own `github` configuration, which", 'this body does not read and must not assert',
       'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
       'run bare it resolves through `gh`\'s default',
       'prints neither the pull request it\n   chose nor the head it read',
-      'the verdict may not even be about the pull request in hand',
+      'rather than the head anyone is about to',
       'never report the command as the way to find out whether a pull request is green',
       'does not hand it over as though those limits had gone away'],
-      'pr-auto-merge': ['Say what the first does not establish', 'performs its own selection through `gh`\'s default',
-        'prints neither the pull request it', 'rather than the head anyone is about to merge'] } },
+      // The clauses both bodies must carry live in CHECKS_CAVEAT, asserted by the case above for every body that names
+      // the command; what stays here is each body's own framing of the handover.
+      'pr-auto-merge': ['Say what the first does not establish', 'performs its own selection through `gh`\'s default'] } },
   'no authority': { why: 'the notice states that offering and loading grant nothing', in: 'notice',
     phrases: { 'pr-auto-merge': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'],
       'pr-merge-when-green': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'] } },
 };
+
+// The caveat `aidrian pr checks` must carry wherever a delivered body names it, in one place rather than per body.
+const CHECKS_CAVEAT = ['skipped on a draft and never ran', "the project's own `github` configuration",
+  'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
+  'must not assert', 'neither the pull request it', 'rather than the head anyone is about to'];
+
+test('every delivered body that names the checks command carries its caveat, whichever body it is', async () => {
+  const entries = await delivered();
+  const naming = MERGE_SKILLS.filter((id) => entries.get(id).content.includes('`aidrian pr checks`'));
+  assert.deepEqual(naming, MERGE_SKILLS, 'both bodies do name it, so both are governed');
+  for (const id of naming) {
+    const body = read(path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`));
+    for (const phrase of CHECKS_CAVEAT) {
+      assert.ok(body.includes(phrase), `${id} names \`aidrian pr checks\` without its caveat: ${JSON.stringify(phrase)}`);
+    }
+    // And says the verdict alone is not evidence of green, which is the conclusion the caveat exists to prevent. Either
+    // wording will do; a clever pattern here would pass on prose that says neither, which is how a vacuous check starts.
+    assert.ok(['never report the command as the way to find out whether a pull request is green',
+      'A `ready` verdict is not on its own evidence that a pull request is green'].some((clause) => body.includes(clause)),
+    `${id}: the body does not say a ready verdict alone is no evidence that a pull request is green`);
+  }
+});
+
+// R9-26 landed in the body and the notice kept the claim it contradicted, because the invariant governing it is
+// `in: 'body'` and the fixture pinned the notice's stale wording - a pin holding text in place rather than holding a
+// property. An invariant that names the right claim in one file cannot notice the wrong claim in the other, so the
+// claim this one is about is asserted as an absence, across both texts a session receives.
+const CONTRADICTED = [
+  { claim: 'the merge belongs to the session that opened the pull request',
+    why: 'issue-implement can publish a draft from OpenCode, so for those the opener is the session forbidden to merge',
+    pattern: /(?:happens|merge[sd]?|belongs|goes back)[^.]*\b(?:in|to|with) the session that opened\b/iu },
+];
+
+test('neither text a session receives carries a claim the other corrects', async () => {
+  const entries = await delivered();
+  for (const id of MERGE_SKILLS) {
+    for (const { claim, why, pattern } of CONTRADICTED) {
+      assert.doesNotMatch(entries.get(id).content, pattern, `${id} still says ${claim} — ${why}`);
+    }
+  }
+  // Non-vacuous: the sentence the notice carried until round 10 is matched by the pattern that now forbids it.
+  assert.match('Claude Code and Codex deliver the merge guard: the merge happens there, in the session that opened the pull request.',
+    CONTRADICTED[0].pattern, 'the pattern does catch the wording that shipped');
+  assert.doesNotMatch('it happens in a session there, not necessarily the one that opened the pull request',
+    CONTRADICTED[0].pattern, 'and does not catch the correction');
+});
 
 test('every trust-boundary invariant is carried by an asserted phrase, in the file that must carry it', async () => {
   const entries = await delivered();

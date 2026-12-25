@@ -96,11 +96,16 @@ Report, under a label for the Human such as `For <name>`:
 - that the Human re-checks before merging, and that these answer different questions, neither standing in for
   the other: `aidrian pr checks` for the check verdict, the only one that reads live CI; and
   `aidrian pr auto-merge --check --json` from a host that delivers the merge guard, for whether a session may
-  merge unasked, which allows or refuses without reading the checks. Say what the first does not establish: run
-  bare it performs its own selection through `gh`'s default repository and prints neither the pull request it
-  chose nor the head it read, so in a clone with a fork and an upstream its verdict may be about the upstream's
-  pull request of the same branch name rather than the head anyone is about to merge. The answer above is
-  neither re-check: it was read at the time named here;
+  merge unasked, which allows or refuses without reading the checks. Say what the first does not establish, both
+  parts, even when the person is checking the pull request they meant: it can answer `ready` while required
+  checks were **skipped on a draft and never ran**, which it lists separately as draft skips, and what a skip
+  means is the project's own `github` configuration — every `requiredChecks` entry must succeed, and whether any
+  other skip counts as unexpected depends on that project's `conditionalChecks` — which this body does not read
+  and must not assert. And run bare it performs its own selection through `gh`'s default repository and prints
+  neither the pull request it chose nor the head it read, so in a clone with a fork and an upstream its verdict
+  may be about the upstream's pull request of the same branch name rather than the head anyone is about to
+  merge. A `ready` verdict is not on its own evidence that a pull request is green. The answer above is neither
+  re-check: it was read at the time named here;
 - how critical it is: blocking, high, medium, or low.
 
 A report that names the Human writes their name in place of "your".

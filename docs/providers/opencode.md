@@ -3026,11 +3026,16 @@ standalone with disposable plugin copies and a scripted loopback provider. It ch
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
 checks that only 29 appear initially, loads all 37 offered skills by ID, checks the four notices and compares
 shared bodies and base directories. For the two merge skills it compares the
-[replaced body](#attended-skills) instead, and the replaced description beside it, each found by its own file
-name rather than from the installer's map, so the bytes the host returns are checked against the files on disk
-and not against the code that sent them. The description is checked as delivered — equal to the file, not equal
-to the shared one, within the listing limit — because a human-facing surface renders it and a wrong replacement
-would otherwise pass the one run quoted as proof that the host received the right bytes.
+[replaced body](#attended-skills) instead, found by its own file name rather than from the installer's map, so
+the bytes the host returns are checked against the file on disk and not against the code that sent them.
+**What this run does not establish, stated because an earlier version of this paragraph claimed it did:** it
+does not verify a replaced description as rendered. Nothing the host returns here carries one — an attended
+skill is absent from the initial listing, and a skill load returns a body and a base directory — so the run
+checks the two things it can: that the listed descriptions match the files for every skill the host does list,
+and that neither the replacement nor the shared text of an attended skill appears anywhere in the request. That
+the `@`-completion surface renders the description at all rests on a manual reading of the TUI at 2.6.7, not on
+this proof, and the installer's own delivery of it is checked in process by
+`test/opencode-merge-bodies.test.mjs` through the real `install()`.
 It reads the full code style reference and skill maintenance checklist.
 A second checkout overrides `knowledge` and all four restricted skills and checks that all three unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.

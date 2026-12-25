@@ -23,7 +23,8 @@ Report this first, because it is what the person asked for:
    lists against their project's policy, not only the verdict. It also takes no pull request reference here:
    run bare it resolves through `gh`'s default repository, which in a clone with a fork and an upstream can
    answer for the upstream's pull request of the same branch name, and it prints neither the pull request it
-   chose nor the head it read, so the verdict may not even be about the pull request in hand. Report both
+   chose nor the head it read, so its verdict may be about that one rather than the head anyone is about to
+   merge. Report both
    limits with the command; never report the command as the way to find out whether a pull request is green.
    `aidrian pr auto-merge --check --json` answers a different question — whether a session may merge unasked —
    and reads no live CI, so an allowed answer from it is no statement that the checks pass. It is not a

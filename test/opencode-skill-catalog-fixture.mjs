@@ -32,8 +32,10 @@ export function checkNotice(id, notice) {
       'The body below replaces the shared steps and runs no command at all', 'it cannot merge, cannot wait, and cannot',
       'judge the checks here', 'Report the next step first, then those three facts, and stop',
       // Adrian's decision: the skill stays offered, and the notice names who merges and where.
-      'Claude Code and Codex deliver the merge guard', 'in the session that opened the pull',
-      'A command this body disqualifies keeps its caveats when a person is given it',
+      // R9-26: this pinned the stale claim after the body was corrected - the opener may be the session forbidden to
+      // merge, for a draft issue-implement published from here. The notice names the condition too now.
+      'A merge needs a host that delivers the merge guard, Claude Code or Codex',
+      'not necessarily the one that opened the pull request and never one here',
       'Never run `gh pr merge`', 'never hand over a command with a',
       'blank to fill',
       'Nothing publishes and nothing pushes; a draft stays a draft',

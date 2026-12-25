@@ -55,20 +55,27 @@ function snapshot(path, id) {
 }
 
 // An explicit Markdown name can override the filename. Only generated files
-// have a known ID. A foreign file makes discovery ambiguous.
+// have a known ID. A foreign file makes discovery ambiguous for every role, so it
+// stops the whole run and names itself. An edited generated file still carries its
+// own ID in its name, so it only preserves that one role.
 function reserved(root, folder, installed) {
   for (const name of ['opencode.jsonc', 'agent']) {
     if (stat(join(root, name))) throw new Error(`Review ${name} manually before setup.`);
   }
   if (directory(folder)) {
+    const foreign = [];
     for (const name of readdirSync(folder)) {
       if (staging.test(name) && stat(join(folder, name))?.isFile()) continue;
-      const id = name.slice(0, -3);
-      const before = /^aidrian-[a-z0-9-]+\.md$/u.test(name) && snapshot(join(folder, name), id);
-      if (!before) {
-        throw new Error('Unmanaged or edited global agent files; use manual export.');
+      if (!/^aidrian-[a-z0-9-]+\.md$/u.test(name)) {
+        foreign.push(join(folder, name));
+        continue;
       }
-      installed?.set(id, before);
+      const id = name.slice(0, -3);
+      installed?.set(id, snapshot(join(folder, name), id));
+    }
+    if (foreign.length) {
+      throw new Error('Unmanaged global agent files stop every role deliberately, because a Markdown name ' +
+        `can override another role's ID. Review, move or delete them, or use manual export: ${foreign.sort().join(', ')}`);
     }
   }
   const path = join(root, 'opencode.json');
@@ -167,6 +174,20 @@ function selectionIds(selection) {
   return selection;
 }
 
+// Every refusal to touch a role says why, and an edited file says which file to review:
+// a bare "preserve" left a manual delete as the only recovery anyone found.
+function roleItem(id, path, before, after, { managed, taken, operation }) {
+  if (before === false) return { id, action: 'preserve', reason: 'edited', path };
+  if (taken.has(id)) return { id, action: 'preserve', reason: 'config' };
+  if (managed && !after) return { id, action: 'preserve', reason: 'retired' };
+  // Only the checksum and prompt may change. Compare the entire generated front matter byte for byte.
+  if (managed && frontMatter(before) !== frontMatter(after)) return { id, action: 'preserve', reason: 'metadata' };
+  if (before === after) return { id, path, before, after, action: 'unchanged' };
+  if (before && operation === 'install') return { id, action: 'preserve', reason: 'installed' };
+  if (!before && operation === 'sync') return { id, path, before, after, action: 'missing' };
+  return { id, path, before, after, action: operation };
+}
+
 export function setup(root, operation, selection, apply = false) {
   if (!['install', 'sync', 'remove'].includes(operation)) throw new Error('Usage: install, sync or remove');
   const managed = operation === 'sync' && selection.length === 1 && selection[0] === '--managed';
@@ -182,18 +203,8 @@ export function setup(root, operation, selection, apply = false) {
   const plan = ids.map(id => {
     const path = join(folder, `${id}.md`);
     const before = managed ? installed.get(id) : snapshot(path, id);
-    if (managed && (taken.has(id) || !Object.hasOwn(agents, id))) return { id, action: 'preserve' };
-    const after = removing ? null : render(id, agents[id]);
-    // Only the checksum and prompt may change. Compare the entire generated front matter byte for byte.
-    if (managed && frontMatter(before) !== frontMatter(after)) {
-      return { id, action: 'preserve' };
-    }
-    let action = operation;
-    if (taken.has(id) || before === false) action = 'preserve';
-    else if (before === after) action = 'unchanged';
-    else if (before && operation === 'install') action = 'preserve';
-    else if (!before && operation === 'sync') action = 'missing';
-    return { id, path, before, after, action };
+    const after = removing || !Object.hasOwn(agents, id) ? null : render(id, agents[id]);
+    return roleItem(id, path, before, after, { managed, taken, operation });
   });
   if (apply) {
     const updates = plan.filter(item => item.action === operation);
@@ -203,7 +214,8 @@ export function setup(root, operation, selection, apply = false) {
     recover(folder, recoveryIds);
     for (const item of updates) change(folder, item, managed);
   }
-  return plan.map(({ id, action }) => ({ id, action }));
+  return plan.map(({ id, action, reason, path }) =>
+    action === 'preserve' ? { id, action, reason, ...(reason === 'edited' ? { path } : {}) } : { id, action });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

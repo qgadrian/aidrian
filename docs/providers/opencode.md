@@ -320,14 +320,22 @@ checkout.
 
 `--managed` works only with `sync`, without other selectors. It never installs missing
 roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
-front matter qualify for instruction updates. `preserve` means review manually: the role
-is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
-Edited or unmanaged files stop discovery because they could override another role.
-One such file stops `sync` for **every** role: on 2.6.7 a single edited line in one managed role left
-`sync --managed` printing only `Unmanaged or edited global agent files; use manual export.` and exiting 1, with no
-role list and **no file named**, while the other five roles were unchanged. `remove` reports that role as
-`preserve` and leaves it, so recovery is to find the edited file in `$XDG_CONFIG_HOME/opencode/agents` and delete
-or restore it by hand.
+front matter qualify for instruction updates. `preserve` means review manually, and its `reason`
+says which review: `edited` for a file whose checksum no longer matches, which also carries the `path`
+to review; `config` for an ID reserved in global `opencode.json`; `retired` for a role no longer in the
+catalog; `metadata` for a role that differs in permissions, mode, model or other front matter;
+and `installed` for a file `install` found already in place.
+
+An edited managed role preserves **that role alone**: every other role still syncs, and the edited one
+is reported with its path. A person running `sync --managed` is bringing their installed roles up to a new
+package, usually because the host reported that one differs, so refusing every role would leave them all
+stale over one file setup was never going to write.
+
+A file setup cannot identify is different, and stops **every** role deliberately: any name in the agents
+folder other than `aidrian-<role>.md` could declare a `name` of its own in Markdown and override another
+role's ID, so no role's destination is trustworthy. The message says so and names every such file by its
+full path. Move, delete or review them, or use manual export. `remove` reports an edited role as `preserve`
+and leaves its bytes untouched; restoring or deleting that file stays the person's call.
 Review the preview before deciding whether to repeat with `--apply` before `sync`.
 Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
 and primary mode; for permission differences, inspect effective deny rules instead.

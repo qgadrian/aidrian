@@ -964,11 +964,24 @@ export function heldElsewhere(hold, pr) {
 // in, which such a session may make a project of its own (`git init` in a folder of its clone): `project`, the one the
 // gate started it in (the mark's `cwd`), for its folder in the repository and its record folders, else its main
 // checkout's; and `home`, the main checkout's (`root`), whose policy and switches hold. Null when the main checkout is
-// itself no project (closing-words.mjs markedProject), whatever the start folder or a project above it.
+// itself no project (closing-words.mjs markedProject), whatever the start folder or a project above it, and when the
+// start folder's own read cannot answer.
 export function markProjects(mark) {
   const home = markedProject(mark?.root);
   if (!home) return null;
-  const start = typeof mark.cwd === 'string' && mark.cwd !== '' ? findProject(mark.cwd) : null;
+  // Read here rather than outside the rule's try. This read sat outside every one, so a git call that cannot start left
+  // `markProjects` and the whole `merge-review` rule with it, and hook-bash.mjs's `catch { continue; }` then let the
+  // merge through that rule alone: a fail-open on the one rule that stops a merge no Human asks for. A mark that names
+  // no start folder stands in its main checkout's project, that mark's own safe answer, but a read that failed is no
+  // such mark: the folder is unknown, so this answers no project, which every caller already refuses on (checkCommand
+  // and checkTool with NO_PROJECT, heldElsewhere with its own sentence, and pr-auto-merge.mjs reads the attempt's own
+  // switch). Standing in `home` instead would judge the merge against record folders this call never read.
+  let start = null;
+  try {
+    start = typeof mark.cwd === 'string' && mark.cwd !== '' ? findProject(mark.cwd) : null;
+  } catch {
+    return null;
+  }
   return { project: start ?? home, home };
 }
 
@@ -1247,7 +1260,16 @@ export function check(command, { cwd = process.cwd(), env = process.env, input =
 }
 
 function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source }) {
-  const found = findProject(cwd);
+  // The project at the folder the call runs in, read ahead of the loop and so outside every try this rule has: a git
+  // call that cannot start left the rule altogether, before it read the mark at all, and hook-bash.mjs's
+  // `catch { continue; }` let the merge through that rule alone. A read that cannot answer reads as no project here,
+  // which costs no refusal: for a session no Human attends the folder decides nothing — the mark's projects do
+  // (markProjects), and an unreadable one of those still refuses with NO_PROJECT — and an attended call outside a
+  // project was never this rule's, as one in a folder with no project is not.
+  let found = null;
+  try {
+    found = findProject(cwd);
+  } catch { /* a folder whose project cannot be read is no project here; the mark, if there is one, still holds the call. */ }
   let answers = null;
   let held;
   const markOf = () => (held ??= { mark: unattendedMark() }).mark;

@@ -98,6 +98,21 @@ const WIDGETS_MERGE = `gh pr merge https://github.com/acme/widgets/pull/7 --squa
 const UNNAMED = /does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told/u;
 const noBot = (r) => trailOf(r.text, { comments: [] });
 
+// A git spawn that cannot start in the one folder `at`, as a machine out of processes answers a project read, and
+// answers every other folder from the real repository. The reads of a project this guard makes each run in the folder
+// they read (git.mjs checkoutRoots), so a stub keyed on the call's folder fails one read of one project and leaves the
+// rest of the rule running as it does in a session: without that, a stub would fail every read at once and no case
+// could say which read the refusal came from.
+const failingGitIn = (at) => (program, args, options) => {
+  let cwd = null;
+  try {
+    cwd = realpathSync(options?.cwd ?? process.cwd());
+  } catch { /* a folder that cannot be resolved is not the one this stub fails for. */ }
+  if (cwd === at) throw Object.assign(new Error('spawnSync git EAGAIN'), { code: 'EAGAIN' });
+  // process-proof: every git read but that one folder's answers from the real repository, so only the read under test fails and the guard's later checks run as they do in a session.
+  return spawnSync(program, args, options);
+};
+
 test('a forged review record with outcome received on the head, and no bot review of it on the forge, keeps auto-merge off and the merge guard denies an unattended merge', (t) => {
   const r = repo(t);
   r.record(forged());
@@ -580,6 +595,66 @@ test('an attended refusal of the machine`s switch explains the value that refuse
   const row = attended.result.others.find(({ reason }) => reason === 'local')?.why ?? '';
   assert.match(row, /this machine has not opted in \(github\.autoMerge in /u, JSON.stringify(attended.result.others));
   assert.doesNotMatch(row, /a merge no Human asks for needs set on/u, row);
+});
+
+test('a read of the project a mark names that throws reads as no project, and the merge guard denies (#1206)', (t) => {
+  // process-proof: the mark names a real checkout the guard reads whole when its read answers, so the refusal below comes from the failing read and not from a fixture that was never a project.
+  const r = repo(t);
+  r.record(forged());
+  // The mark names a project the guard could read, and the read of it fails instead, as a git call that cannot start.
+  // That read sits ahead of everything the rule does and outside its try, so a throw left the rule altogether and
+  // hook-bash.mjs's `catch { continue; }` let the merge through that rule alone: a fail-open on the one rule that stops
+  // an unattended merge. A read that cannot answer reads as no project, which is this refusal's own condition.
+  t.after(() => stubGitSpawn());
+  // The call runs outside any project, as a session no Human attends may, so the only read of a project that fails is
+  // the mark's own: the start folder the rule falls back to has no project folder above it and asks git nothing.
+  const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-throws-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const mark = { root: r.dir, cwd: r.dir };
+  stubGitSpawn(failingGitIn(realpathSync(r.dir)));
+  assert.match(merge(r, MERGE, { cwd: outside, mark }) ?? '', /the project its unattended mark names cannot be read/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: outside, mark }) ?? '', /cannot be read/u);
+});
+
+test('a read of the start folder a mark names that throws refuses, rather than standing in the main checkout it never read (#1210)', (t) => {
+  // `findProject(mark.cwd)` in markProjects reads the folder the gate started the session in, and sat outside every
+  // try: a throw there left the whole rule and hook-bash.mjs's `catch { continue; }` let the unattended merge through,
+  // the same fail-open #1206 named one read earlier. A mark that names no start folder falls back to the main
+  // checkout's project, which is that mark's own safe answer; a read that failed leaves the folder unknown instead, so
+  // it is no such mark and the rule refuses with the project it cannot read, the answer every caller of markProjects
+  // already has for one.
+  // process-proof: the mark's own main checkout must still answer its read here, so the refusal below stands on the start folder's failing read and not on a root that was never a project.
+  const r = repo(t);
+  r.record(forged());
+  t.after(() => stubGitSpawn());
+  const start = path.join(r.dir, 'start');
+  mkdirSync(start);
+  const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-start-throws-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const mark = { root: r.dir, cwd: start };
+  // The mark's own root still reads, so the refusal below stands on the start folder's read alone.
+  assert.equal(merge(r, MERGE, { cwd: outside, mark }), null, 'with both reads answering, this merge passes every check');
+  stubGitSpawn(failingGitIn(realpathSync(start)));
+  assert.match(merge(r, MERGE, { cwd: outside, mark }) ?? '', /the project its unattended mark names cannot be read/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: outside, mark }) ?? '', /cannot be read/u);
+});
+
+test('a read of the project at the folder a call runs in that throws reads as no project, and a mark still holds the merge (#1210)', (t) => {
+  // `checkCommand`'s own `findProject(cwd)` sits ahead of the loop and outside every try, so a throw there left the
+  // rule before it read the mark at all, and the unattended merge went through that rule alone. The folder a call runs
+  // in decides nothing for a session no Human attends — the mark's projects do (markProjects) — so a read that cannot
+  // answer reads as no project and the guard judges the merge as it does from anywhere else.
+  // process-proof: the clone the call runs in is copied from a real checkout, so the read that fails is of a project git would otherwise answer for, and the forge refusal below shows the rule ran on rather than skipped the merge.
+  const r = repo(t);
+  r.record(forged());
+  t.after(() => stubGitSpawn());
+  // A second clone of the same repository, the folder the call runs in, whose own project read is the one that fails.
+  const clone = path.join(r.root, 'call-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  stubGitSpawn(failingGitIn(realpathSync(clone)));
+  assert.match(merge(r, MERGE, { cwd: clone, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
+  // And the merge the guard allows is still allowed: the failing read adds no refusal of its own.
+  assert.equal(merge(r, MERGE, { cwd: clone }), null);
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {

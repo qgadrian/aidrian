@@ -309,14 +309,25 @@ export from a local edit. From the installed `aidrian` package matching the runn
 server plugin, preview all installed managed roles, including custom selections:
 
 ```sh
+cd "$(dirname "$(dirname "$(command -v aidrian)")")"   # in an OpenCode shell: the installed package root
 node scripts/opencode-agent-setup.mjs sync --managed
 ```
+
+The path is relative to the package root, so run it from there. Outside an OpenCode shell the root is
+`$XDG_CACHE_HOME/opencode/npm/git-aidrian-*/*/node_modules/aidrian`; with more than one match, take the one
+`opencode plugin list` names by its commit. On 2.6.7 every verb ran from that installed root, not only from a
+checkout.
 
 `--managed` works only with `sync`, without other selectors. It never installs missing
 roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
 front matter qualify for instruction updates. `preserve` means review manually: the role
 is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
 Edited or unmanaged files stop discovery because they could override another role.
+One such file stops `sync` for **every** role: on 2.6.7 a single edited line in one managed role left
+`sync --managed` printing only `Unmanaged or edited global agent files; use manual export.` and exiting 1, with no
+role list and **no file named**, while the other five roles were unchanged. `remove` reports that role as
+`preserve` and leaves it, so recovery is to find the edited file in `$XDG_CONFIG_HOME/opencode/agents` and delete
+or restore it by hand.
 Review the preview before deciding whether to repeat with `--apply` before `sync`.
 Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
 and primary mode; for permission differences, inspect effective deny rules instead.
@@ -688,11 +699,21 @@ On OpenCode 2.4.0, `plugin add` wrote the specifier as it was given, a string in
 global config folder: `{ "plugins": ["github:<owner>/aidrian#<ref>::path:plugins/aidrian"] }`. It installed the
 package under OpenCode's cache folder, pinned in a lock file to the commit the ref named, with `bin/` executable.
 
-Pinned to a release, with that release's tag in place of `main`:
+Pinned to a release, with that release's tag in place of `main`. **Remove the entry it replaces first**: `plugin add`
+appends an entry, so adding a second ref leaves both in `plugins`, and two entries of this package carry the same
+plugin ID.
 
 ```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
 opencode plugin add 'github:<owner>/aidrian#vX.Y.Z::path:plugins/aidrian'
+opencode service restart
 ```
+
+Without the removal, OpenCode 2.6.7 loaded both and refused to check either: `plugin check` printed the second as
+`(check failed)` and `plugin update` printed `Failed to check Server plugin "aidrian": Duplicate plugin ID: aidrian`
+followed by `No plugin updates available`, so the update path stays closed until one entry goes. Removing the extra
+entry and restarting the service restored `aidrian <commit> (current)`. Checked on macOS 26.7.5 and on Linux
+(see [Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
 A release tag installs only from the first release whose `plugins/aidrian/` holds `package.json`: on 2.4.0, the tag
 `v0.85.4`, older than that file, failed with `Could not read package.json` and left the configuration unchanged.
@@ -711,6 +732,71 @@ From a checkout, to try a branch: an absolute path to the plugin folder, which m
 ```
 
 To turn it off for one project while the global configuration names it, add `"-aidrian"` to that project's `plugins`.
+That turns the whole bridge off in that project, not only its hooks: on 2.6.7 no hook ran, the trace file stayed
+absent, and the installed `bin/` left the shell's `PATH`, so `aidrian` in that project's shell tool reported
+`command not found`.
+
+### Remove the plugin
+
+`plugin remove` takes the configured specifier, exactly as `plugins` holds it, and edits only that array:
+
+```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
+opencode service restart
+```
+
+Restart the service, or the removal stays invisible: on 2.6.7 `plugin remove` emptied `plugins` and `plugin list`
+still printed the removed entry until `opencode service restart`, after which it printed `No plugins found` and a
+session ran no hook. The same restart applies to `plugin add` and to a changed ref: the running service keeps the
+plugins it loaded. A command that loads plugins, such as `opencode models`, must also run before `plugin list`,
+`plugin check` and `plugin update` see a freshly added entry; against a service with no plugins loaded, `plugin list`
+prints `No plugins found` even with the entry in the configuration.
+
+`plugin remove` keeps the rest of the configuration byte for byte, including unrelated keys such as `theme`, and
+reclaims no disk: OpenCode's cache keeps every installed copy, about 10 MB each, under `$XDG_CACHE_HOME/opencode/npm`
+(`~/.cache/opencode/npm`). Delete those folders by hand to reclaim the space. Managed global roles are separate;
+remove them with `opencode-agent-setup.mjs` ([Managed global setup](#managed-global-setup)) before the plugin goes,
+since that script lives in the package.
+
+### Install trial outside a checkout
+
+Following this section and the [README](../../README.md#opencode) from a disposable home outside any checkout of
+this repository, against the public GitHub repository, on macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7 and
+Node 24.21.0, and on Linux aarch64 (Debian bookworm container, OpenCode 2.6.7 from `opencode.ai/install`, Node
+22.24.0). Each home set its own `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`; one macOS home's
+path held a space. Both hosts behaved alike on every step below.
+
+- **Fresh install.** `plugin add` with the README's `#main` specifier exited 0, wrote the specifier verbatim into
+  `plugins` of the global `opencode.json`, and installed the package under
+  `$XDG_CACHE_HOME/opencode/npm/git-aidrian-<hash>/<timestamp>/node_modules/aidrian`, with `bin/aidrian` and
+  `bin/aidrian-knowledge` executable. The staging `package-lock.json` beside it pinned
+  `git+ssh://git@github.com/<owner>/aidrian.git#<commit>::path:plugins/aidrian` at the version `main` held. No
+  credentials were needed for the public repository.
+- **Pinned release.** A tag specifier on its own installed that release's version. Added on top of the `#main`
+  entry it produced the duplicate-ID failure above.
+- **Upgrade.** With one entry, `plugin check` reported `aidrian <commit> (current)` and `plugin update` reported
+  `No plugin updates available`. The branch and tag upgrade behaviour of a *changed* commit is covered by
+  [Update](#update), not repeated here.
+- **Disable, sync and removal.** As the sections above and
+  [Managed global setup](#managed-global-setup) describe, including the preservation checks.
+- **Bridge, hooks and executable.** With a loopback provider, the trace recorded `setup` with five routes and
+  `hook-session-start.mjs`, `hook-bash-post.mjs` and `hook-stop.mjs` each exiting 0. In that session
+  `command -v aidrian` resolved to the installed package's `bin/aidrian`, and
+  `aidrian handoff route --route clear` printed `route: none`.
+- **Missing prerequisite.** With no `node` on the service's `PATH`, the trace recorded
+  `{"step":"off","status":"node"}` then `setup` with status 2, no hook ran, and the shell's `aidrian` failed with
+  `exec: node: not found`. Putting Node 22 back restored all three hooks.
+
+Without a checkout, verify an install with these three, which need nothing from this repository:
+
+```sh
+opencode plugin list                       # the entry and its commit, after a plugin-loading command
+command -v aidrian                         # in an OpenCode shell: the installed package's bin/
+aidrian handoff route --route clear        # read-only; prints `route: none` on this host
+```
+
+Setting `AIDRIAN_OPENCODE_TRACE` to a writable path in the environment that **starts the service** records each
+route and hook exit ([Troubleshooting](#troubleshooting)).
 
 ### Verify the installed scripts
 
@@ -2169,6 +2255,10 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
 - `run` with `0` and no row: the folder holds no project with `.aidrian/`, or the command made no pull request call
   the [session ledger](../hooks.md#session-ledger) records.
+- `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
+  already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
+  takes the same default managed port as the first. Give the second one its own, as that message says:
+  `opencode service set port <port>`, then a service restart. Checked on 2.6.7.
 
 What OpenCode 2.4.0 showed with the plugin folder loaded by a path entry, as `test/hosts.test.mjs` loads it, and by
 the Git entry `plugin add` wrote, with `--standalone` on every call but those that name `--server`:

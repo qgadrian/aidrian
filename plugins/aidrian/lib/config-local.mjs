@@ -102,6 +102,19 @@ export function resolveUnattendedWaiver(github, local) {
   return { effective: true, reason: null };
 }
 
+// The one sentence that says this machine consents to merging with nobody watching, and how to withdraw it, or null
+// while it does not. `aidrian check` prints it as a `note:` and `aidrian project preflight` as `note auto-merge:`, both
+// from here, so the two surfaces cannot come to say different things about one file. It names the file and nothing else
+// actionable, because the file is the whole of the consent: it carries no issuer, no time, and no expiry, so there is
+// nothing else to show and nothing that lapses ([Merge trust](../../../docs/review.md#merge-trust)). Only an "on" switch
+// has anything to withdraw, so an absent or "off" one says nothing: silence here means no consent, never an unread one.
+// It is no warning. A machine that opted in on purpose is not misconfigured, and the warning beside it is for the
+// different case of a machine opted in under a team that does not allow it (check.mjs checkoutWarnings).
+export const autoMergeConsent = (project) => (project.localAutoMerge === 'on'
+  ? `this machine consents to merging with no Human watching (github.autoMerge in ${project.switchFile ?? project.paths.local}); `
+    + 'delete that file, or set "enabled": false in it, to withdraw it, for every later merge no Human asks for'
+  : null);
+
 // `review.publish` in force: the team's, from the base branch's config.json, with what the local file may set over it
 // (R10): `summary` "counts" and `inline` false, which only ever post less. Any other local key or value is an error
 // (review/config.mjs checkLocalReview), and the team's value stays. With no team value, the defaults.

@@ -88,6 +88,7 @@ import path from 'node:path';
 import { confinedRun } from '../../attempt-clone.mjs';
 import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
+import { resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
@@ -1225,7 +1226,21 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
   let held;
   const markOf = () => (held ??= { mark: unattendedMark() }).mark;
   const memo = {};
-  for (const { invocation, unread } of walkCommands(command, null)) {
+  for (const { invocation, unread, chained } of walkCommands(command, cwd)) {
+    // The project at the folder this command really runs in, for the refusal's sentence alone (unattendedProblem `at`).
+    // A leading `cd <dir> &&` moves it, so a call that starts in the held checkout and merges in a second clone must be
+    // judged from the clone: there the operator stands beside a file of the same name that may well say "on", which is
+    // the whole reason the sentence names a path. `chained` is the folder the command runs in whenever it runs at all
+    // (shell-lex walkCommands), so a `cd` that may not have run leaves it null and the start folder stands, as before.
+    // Read at most once an invocation and only when a refusal asks, since the lookup costs a git child process of its
+    // own (git.mjs checkoutRoots) plus openProject's reads, and no row of this guard but that sentence wants it.
+    let hereRead = false;
+    let here = null;
+    const at = () => {
+      if (chained === null || resolvedPath(chained) === resolvedPath(cwd)) return found;
+      if (!hereRead) [hereRead, here] = [true, findProject(chained)];
+      return here;
+    };
     if (unread !== undefined) {
       // Read as the shell reads its words, so `pr m\<newline>erge` or `pr "merge"` names a merge too.
       const plain = shellPlain(unread);
@@ -1243,19 +1258,19 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     if (!project) continue;
     if (merge.outright) return CURL_REASON;
     if (merge.graphql && !mark) return graphqlReason(merge.unreadable);
-    if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, at: found, merge, mark, startedAt, now });
+    if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, at, merge, mark, startedAt, now });
     // A session of a project run is held to the run's budget of waived merges (waiver.mjs budgetProblem).
     if (mark) Object.assign(memo, { run: runOf(mark), home: places.home });
     // A project run's driver merging in another repository than its run's: that repository's records and policy hold.
     const from = mark ? fromProject({ repo: merge.repo, home: places.home, source, pr: merge.pr, spelled: trailSpelling(merge.pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
     // Before any record is parsed: a session no Human attends is refused on record files planted to stall or mislead.
     const planted = mark && merge.pr !== null ? from?.problem ?? recordProblem(from?.records ?? project, merge.pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
-    if (planted) return unattendedProblem({ project, home: places.home, at: found, merge, mark, startedAt, now, planted, from });
+    if (planted) return unattendedProblem({ project, home: places.home, at, merge, mark, startedAt, now, planted, from });
     answers ??= transcriptAnswers(readTranscript(input?.transcript_path));
     memo.take = null;
     const reason = judgeMerge({ project, ...merge, viewPr, answers, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
     if (reason) return reason;
-    const trust = mark ? unattendedProblem({ project, home: places.home, at: found, merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
+    const trust = mark ? unattendedProblem({ project, home: places.home, at, merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
     if (trust) return trust;
     const taken = takeWaived(memo);
     if (taken) return taken;

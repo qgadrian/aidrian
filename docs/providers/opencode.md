@@ -2696,6 +2696,12 @@ tested interfaces and versions.
 disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
 does not enable these features. A person reviews and merges the pull request outside OpenCode.
 
+**A machine's merge consent is writable from here.** This host merges nothing, but the switch that opts a machine in,
+`github.autoMerge` in `.aidrian.local.json` ([auto-merge](../config.md#auto-merge)), is one file in the checkout, and
+with tool gates off it is a file like any other here. So an OpenCode session can write back a switch someone withdrew,
+and on a machine that also runs Claude Code or Codex those sessions then read it as this machine's consent and merge
+under it. A withdrawal on this machine holds only until some session rewrites that file, this host's included.
+
 ### Supervised plan quorum
 
 Registering the shared `quorum` skill also makes it available inside `plan-review`. Before critique, step 3b

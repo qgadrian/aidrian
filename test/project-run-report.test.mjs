@@ -593,6 +593,13 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.deepEqual(mergeNote(ok.out).length, 1, 'one note, and it blocks nothing');
   assert.ok(mergeNote(ok.out)[0].includes(`the settings this check can read hold no rule or entry that names a merge (autoMode.allow in ${settings} among them); prose that names none may still cover one`), mergeNote(ok.out)[0]);
   assert.ok(mergeNote(ok.out)[0].endsWith(`may wait for the Human's merge; what to do about that is the Human's choice alone (setup: ${setupDocUrl()}#auto-merge-and-ci)`), mergeNote(ok.out)[0]);
+  // The consent itself, which no other line of this report states: `ok auto-merge` says the run may merge, never that
+  // this machine is what permits it, and the preflight is where someone sees it before a run starts. One note, blocking
+  // nothing, naming the file to delete, as `note full-autonomy:` does for the stronger consent.
+  const consentNote = (out) => out.filter((line) => line.startsWith('note auto-merge:'));
+  assert.deepEqual(consentNote(ok.out).length, 1, ok.out.join('\n'));
+  assert.ok(consentNote(ok.out)[0].includes('this machine consents to merging with no Human watching (github.autoMerge in '), consentNote(ok.out)[0]);
+  assert.ok(consentNote(ok.out)[0].endsWith('delete that file, or set "enabled": false in it, to withdraw it, for every later merge no Human asks for'), consentNote(ok.out)[0]);
   assert.equal(readFileSync(settings, 'utf8'), JSON.stringify({ autoContinueAtUsageLimit: true }), 'no host setting is written');
   // A setting that may cover a merge is unknown: no note, and no other line and no exit code differ.
   writeFileSync(settings, JSON.stringify({ autoContinueAtUsageLimit: true, autoMode: { allow: ['$defaults', 'Merging is fine'] } }));

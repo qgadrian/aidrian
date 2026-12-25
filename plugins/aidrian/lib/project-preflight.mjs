@@ -39,6 +39,7 @@ import { humanMergeLines } from './project-human-merges.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
 import { continueRoutes, detectHost, hostName, mergePermission } from './hosts/index.mjs';
 import { isQuotaNotice } from './pr-await-review.mjs';
+import { autoMergeConsent } from './config-local.mjs';
 import { branchPolicies } from './pr-auto-merge.mjs';
 import { isPluginRepository, projectId } from './project.mjs';
 import { recordedDecision, shellQuoted } from './project-decision.mjs';
@@ -146,6 +147,11 @@ export function preflightCommand({ project, config, run = null, env = process.en
   lines.push(...tracker.lines);
   const merge = autoMergeRead({ project, repository, facade });
   check('auto-merge', merge.problem);
+  // What `ok auto-merge` does not say: that this machine's own switch is what permits the run's merges, and which file
+  // withdraws it. The check above reports only a problem, so with the switch on the report was silent about the consent
+  // it rests on (config-local.mjs autoMergeConsent). One note, blocking nothing, as `note full-autonomy:` is below.
+  const consent = autoMergeConsent(project);
+  if (consent) lines.push(`note auto-merge: ${consent}`);
   lines.push(...mergeNotes({ main, env }));
   const route = base.config?.session?.handoff?.continue;
   check('handoff', base.why ? `the base branch's config.json cannot be read (${base.why})` : route === 'background' ? null

@@ -467,6 +467,16 @@ test('a session no Human attends reads the switch of the checkout its hold names
     assert.doesNotMatch(why, /the main checkout this session's hold names/u, `from the held checkout, mark ${JSON.stringify(mark)}`);
     assert.ok(!why.includes(heldFile), `from the held checkout, no full path, mark ${JSON.stringify(mark)}`);
   }
+  // A call that starts in the held checkout and changes directory before merging runs in the clone, so the operator
+  // reading the refusal stands beside the clone's own file of the same name, which says "on". The folder the command
+  // really runs in is the one the sentence must be judged from, and the command walker tracks it already.
+  const movedIn = merge(r, `cd ${clone} && ${MERGE}`, { trail: trailOf(r.text) }) ?? '';
+  assert.ok(movedIn.includes(heldFile), `cd into the clone, then merge: ${movedIn}`);
+  // And the reciprocal of that: a call that starts in the clone and changes into the held checkout runs where the
+  // switch is, so the bare name is right there, and a directory change must not read as elsewhere by itself.
+  const movedBack = merge(r, `cd ${r.dir} && ${MERGE}`, { cwd: clone, trail: trailOf(r.text) }) ?? '';
+  assert.match(movedBack, /this machine has not opted in to auto-merge/u, movedBack);
+  assert.ok(!movedBack.includes(heldFile), `cd into the held checkout, then merge: ${movedBack}`);
   // With the hold's own checkout opted in, both allow it again, whatever the clone says.
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
   writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));

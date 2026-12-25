@@ -86,6 +86,9 @@ It writes nothing at all when a symlink would take a write outside the project, 
   asks for, which needs this machine's own `{ "enabled": true }` ([merge trust](review.md#merge-trust)).
   When it turns auto-merge on and config.json `github.autoMerge.allow` is false, check prints
   `warning: auto-merge is on locally but the team does not allow it`, and does not fail.
+  Whenever it turns auto-merge on, allowed or not, check prints a `note:` line that says this machine consents to
+  merging with nobody watching and names the file to delete to withdraw it, and does not fail: the consent is correct,
+  and the note is where a person sees it at all ([Auto-merge](config.md#auto-merge)).
   `github.unattendedWaiver`, the machine's [unattended waiver](config.md#unattended-waiver) choice, takes the same shapes, and unset is off,
   unless the team sets [`solo`](config.md#solo).
   When it is on and config.json `github.unattendedWaiver.allow` is false, check prints

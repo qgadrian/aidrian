@@ -13,6 +13,7 @@ import { loadVocab } from '../plugins/aidrian/lib/decisions.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { committedConfigFile, findProject } from '../plugins/aidrian/lib/project.mjs';
 import { expandTracker, trackerById } from '../plugins/aidrian/lib/trackers/index.mjs';
+import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXAMPLE = path.join(ROOT, 'examples/consumer');
@@ -176,7 +177,7 @@ test('github.autoMerge: a merge no Human asks for needs this machine\'s own word
   assert.deepEqual(resolveAutoMerge({ autoMerge: { allow: false, default: 'on' } }, 'on', alone), { effective: false, reason: 'team' }, 'allow still decides first');
 });
 
-test('github.autoMerge: aidrian check warns, and still passes, when the machine opts in and the team does not allow it', (t) => {
+test('github.autoMerge: aidrian check warns, and still passes, when the machine opts in and the team does not allow it', async (t) => {
   const team = project(t, { version: 1 });
   // A temporary repository of its own, so git can say the local file is untracked: never GIT_DIR.
   spawnSync('git', ['init', '-q'], { cwd: team.root });
@@ -194,7 +195,19 @@ test('github.autoMerge: aidrian check warns, and still passes, when the machine 
   assert.doesNotMatch(check().stderr, /auto-merge/u, 'off locally: nothing to say');
   writeFileSync(path.join(team.root, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { autoMerge: { allow: true } } }));
   writeFileSync(local, JSON.stringify({ github: { autoMerge: 'on' } }));
-  assert.doesNotMatch(check().stderr, /auto-merge/u, 'allowed by the team: nothing to say');
+  // Allowed by the team and on here: the warning has nothing to say, but the consent does. This is the only surface a
+  // person reading their own machine sees it on, so it names the file to delete, and it is a note, not a warning:
+  // a machine that opted in on purpose is not misconfigured. In this process, since the check needs no process of its
+  // own to assemble its own output, and git answers the untracked question from the real checkout above either way.
+  const allowed = await cliCall(['check'], { cwd: team.root });
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.doesNotMatch(allowed.stderr, new RegExp(WARNING, 'u'), 'allowed by the team: no warning');
+  assert.match(allowed.stderr, /^note: this machine consents to merging with no Human watching \(github\.autoMerge in \.aidrian\.local\.json\); delete that file, or set "enabled": false in it, to withdraw it, for every later merge no Human asks for$/mu, allowed.stderr);
+  // Withdrawn, with the team still allowing it: nothing at all, since there is nothing left to withdraw.
+  writeFileSync(local, JSON.stringify({ github: { autoMerge: { enabled: false } } }));
+  assert.doesNotMatch((await cliCall(['check'], { cwd: team.root })).stderr, /auto-merge|consents to merging/u, 'withdrawn: nothing to say');
+  rmSync(local);
+  assert.doesNotMatch((await cliCall(['check'], { cwd: team.root })).stderr, /auto-merge|consents to merging/u, 'no file at all: nothing to say');
 });
 
 test('aidrian check fails a session.handoff.maxChain that is neither a whole number above 0 nor "unlimited"', (t) => {

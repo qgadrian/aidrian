@@ -1,16 +1,17 @@
 // The session start's wait for a clear's ready marker (lib/handoff-continue.mjs takeCleared), in this process: it
-// waits for a promotion that comes late, its length is a count of looks that no clock change stretches, and a marker
-// too large to read stops nothing.
+// waits for a promotion that comes late, its length is a count of looks that no clock change stretches, a marker
+// too large to read stops nothing, and a store whose folder cannot be listed refuses instead of reading as a store
+// that holds no continuation.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 
-import { CLEAR_STEP, CLEAR_WAIT, takeCleared } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { CLEAR_STEP, CLEAR_WAIT, deliverCleared, takeCleared } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { arm, MARKER_CAP, openStore, promote, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
 
 const HOUR = 60 * 60 * 1000;
@@ -48,6 +49,35 @@ test('a clock set back while it waits does not stretch the wait past CLEAR_WAIT 
   const at = performance.now();
   assert.equal(await within(takeCleared(store, process.pid), 3000), null);
   assert.ok(performance.now() - at < CLEAR_WAIT + CLEAR_STEP + 400, `took ${performance.now() - at} ms`);
+});
+
+test('a store folder that cannot be listed refuses, and never reads as a store with no continuation', async (t) => {
+  if (process.getuid?.() === 0) return t.skip('root lists every folder');
+  const { store, marker } = setup(t);
+  arm(store, marker);
+  promote(store, 'old', { hostPid: process.pid });
+  // Write and enter but not read: openStore takes such a folder, and every listing of it then names no marker at all.
+  chmodSync(store.dir, 0o300);
+  let taken;
+  try {
+    taken = await takeCleared(store, process.pid);
+  } finally {
+    chmodSync(store.dir, 0o700);
+  }
+  assert.equal(taken?.slug, undefined, 'no marker is claimed from a folder it cannot list');
+  assert.match(taken?.unreadable ?? '', /the continuation store .* could not be read/u);
+  const delivered = deliverCleared(store, taken, 'new');
+  assert.equal(delivered.context, null, 'a failed read loads no continuation');
+  assert.match(delivered.systemMessage, /could not be read/u);
+  assert.match(delivered.systemMessage, /session-continue skill/u);
+  // Nothing was claimed and no floor was written, so the ready marker is still the next readable start's to take.
+  assert.ok(existsSync(path.join(store.dir, 'ready-old.json')), 'the ready marker stays for a start that can read it');
+  assert.equal((await takeCleared(store, process.pid))?.slug, 'widget');
+});
+
+test('a store folder that is not there is a store with no continuation, not a failed read', async (t) => {
+  const { store } = setup(t);
+  assert.equal(await takeCleared(store, process.pid), null);
 });
 
 test('an armed marker larger than the cap is never read, so a start does not wait on it', async (t) => {

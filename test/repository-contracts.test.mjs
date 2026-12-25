@@ -60,7 +60,8 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
 // `plugins/aidrian/opencode/install.mjs` and in the header of the test that pins the body replacement, so the
 // assertion is checked here instead of reread. The test below pins all five wordings.
 // The pattern reads the grammar of a host-level claim: a host subject and an absence of tool guards, in either order,
-// inside one sentence. It needs no exemption, and a site it flags is rewritten rather than exempted, since an
+// inside one sentence. The absence-first order needs a connector before the host, which is what leaves the README's
+// "holds an OpenCode session" alone; dropping the requirement flags that sentence and both of its pins. It needs no exemption, and a site it flags is rewritten rather than exempted, since an
 // exemption list here would be the drift it exists to stop. Three legitimate kinds pass on their own wording:
 // a run reporting itself ("No tool guard runs.", "No tool guard ran."), a default whose sentence names no host
 // ("so no tool guard runs by default", docs/architecture.md), and the README's condition, where the guard is the
@@ -70,8 +71,10 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
 // spelling, so a lowercase path such as `scripts/opencode-move-proof.mjs` is not a subject.
 // What it does not see, each measured rather than reasoned:
 //   - a verb outside `LACKS` with the host as subject and `tool` present: "OpenCode registers no tool guard.",
-//     "OpenCode enforces no tool guard.", "This host applies no tool guard to a merge." `LACKS` stays a closed list,
-//     since an open one would read "and no tool guard" in a probe line as a claim.
+//     "OpenCode enforces no tool guard.", "This host applies no tool guard to a merge." `LACKS` stays closed for two
+//     reasons: an open class would read "and no tool guard" in a probe line as a claim, and extending the closed one
+//     with these three verbs makes this list a flagged site, since a comment cannot split its examples the way the
+//     assertions below do with `words(...)`. The second pattern's connectors are not in that bind, so they are wide.
 //   - any period inside the clause, which `[^.]` forbids: "OpenCode 2.6.4 has no tool guard." and "OpenCode 2.4.1
 //     ships no tool guard." both pass, and a version or an `*.mjs` path mid-sentence is this repository's habit.
 //   - a clause longer than the 80 and 40 character caps: one sentence measured at 62 characters from the host to the
@@ -88,7 +91,7 @@ const NO_GUARD = String.raw`[Nn]o\s+(?:aidrian\s+)?tool\s+guards?`;
 const LACKS = String.raw`(?:has|have|had|is|are|ships|runs|ran|carries|offers|provides|delivers|with|without)`;
 const GUARD_CLAIMS = [
   new RegExp(String.raw`${HOST}[^.]{0,80}?\b${LACKS}\s+${NO_GUARD}`, 'u'),
-  new RegExp(String.raw`${NO_GUARD}\b[^.]{0,40}?\b(?:on|for|in)\s+${HOST}`, 'u'),
+  new RegExp(String.raw`${NO_GUARD}\b[^.]{0,40}?\b(?:on|for|in|of|to|from|by|under|with)\s+${HOST}`, 'u'),
 ];
 const claimsNoGuard = (text) => GUARD_CLAIMS.some((pattern) => pattern.test(text));
 
@@ -106,6 +109,9 @@ test('an unqualified host claim about tool guards is read apart from a run, a de
   assert.ok(claimsNoGuard(words('the text OpenCode receives, and this host has no', 'tool guard to stop the forge call that text describes.')));
   assert.ok(claimsNoGuard(words('An OpenCode session has no', 'tool guard.')));
   assert.ok(claimsNoGuard(words('There is no tool guard on', 'this host, so the body is replaced.')));
+  // A plain absence-then-host claim, which the second pattern read only through `on|for|in` until the connector set
+  // was widened: "applies to", "ships with", "is delivered by" and "runs under" are the same claim.
+  assert.ok(claimsNoGuard(words('No tool guard applies to', 'OpenCode.')));
   // Flagged on purpose, though each is true: the check reads a sentence shape, not a truth value, and this shape was
   // wrong at five sites in one night, each a dropped clause away from one of these. Widening the pattern to admit
   // them fails here, where the intent is written down, rather than looking like a bug to whoever it first inconveniences.

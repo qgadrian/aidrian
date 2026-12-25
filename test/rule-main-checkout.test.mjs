@@ -1,12 +1,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { checkoutRoots, isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { bashTargets, bashWrites, canonical, check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -50,6 +51,55 @@ test('a tracked or new file in the main checkout is denied, with the worktree co
   assert.match(reason, /AIDRIAN_ALLOW_MAIN_WRITE=1/);
   assert.match(edit('src/new/file.js', repo, 'Write'), /'src\/new\/file\.js'/, 'a relative path resolves against cwd');
   assert.match(checkTool({ tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(repo, 'n.ipynb') }, cwd: repo }, { env: ENV }), /'n\.ipynb'/);
+});
+
+// A project run's attempt clone is its own repository, so git answers that its own folder is its main checkout
+// (git.mjs checkoutRoots). What keeps the guard off it is the run's ledger, read to confirm the clone belongs to a run
+// whose main checkout is elsewhere (attempt-clone.mjs linkOf). Every read behind that confirmation degrades the same
+// way: a ledger that cannot be read, is past its cap, or has no start row for this attempt yet, a git placeholder that
+// cannot be checked, an anchor or state name that does not answer, all give `unlinked`. The clone then reads as a
+// shared main checkout and the guard refuses the session's own first edit, telling it to make a worktree inside a
+// folder nobody shares. The clone is disposable and per-attempt, so it is no shared main checkout whether or not the
+// link can be confirmed: that is what this rule must not get wrong, and what CI caught on one shard of one Node
+// version at cb0c32f81 while two others passed.
+test('an attempt clone is no shared main checkout, even when the run link cannot be confirmed', (t) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-attempt-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // The clone as the gate builds it: the path shape attemptOf reads, the git folder a sibling of `work`, `work/.git` a
+  // file naming it, and the gate's own placeholders in it. A plain `git init` inside `work` instead leaves a pointer
+  // the clone's own check refuses, which stops every plugin git call there (attempt-clone.mjs cloneGitProblem) and
+  // hides this rule's answer behind git saying nothing at all.
+  const folder = path.join(base, 'state/runs/launch/attempts/ENG-1.1');
+  const work = path.join(folder, 'work');
+  const gitDir = path.join(folder, 'git');
+  mkdirSync(path.join(work, '.aidrian'), { recursive: true });
+  // process-proof: the rule asks git whether the clone's own folder is its main checkout, which only a real repository answers
+  execFileSync('git', ['init', '-q', '-b', 'main', work]);
+  renameSync(path.join(work, '.git'), gitDir);
+  writeFileSync(path.join(work, '.git'), `gitdir: ${gitDir}\n`);
+  writeFileSync(path.join(gitDir, 'commondir'), '.\n');
+  writeFileSync(path.join(gitDir, 'config.worktree'), '');
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard: true } } }));
+  writeFileSync(path.join(work, 'README.md'), '# widgets\n');
+  // process-proof: the clone's git folder sits beside its work folder, which only git itself reads through the pointer file
+  const git = (...args) => execFileSync('git', ['-C', work, ...args], { stdio: 'pipe' });
+  // process-proof: the rule asks git whether README.md is tracked, and only a real index answers that
+  git('add', '.');
+  // process-proof: an unborn branch has no tracked file at all, so the guard would have nothing to refuse without a real commit
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+  // No ledger at all, which is one of the ways the confirmation fails: the clone is unlinked, and its session must
+  // still be able to write the file its issue is about.
+  // The clone really does read as its own main checkout, and its link really is unconfirmed: without both, this case
+  // would pass for the wrong reason, as it does when git is refused in the clone and answers nothing at all.
+  const roots = checkoutRoots(work);
+  assert.deepEqual([canonical(roots.main) === canonical(roots.current), Boolean(roots.attempt), roots.unlinked], [true, true, true], JSON.stringify(roots));
+  assert.equal(isIgnored(work, 'README.md'), false, 'git tracks the file, so the guard would have something to refuse');
+  assert.equal(edit(path.join(work, 'README.md'), work), null, 'a tracked file in the attempt clone');
+  assert.equal(edit('README.md', work, 'Write'), null, 'the same by a relative path');
+  // A ledger that cannot be read at all fails the same way, and must not refuse either.
+  mkdirSync(path.join(base, 'state/runs/launch'), { recursive: true });
+  writeFileSync(path.join(base, 'state/runs/launch/ledger.jsonl'), 'not json\n');
+  assert.equal(edit(path.join(work, 'README.md'), work), null, 'a ledger that holds no readable rows');
 });
 
 test('ignored paths, worktrees inside or beside the repository, and paths outside it are allowed', (t) => {

@@ -141,7 +141,7 @@ import path from 'node:path';
 
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
-import { resolvedPath } from './fs.mjs';
+import { resolvedPath, shownPath } from './fs.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
@@ -1038,9 +1038,13 @@ export function runAutoMergeCommand(argv, project, options = {}) {
 // refusal names the full path and says whose checkout it is.
 export const switchElsewhere = (machine, project) => resolvedPath(machine.root) !== resolvedPath(project.root);
 
+// A path under the account's home folder is written `~/…` (fs.mjs shownPath): the refusal tells the session to report
+// it onward, so the sentence names the file to edit without naming the account it belongs to, and `~/…` is still a path
+// an operator can paste. A checkout elsewhere, such as under a temporary folder, reads as it is.
 export const localFileOf = (machine, from, { elsewhere = false } = {}) => {
-  if (from) return `${path.join(machine.root, machine.paths.local)}, the project run's main checkout, which a merge from another project needs set on: unset is off`;
-  if (elsewhere) return `${path.join(machine.root, machine.paths.local)}, the main checkout this session's hold names, which is the only one its switch is read from`;
+  const file = () => shownPath(path.join(machine.root, machine.paths.local));
+  if (from) return `${file()}, the project run's main checkout, which a merge from another project needs set on: unset is off`;
+  if (elsewhere) return `${file()}, the main checkout this session's hold names, which is the only one its switch is read from`;
   return machine.switchFile ?? machine.paths.local;
 };
 

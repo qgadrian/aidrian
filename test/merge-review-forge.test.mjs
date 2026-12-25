@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -13,7 +13,7 @@ import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { gateVerdict, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { gateVerdict, localFileOf, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
@@ -482,6 +482,23 @@ test('a session no Human attends reads the switch of the checkout its hold names
   writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));
   assert.equal(autoMerge(t, r, { project: projectAt(clone), held }).code, 0, 'the hold`s checkout decides, not the clone');
   assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+});
+
+test('the refusal names the held checkout`s file without naming the account it is under', () => {
+  // The refusal that names a file by its full path is a sentence the same refusal tells the session to report onward,
+  // and a checkout under the account's home folder carries the account's name in it. It is written `~/…` there, which
+  // an operator can still paste. A checkout anywhere else, as every fixture here is, reads as it is.
+  const under = path.join(homedir(), 'work/notes');
+  const machine = { root: under, paths: { local: '.aidrian.local.json' } };
+  const said = localFileOf(machine, null, { elsewhere: true });
+  assert.ok(said.startsWith(`${path.join('~', 'work/notes', '.aidrian.local.json')},`), said);
+  assert.doesNotMatch(said, new RegExp(homedir().replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), said);
+  // The same file read from the checkout the call runs in keeps its bare name, as before.
+  assert.equal(localFileOf({ ...machine, switchFile: '.aidrian.local.json' }, null), '.aidrian.local.json');
+  // And a path outside the home folder is untouched, so a fixture's temporary checkout still reads in full.
+  const outside = path.join(realpathSync(tmpdir()), 'aidrian-elsewhere/repo');
+  assert.ok(localFileOf({ root: outside, paths: { local: '.aidrian.local.json' } }, null, { elsewhere: true })
+    .startsWith(`${path.join(outside, '.aidrian.local.json')},`), outside);
 });
 
 test('a marked GitHub MCP merge makes no project lookup of its own folder, since the mark supplies the project', (t) => {

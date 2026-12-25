@@ -2701,6 +2701,10 @@ does not enable these features. A person reviews and merges the pull request out
 with tool gates off it is a file like any other here. So an OpenCode session can write back a switch someone withdrew,
 and on a machine that also runs Claude Code or Codex those sessions then read it as this machine's consent and merge
 under it. A withdrawal on this machine holds only until some session rewrites that file, this host's included.
+There are two such inputs, not one: for a session no Human attends, the checkout whose file is read is the main
+checkout that session's [unattended mark](../handoff.md#the-background-route) names, so the mark decides *which* file
+counts and the file decides what it says. With tool gates off, both are writable here, and a withdrawal in one checkout
+settles nothing about a mark that names another.
 
 ### Supervised plan quorum
 

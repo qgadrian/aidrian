@@ -36,7 +36,8 @@ export function guardedMain(at) {
   if (project) {
     const { config } = loadConfig(project);
     const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-    if (roots && canonical(roots.current) === canonical(roots.main)) found = { project, config, roots };
+    // An attempt clone is none of these, linked or not, as in `judged` below.
+    if (roots && !roots.attempt && canonical(roots.current) === canonical(roots.main)) found = { project, config, roots };
   }
   guardedMains.set(at, found);
   return found;
@@ -77,6 +78,15 @@ function judged(file, failSafe, verb, leadFor) {
   if (!config.git.mainCheckout.guard) return null;
   const roots = checkoutRoots(folder);
   if (!roots || canonical(roots.current) !== canonical(roots.main)) return null;
+  // A project run's attempt clone is no shared main checkout, whether or not its run link could be confirmed. Its own
+  // folder is its main checkout as git sees it, so a clone whose link reads `unlinked` - a ledger that cannot be read,
+  // is past its cap, or has no start row for this attempt yet, a placeholder that cannot be checked, an anchor that
+  // does not answer - would otherwise read as the checkout every session shares, and this guard would refuse the
+  // session's own first edit of the file its issue is about, telling it to make a worktree inside a folder nobody
+  // shares. `unlinked` is the strict answer where a privilege is at stake, such as the machine switches a clone reads
+  // off (attempt-clone.mjs confinedMachine); here the strict answer is the wrong one, since the clone is per-attempt
+  // and disposable and no other session has work in it.
+  if (roots.attempt) return null;
   const root = roots.main;
   const rel = path.relative(canonical(root), file);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;

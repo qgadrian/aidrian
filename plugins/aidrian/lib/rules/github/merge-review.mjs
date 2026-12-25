@@ -88,7 +88,7 @@ import path from 'node:path';
 import { confinedRun } from '../../attempt-clone.mjs';
 import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
-import { resolvedPath } from '../../fs.mjs';
+import { isWithin, resolvedPath } from '../../fs.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, switchElsewhere, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
@@ -1046,17 +1046,20 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
 // repository on both branches (fromProjectsProblem), its policy files regular files on both (policyLinkProblem) and
 // never lifted, and then every check above, the main checkout `home`'s switch included, and its review record as
 // `aidrian pr auto-merge` decides it (pr-auto-merge.mjs reviewProblem).
-export function unattendedProblem({ project, home = project, at = project, merge, mark, forge = null, startedAt, now = Date.now, memo = {}, planted = null, from = null }) {
+export function unattendedProblem({ project, home = project, at = project, atElsewhere = null, merge, mark, forge = null, startedAt, now = Date.now, memo = {}, planted = null, from = null }) {
   // Whether the switch this guard reads sits in a checkout other than the one the call runs in, for the refusal's own
   // sentence. `at` is the project at the call's own folder and is the only thing that answers it: `project` is the
   // mark's start folder, which a driver hold does not set, so for such a hold it is `home` itself and the clone the
   // call runs in never reaches this comparison. Compared by resolved path through the helper the gate uses, never by
   // object identity: every reader of a project builds its own object, so two objects of one checkout are still one
   // checkout. No project at the call's folder at all means the held checkout is certainly elsewhere.
-  const switchFromElsewhere = () => {
+  // `atElsewhere`, when a caller gives one, answers it outright: both guard entry points do, from path containment alone
+  // (runsInside), since the folder a Bash call runs in is the command's own word and must buy no read. `at` is the
+  // older form, a project or a reader of one, kept for a caller that has the project already.
+  const switchFromElsewhere = atElsewhere ?? (() => {
     const here = typeof at === 'function' ? at() : at;
     return !here || switchElsewhere(home, here);
-  };
+  });
   const { pr, head } = merge;
   const deny = (why) => `Blocked: no Human attends this session, and this ${merge.unsure ? 'may merge' : 'merges'} ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
     'A merge no Human asks for rests on the forge as well as this machine\'s review record: the team\'s auto-merge policy, the review bot\'s verdict on exactly the head, ' +
@@ -1207,6 +1210,18 @@ const trailSpelling = (pr, { project, forge, startedAt, now, memo }) => ({ repo,
   return githubSpelling(trail?.url);
 };
 
+// Whether a call running in `folder` runs inside the checkout `home`, for a refusal's sentence alone: the switch this
+// guard reads is `home`'s, so a call from anywhere else must be told the file's full path, and one running in `home`
+// finds it beside itself. It is path containment and nothing more, because on the Bash path `folder` comes from the
+// command line this guard is judging: answering it opens no project, starts no child process, reads no config, and
+// cannot throw, since resolvedPath resolves the existing part of a path and answers null rather than raising. A folder
+// that resolves to nothing is read as elsewhere, the stricter answer of the two.
+const runsInside = (home, folder) => {
+  const here = resolvedPath(folder);
+  const root = home?.root ? resolvedPath(home.root) : null;
+  return here !== null && root !== null && isWithin(root, here);
+};
+
 // The deny reason for `command`, or null. On inside a project, and, for a session no Human attends, wherever it runs.
 // `input` is the hook payload, for its transcript and the host's session id. `startedAt` is when the hook's process
 // started (hook-bash passes it); without it, when this check began. `unattendedMark` reads the session's unattended mark,
@@ -1227,20 +1242,12 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
   const markOf = () => (held ??= { mark: unattendedMark() }).mark;
   const memo = {};
   for (const { invocation, unread, chained } of walkCommands(command, cwd)) {
-    // The project at the folder this command really runs in, for the refusal's sentence alone (unattendedProblem `at`).
-    // A leading `cd <dir> &&` moves it, so a call that starts in the held checkout and merges in a second clone must be
-    // judged from the clone: there the operator stands beside a file of the same name that may well say "on", which is
-    // the whole reason the sentence names a path. `chained` is the folder the command runs in whenever it runs at all
-    // (shell-lex walkCommands), so a `cd` that may not have run leaves it null and the start folder stands, as before.
-    // Read at most once an invocation and only when a refusal asks, since the lookup costs a git child process of its
-    // own (git.mjs checkoutRoots) plus openProject's reads, and no row of this guard but that sentence wants it.
-    let hereRead = false;
-    let here = null;
-    const at = () => {
-      if (chained === null || resolvedPath(chained) === resolvedPath(cwd)) return found;
-      if (!hereRead) [hereRead, here] = [true, findProject(chained)];
-      return here;
-    };
+    // The folder this command really runs in, for the refusal's sentence alone (unattendedProblem `elsewhere`). A
+    // leading `cd <dir> &&` moves it, so a call that starts in the held checkout and merges in a second clone is judged
+    // from the clone: there the operator stands beside a file of the same name that may well say "on", which is the
+    // whole reason the sentence names a path. `chained` is the folder the command runs in whenever it runs at all
+    // (shell-lex walkCommands), so a `cd` this rule cannot follow leaves it null and the call's own folder stands.
+    const where = chained ?? cwd;
     if (unread !== undefined) {
       // Read as the shell reads its words, so `pr m\<newline>erge` or `pr "merge"` names a merge too.
       const plain = shellPlain(unread);
@@ -1258,19 +1265,19 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     if (!project) continue;
     if (merge.outright) return CURL_REASON;
     if (merge.graphql && !mark) return graphqlReason(merge.unreadable);
-    if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, at, merge, mark, startedAt, now });
+    if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, startedAt, now });
     // A session of a project run is held to the run's budget of waived merges (waiver.mjs budgetProblem).
     if (mark) Object.assign(memo, { run: runOf(mark), home: places.home });
     // A project run's driver merging in another repository than its run's: that repository's records and policy hold.
     const from = mark ? fromProject({ repo: merge.repo, home: places.home, source, pr: merge.pr, spelled: trailSpelling(merge.pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
     // Before any record is parsed: a session no Human attends is refused on record files planted to stall or mislead.
     const planted = mark && merge.pr !== null ? from?.problem ?? recordProblem(from?.records ?? project, merge.pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
-    if (planted) return unattendedProblem({ project, home: places.home, at, merge, mark, startedAt, now, planted, from });
+    if (planted) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, startedAt, now, planted, from });
     answers ??= transcriptAnswers(readTranscript(input?.transcript_path));
     memo.take = null;
     const reason = judgeMerge({ project, ...merge, viewPr, answers, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
     if (reason) return reason;
-    const trust = mark ? unattendedProblem({ project, home: places.home, at, merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
+    const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
     if (trust) return trust;
     const taken = takeWaived(memo);
     if (taken) return taken;
@@ -1290,10 +1297,11 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   const mark = unattendedMark();
   const places = mark ? markProjects(mark) : null;
   if (mark && !places) return NO_PROJECT;
-  // The project at the call's own folder, for the refusal's sentence alone (unattendedProblem `at`): `project` may be
-  // the mark's instead, and a marked call has one already. Read at most once and only when something asks, since the
-  // read costs a git child process of its own (git.mjs checkoutRoots) plus the config and local-file reads of
-  // openProject, and no other row of this guard wants it. An unmarked call asks for it here, as its only project.
+  // The project at the call's own folder, for an unmarked call, which has no other: `project` may be the mark's
+  // instead, and a marked call has one already. Read at most once and only when something asks, since the read costs a
+  // git child process of its own (git.mjs checkoutRoots) plus the config and local-file reads of openProject. The
+  // refusal's sentence no longer asks it: it takes `atElsewhere`, which is path containment alone (runsInside), so a
+  // marked call makes no lookup at all.
   let folderRead = false;
   let folder = null;
   const at = () => {
@@ -1313,9 +1321,9 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   const memo = mark ? { run: runOf(mark), home: places.home } : {};
   const from = mark ? fromProject({ repo, home: places.home, source, pr, spelled: trailSpelling(pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
   const planted = mark ? from?.problem ?? recordProblem(from?.records ?? project, pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
-  if (planted) return unattendedProblem({ project, home: places.home, at, merge: { pr, head, repo }, mark, startedAt, now, planted, from });
+  if (planted) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, cwd), merge: { pr, head, repo }, mark, startedAt, now, planted, from });
   const reason = judgeMerge({ project, pr, head, repo, viewPr, answers: transcriptAnswers(readTranscript(input?.transcript_path)), how, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
   if (reason) return reason;
-  const trust = mark ? unattendedProblem({ project, home: places.home, at, merge: { pr, head, repo, text }, mark, forge: trustForge, startedAt, now, memo, from }) : null;
+  const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, cwd), merge: { pr, head, repo, text }, mark, forge: trustForge, startedAt, now, memo, from }) : null;
   return trust ?? takeWaived(memo);
 }

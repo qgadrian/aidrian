@@ -13,8 +13,9 @@ Of 40 skills, 29 appear initially, eight load only by ID and three are absent. L
 Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
 refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
 delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
-merge command handed over, since that host has no tool guard that would stop one and neither body establishes
-that a merge is safe. `pr-auto-merge` runs one fixed command, with nothing substituted into it and nothing for
+merge command handed over, since on that host a tool guard stops one only where the install turned tool guards on,
+which are off until it does, and neither body establishes that a merge is safe.
+`pr-auto-merge` runs one fixed command, with nothing substituted into it and nothing for
 anyone to fill in, and so answers only for the pull request of the checkout it runs in, reporting the identity
 that answer names; `pr-merge-when-green` runs none and reports no identity, because on that host it can neither
 wait nor judge the checks. It stays offered because it is the only person-facing text at the moment its ID is

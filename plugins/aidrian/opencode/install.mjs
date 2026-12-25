@@ -49,9 +49,10 @@ const skills = {
   'pr-merge-when-green': new URL('../skills/pr-merge-when-green/SKILL.md', import.meta.url),
 };
 
-// The body OpenCode receives in place of the shared steps, for a skill whose shared steps run a merge. A notice alone
-// left the executable workflow in the delivered text, with no tool guard on this host to stop the forge call, so for
-// these two the workflow itself is replaced: what the model receives has no step that runs a writing command.
+// The body OpenCode receives in place of the shared steps, for a skill whose shared steps run a merge. On this host a
+// tool guard stops the forge call only where the install turned tool guards on, which are off until it does, so a
+// notice alone left the executable workflow in the delivered text. For these two the workflow itself is replaced:
+// what the model receives has no step that runs a writing command.
 // `delivered` is the SHA-256 of everything the host receives for the skill: its description, its notice and its
 // body. `shared` is the SHA-256 of the shared SKILL.md each body was written against. test/opencode-merge-bodies.test.mjs
 // fails when the shared steps change, so an edit there cannot land without someone re-reading the body here.

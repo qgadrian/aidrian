@@ -1225,8 +1225,8 @@ temporary home. The loopback model and its connections close even on failure.
   no hook for the life of that setup; it says so in a system part of every model step and compaction request
   ([Session hooks](#session-hooks-and-what-reaches-the-model)), and in the trace's `off` line
   ([Troubleshooting](#troubleshooting)). A script that fails to start later,
-  or is not on disk when its call checks it, fails that call alone, and on a blocking route refuses a subagent's call
-  ([Hooks](#hooks)).
+  or is not on disk when its call checks it, fails that call alone, and on a blocking route refuses the call, whoever
+  made it, a root session's own as much as a subagent's ([Hooks](#hooks)).
 - `AIDRIAN_NODE` reaches only the bridge's hook scripts. The `aidrian` and `aidrian-knowledge` commands run `node`
   from the shell's `PATH`, so a shell where only `AIDRIAN_NODE` names Node records the ledger through its hooks while
   `aidrian session snapshot` in that shell fails: put Node 22 on the shell's `PATH` as well.
@@ -1364,12 +1364,12 @@ end of the call's result, only once every after-route of the call has read the o
 ([Hook context in a tool result](#hook-context-in-a-tool-result)). Only an `execute.before` callback ever
 rejects, and only for a refusal; every other callback resolves whatever fails inside it. A hook that cannot run, by a
 bridge timeout or crash, lets the call run, as a hook error does on Claude Code, with one exception: on a blocking
-route, a script that does not start refuses a subagent's call. A script missing when its call checks it, or gone when
+route, a script that does not start refuses the call, whoever made it. A script missing when its call checks it, or gone when
 it exits 1, does not start: Node exits 1 on a missing script, which would read as a hook error, so the bridge checks
 each script is a file right before it spawns it, and again when it exits 1. Any other exit 1 stays a hook error.
 A route whose script was missing at setup stays registered for that reason: each call checks again, so the script
-runs once restored, with no restart. Until then a subagent's call on a blocking route is refused, a root session's
-call runs, and a record-only route records nothing.
+runs once restored, with no restart. Until then a call on a blocking route is refused, a root session's own as much as
+a subagent's, and a record-only route records nothing.
 
 A blocking route, on `execute.before`, which `EVENTS` does not name in this version, is built to these rules, and the
 tests reach it through the bridge's `events` seam. It never skips a call for a reason the call's input controls: a
@@ -1384,10 +1384,14 @@ differently refuse it. For `subagent`, the bridge removes a matching `subagent_t
 It refuses a conflicting alias, a changed `agent` or `sessionID`, a dropped model, unknown fields, missing
 required fields or values other than nonblank strings. The context of a call no hook refused is kept for that call's result
 ([Hook context in a tool result](#hook-context-in-a-tool-result)), so a routed `execute.before` registers
-`execute.after` too, even with no `PostToolUse` route. A subagent's call, or one whose caller could not be read ([Session ids](#session-ids)), is
+`execute.after` too, even with no `PostToolUse` route. A call is
 refused when a script does not start, one not on disk when the call checks it included, and when it is made in code
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
-direct one.
+direct one. Neither refusal reads who called: a root session's own call is refused as a subagent's is, since a root
+session carries no agent and is the one caller that merges. A code-mode call is refused before any route runs, so it
+is traced `codemode` whatever a route would have said. The refusal for a script that did not start comes after the
+routes answered, and a call can match several: where one of them refused it in words, that refusal is what the caller
+reads, and the startup refusal stands in only where nothing else refused.
 
 `sessionGuards: true` enables `SubagentStop`. The default remains root Stop alone.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
@@ -2147,9 +2151,9 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
-| `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
+| `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses the call, a root session's own as much as a subagent's |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (a call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -2159,7 +2163,7 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 - An `unregistered` line: OpenCode refused that hook, so the scripts it names do not run in that process, or the
   script is `missing` from the installed package at setup. A missing script is checked again on each call, so it runs
   once restored, with no restart; until then it runs nothing, and a script missing when its call checks it, or gone
-  when it exits 1, refuses a subagent's call on a blocking route. The bridge gives the session a notice of it, as
+  when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's. The bridge gives the session a notice of it, as
   of `off` and of `routes`; when `context` is the hook that did not register, the trace is the sign.
 - `skip` with `cwd`: the call's `workdir` names no folder on this machine, or the session's folder is gone, as a
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
@@ -2899,7 +2903,8 @@ or enforcement. Verify the installed source first: a project override can supply
   A project `skill-writer` wins over the plugin's, so it ships without these limits and without
   `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 The two merge skills are the exception to the sentence above: a notice is not all they get. Their shared steps run
-a merge, and this host has no tool guard that would stop one, so OpenCode receives a **replaced body** instead of
+a merge, and on this host a tool guard stops one only where the install turned tool guards on, which are off until it
+does ([Limits](#limits)), so OpenCode receives a **replaced body** instead of
 the shared steps — `plugins/aidrian/opencode/skill-bodies/<id>.md`, registered in `bodies` in `install.mjs`. The
 delivered text is the notice and that body, and no command block in it runs a merge, a publication or any other
 consequential command. `test/opencode-merge-bodies.test.mjs` asserts the delivered body, not the installer's input,
@@ -3290,8 +3295,11 @@ The probe does not follow skill instructions or test model selection.
   The default probe records metadata without running guards.
 - With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
   identity. The model received both refusals and the local server received neither call. A second run
-  skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
-  control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
+  skipped only the outer `execute` callback, and the identified inner call was refused for being in code mode,
+  before the tracker hook ran, so the server received no call there either and the repaired call stayed blocked.
+  That second run's expectation follows from the bridge's code, not from a recorded session, and the run shows no
+  allowed control: showing one needs a direct MCP call outside code mode, which this probe does not make.
+  The disposable project disables tracker policy and telemetry.
   This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
   `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the

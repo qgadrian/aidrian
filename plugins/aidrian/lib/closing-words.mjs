@@ -147,8 +147,19 @@ const prefixesOf = (found, own) => new Set([prefixOf(own), ...(found.snapshot.te
 // The project whose own folder is `root`, the main checkout an unattended mark names, or null: never one above it, which
 // findProject walks up to when the checkout is gone, emptied, or masked. Every mark names the project's own folder, so a
 // folder below one is no mark's root, and cannot be told from a checkout that lost its files.
+// A read that cannot answer, such as a git call that will not start, reads as no project too, which the merge guard's
+// callers (merge-review.mjs markProjects, at both call sites) already refuse by their own NO_PROJECT: the read sits
+// ahead of everything the rule does and outside its try, so a throw would leave the rule altogether and hook-bash.mjs's
+// `catch { continue; }` would let an unattended merge through that rule alone (#1206). Only this one read is caught:
+// findProject(mark.cwd) in markProjects reads the folder the gate started the session in, whose safe answer is the
+// mark's own project rather than a refusal.
 export function markedProject(root) {
-  const project = typeof root === 'string' && root !== '' ? findProject(root) : null;
+  let project = null;
+  try {
+    project = typeof root === 'string' && root !== '' ? findProject(root) : null;
+  } catch {
+    return null;
+  }
   return project && resolvedPath(project.root) === resolvedPath(root) ? project : null;
 }
 

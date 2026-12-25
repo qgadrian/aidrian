@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
-import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
+import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
@@ -428,6 +428,41 @@ test('a session no Human attends is held to the projects its mark names, whereve
   // The gate's start folder gives the folder and the records, never the policy: a main checkout that is no project denies.
   assert.match(merge(r, MERGE, { cwd: outside, mark: { root: outside, cwd: r.dir } }) ?? '', /the project its unattended mark names cannot be read/u);
   assert.equal(merge(r, MERGE, { cwd: outside, mark: { root: r.dir, cwd: r.dir } }), null);
+});
+
+test('a read of the project a mark names that throws reads as no project, and the merge guard denies (#1206)', (t) => {
+  // process-proof: the mark names a real checkout the guard reads whole when its read answers, so the refusal below comes from the failing read and not from a fixture that was never a project.
+  const r = repo(t);
+  r.record(forged());
+  // The mark names a project the guard could read, and the read of it fails instead, as a git call that cannot start.
+  // That read sits ahead of everything the rule does and outside its try, so a throw left the rule altogether and
+  // hook-bash.mjs's `catch { continue; }` let the merge through that rule alone: a fail-open on the one rule that stops
+  // an unattended merge. A read that cannot answer reads as no project, which is this refusal's own condition.
+  const failing = (at) => (program, args, options) => {
+    let cwd = null;
+    try {
+      cwd = realpathSync(options?.cwd ?? process.cwd());
+    } catch { /* a folder that cannot be resolved is not the one this stub fails for. */ }
+    if (cwd === at) throw Object.assign(new Error('spawnSync git EAGAIN'), { code: 'EAGAIN' });
+    // process-proof: every git read but that one folder's answers from the real repository, so only the read under test fails and the guard's later checks run as they do in a session.
+    return spawnSync(program, args, options);
+  };
+  t.after(() => stubGitSpawn());
+  // The call runs outside any project, as a session no Human attends may, so the only read of a project that fails is
+  // the mark's own: the start folder the rule falls back to has no project folder above it and asks git nothing.
+  const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-throws-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const mark = { root: r.dir, cwd: r.dir };
+  stubGitSpawn(failing(realpathSync(r.dir)));
+  assert.match(merge(r, MERGE, { cwd: outside, mark }) ?? '', /the project its unattended mark names cannot be read/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: outside, mark }) ?? '', /cannot be read/u);
+  // The catch covers that one read alone. `findProject(mark.cwd)` in markProjects (merge-review.mjs markProjects) reads
+  // another input, the folder the gate started the session in, whose safe answer is the mark's own project rather than a
+  // refusal, so a throw there still leaves the rule as before and no refusal stands on it.
+  const start = path.join(r.dir, 'start');
+  mkdirSync(start);
+  stubGitSpawn(failing(realpathSync(start)));
+  assert.throws(() => merge(r, MERGE, { cwd: outside, mark: { root: r.dir, cwd: start } }), { code: 'EAGAIN' });
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {

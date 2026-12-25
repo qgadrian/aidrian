@@ -9,7 +9,7 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
-import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
+import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
@@ -472,6 +472,33 @@ test('a session no Human attends reads the switch of the checkout its hold names
   writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));
   assert.equal(autoMerge(t, r, { project: projectAt(clone), held }).code, 0, 'the hold`s checkout decides, not the clone');
   assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+});
+
+test('a marked GitHub MCP merge makes no project lookup of its own folder, since the mark supplies the project', (t) => {
+  // The refusal's sentence needs to know where the call runs (R4-12), and the project at that folder is the only thing
+  // that answers it, but a marked call already has its project from the mark. Reading it anyway costs a git child
+  // process, `rev-parse --path-format=absolute ...`, which quick-git declines because it carries four arguments, plus
+  // the config and local-file reads of openProject. So the lookup must stay what it was, the `??` fallback for a call
+  // with no mark. The behaviour is meant to be identical, so this counts the process rather than the answer.
+  // process-proof: the whole point is the child process git really starts, which no in-process answer stands in for
+  const r = repo(t);
+  r.record(forged());
+  const clone = path.join(r.root, 'mcp-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  const roots = [];
+  stubGitSpawn((program, args, options) => {
+    if (args.includes('--show-toplevel')) roots.push(options?.cwd);
+    // process-proof: the stub counts git's real calls and passes each through, so the guard answers from real git and the count is the production one
+    return spawnSync(program, args, options);
+  });
+  t.after(() => stubGitSpawn());
+  const tool = { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD };
+  mcp(r, tool, { cwd: clone, mark: { root: r.dir } });
+  assert.deepEqual(roots.filter((at) => at === clone), [], `the marked call read its own folder's project: ${JSON.stringify(roots)}`);
+  // And an unmarked call still reads it, since that is where its project comes from at all.
+  roots.length = 0;
+  mcp(r, tool, { cwd: clone, mark: null });
+  assert.ok(roots.includes(clone), `an unmarked call must still find its project: ${JSON.stringify(roots)}`);
 });
 
 test('an attended refusal of the machine`s switch explains the value that refused, not another', (t) => {

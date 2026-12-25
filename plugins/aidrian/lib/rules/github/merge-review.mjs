@@ -982,6 +982,7 @@ export function markProjects(mark) {
 // team commits, so no pull request changes the list that lets it merge; the plugin's own repository's release script is
 // refused even under `includeGuardedPaths`, as the gate's paths check does; and the switch must be set on in the run's
 // main checkout `home`, since an unset one would follow the other repository's default (pr-auto-merge.mjs mergeSwitch).
+// `elsewhere` is a boolean or a reader of one, called at most once and only where the machine's switch refuses.
 export function policyProblem({ trail, head, policies, base, prefix, docs, home, reads = null, repo = null, host = null, pr = null, from = null, elsewhere = false }) {
   const refusing = refusingBranches(policies, base ?? policies.main, 'autoMerge');
   if (refusing.length) return `the team does not allow auto-merge (github.autoMerge.allow on ${refusing.join(' and ')}), which a merge no Human asks for needs`;
@@ -993,7 +994,10 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   // resolveAutoMerge). The refusal names the team's default where that is what the machine was leaning on, so the
   // sentence says which file to write rather than which key the team already set.
   if (!resolveAutoMerge({ autoMerge: team }, local, { unattended: true }).effective) {
-    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere })}${teamDefaultTail(local, team)})`;
+    // Read here and nowhere else: `elsewhere` may be a reader, and answering it costs a project read of the call's own
+    // folder, which no other row needs and which a marked call would otherwise pay for nothing.
+    const atAnother = typeof elsewhere === 'function' ? elsewhere() : elsewhere;
+    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere: atAnother })}${teamDefaultTail(local, team)})`;
   }
   const github = policies.policy.github;
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';
@@ -1048,7 +1052,10 @@ export function unattendedProblem({ project, home = project, at = project, merge
   // call runs in never reaches this comparison. Compared by resolved path through the helper the gate uses, never by
   // object identity: every reader of a project builds its own object, so two objects of one checkout are still one
   // checkout. No project at the call's folder at all means the held checkout is certainly elsewhere.
-  const switchFromElsewhere = !at || switchElsewhere(home, at);
+  const switchFromElsewhere = () => {
+    const here = typeof at === 'function' ? at() : at;
+    return !here || switchElsewhere(home, here);
+  };
   const { pr, head } = merge;
   const deny = (why) => `Blocked: no Human attends this session, and this ${merge.unsure ? 'may merge' : 'merges'} ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${why}. ` +
     'A merge no Human asks for rests on the forge as well as this machine\'s review record: the team\'s auto-merge policy, the review bot\'s verdict on exactly the head, ' +
@@ -1268,10 +1275,17 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   const mark = unattendedMark();
   const places = mark ? markProjects(mark) : null;
   if (mark && !places) return NO_PROJECT;
-  // The project at the call's own folder, read once: `project` may be the mark's instead, and the refusal's sentence
-  // needs to know where the call actually runs (unattendedProblem `at`).
-  const at = findProject(cwd);
-  const project = places?.project ?? at;
+  // The project at the call's own folder, for the refusal's sentence alone (unattendedProblem `at`): `project` may be
+  // the mark's instead, and a marked call has one already. Read at most once and only when something asks, since the
+  // read costs a git child process of its own (git.mjs checkoutRoots) plus the config and local-file reads of
+  // openProject, and no other row of this guard wants it. An unmarked call asks for it here, as its only project.
+  let folderRead = false;
+  let folder = null;
+  const at = () => {
+    if (!folderRead) [folderRead, folder] = [true, findProject(cwd)];
+    return folder;
+  };
+  const project = places?.project ?? at();
   if (!project) return null;
   const n = Number(toolInput?.pullNumber);
   const repo = typeof toolInput?.owner === 'string' && typeof toolInput?.repo === 'string' ? `${toolInput.owner}/${toolInput.repo}` : null;

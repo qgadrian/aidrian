@@ -700,6 +700,7 @@ test('a new host and a new tracker run the guard end to end, from its own payloa
   assert.match(judgeTrackerWrite(settings, input.tool_name, input.tool_input, null).reason, /has not read the connected workspace/u);
   assert.match(judgeTrackerWrite(settings, input.tool_name, input.tool_input, record).reason, /projectKey is "Beta"/u);
   assert.equal(judgeTrackerWrite(settings, input.tool_name, { projectKey: 'Alpha' }, record), null);
+  assert.match(judgeTrackerWrite(settings, input.tool_name, { projectKey: 'alpha' }, record).reason, /projectKey is "alpha"/u, 'its adapter does not say names ignore case');
   assert.equal(judgeTrackerWrite(settings, input.tool_name, { projectKey: 'Alpha', ticketKey: 'ABC-1' }, record), null);
   assert.match(judgeTrackerWrite(settings, input.tool_name, { ticketKey: 'XYZ-1' }, record).reason, /ticketKey is "XYZ-1"/u);
 });

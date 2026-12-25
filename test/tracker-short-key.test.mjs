@@ -57,6 +57,38 @@ test('the guard judges a short key as it judges a key written out', (t) => {
   assert.equal(judgeTrackerWrite(settings, 'mcp__codex_apps_linear__get_issue', {}, null), null, 'a read is not judged');
 });
 
+// The key differs from the name, so only the name's own comparison can pass these.
+const TEAM = { key: 'NTS', values: ['acme'], createFields: ['team', 'addTeams'], keyFields: ['id'] };
+const teamJudge = (tracker) => (input) => judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, 'mcp__linear__save_issue', input, null)?.match ?? null;
+
+test('Linear takes a listed team name in any case, alone or in an array, and still refuses another team', (t) => {
+  const { config, errors } = load(t, { enabled: true, provider: 'linear', team: { key: TEAM.key, values: TEAM.values }, project: { values: ['Launch'] } });
+  assert.deepEqual(errors, []);
+  const judge = teamJudge(config.tracker);
+  assert.equal(judge({ team: 'Acme' }), null);
+  assert.equal(judge({ addTeams: ['acme', 'Acme', 'nts'] }), null);
+  assert.equal(judge({ team: 'Other' }), 'team is "Other", and tracker.team.values allows "acme"');
+  assert.equal(judge({ addTeams: ['Acme', 'Other'] }), 'addTeams has "Other", and tracker.team.values allows "acme"');
+  assert.match(judge({ team: 'Acme ' }), /team is "Acme "/u, 'spaces still count');
+  assert.match(judge({ project: 'launch' }), /project is "launch"/u, 'a project name stays exact text');
+});
+
+test('a key with no provider compares a listed team name exactly, and the file cannot say otherwise', (t) => {
+  const whole = { enabled: true, writeTools: ['mcp__linear__save_*'], team: TEAM };
+  const plain = load(t, whole);
+  assert.deepEqual(plain.errors, []);
+  const forced = load(t, { ...whole, teamNamesAnyCase: true });
+  assert.match(forced.errors.join('\n'), /unknown key "tracker\.teamNamesAnyCase"/u);
+  for (const { config } of [plain, forced]) {
+    const judge = teamJudge(config.tracker);
+    assert.equal(judge({ team: 'Acme' }), 'team is "Acme", and tracker.team.values allows "acme"');
+    assert.equal(judge({ addTeams: ['acme', 'Acme'] }), 'addTeams has "Acme", and tracker.team.values allows "acme"');
+    assert.match(judge({ team: 'Other' }), /team is "Other"/u);
+    assert.equal(judge({ team: 'acme' }), null);
+    assert.equal(judge({ team: 'nts' }), null, 'the team key passes in any case');
+  }
+});
+
 test('a list or a field the file sets overrides the adapter', (t) => {
   const { config, errors } = load(t, {
     ...SHORT,

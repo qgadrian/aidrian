@@ -137,10 +137,11 @@ const withoutTrailingSlash = (value) => (value.endsWith('/') ? value.slice(0, -1
 // What a refused issue key tells the agent to do when the write is on something else (`tracker.idHint`, from the adapter).
 const ID_HINT = "pass the item's UUID when it is not an issue";
 
-function teamRefusal({ team, idHint = ID_HINT }, input, human) {
+// `teamNamesAnyCase` comes from the adapter alone: another tracker may hold two teams whose names differ only in case.
+function teamRefusal({ team, idHint = ID_HINT, teamNamesAnyCase = false }, input, human) {
   if (!team) return null;
   for (const field of team.createFields) {
-    const refusal = listRefusal({ field, value: input?.[field], allowed: team.values, key: 'tracker.team.values', human, teamKey: team.key });
+    const refusal = listRefusal({ field, value: input?.[field], allowed: team.values, key: 'tracker.team.values', human, teamKey: team.key, anyCase: teamNamesAnyCase });
     if (refusal) return refusal;
   }
   for (const field of team.keyFields) {
@@ -160,13 +161,13 @@ function projectRefusal(project, input, human) {
 const sameInAnyCase = (one, other) => one.toLowerCase() === other.toLowerCase();
 
 // The refusal of a value, or the first entry of an array, that is not listed, not a UUID, and not `teamKey` when given.
-// With `teamKey`, the listed values are team names, which compare in any case as the key does.
+// The key compares in any case; the listed values compare exactly, or in any case too with `anyCase`.
 // An absent field, null, or an empty array names no value to check, so no wrong team or project can be set.
-function listRefusal({ field, value, allowed, key, human, teamKey }) {
+function listRefusal({ field, value, allowed, key, human, teamKey, anyCase = false }) {
   if (value === undefined || value === null) return null;
-  const anyCase = teamKey === undefined ? [] : [...allowed, teamKey];
+  const folded = [...(anyCase ? allowed : []), ...(teamKey === undefined ? [] : [teamKey])];
   const accepted = (entry) => allowed.includes(entry)
-    || (typeof entry === 'string' && (UUID.test(entry) || anyCase.some((each) => sameInAnyCase(entry, each))));
+    || (typeof entry === 'string' && (UUID.test(entry) || folded.some((each) => sameInAnyCase(entry, each))));
   const wrong = (Array.isArray(value) ? value : [value]).filter((entry) => !accepted(entry));
   if (wrong.length === 0) return null;
   const listed = allowed.map((each) => JSON.stringify(each)).join(', ');

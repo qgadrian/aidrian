@@ -198,17 +198,14 @@ test('rule 4: a create value outside team.values refuses, naming both values and
   assert.equal(judge({ team: 'Notes' }), null);
 });
 
-test('rule 4 passes the team key and a listed team name in a create field, in any case; another team still refuses', () => {
+test('rule 4 passes the team key in a create field, in any case; a listed value stays exact text', () => {
   assert.equal(judge({ team: 'NOTES' }), null);
   assert.equal(judge({ team: 'notes' }), null);
   assert.match(judge({ team: 'Other' }), /"Other"/);
   const settings = config({ team: { ...tracker.team, key: 'NTS' } });
   assert.equal(judge({ team: 'nts' }, record(), { settings }), null);
   assert.equal(judge({ team: 'Notes' }, record(), { settings }), null);
-  assert.equal(judge({ team: 'notes' }, record(), { settings }), null);
-  assert.equal(judge({ team: ['NOTES', 'Notes'] }, record(), { settings }), null);
-  assert.equal(denial({ team: 'Other' }, record(), { settings }).match, 'team is "Other", and tracker.team.values allows "Notes"');
-  assert.match(judge({ team: 'notes ' }, record(), { settings }), /team is "notes "/, 'spaces still count');
+  assert.match(judge({ team: 'notes' }, record(), { settings }), /"notes"/);
 });
 
 test('a project name stays exact text, case included', () => {

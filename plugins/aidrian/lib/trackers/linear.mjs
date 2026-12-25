@@ -19,6 +19,8 @@ export default {
   workspaceField: 'url',
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
   team: { createFields: ['team', 'addTeams', 'setTeams', 'leadTeam'], keyFields: ['id', 'issueId', 'issue'] },
+  // Linear's issue and label lists answer a team's name in any case with that team's data. Nothing shows the same for a project's.
+  teamNamesAnyCase: true,
   project: { field: 'project' },
   // A UUID names no team, so the team check skips it: a write by UUID to another team passes.
   idHint: "pass the item's UUID when it is not an issue",

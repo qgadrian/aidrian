@@ -118,7 +118,10 @@ export function holdsMainDenial(targets, cwd, verb) {
   if (!project || !targets.length) return null;
   const { config } = loadConfig(project);
   const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-  if (!roots) return null;
+  // The third reader of these roots, after `judged` and `guardedMain`, and it needs their answer about an attempt
+  // clone: on an unlinked one `roots.main` is the clone itself, so this refused a session clearing its own work or
+  // attempt folder as though it were deleting the checkout every session shares.
+  if (!roots || roots.attempt) return null;
   const root = canonical(roots.main);
   for (const target of targets) {
     const system = systemPath(joinSpelled(cwd, target));

@@ -9,6 +9,7 @@ import test, { after } from 'node:test';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { checkoutRoots, isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { bashTargets, bashWrites, canonical, check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
+import { holdsMainDenial } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -100,6 +101,17 @@ test('an attempt clone is no shared main checkout, even when the run link cannot
   mkdirSync(path.join(base, 'state/runs/launch'), { recursive: true });
   writeFileSync(path.join(base, 'state/runs/launch/ledger.jsonl'), 'not json\n');
   assert.equal(edit(path.join(work, 'README.md'), work), null, 'a ledger that holds no readable rows');
+  // Removing the clone's own folder, or climbing out of it, is judged by a third reader of the same roots
+  // (holdsMainDenial), which `decide` never reaches because it reads the project from a target's folder. An attempt
+  // clone is no shared main checkout there either: a session clearing its own work folder is doing its own
+  // housekeeping, not deleting the checkout every session shares.
+  // Asserted on holdsMainDenial itself, not only through the Bash hook: these commands reach no refusal through the
+  // hook today, for reasons of their own in how removals are read, so a `check` assertion alone would pass whatever
+  // this reader answers. The reader is where the wrong answer is, so that is where the case reads it.
+  for (const command of [`rm -rf ${work}`, 'rm -rf .', 'rm -rf ..', `rm -rf ${folder}`]) {
+    assert.equal(holdsMainDenial(bashTargets(command, work), work, 'this command removes or moves'), null, command);
+    assert.equal(check({ tool_name: 'Bash', tool_input: { command } }, { cwd: work, env: ENV }), null, `through the hook: ${command}`);
+  }
 });
 
 test('ignored paths, worktrees inside or beside the repository, and paths outside it are allowed', (t) => {

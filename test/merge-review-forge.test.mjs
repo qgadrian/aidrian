@@ -484,6 +484,39 @@ test('a session no Human attends reads the switch of the checkout its hold names
   assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
 });
 
+test('a linked worktree of the held checkout is elsewhere: its own copy of the file never counts', (t) => {
+  // The case the two-clone fixture lacks. Its clone is a sibling of the main checkout, so any rule that asks "is this
+  // folder under the held checkout" answers the same for it either way. A linked worktree is the half that separates
+  // them: it sits inside the held checkout's own folder, in this project's layout at <main>/.worktrees/<task>, and is
+  // still a checkout of its own whose copy of the file turns nothing on or off. The operator reading the refusal there
+  // finds either no file beside them or one that decides nothing, so the sentence must give the held checkout's path.
+  // process-proof: a linked worktree is git's own structure, and the rule's answer depends on git really having made one
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } }));
+  r.record(forged());
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  const wt = path.join(r.dir, '.worktrees/task');
+  // process-proof: only git makes a linked worktree, whose `.git` file is the very thing this rule reads to tell it from a plain folder
+  r.git('worktree', 'add', '-q', '-b', 'task', wt);
+  const heldFile = path.join(r.dir, '.aidrian.local.json');
+  // Run from the worktree, and after a `cd` into it from the held checkout: both run where the held file is not.
+  for (const [how, why] of [
+    ['from the worktree', merge(r, MERGE, { cwd: wt, trail: trailOf(r.text) }) ?? ''],
+    ['cd into the worktree', merge(r, `cd ${wt} && ${MERGE}`, { cwd: r.dir, trail: trailOf(r.text) }) ?? ''],
+  ]) {
+    assert.match(why, /this machine has not opted in to auto-merge/u, how);
+    assert.ok(why.includes(heldFile), `${how}: ${why}`);
+    assert.match(why, /the main checkout this session's hold names/u, how);
+  }
+  // And the held checkout itself still gets the bare name, so this is not "every folder is elsewhere".
+  const atHeld = merge(r, MERGE, { trail: trailOf(r.text) }) ?? '';
+  assert.ok(!atHeld.includes(heldFile), atHeld);
+  // A plain folder inside the held checkout is the held checkout: no nested checkout, so the file is beside the reader.
+  const inside = path.join(r.dir, 'docs');
+  mkdirSync(inside, { recursive: true });
+  const atInside = merge(r, `cd ${inside} && ${MERGE}`, { cwd: r.dir, trail: trailOf(r.text) }) ?? '';
+  assert.ok(!atInside.includes(heldFile), atInside);
+});
+
 test('the refusal names the held checkout`s file without naming the account it is under', () => {
   // The refusal that names a file by its full path is a sentence the same refusal tells the session to report onward,
   // and a checkout under the account's home folder carries the account's name in it. It is written `~/…` there, which
@@ -495,8 +528,10 @@ test('the refusal names the held checkout`s file without naming the account it i
   assert.doesNotMatch(said, new RegExp(homedir().replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), said);
   // The same file read from the checkout the call runs in keeps its bare name, as before.
   assert.equal(localFileOf({ ...machine, switchFile: '.aidrian.local.json' }, null), '.aidrian.local.json');
-  // And a path outside the home folder is untouched, so a fixture's temporary checkout still reads in full.
-  const outside = path.join(realpathSync(tmpdir()), 'aidrian-elsewhere/repo');
+  // And a path outside the home folder is untouched, so a checkout elsewhere still reads in full. A sibling of the home
+  // folder, never the temporary folder: `TMPDIR` is itself under `$HOME` on some machines, where a temporary path would
+  // be folded and this case would fail for the author's colleague and not the author.
+  const outside = path.join(path.dirname(homedir()), 'aidrian-elsewhere-repo');
   assert.ok(localFileOf({ root: outside, paths: { local: '.aidrian.local.json' } }, null, { elsewhere: true })
     .startsWith(`${path.join(outside, '.aidrian.local.json')},`), outside);
 });

@@ -82,7 +82,7 @@
 // that repository's team lists the run's repository on the forge, and every check above runs against that repository,
 // its records read from its own state folder. Attended sessions are unchanged.
 
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import path from 'node:path';
 
 import { confinedRun } from '../../attempt-clone.mjs';
@@ -995,8 +995,8 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   // resolveAutoMerge). The refusal names the team's default where that is what the machine was leaning on, so the
   // sentence says which file to write rather than which key the team already set.
   if (!resolveAutoMerge({ autoMerge: team }, local, { unattended: true }).effective) {
-    // Read here and nowhere else: `elsewhere` may be a reader, and answering it costs a project read of the call's own
-    // folder, which no other row needs and which a marked call would otherwise pay for nothing.
+    // Read here and nowhere else, since this sentence alone asks it. `elsewhere` may be a reader: the guard's own
+    // answers from the path (runsInside), costing none of the project read it once did, which `at`'s reader still does.
     const atAnother = typeof elsewhere === 'function' ? elsewhere() : elsewhere;
     return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from, { elsewhere: atAnother })}${teamDefaultTail(local, team)})`;
   }
@@ -1219,7 +1219,18 @@ const trailSpelling = (pr, { project, forge, startedAt, now, memo }) => ({ repo,
 const runsInside = (home, folder) => {
   const here = resolvedPath(folder);
   const root = home?.root ? resolvedPath(home.root) : null;
-  return here !== null && root !== null && isWithin(root, here);
+  if (here === null || root === null || !isWithin(root, here)) return false;
+  // Inside that folder is not yet in that checkout. A linked worktree of the same repository sits inside the main
+  // checkout in this project's own layout, `<main>/.worktrees/<task>`, and is a checkout of its own whose copy of the
+  // file turns nothing on or off, so the operator reading the refusal there finds nothing beside them that decides
+  // anything: the sentence must give the held checkout's path. A folder between `here` and the held root that holds a
+  // `.git` entry is such a checkout. Existence alone answers it, at most once per folder from the call's own up to the
+  // held root, so this stays what the sentence may cost: no project opened, no config read, no child process, and
+  // existsSync raises nothing. A stray `.git` reads as a checkout, which is the stricter answer of the two.
+  for (let at = here; at !== root && at !== path.dirname(at); at = path.dirname(at)) {
+    if (existsSync(path.join(at, '.git'))) return false;
+  }
+  return true;
 };
 
 // The deny reason for `command`, or null. On inside a project, and, for a session no Human attends, wherever it runs.

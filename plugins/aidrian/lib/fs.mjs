@@ -96,6 +96,7 @@ export function shownPath(file) {
   return file === home || isWithin(home, file) ? path.join('~', path.relative(home, file)) : file;
 }
 
+// Whether `file` is the folder `dir` or lies below it, by the paths as given: neither is resolved through symlinks.
 export function isWithin(dir, file) {
   const rel = path.relative(dir, file);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));

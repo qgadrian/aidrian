@@ -2815,6 +2815,25 @@ the catalog offers, or using `--standalone` does not enable these features. The 
 delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
 describes no merge; the gate refuses besides. A person reviews and merges the pull request outside OpenCode.
 
+### Automatic continuation
+
+The adapter lists no [continue route](../handoff.md#the-route-the-host-runs): `handoffContinue.routes` is empty, so
+`aidrian handoff route` prints `route: none` here and no checkpoint resumes by itself. Of the parts automatic
+continuation is made of, each is judged against that adapter and the shared code, and what cannot be reached names the
+input it waits for, never "unsupported":
+
+| Part | On this host | The input it waits for |
+|---|---|---|
+| A complete installed history reader | Not reachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". | A per-session transcript the host keeps where the session cannot write it, and an adapter that finds it from the command's own environment. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
+| A trusted fresh destination | Not reachable. With no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. | An adapter that starts a session in a folder it names, so a destination exists to judge before the work is handed to it. |
+| Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |
+| Exactly one submission | Reachable, and held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
+
+A store whose folder cannot be listed is not a store with no continuation: the shared delivery tells the two apart and
+says so (see [the clear route](../handoff.md#the-clear-route)). On this host nothing claims from that store at a start,
+so the distinction matters only once the adapter lists a route.
+
 ### Supervised plan quorum
 
 Registering the shared `quorum` skill also makes it available inside `plan-review`. Before critique, step 3b

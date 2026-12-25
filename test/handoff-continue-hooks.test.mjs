@@ -276,15 +276,22 @@ test('a project below the repository root with a relative state.dir, which resol
   assert.equal(start(setting).stdout, plain(setting));
 });
 
-test('a store that cannot be read leaves every hook as it is today', { skip: process.getuid?.() === 0 && 'root reads any folder' }, (t) => {
+test('a store that cannot be read changes nothing, and the start says so instead of starting fresh', { skip: process.getuid?.() === 0 && 'root reads any folder' }, (t) => {
   const setting = setup(t);
   armMarker(setting);
   const before = plain(setting);
   chmodSync(setting.continueDir, 0o000);
   assert.deepEqual(prompt(setting), { status: 0, stdout: '', stderr: '' });
   assert.deepEqual([end(setting).status, end(setting).stderr], [0, '']);
-  assert.deepEqual(start(setting), { status: 0, stdout: before, stderr: '' });
+  const started = start(setting);
   chmodSync(setting.continueDir, 0o700);
+  // The start lines are still printed, and the banner tells the session that a continuation may have been armed for it
+  // and could not be read: a start that read nothing must never look like one with nothing to read.
+  assert.deepEqual([started.status, started.stderr], [0, '']);
+  const answer = JSON.parse(started.stdout);
+  assert.match(answer.systemMessage, /the continuation store .* could not be read \(EACCES\)/u);
+  assert.match(answer.systemMessage, /session-continue skill/u);
+  assert.equal(answer.hookSpecificOutput.additionalContext, before.replace(/\n$/u, ''), 'no continuation is added to the context');
   assert.ok(readArmed(setting.store, 'old'), 'nothing was changed');
 });
 

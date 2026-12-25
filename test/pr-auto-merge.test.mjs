@@ -19,6 +19,7 @@ import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib
 import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
+import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
 const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const OLD = '1234567890abcdef1234567890abcdef12345678';
@@ -158,14 +159,19 @@ function fakeForge({ files = { 'acme/notes@main:.aidrian/config.json': configTex
   return { forge, calls };
 }
 
-// Runs the command and returns { code, out, err, calls }.
+// The host a gate call runs under: the suite unsets every host variable (scripts/test-state.mjs), and the gate now
+// refuses a caller that proves no host, so a case about anything else names one that delivers the merge guard.
+
+
+// Runs the command and returns { code, out, err, calls }. A Human attends it unless a case says otherwise: these are
+// the gate's own checks, and a case about a session no Human attends passes `unattended` itself.
 function run(t, r, argv, ghOptions) {
   const out = [];
   const err = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', (line) => err.push(line));
   const { forge, calls } = fakeForge(ghOptions);
-  const code = runAutoMerge(argv, r.project, { forge });
+  const code = runAutoMerge(argv, r.project, { forge, runHost: DELIVERS, session: SESSION });
   t.mock.restoreAll();
   return { code, out, err, calls };
 }
@@ -245,7 +251,7 @@ function runCommand(t, r, argv, status, ghOptions = {}) {
     calls.push(['mergeStatus', repo, n, host]);
     return typeof status === 'function' ? status() : status;
   };
-  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  const code = runAutoMergeCommand(argv, r.project, { forge: { ...forge, mergeStatus }, runHost: DELIVERS, session: SESSION, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   return { code, out, err, calls };
 }
 const OPEN = { state: 'open', merged: false, mergedAt: null, head: HEAD, autoMerge: null, queued: false };
@@ -1001,17 +1007,20 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
   const r = repo(t);
   r.record((state) => finished(state));
   const both = branches(LIFTED, LIFTED);
-  for (const file of ['.github/workflows/ci.yml', 'AGENTS.md', 'plugins/aidrian/lib/pr-auto-merge.mjs']) {
+  // `.github/workflows/ci.yml` stood in this list until the workflow carve-out: the old expectation encoded the defect,
+  // since the gate reads its verdict off the conclusions that file emits (project.mjs WORKFLOW_PATHS). The case below
+  // refuses it, and these are the paths the lift still releases.
+  for (const file of ['SKILL.md', 'AGENTS.md', 'plugins/aidrian/lib/pr-auto-merge.mjs']) {
     const result = run(t, r, ['7', '--json'], onStack(both, 'src/app.js', file));
     assert.deepEqual([result.code, json(result).reason, json(result).why], [0, null, null], file);
   }
   const one = { 'acme/notes@main:.aidrian/config.json': configText(LIFTED) };
-  assert.deepEqual(reasonOf(t, r, { files: one, view: { files: [{ path: '.github/workflows/ci.yml', changeType: 'MODIFIED' }] } }), [0, null], 'the base is the default branch: its one config');
+  assert.deepEqual(reasonOf(t, r, { files: one, view: { files: [{ path: 'AGENTS.md', changeType: 'MODIFIED' }] } }), [0, null], 'the base is the default branch: its one config');
 
   // A policy file of aidrian stays off, at any depth and in any case, beside guarded files the key lets through.
   const policyLine = (file) => `auto-merge off for #7: it changes ${JSON.stringify(file)}, a policy file of aidrian, which includeGuardedPaths never lets through`;
   for (const file of ['.aidrian/config.json', '.aidrian.json', 'apps/web/.aidrian/config.json', '.aidrian.local.json', 'wt/.AIDRIAN.LOCAL.JSON', 'apps/web/.aidrian.json', '.aidrian']) {
-    const result = run(t, r, ['7'], onStack(both, 'AGENTS.md', '.github/workflows/ci.yml', file));
+    const result = run(t, r, ['7'], onStack(both, 'AGENTS.md', 'SKILL.md', file));
     assert.deepEqual([result.code, result.out[0]], [1, policyLine(file)], file);
     assert.deepEqual(reasonOf(t, r, onStack(both, file)), [1, 'paths'], file);
   }
@@ -1190,6 +1199,39 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
   assert.equal(headPolicyProblem(null, { repo: 'acme/notes', head: HEAD }, { policy: JSON.parse(configText(LIFTED)), basePolicy: JSON.parse(configText(LIFTED)), policyFiles: [] }, [{ path: '.aidrian/config.json' }]), null, 'no lift, no read');
 });
 
+// The circular-trust refusal (acceptance test T6): the gate's whole verdict is the check conclusions, and
+// `.github/workflows` emits every one of them, so no key, branch, or lift may let a pull request merge a change to one
+// by the green it wrote for itself. Before this, `includeGuardedPaths: true` on both branches let a ci.yml merge
+// unattended, which is live on the plugin's own repository today.
+test('a fully green pull request that changes a workflow is refused under includeGuardedPaths, naming the workflow, before any check conclusion is read', (t) => {
+  // process-proof: the refusal is read over a real repository whose committed config lifts guarded paths, so "no check conclusion was read" is an observation of the whole command, not of one function.
+  const r = repo(t);
+  r.record((state) => finished(state));
+  const both = branches(LIFTED, LIFTED);
+  const CIRCULAR = (file) => `auto-merge off for #7: it changes ${JSON.stringify(file)}, a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through`;
+  for (const file of ['.github/workflows/ci.yml', '.github/actions/setup/action.yml', '.github/workflows', '.github/actions']) {
+    const result = run(t, r, ['7'], onStack(both, 'src/app.js', file));
+    assert.deepEqual([result.code, result.out[0]], [1, CIRCULAR(file)], file);
+    assert.deepEqual(reasonOf(t, r, onStack(both, file)), [1, 'paths'], file);
+  }
+  // Under both lifts too: `includePolicyFiles` releases the policy files, never a workflow.
+  const open = { ...LIFTED, includePolicyFiles: true };
+  const opened = run(t, r, ['7'], onStack(branches(open, open), '.github/workflows/ci.yml'));
+  assert.deepEqual([opened.code, opened.out[0]], [1, CIRCULAR('.github/workflows/ci.yml')], 'includePolicyFiles too');
+  // No check conclusion was read for the refusal: the gate read neither the pull request's checks nor the review trail
+  // that carries them, and asked for no user, tree, or comment either.
+  const refused = run(t, r, ['7', '--json'], onStack(both, '.github/workflows/ci.yml'));
+  // `changesOnto` is the keep-the-branch note's read of the open pull requests based on this one, no check conclusion.
+  const after = refused.calls.map(([call]) => call).filter((call) => !['change', 'repository', 'contents', 'changesOnto'].includes(call));
+  assert.deepEqual(after, [], `the gate read ${after.join(', ') || 'nothing'} past the two branches' configs`);
+  assert.deepEqual([json(refused).effective, json(refused).reason], [false, 'paths']);
+  // And the forbidden effect did not happen: the merging path refuses with no merge read and nothing merged.
+  const merging = runCommand(t, r, ['7', '--json'], () => assert.fail('the gate asked whether it merged'), onStack(both, '.github/workflows/ci.yml'));
+  assert.equal(merging.code, 1, 'the merging path refuses too');
+  assert.deepEqual(merging.calls.filter(([call]) => call === 'mergeStatus'), [], 'no merge status read');
+  assert.equal(JSON.parse(merging.out[0]).merge, undefined, 'and reported no merge');
+});
+
 test('includeGuardedPaths false, missing, or true on only one branch keeps a guarded path off (paths), with today\'s message', (t) => {
   const r = repo(t);
   r.record((state) => finished(state));
@@ -1225,7 +1267,8 @@ test('includeGuardedPaths is read from GitHub, never the working copy', (t) => {
   const lowered = repo(t, { working: { ...TEAM, includeGuardedPaths: false } });
   lowered.record((state) => finished(state));
   const both = branches(LIFTED, LIFTED);
-  assert.deepEqual(reasonOf(t, lowered, onStack(both, '.github/workflows/ci.yml')), [0, null], 'a working copy that sets it false does not lower it');
+  // A guarded path the lift releases, not a workflow: no branch and no key lifts a workflow (project.mjs WORKFLOW_PATHS).
+  assert.deepEqual(reasonOf(t, lowered, onStack(both, 'AGENTS.md')), [0, null], 'a working copy that sets it false does not lower it');
 });
 
 // The forge's files for a branch whose pointer file names `dir`, with that folder's config.json.
@@ -1567,7 +1610,11 @@ test('a project below the root reads its own auto-merge setting, and a file outs
   const lifted = { 'acme/notes@main:apps/web/.aidrian/config.json': configText(LIFTED) };
   const outside = run(t, r, ['7'], { files: lifted, view: { files: [{ path: 'apps/api/b.js', changeType: 'MODIFIED' }] } });
   assert.deepEqual([outside.code, outside.out[0]], [1, 'auto-merge off for #7: it changes "apps/api/b.js", outside this project\'s folder, which its review does not cover'], 'includeGuardedPaths never lifts the folder');
-  assert.deepEqual(reasonOf(t, r, { files: lifted, view: { files: [{ path: 'apps/web/.github/workflows/ci.yml', changeType: 'MODIFIED' }] } }), [0, null], 'its own guarded file, with the key on');
+  assert.deepEqual(reasonOf(t, r, { files: lifted, view: { files: [{ path: 'apps/web/.claude/settings.json', changeType: 'MODIFIED' }] } }), [0, null], 'its own guarded file, with the key on');
+  // Its own workflow folder is the exception the key never lifts, at the project root as at the repository root: this
+  // line read [0, null] before the carve-out, which is the defect it closes.
+  const ownWorkflow = run(t, r, ['7'], { files: lifted, view: { files: [{ path: 'apps/web/.github/workflows/ci.yml', changeType: 'MODIFIED' }] } });
+  assert.deepEqual([ownWorkflow.code, ownWorkflow.out[0]], [1, 'auto-merge off for #7: it changes "apps/web/.github/workflows/ci.yml", a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through']);
   assert.deepEqual(reasonOf(t, r, { files: lifted, view: { files: [{ path: 'apps/web/.aidrian/config.json', changeType: 'MODIFIED' }] } }), [1, 'paths'], 'never its own policy file');
   const named = pointing('main', 'tools/policy', TEAM, 'apps/web/');
   const below = (...changes) => ({ files: named, view: { files: changes, changedFiles: changes.length } });
@@ -1838,7 +1885,9 @@ function closing(t, { title = 'feat(export): add CSV export', body = 'Fixes ENG-
   };
   const out = [];
   const err = [];
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
+  // A session no Human attends, named: its hold is this checkout, as such a session's mark is, and its id is one a mark
+  // can be filed under, since the gate refuses a caller that proves none whatever its host.
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: DELIVERS, session: SESSION, runIssue, out: { log: (line) => out.push(line), error: (line) => err.push(line) } });
   const { reason = null, why = null, others } = out.length ? JSON.parse(out[0]) : {};
   return { code, out, err, calls, reason, why, others };
 }
@@ -1996,7 +2045,7 @@ test('closes: a session no mark names an issue for, and an attended one, read no
   r.record((state) => finished(state));
   const { forge, calls } = fakeForge();
   const out = [];
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => false, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, session: SESSION, runHost: DELIVERS, runIssue: () => TEAM_KEYS, out: { log: (line) => out.push(line), error: () => {} } }), 0);
   assert.ok(!calls.some((call) => call[0] === 'pull'), 'an attended session reads no closing words');
 });
 
@@ -2062,7 +2111,7 @@ function waived(t, r, { config = waiverConfig(), card = HEAD, run = undefined, u
     };
   }
   const reads = mark ? { mark } : { run: () => run, ...(closing ? { runIssue: () => closing.context } : {}) };
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, runHost, ...reads });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held: () => (unattended ? { root: r.dir } : null), runHost, session: SESSION, ...reads });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -2304,7 +2353,7 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   // A pull request of another repository than the one an unattended session works in is judged by nothing of this checkout.
   const out = [];
   const { forge } = fakeForge({ files: { 'acme/other@main:.aidrian/config.json': configText({ ...TEAM, allow: false }) }, view: { ...view, url: 'https://github.com/acme/other/pull/7' } });
-  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, out: { log: (line) => out.push(line) } }), 1);
+  assert.equal(runAutoMerge(['7', '--json'], r.project, { forge, held: () => ({ root: r.dir }), source: () => null, runHost: DELIVERS, session: SESSION, out: { log: (line) => out.push(line) } }), 1);
   const stray = JSON.parse(out[0]);
   assert.match(stray.why, /acme\/notes/u);
   assert.deepEqual(stray.others, [{ reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/other main)' }]);
@@ -2377,11 +2426,13 @@ test('the gate names the guarded paths only the config let through, on a pass an
   r.record((state) => finished(state));
   const both = branches(LIFTED, LIFTED);
   const line = (...files) => `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${files.map((each) => JSON.stringify(each)).join(', ')}`;
-  const changed = ['src/app.js', 'AGENTS.md', '.github/workflows/ci.yml'];
+  // `.github/workflows/ci.yml` was one of these three until the workflow carve-out: no lift lets a workflow through, so
+  // it is never named as let through either.
+  const changed = ['src/app.js', 'AGENTS.md', 'SKILL.md'];
   const pass = run(t, r, ['7'], onStack(both, ...changed));
-  assert.deepEqual([pass.code, pass.out], [0, ['auto-merge allowed for #7 at abcdef1, this check merges nothing: squash, delete the branch, keep the worktree', line('AGENTS.md', '.github/workflows/ci.yml')]]);
+  assert.deepEqual([pass.code, pass.out], [0, ['auto-merge allowed for #7 at abcdef1, this check merges nothing: squash, delete the branch, keep the worktree', line('AGENTS.md', 'SKILL.md')]]);
   const asJson = json(run(t, r, ['7', '--json'], onStack(both, ...changed)));
-  assert.deepEqual([asJson.guardedPathsLetThrough, 'others' in asJson], [['AGENTS.md', '.github/workflows/ci.yml'], false]);
+  assert.deepEqual([asJson.guardedPathsLetThrough, 'others' in asJson], [['AGENTS.md', 'SKILL.md'], false]);
   assert.deepEqual(runCommand(t, r, ['7'], { ...OPEN, merged: true, state: 'closed', mergedAt: 'now' }, onStack(both, 'AGENTS.md')).out.slice(1), [line('AGENTS.md')], 'and once merged');
   assert.equal(run(t, r, ['7'], onStack(both, 'src/app.js')).out.length, 1, 'none changed: the one line of before');
   // A refused policy file is never named as let through, beside a guarded path that is.

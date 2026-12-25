@@ -6,11 +6,12 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { sessionIdentity } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { commentBody, ROUND_CAP_FILED, SUBSTITUTE_LABEL } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { check as mergeCheck } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
-import { card, CHECKS, cliForge, configOf, HEAD, OLD, TEAM, trailOf } from './merge-trust-fixture.mjs';
+import { CHECKS, HEAD, OLD, SESSION, TEAM, card, cliForge, configOf, trailOf } from './merge-trust-fixture.mjs';
 
 export const URL = 'https://github.com/acme/notes/pull/7';
 export const ISSUE_URL = 'https://github.com/acme/notes/issues/9';
@@ -65,12 +66,15 @@ export const ROUTE = `run \`aidrian pr file-findings 7 --issue <issue> --head ${
 // The gate over the fixture's forge, with config `text` on both branches, `trail` as the review trail, and `files` the
 // changed paths; `unattended` whether no Human attends. The host confirms a judge's dispatch, as Claude Code's does.
 export const CONFIRMS = { name: 'claude-code', capabilities: { mergeGuard: true, judgeDispatch: true } };
-export function attendedGate(t, project, { text, trail, files = ['src/app.js'], unattended = false, comment = null, over = {} }) {
+// `session` is the one this process's environment names, as a real run's is, and the fixture's only when it names none:
+// a case that arranges a session id in the environment, such as a residual brief's reservation, must be gated as that
+// session, while the gate refuses a caller whose id it cannot read at all (pr-auto-merge.mjs, the `host` row).
+export function attendedGate(t, project, { text, trail, files = ['src/app.js'], unattended = false, comment = null, over = {}, session = sessionIdentity(process.env).session ?? SESSION }) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const forge = { ...cliForge(text, { trail, files }).forge, issue: (name, n) => (name === 'acme/notes' && n === 9 ? ISSUE : null), ...(comment ? { comment } : {}), ...over };
-  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, runHost: CONFIRMS });
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held: () => (unattended ? { root: project.root } : null), runHost: CONFIRMS, session });
   t.mock.restoreAll();
   // An error (exit 3) prints its line to stderr and nothing here.
   return { code, result: out.length ? JSON.parse(out.join('\n')) : {} };

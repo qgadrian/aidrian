@@ -34,6 +34,42 @@ export function promptCache(messages, session, lifetimes, now) {
   return { ttl, left: ttl - (now - at) };
 }
 
+// Whether this model's resolved window matches a figure OpenCode's built-in context caps write: a `claude` family at
+// exactly 432,000, or an OpenAI-capped model at one of Codex's own input ceilings with the context no higher than that
+// input plus the output. The plugin writes that context as `min(existing context, input + output)`, and as
+// `input + output` where the catalog gives no context at all, which OpenCode reads as unbounded.
+//
+// This is a value match and not provenance. OpenCode records none: each plugin writes numbers into `limit` and nothing
+// else (`limit={...p.limit,context:Nx}`, `limit={...U.limit,input:T,context:F}` in the 2.6.7 binary), and a model's
+// `limit` takes only `context`, `input` and `output`, so there is nowhere for an origin to live. A match therefore also
+// holds for a model whose own catalog window is already exactly 432,000, which the plugin skips, and for an operator
+// override that happens to use these figures with the plugin removed. The label says "matches" for that reason.
+//
+// A cap OpenCode took from a cost tier writes that tier's size, which matches only where the tier lands on one of the
+// two ceilings. docs/providers/opencode.md#built-in-context-caps.
+//
+// Returns null for no match, or { input }: the input ceiling the match is on, or null when the match is on the context
+// figure the row already shows. The caller names that figure, because for an OpenAI cap it is not the one on display.
+export const CLAUDE_CONTEXT_CAP = 432_000;
+export const OPENAI_INPUT_CAPS = [272_000, 500_000];
+// The identifiers OpenCode itself tests for a GPT model, so a listing it caps by ID with no family still matches:
+// its family regex and, for both the local and the upstream model ID, its ID regex.
+const GPT_FAMILY = /^gpt(?:-|$)/;
+const GPT_ID = /(^|[/.])gpt-/;
+const gptModel = (model) =>
+  GPT_FAMILY.test(model?.family ?? '') || GPT_ID.test(model?.id ?? '') || GPT_ID.test(model?.modelID ?? '');
+
+export function matchesContextCap(model) {
+  const { context, input = 0, output = 0 } = model?.limit ?? {};
+  const family = model?.family;
+  if (typeof family === 'string' && family.startsWith('claude') && context === CLAUDE_CONTEXT_CAP) return { input: null };
+  // OpenCode picks the Codex ceiling from the provider and the credential alone, so neither a missing family nor a
+  // `claude` one rules an OpenAI listing out. A Claude non-match falls through to here rather than ending the check.
+  const openai = model?.providerID === 'openai' || gptModel(model);
+  if (openai && OPENAI_INPUT_CAPS.includes(input) && context > 0 && context <= input + output) return { input };
+  return null;
+}
+
 // Match OpenCode's current turn, including completed compactions and reverts.
 export function contextUsage(messages, models, boundary) {
   for (const message of replies(messages, boundary)) {
@@ -53,7 +89,7 @@ export function contextUsage(messages, models, boundary) {
       const rate = cache.read * 100 / prompt;
       cached = rate >= 99 ? Math.floor(rate * 10) / 10 : Math.round(rate);
     }
-    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0 };
+    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
   }
 }
 
@@ -74,7 +110,13 @@ export function meterVisible(context, sessionTokens, cost) {
   return Boolean(context || sessionTokens || cost > 0);
 }
 
-export function tokenLabel({ tokens, capacity }) {
+// A window matching one of OpenCode's context caps says so, rather than passing for the model's own. It states the
+// match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
+// It also names the figure that matched whenever that is not the capacity on display: an OpenAI cap matches on
+// `limit.input`, which the row never shows, so the badge carries it and the capacity stays as it is.
+export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
-  return `${compact.format(tokens)}${total} tokens`;
+  const which = capMatch?.input ? `${compact.format(capMatch.input)} input ` : '';
+  const cap = capacity && capMatch ? ` · matches OpenCode's ${which}cap` : '';
+  return `${compact.format(tokens)}${total} tokens${cap}`;
 }

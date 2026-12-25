@@ -11,7 +11,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { heldElsewhere } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markFolder, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
-import { cliForge, configOf, forged, HEAD, repo } from './merge-trust-fixture.mjs';
+import { DELIVERS, HEAD, cliForge, configOf, forged, repo } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES } from './project-start-fixture.mjs';
 
 // A project run's issue session on Claude Code, whose sandbox denies it the main checkout: its attempt clone under the
@@ -68,7 +68,7 @@ function confinedSession(t) {
   const gate = () => {
     const out = [];
     anchorClones({ session, env: process.env, home });
-    const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
+    const code = runAutoMerge(['7', '--json'], projectAt(work), { forge, session, home, runHost: DELIVERS, out: { log: (line) => out.push(line), error: (line) => out.push(JSON.stringify({ error: line })) } });
     return { code, ...JSON.parse(out[0]) };
   };
   // What the mark alone tells the gate: why #7 of acme/notes is another repository's, and the closing words' context.
@@ -77,6 +77,8 @@ function confinedSession(t) {
   return { ...r, session, home, folder, work, state, build, mark, denied, gate, held, context };
 }
 const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
+
+
 
 test('the whole merge gate passes for an issue session denied the main checkout, on the repository its run pinned and no other', (t) => {
   if (skipAsRoot(t)) return;

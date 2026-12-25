@@ -21,7 +21,7 @@ import { defaultStateDir, findProject, projectCheckouts, stateDir } from '../plu
 import { GIT_VARS } from '../plugins/aidrian/lib/review/env.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { humanPrompts } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { dropPending, isAttended, liftAttended, MARK_AGE, markFolder, markPending, markUnattended, PENDING_AGE, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { dropPending, isAttended, issueHeld, liftAttended, MARK_AGE, markFolder, markPending, markUnattended, PENDING_AGE, provesSession, readUnattendedMark, UNPROVABLE_HOLD } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -701,4 +701,18 @@ test('a hold filed while the transcript is read keeps the session from being rec
   rmSync(path.join(marks, 'pending.feed001c-0000-4000-8000-00000000001c.json'));
   assert.equal(lift(issueSession, () => write(marks, `${issueSession.slice(0, 8)}.json`, { project: 'r1', issue: 'ENG-1' })), false, 'an issue mark');
   assert.equal(isAttended(issueSession, { env, home }), false);
+});
+
+// A merge-class reader must tell "no mark holds this session" from "this is no session id I can read": the second
+// proves nothing, and a process whose host variables were unset gives exactly that (pr-auto-merge.mjs holdOf).
+test('provesSession accepts only an id a mark can be filed under, and the unprovable hold is the unreadable mark\'s shape', () => {
+  for (const session of ['unattended-1', 'ses_1a2b3c', 'a'.repeat(64)]) assert.equal(provesSession(session), true, session);
+  for (const session of [null, undefined, '', ' ', 'with space', 'has/slash', '..', 'a'.repeat(200), 7, {}, ['s']]) {
+    assert.equal(provesSession(session), false, JSON.stringify(session) ?? String(session));
+    assert.equal(readUnattendedMark(session, { home: TEST_HOME }), null, 'and no mark reads for it, which is why a null answer proves nothing');
+  }
+  // The hold such a caller stands under is the one an unreadable mark gives: the most restrictive, and frozen.
+  assert.deepEqual(UNPROVABLE_HOLD, { root: null });
+  assert.equal(issueHeld(UNPROVABLE_HOLD), true, 'it counts as a session that may be working an issue');
+  assert.ok(Object.isFrozen(UNPROVABLE_HOLD));
 });

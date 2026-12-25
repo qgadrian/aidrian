@@ -24,7 +24,7 @@ import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, r
 import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
-import { BOT, card, CHECKS, cliForge, configOf, forged, HEAD, OLD, PAYMENTS, repo, TEAM, trailOf, treeOf } from './merge-trust-fixture.mjs';
+import { BOT, CHECKS, HEAD, OLD, PAYMENTS, SESSION, TEAM, card, cliForge, configOf, forged, repo, trailOf, treeOf } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES, OTHER, recordIssue, runFixture, STARTED } from './project-start-fixture.mjs';
 
 import { hookCall } from './hook-call.mjs';
@@ -52,12 +52,16 @@ const RECEIPT_TEXT = (short) => `<!-- codex-review-receipt:v1 -->\n\nCodex Revie
 const receipt = (short = HEAD.slice(0, 10), extra = {}) => ({ ...card(), id: 10, body: RECEIPT_TEXT(short), ...extra });
 const changing = (...paths) => ({ files: paths.map((each) => ({ path: each, changeType: 'MODIFIED' })), filesTotal: paths.length });
 
-function autoMerge(t, r, { unattended = true, ...options } = {}) {
+// `held` follows `unattended`, as the guard's `mark` does: a session no Human attends stands under a hold that names
+// its main checkout. The gate reads an unprovable session id as a hold it cannot read (pr-auto-merge.mjs holdOf), which
+// refuses before every check below, so a case about those checks says which hold it means.
+function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), ...options } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const { forge, calls } = cliForge(r.text, options);
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended });
+  // The host is named: the suite proves none, and the gate refuses a caller that proves no host (T7).
+  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -150,13 +154,43 @@ test('attended merges are unchanged: auto-merge reads no trail and needs no bot,
   assert.equal(attended.result.trust, undefined, 'no trust field off the trust reason');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
-  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true });
+  runAutoMerge(['7'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, unattended: () => true, held: () => ({ root: r.dir }), runHost: codex, session: SESSION });
   t.mock.restoreAll();
   assert.deepEqual(out, [`auto-merge off for #7 (trust: bot): ${NO_BOT}`, 'other refusals known so far, which may not be all: none'], 'the plain line names the reason and the half');
   const calls = [];
   assert.equal(merge(r, MERGE, { mark: null, trail: noBot(r), calls }), null);
   assert.equal(merge(r, 'gh pr merge 7 --auto', { mark: null }), null, '--auto stays the attended session`s to run');
   assert.deepEqual(calls, []);
+});
+
+// The circular-trust refusal (acceptance test T6), on the guard's side: the merge guard and `aidrian pr auto-merge`
+// judge paths by the one function (pr-auto-merge.mjs pathsProblem), so a workflow change that the gate refuses is
+// refused to a session's own `gh pr merge` too, with the team's lift committed on both branches.
+test('a workflow change is refused by the merge guard as by auto-merge, even under includeGuardedPaths on both branches', (t) => {
+  // process-proof: the guard and the gate judge the workflow change over one real repository whose committed config carries the lift, so both answers come from the branch text GitHub would serve.
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, includeGuardedPaths: true } } }));
+  r.record(forged());
+  const CIRCULAR = /it changes "\.github\/workflows\/ci\.yml", a workflow or action that produces the check conclusions this gate trusts, which includeGuardedPaths never lets through/u;
+  const workflow = trailOf(r.text, changing('.github/workflows/ci.yml'));
+  assert.match(merge(r, MERGE, { trail: workflow }) ?? '', CIRCULAR, 'the merge guard');
+  const gate = autoMerge(t, r, { trail: workflow, files: ['.github/workflows/ci.yml'] });
+  assert.deepEqual([gate.code, gate.result.reason], [1, 'paths'], 'auto-merge');
+  assert.match(gate.result.why, CIRCULAR, 'the same sentence');
+  // Narrow, for both: the lift still releases the other guarded paths it has always released.
+  const skill = trailOf(r.text, changing('SKILL.md'));
+  assert.equal(merge(r, MERGE, { trail: skill }), null, 'the merge guard lets a SKILL.md through');
+  assert.equal(autoMerge(t, r, { trail: skill, files: ['SKILL.md'] }).code, 0, 'auto-merge lets a SKILL.md through');
+
+  // R1-3: where the two part company. The guard reaches the path check through unattendedProblem, which runs only for a
+  // session no Human attends, and an attended merge is answered with no forge read at all (the case above this one
+  // pins that). So an attended session's own `gh pr merge` of a workflow change is not refused by the guard; the gate
+  // refuses it whoever attends the session, which is what the documentation now says.
+  const attendedCalls = [];
+  assert.equal(merge(r, MERGE, { mark: null, trail: workflow, calls: attendedCalls }), null, 'the guard answers an attended merge without judging its paths');
+  assert.deepEqual(attendedCalls, [], 'and reads nothing of the forge to do it');
+  const attendedGate = autoMerge(t, r, { unattended: false, trail: workflow, files: ['.github/workflows/ci.yml'] });
+  assert.deepEqual([attendedGate.code, attendedGate.result.reason], [1, 'paths'], 'the gate refuses the workflow for an attended session too');
+  assert.match(attendedGate.result.why, CIRCULAR, 'with the same sentence');
 });
 
 test('no record at all is no way around it: an unattended merge with none still needs the bot`s verdict', (t) => {
@@ -871,7 +905,7 @@ test('a project run`s driver whose run`s ledger cannot be read pins no repositor
   assert.match(guard ?? '', /^Blocked: no Human attends this session, and this merges pull request #7, but the repository it merges in cannot be told/u, 'by the default reader, from its driver mark');
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
-  const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home });
+  const code = runAutoMerge(['7', '--json'], r.project, { forge: cliForge(r.text, { trail: noBot(r) }).forge, session, home, runHost: codex });
   t.mock.restoreAll();
   const gated = JSON.parse(out.join('\n'));
   assert.deepEqual([code, gated.reason], [1, 'team']);
@@ -1064,7 +1098,7 @@ test('the merge guard holds the run\'s driver, whose mark names no issue, to the
     const text = JSON.stringify(fx.committed);
     const { forge } = cliForge(text, { trail: trailOf(text, { ...WIDGETS, ...over }) });
     const view = { ...forge.change(), url: WIDGETS.url };
-    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver });
+    const { code, result } = gateVerdict(['7', '--check'], fx.project, { forge: { ...forge, change: () => view }, session: DRIVER, home: fx.home, held: () => driver, runHost: codex });
     return [code, result.reason];
   };
   // The route of project-autopilot's references/merge-request.md: the gate and the guard let a clean pull request of its

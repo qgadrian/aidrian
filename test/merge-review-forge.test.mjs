@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
@@ -55,13 +56,15 @@ const changing = (...paths) => ({ files: paths.map((each) => ({ path: each, chan
 // `held` follows `unattended`, as the guard's `mark` does: a session no Human attends stands under a hold that names
 // its main checkout. The gate reads an unprovable session id as a hold it cannot read (pr-auto-merge.mjs holdOf), which
 // refuses before every check below, so a case about those checks says which hold it means.
-function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), ...options } = {}) {
+// `project` defaults to the fixture's, read when the fixture was made; a case that writes or removes the local file
+// after that passes a project read since, as the gate's own run reads one at its start.
+function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), project = r.project, ...options } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const { forge, calls } = cliForge(r.text, options);
   // The host is named: the suite proves none, and the gate refuses a caller that proves no host (T7).
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -466,12 +469,25 @@ test('for a session no Human attends, a committed github.autoMerge.default of "o
   const why = merge(r, MERGE, { trail: trailOf(r.text) }) ?? '';
   assert.match(why, /this machine has not opted in to auto-merge \(github\.autoMerge in \.aidrian\.local\.json/u, why);
   assert.match(why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, why);
+  // `aidrian pr auto-merge` must say the same of the same fixture, or a session is approved by the command and blocked
+  // by the guard, and project-stops.mjs acts on the approving answer. The two are asserted together for that reason.
+  const cli = autoMerge(t, r, { project: projectAt(r.dir) });
+  assert.deepEqual([cli.code, cli.result.reason], [1, 'local'], JSON.stringify(cli.result));
+  assert.match(cli.result.why, /this machine has not opted in \(github\.autoMerge in \.aidrian\.local\.json/u, cli.result.why);
+  assert.match(cli.result.why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, cli.result.why);
+  // A verdict stopped at an earlier row still reports this one as the merge would find it, so the secondary refusal in
+  // the `others` list reads the same attendance as the primary verdict; otherwise a reader of the list is told the
+  // machine opted in while `reason` says the team refused.
+  const stopped = autoMerge(t, r, { project: projectAt(r.dir), files: ['AGENTS.md'], trail: trailOf(r.text, changing('AGENTS.md')) });
+  assert.deepEqual([stopped.code, stopped.result.reason], [1, 'paths'], JSON.stringify(stopped.result));
+  assert.match(stopped.result.others.find(({ reason }) => reason === 'local')?.why ?? '', /this machine has not opted in \(github\.autoMerge in \.aidrian\.local\.json/u, JSON.stringify(stopped.result.others));
   // A machine that opted in merges, so the refusal is the absent word and nothing else of this configuration.
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
   assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+  assert.equal(autoMerge(t, r, { project: projectAt(r.dir) }).code, 0, 'and the command agrees on that too');
   // The Human's own attended run under the same team default and no local file is unchanged: the gate is on for it.
   rmSync(path.join(r.dir, '.aidrian.local.json'));
-  assert.equal(autoMerge(t, r, { unattended: false }).code, 0);
+  assert.equal(autoMerge(t, r, { unattended: false, project: projectAt(r.dir) }).code, 0);
 });
 
 test('a project run`s issue session merges only in the repository its run pinned, read from the run`s ledger', (t) => {

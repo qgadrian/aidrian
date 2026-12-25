@@ -90,7 +90,7 @@ import { loadConfig, resolveAutoMerge } from '../../config.mjs';
 import { forgeFor, isTrustedCommenter, repoIdentity } from '../../forges/index.mjs';
 import { knownPrefix } from '../../git.mjs';
 // A cycle (pr-auto-merge.mjs imports this file), benign while neither uses the other's exports as it loads.
-import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
+import { branchPolicies, changesRequested, headPolicyProblem, includesGuardedPaths, includesPolicyFiles, localFileOf, mergeSwitch, pathsProblem, refusingBranches, reviewProblem, startDocs, teamDefaultTail, trailDocs, trailPaths, trailPolicies, unreviewedLists, wholeTrail } from '../../pr-auto-merge.mjs';
 import { computeVerdict } from '../../pr-checks.mjs';
 import { feedbackHold } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
@@ -993,10 +993,7 @@ export function policyProblem({ trail, head, policies, base, prefix, docs, home,
   // resolveAutoMerge). The refusal names the team's default where that is what the machine was leaning on, so the
   // sentence says which file to write rather than which key the team already set.
   if (!resolveAutoMerge({ autoMerge: team }, local, { unattended: true }).effective) {
-    const leaned = local === 'unset' && team.default === 'on'
-      ? ', which a merge no Human asks for needs set on: the team\'s github.autoMerge.default of "on" is the team\'s permission for every machine, not this machine\'s consent to merge with nobody there'
-      : '';
-    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)}${leaned})`;
+    return `this machine has not opted in to auto-merge (github.autoMerge in ${localFileOf(home, from)}${teamDefaultTail(local, team)})`;
   }
   const github = policies.policy.github;
   if (!github.requiredChecks.length) return 'the default branch names no required checks (github.requiredChecks), so a check that has not registered would read as passed';

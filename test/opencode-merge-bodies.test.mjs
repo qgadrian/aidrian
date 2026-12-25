@@ -1,5 +1,6 @@
-// R1-1: a notice in front of the shared steps left the executable merge workflow in the text OpenCode receives, and
-// this host has no tool guard to stop the forge call that text describes. The remedy replaces the workflow, so these
+// R1-1: a notice in front of the shared steps left the executable merge workflow in the text OpenCode receives, and on
+// this host a tool guard stops the forge call that text describes only where the install turned tool guards on, which
+// are off until it does. The remedy replaces the workflow, so these
 // cases check the delivered body — what `skill.transform` hands the host, which the live catalog proof then observes
 // byte-for-byte on the real CLI — and not the installer's input, which is the gap the finding named.
 import '../scripts/test-state.mjs';

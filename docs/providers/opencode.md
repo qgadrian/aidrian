@@ -1388,9 +1388,10 @@ required fields or values other than nonblank strings. The context of a call no 
 refused when a script does not start, one not on disk when the call checks it included, and when it is made in code
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
 direct one. Neither refusal reads who called: a root session's own call is refused as a subagent's is, since a root
-session carries no agent and is the one caller that merges. A call can match several routes, so where one of them
-refused it in words, that refusal is what the caller reads, and the one for a script that did not start stands in only
-where nothing else refused.
+session carries no agent and is the one caller that merges. A code-mode call is refused before any route runs, so it
+is traced `codemode` whatever a route would have said. The refusal for a script that did not start comes after the
+routes answered, and a call can match several: where one of them refused it in words, that refusal is what the caller
+reads, and the startup refusal stands in only where nothing else refused.
 
 `sessionGuards: true` enables `SubagentStop`. The default remains root Stop alone.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections

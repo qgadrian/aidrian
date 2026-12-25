@@ -14,7 +14,9 @@ Both merge skills are offered so a session reads the correct refusal rather than
 refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
 delivered as a [replaced body](providers/opencode.md#attended-skills) that reads, reports and stops, with no
 merge step in it, no wait, and no merge command handed over, since that host has no tool guard that would stop
-one and neither body establishes that a merge is safe.
+one and neither body establishes that a merge is safe. Each runs fixed commands only, with no value substituted
+into any of them, so each answers for the pull request of the checkout it runs in and hands any other over to the
+Human as a command with a placeholder.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

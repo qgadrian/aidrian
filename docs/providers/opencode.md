@@ -2921,77 +2921,53 @@ read and when, and hand over no merge command at all — not even as text.
 A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
 deliberate, and smaller than a command printed without the checks that would justify it.
 
-- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge <url> --check --json` refuses on
-  OpenCode because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge
-  is impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
-  reports it, instead of improvising an answer or failing on a missing ID. The replaced body resolves the pull
-  request to a URL once and passes that URL to the gate, since a bare number resolves against `gh`'s default
-  repository, which in a checkout with a fork and an upstream need not be the one meant; it stops when the gate's
-  `pr`, `repo`, `head` or `base` is not the one asked about. It reports `reason` as returned — which may be
-  `team`, `local`, `paths` or another check that refuses before the host one — quotes `why` word for word, treats
-  `others` as optional (absent establishes nothing about the other checks; present means `othersComplete` is
-  `false`, so the list is never known to be complete), and takes no step from any of it or from `route`. It names
-  no head reviewed, signed off or eligible, because it reads neither a review outcome nor a sign-off record.
+- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge --check --json` refuses on OpenCode
+  because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
+  impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
+  reports it, instead of improvising an answer or failing on a missing ID. The replaced body runs that one fixed
+  command, reports `reason` as returned — which may be `team`, `local`, `paths` or another check that refuses
+  before the host one — quotes `why` word for word, treats `others` as optional (absent establishes nothing about
+  the other checks; present means `othersComplete` is `false`, so the list is never known to be complete), and
+  takes no step from any of it or from `route`. It names no head reviewed, signed off or eligible, because it
+  reads neither a review outcome nor a sign-off record.
   A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 - `pr-merge-when-green`: it reports the current check verdict once; the merge, confirm, cleanup and waiting
-  steps are not in the body at all. The same gate refusal applies, but step 0 would read it only as auto-merge being off, which does not stop a
-  run the Human asked for — which is why the body is replaced rather than annotated. It is read-only from
-  preflight on: a draft stays a draft, and marking it ready is the Human's step, named in the report, with no
-  product-feedback re-check or comment. **It does not wait.** The shared skill polls until the checks are final;
-  that loop is not in this body. Four review rounds each found a new defect in it — two deadlines compared
-  wrongly, two SHA reads whose agreement only one branch checked, an inconsistent lookup recipe — because a
-  shell loop written as prose inside Markdown is a program nothing runs and no test can exercise, which
-  [the working agreement](../working-agreement.md) rules out. So the body reads the verdict once with
-  `aidrian pr checks` (a number and `-R`, never a URL; it refuses a repository that is no remote of the
-  checkout), reports it, and names re-running the skill or watching the checks as the Human's next step.
-  The head is read either side of that one `--json` call, and both reads must succeed: when they differ, or
-  either fails, the verdict ties to no commit and the body says so — for a failing and a pending verdict exactly
-  as for a ready one, since one rule covers all of them and no branch can miss it. A waiting command the plugin
-  provides, with its own tests, is [a follow-up](#attended-skills), not prose in a body.
+  steps are not in the body at all. The same gate refusal applies, but the shared step 0 would read it only as
+  auto-merge being off, which does not stop a run the Human asked for — which is why the body is replaced rather
+  than annotated. It runs two fixed commands, `aidrian pr checks --json` and `aidrian pr auto-merge --check
+  --json`, and reports each as its own observation at its own moment. The checks call returns no commit, so its
+  verdict names no head; the gate returns the head it read. The body may not tie the two together, because
+  nothing establishes that they saw the same commit, and a branch can move and move back between them.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
-Both bodies also forbid opening the merge steps in their own base directory, its `references/`, or any other
-packaged file holding them. The entry's `path` stays the shared `SKILL.md` so that a skill's references resolve,
-which means the host names a base directory whose folder still holds the unreplaced steps; the prohibition is
-prose, and on this host nothing refuses such a read, so it is stated in both bodies and asserted in both.
+**Neither body builds a command, and that is the point.** Three of this slice's high-severity findings came from
+one construct: a body telling a model to assemble a shell command by interpolating a value. A session resolving
+identity from `git remote -v` put a credential in its own tool result; a session substituting a supplied pull
+request URL could pass `&`, or crafted shell syntax, straight to Bash. Guarding the interpolation was tried and
+did not reach the cause, so the construct is gone: every command in either body is fixed text, run character for
+character, and a case rejects any command block holding a placeholder or a shell expansion at all.
 
-**Neither body is a verdict on the checks, and neither re-check stands in for the other.** `aidrian pr auto-merge
---check` answers whether a session may merge unasked — team policy, the local opt-out, the paths rule, the review
-record, product feedback — and its check-related step compares configured check lists without reading live CI, so
-it can allow a pull request whose checks are pending or failing. `aidrian pr checks` is the only one of the two
-that reads live CI, and its verdict is stale as soon as anything moves. Both bodies say so, and tell the Human to
-run both, at the head they are about to merge. Describing the gate as "what judges eligibility" was wrong in an
-earlier round; it judges permission, not readiness.
-
-**The URL is the identity, and nothing resolves one.** Both bodies take the pull request's URL and nothing else,
-reading host, owner, name and number from the URL text with no command at all; given a number, a slug or no
-argument they report that the request names no repository on no host, ask for the URL, and stop.
-Two resolutions are forbidden outright. Reading the checkout's remotes is forbidden because `git remote -v`,
-`git remote get-url` and `git config --get remote.*` print fetch and push URLs in full, and an HTTPS remote can
-embed a token or a password, which would then sit in the session's tool result — a credential path introduced by
-an earlier attempt to resolve identity in prose, and removed rather than filtered. Letting `gh` choose is
-forbidden because without an argument it answers for the current branch in its own default repository, and
-`gh pr view --repo ...` with no argument is refused by `gh` outright (`argument required when using the --repo
-flag`, verified against gh 2.108.0). A bare `owner/repo` also names no host, and `aidrian pr checks` compares a
-bare value against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so every numbered
-`aidrian` call carries `-R <host>/<owner>/<repo>`.
-
-**One bracket over every read.** Each body reads the head, then everything else, then the head again. When the two
-differ, either is empty, or any read failed, the pull request moved while it was being read, and nothing is
-attributed to a commit — not the state, not the labels, not the base, not the gate's refusal, not the check
-verdict. One rule stated before the report governs every verdict, so no branch of a table can miss it, and the
-pinned SHA is defined only where the two reads agree.
-
-**Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept as
-a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary depends
-on, the file that must carry it, and the phrases that do, and a case fails when any invariant is unmet in a file it
-governs. Three rounds had moved text between notice and body, each caught only because some phrase happened to
-name the moved sentence, and two clauses left with no case failing at all. Because a list still only names what
-someone thought of, `bodies[id].delivered` records the SHA-256 of the delivered text — notice and body together —
-and any edit to either fails until a person reads the diff against the invariants and sets the new digest. The
-digest catches movement, not adequacy; the read it forces is the point.
+The consequence, stated rather than glossed: **both bodies now work only on the pull request of the checkout they
+run in**, because the commands take no argument. Asked about any other pull request, the session hands over the
+command with a placeholder for the Human to fill, and fills in nothing itself. Neither body reads the pull
+request's state, draft status, labels, mergeability or base any more — the `gh pr view` those came from was the
+last place a value was interpolated — so a closed, merged, blocked, conflicting or draft pull request looks the
+same to them as an open one, and both reports say the state was not read rather than implying it was fine.
+Validating a reference and reporting that state belong in a command the plugin ships, with cases where an
+ampersand in a URL is a test rather than a sentence; that is the next slice, named here rather than implied by a
+body that cannot do it safely.
+**Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept
+as a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary
+depends on, the file that must carry it, and the phrases that do, and a case fails by name when any invariant is
+unmet in a file it governs. Three rounds had moved text between notice and body, each caught only because some
+phrase happened to name the moved sentence, and two clauses left with no case failing at all. Because a list
+still only names what someone thought of, `bodies[id].delivered` records the SHA-256 of the delivered text —
+notice and body together — and any edit to either fails until a person reads the diff against the invariants and
+sets the new digest. The digest catches movement, not adequacy; the read it forces is the point. When an
+invariant is superseded, as the interpolation guards were by the rule against building commands at all, the entry
+that replaces it says which it replaces, so the index reads as a history rather than quietly shrinking.
 
 The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
 replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`
@@ -2999,7 +2975,9 @@ and `steps/` included, and those whose packaged files tell a session to follow s
 when one of them has none, so a future offered skill cannot ship an executable merge workflow to this host.
 A link is followed to the file it names, in either form the catalog uses — `../<skill>/SKILL.md` and
 `../<skill>/references/<file>.md` alike — since a link straight to another skill's reference reaches a fenced
-merge command in one step.
+merge command in one step, and a dotted name such as `merge.v2.md` counts. Every leading `../` is kept and the
+target is resolved relative to the file the link sits in, so a link written in a nested reference reaches the
+sibling it names rather than a path inside its own skill; a target outside the skills tree resolves to nothing.
 What it does not cover, stated rather than implied: a merge reached through a second following link, one a skill
 assembles at run time, and one given only in prose outside a command block. It is a check on packaged command
 blocks, not a proof that no path exists; the delivered-body cases and the catalog proof are what bound the

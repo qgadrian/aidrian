@@ -57,10 +57,10 @@ const skills = {
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: 'd1a559bb09225e4a04c2f7883f714600d8f3f25a8c8373046cce5552c63ed8be' },
+    delivered: '1eb27e73d93216c6a05fc3ff2b101f7a5d15962baedb3b71ea0794939a4bf967' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289',
-    delivered: '796db7c9243a020db0fb1e3d4f7bfe8bef95431d982251095eb826b2cd590672' },
+    delivered: 'ebf4428bfed4e912f68418a72cfe969147b304ca25716770d1e87ebfa26cc792' },
 };
 
 // Prose the host prepends to the skill body. Keep it clear of the loader tokens
@@ -87,24 +87,26 @@ generator, project checks and shipping requirements for rename or retirement.`,
   // these notices say. Each heads a replaced body (`bodies` above), so it describes the steps that follow it, and the
   // shared merge workflow is not among them. A project override replaces body and notice together.
   'pr-auto-merge': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
-Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge <url> --check --json\`
+Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge --check --json\`
 refuses here, and neither loading this skill nor following it makes a merge possible.
 The steps below replace the shared ones: they read, report, and stop, and none runs a writing command.
+They build no command: each one below is fixed text, run with nothing substituted into it. Never put a pull
+request reference, repository, host or SHA into a command; a copied link can carry shell syntax, and prose
+validates nothing. Asked about another, hand over the command with a placeholder, unfilled.
 They judge nothing. The gate answers about permission, never about readiness, and reads no live CI: never
-report it as the checks being green.
-Take the pull request's URL and nothing else, and never read this checkout's remotes to resolve one: their
-URLs can carry a credential into this session.
-Never call a head reviewed, signed off, approved or green.
+report it as the checks being green. The pull request reported is the one its answer names.
+Never read this checkout's remotes: their URLs can carry a credential into this session.
 This skill cannot merge on OpenCode and has no step that would.`,
   'pr-merge-when-green': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
 Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge --check --json\`
-refuses here. That refusal does not stop a run the Human asked for, with no tool guard here to stop it, so the
+refuses here. That refusal does not stop a run the Human asked for, with no tool guard to stop it, so the
 steps below replace the shared ones: the merge, confirm and cleanup steps are not in them.
-It does not wait either: a polling loop written as prose is a program nothing runs and no test checks, so
-this body reads the verdict once, reports it, and stops.
 Every command here reads. Nothing publishes: no \`gh pr merge\`, no \`gh pr ready\`, no push.
-Take the pull request's URL and nothing else; never read this checkout's remotes, since their URLs can carry
-a credential into this session.
+It does not wait: a polling loop written as prose is a program nothing runs, so it reads the verdict once,
+reports it, and stops.
+It builds no command: each one below is fixed text, run with nothing substituted into it. Never put a pull
+request reference, repository, host or SHA into one; a copied link can carry shell syntax.
+Never read this checkout's remotes: their URLs can carry a credential into this session.
 A check verdict is not eligibility, so hand over no merge command.
 This skill cannot merge on OpenCode and has no step that would.`,
 };

@@ -14,25 +14,27 @@ export function checkNotice(id, notice) {
   const merge = ['grants no authority', 'delivers no merge guard', 'replace the shared ones',
     'cannot merge on OpenCode and has no step that would'];
   const required = id === 'pr-auto-merge'
-    ? [...merge, 'aidrian pr auto-merge <url> --check --json', 'neither loading this skill nor following it makes a merge possible',
+    ? [...merge, 'aidrian pr auto-merge --check --json', 'neither loading this skill nor following it makes a merge possible',
       'none runs a writing command', 'They judge nothing',
       // R3-10: the gate answers about permission, not about CI, so no summary of it may stand in for a check verdict.
       'The gate answers about permission, never about readiness', 'reads no live CI',
-      'report it as the checks being green',
-      // R5-12 and R2-6: the URL is the identity, and no remote is read, so no credential can reach the host this way.
-      "Take the pull request's URL and nothing else", "never read this checkout's remotes to resolve one",
-      'URLs can carry a credential into this session',
-      'Never call a head reviewed, signed off, approved or green']
+      'report it as the checks being green', 'The pull request reported is the one its answer names',
+      // R6-14: no command is built from a value, so a copied link cannot reach a shell as syntax.
+      'They build no command', 'fixed text, run with nothing substituted into it',
+      'Never put a pull', 'a copied link can carry shell syntax', 'prose\nvalidates nothing',
+      // R5-12: no remote is read, so no credential reaches the session that way.
+      // "Never call a head reviewed..." left this notice when it was trimmed; the body still carries the stronger
+      // wording, pinned by the `judges nothing` invariant in test/opencode-merge-bodies.test.mjs.
+      "Never read this checkout's remotes", 'can carry a credential into this session']
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
-      'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
+      'no tool guard to stop it', 'the merge, confirm and cleanup steps are not in them',
       'Every command here reads', 'no `gh pr merge`', 'no `gh pr ready`', 'no push',
-      // Round 4: the loop is gone rather than corrected, and the notice says so.
-      'It does not wait', 'a polling loop written as prose is a program nothing runs and no test checks',
-      'reads the verdict once, reports it, and stops',
-      // R5-12.
-      "Take the pull request's URL and nothing else", "never read this checkout's remotes",
-      'URLs can carry\na credential into this session',
+      'It does not wait', 'a polling loop written as prose is a program nothing runs',
+      'reads the verdict once,\nreports it, and stops',
+      'It builds no command', 'fixed text, run with nothing substituted into it',
+      'a copied link can carry shell syntax',
+      "Never read this checkout's remotes", 'can carry a credential into this session',
       'A check verdict is not eligibility', 'hand over no merge command']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',

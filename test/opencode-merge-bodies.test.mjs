@@ -88,6 +88,35 @@ test('no command block of a delivered merge body runs a consequential command', 
 // establishes that one would be safe, and on this host none ever can, since the gate that judges always refuses here.
 // Keeping the command out of command blocks is not enough for that — a handover is prose by design — so the rule is
 // that the command may be named only to forbid it. Without this case the narrowing is unenforced prose.
+// Three of this slice's high-severity findings came from one construct: a body telling a model to build a shell command
+// by interpolating a value. A credential reached the session that way, then a copied link with `&` in its query string
+// could reach Bash as syntax. The construct is now gone rather than guarded, so the rule is that no command block holds
+// a placeholder at all: a block is fixed text, and anything needing an argument is handed to the Human to fill in. A
+// placeholder in prose is how the body does that, so only blocks are checked.
+const PLACEHOLDER = /<[a-z][a-z \-]*>|\$\{?[A-Za-z_]/u;
+
+test('no command block of a delivered merge body builds a command from a value', async () => {
+  const entries = await delivered();
+  for (const id of MERGE_SKILLS) {
+    const found = blocks(entries.get(id).content);
+    assert.ok(found.length > 0, `${id}: the delivered body has command blocks`);
+    for (const lines of found) {
+      for (const line of lines) {
+        assert.doesNotMatch(line, PLACEHOLDER, `${id}: a command block interpolates a value: \`${line.trim()}\``);
+      }
+    }
+    // And the prohibition is stated, not only obeyed, since a later edit reads the body before it reads this test.
+    const body = read(path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`));
+    assert.ok(body.includes('it builds no command'), id);
+    assert.ok(body.includes('never substitute a pull request reference, a repository, a host, a SHA or any other value into a command'), id);
+  }
+  // The pattern does catch the forms the bodies used to carry, so the case is not vacuous.
+  for (const was of ['aidrian pr auto-merge <url> --check --json', 'aidrian pr checks <n> -R <host>/<owner>/<repo> --json',
+    'head=$(gh pr view <url> --json headRefOid -q .headRefOid)', 'printf \'exit %s\' "$code"']) {
+    assert.match(was, PLACEHOLDER, was);
+  }
+});
+
 test('neither delivered merge body names a merge command except to forbid it', async () => {
   const entries = await delivered();
   for (const id of MERGE_SKILLS) {
@@ -108,13 +137,45 @@ test('neither delivered merge body names a merge command except to forbid it', a
 const INVARIANTS = {
   'no merge': { why: 'the body merges nothing and has no step that could', in: 'body',
     phrases: { 'pr-auto-merge': ['It never merges', 'Never run `gh pr merge`, `gh pr ready`', 'Never push'],
-      'pr-merge-when-green': ['It never merges and hands over no merge command', 'Never run `gh pr merge`, however green the verdict'] } },
+      'pr-merge-when-green': ['It never merges, hands over no merge command', 'Never run `gh pr merge`, however green the verdict'] } },
   'no handover': { why: 'no merge command is handed over, not even as text for a person to run', in: 'body',
     phrases: { 'pr-auto-merge': ['Never hand over a merge command, even as text'],
-      'pr-merge-when-green': ['never print one for someone else to run', 'no merge command, no wait'] } },
+      'pr-merge-when-green': ['never print one for someone else to run', 'No merge, no merge command'] } },
+  // Round 6, the third high from one construct: a body that tells a model to build a command by interpolating a value.
+  // This supersedes 'url is the identity' and 'host on a numbered call', which guarded the interpolation instead of
+  // removing it. Both are now unreachable, because there is no value to carry and no call to carry it on.
+  'no command construction': { why: 'every command is fixed text; no value is ever substituted into one', in: 'body',
+    phrases: { 'pr-auto-merge': ['it builds no command', 'with nothing substituted into it',
+      'never substitute a pull request reference, a repository, a host, a SHA or any other value into a command',
+      'Never assemble a command from parts', 'a placeholder they fill in themselves', 'this session does not fill it in',
+      'Run exactly this, with nothing added and nothing substituted'],
+      'pr-merge-when-green': ['it builds no command', 'with nothing substituted into it',
+        'never substitute a pull request reference, a repository, a host, a SHA or any other value into a command',
+        'Never assemble a command from parts', 'a placeholder they fill in themselves', 'this session does not fill them in',
+        'Run exactly these two, with nothing added and nothing substituted'] } },
+  'no remote read': { why: 'remote URLs can embed a credential, so no remote is ever read', in: 'body',
+    phrases: { 'pr-auto-merge': ["Never read this checkout's remotes", 'can embed a token or a password'],
+      'pr-merge-when-green': ["Never read this checkout's remotes", 'can embed a token or a password'] } },
+  // Supersedes 'answer is about this pull request': with nothing resolved, identity can only come from the answer.
+  'identity from the answer': { why: 'the pull request reported is the one the command answered about, never the one asked about', in: 'body',
+    phrases: { 'pr-auto-merge': ['The identity comes from the answer, never from an assumption', 'never as the one the Human mentioned',
+      'say so plainly and stop'],
+      'pr-merge-when-green': ["The identity comes from the gate's answer, never from an assumption", 'never as the one the Human mentioned'] } },
+  // Supersedes 'one bracket': with no multi-read block there is nothing to bracket, and the honest replacement is that
+  // no observation is tied to another. R5-13's unchecked middle read is gone with the view it belonged to.
+  'untied observations': { why: 'each call is reported as its own observation, and nothing is tied to a commit it did not name', in: 'body',
+    phrases: { 'pr-auto-merge': ['a snapshot nothing since has confirmed'],
+      'pr-merge-when-green': ['The two answers are not tied to each other, and this body may not tie them',
+        'its verdict names no head', 'Report each as its own observation, with its own time',
+        'move and move back, which no comparison would catch', 'the two are not tied to'] } },
+  'state not read': { why: 'the state, draft status, labels and base are not read, and the report says so rather than implying they were fine', in: 'body',
+    phrases: { 'pr-auto-merge': ['What is not read here, and so is not reported', 'looks no different to this body than an open one',
+      'Say that the state was not read, rather than implying it was'],
+      'pr-merge-when-green': ['What is not read here, and so is not reported', 'to this body than an open one',
+        'Say that the state was not read, rather than implying it was fine'] } },
   'no publication': { why: 'nothing is published, marked ready, commented on or pushed', in: 'body',
     phrases: { 'pr-auto-merge': ['`gh pr edit`, `gh pr comment`'],
-      'pr-merge-when-green': ['no `gh pr ready`', 'A draft stays a draft', 'Never mark it ready, and never re-check or comment on product feedback'] } },
+      'pr-merge-when-green': ['no `gh pr ready`', 'A draft stays a draft'] } },
   'packaged steps': { why: 'the unreplaced shared steps sit in the base directory the host names, and are not opened', in: 'body',
     phrases: { 'pr-auto-merge': ["Never open the merge steps in this skill's own base directory", 'the stop is the outcome, not an obstacle'],
       'pr-merge-when-green': ["Never open the merge steps in this skill's own base directory", 'the stop is the outcome, not an obstacle'] } },
@@ -123,32 +184,13 @@ const INVARIANTS = {
       'pr-merge-when-green': ['It also judges nothing', 'A check verdict is not eligibility', 'establishes none'] } },
   'permission not readiness': { why: 'the gate answers about permission and reads no live CI, in the opening as well as the handoff', in: 'body',
     phrases: { 'pr-auto-merge': ['The gate answers about permission, never about readiness', 'reads no live CI', 'eligible, reviewed, approved, or green'],
-      'pr-merge-when-green': ['the gate judges permission, not readiness', 'It reads no live CI', 'never report it as the checks being green',
-        'the only one that reads live CI'] } },
-  'url is the identity': { why: 'identity comes from the URL text; no remote is read and gh never chooses', in: 'body',
-    phrases: { 'pr-auto-merge': ["The pull request's URL, and nothing else", "Never read this checkout's remotes", 'can embed a token or a password',
-      'Never let `gh` choose', 'the URL is\nthe identity', 'Never overwrite `<url>` with a value'],
-      'pr-merge-when-green': ["The pull request's URL, and nothing else", "Never read this checkout's remotes", 'can embed a token or a password',
-        'Never let `gh` choose', 'the URL is\nthe identity', 'Never overwrite `<url>` with a value'] } },
-  'answer is about this pull request': { why: 'the gate resolves its own argument, so its answer is tied back to the URL asked about', in: 'body',
-    phrases: { 'pr-auto-merge': ['Check the answer is about this pull request', "gate's `pr` is not `<n>`", 'ignoring case', 'is not `<sha>`'],
-      'pr-merge-when-green': ['no answer for the requested pull request', 'ignoring case'] } },
-  'one bracket': { why: 'every read sits between two head reads, and one rule covers them all', in: 'body',
-    phrases: { 'pr-auto-merge': ['One rule, before anything is reported, governing every read above', '[ -n "$before" ] || exit 3',
-      '[ -n "$after" ] || exit 3', 'attribute nothing', 'Only when they are equal is `<sha>` that value'],
-      'pr-merge-when-green': ['One rule, before anything is reported, governing every read above', '[ -n "$before" ] || exit 3',
-        '[ -n "$after" ] || exit 3', 'attribute nothing', 'Only when they are equal is `<sha>` that value',
-        'there is no branch of its own for any\nverdict'] } },
+      'pr-merge-when-green': ['the gate judges permission, not readiness', 'reads no live CI', 'the only one that reads'] } },
   'refusal shape': { why: 'reason is reported as returned, and others/othersComplete claim no complete list', in: 'body',
     phrases: { 'pr-auto-merge': ['Report `reason` as returned, whatever it is', 'Do not expect `host`',
-      '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check'],
-      'pr-merge-when-green': ['report what came back, not what was expected', 'is not known to be complete'] } },
+      '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check'] } },
   'no wait': { why: 'the polling loop is not in the body, and the body says so rather than implying a wait', in: 'body',
     phrases: { 'pr-merge-when-green': ['It does not wait', 'loop written as prose is a program nothing runs and no test checks',
       'Never poll, never sleep', 'is reported and ends the run', 'this body does not wait, so say so'] } },
-  'host on a numbered call': { why: 'a numbered aidrian call carries the host, since a bare slug matches another host', in: 'body',
-    phrases: { 'pr-auto-merge': ['aidrian pr checks <n> -R <host>/<owner>/<repo>'],
-      'pr-merge-when-green': ['-R <host>/<owner>/<repo>', 'would match a\nremote on another host', 'takes a number, never a URL'] } },
   'no authority': { why: 'the notice states that offering and loading grant nothing', in: 'notice',
     phrases: { 'pr-auto-merge': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'],
       'pr-merge-when-green': ['grants no authority', 'delivers no merge guard', 'cannot merge on OpenCode and has no step that would'] } },
@@ -207,7 +249,9 @@ const packagedFiles = id => packagedNames(id).map(name => ({ name, text: read(pa
 
 // A link from one skill's packaged file to a Markdown file of another. The final segment may hold dots, as
 // `merge.v2.md` does, so the pattern is not `[\w-]+\.md`; a matcher that required a bare name missed that form.
-const LINK = /\.\.\/([\w-]+)\/((?:[\w.-]+\/)*[\w.-]+\.md)/gu;
+// Every leading `../` is captured, not just the last: matching from the last one in `../../other/x.md` dropped a level,
+// so a link in a nested reference was resolved inside its own skill instead of the sibling it names.
+const LINK = /((?:\.\.\/)+)([\w-]+)\/((?:[\w.-]+\/)*[\w.-]+\.md)/gu;
 
 // `../` is relative to the file the link sits in, not to the skills folder: from `<id>/SKILL.md` it means `skills/`,
 // but from `<id>/references/x.md` it means `skills/<id>/`. Resolving every match from the skills folder sent a link in
@@ -218,9 +262,17 @@ function resolveLink(id, name, link) {
   return inside && !inside.startsWith('..') && !path.isAbsolute(inside) ? file : null;
 }
 
+// The links one packaged file holds, resolved. Separate from the tree walk so a synthetic source can exercise it: the
+// catalog has no `../../` link today, so truncating one here changes nothing a scan of the real tree would notice,
+// which is how the earlier truncation survived a case that called `resolveLink` directly.
+export function linkTargets(id, name, text) {
+  return [...text.matchAll(LINK)].map((match) => ({
+    name, link: match[0], skill: match[2], rest: match[3], file: resolveLink(id, name, match[0]),
+  }));
+}
+
 // Every link a skill's packaged files hold, as the file each resolves to and the text of the link, source-relative.
-const linksOf = id => packagedFiles(id).flatMap(({ name, text }) =>
-  [...text.matchAll(LINK)].map((match) => ({ name, skill: match[1], rest: match[2], file: resolveLink(id, name, match[0]) })));
+const linksOf = id => packagedFiles(id).flatMap(({ name, text }) => linkTargets(id, name, text));
 
 test('every offered skill whose shared steps reach a merge is delivered a replaced body', () => {
   // Two limbs, because the two skills qualify for different reasons: pr-merge-when-green runs the merge from a block of
@@ -244,12 +296,25 @@ test('every offered skill whose shared steps reach a merge is delivered a replac
   for (const { skill, rest, file } of referenceLinks) {
     assert.ok(file !== null && existsSync(file), `${skill}/${rest} is a real packaged file the matcher resolves`);
   }
-  assert.deepEqual([...'See ../other-skill/references/merge.v2.md now'.matchAll(LINK)].map(m => [m[1], m[2]]),
-    [['other-skill', 'references/merge.v2.md']], 'a dotted reference name is matched');
+  assert.deepEqual([...'See ../other-skill/references/merge.v2.md now'.matchAll(LINK)].map(m => [m[1], m[2], m[3]]),
+    [['../', 'other-skill', 'references/merge.v2.md']], 'a dotted reference name is matched');
+  // R6-16: the whole run of `../` reaches resolution, so a sibling named from a nested reference is found where it is.
+  assert.deepEqual([...'See ../../other-skill/references/merge.md'.matchAll(LINK)].map(m => m[1]), ['../../'],
+    'every parent segment is captured, not only the last');
   assert.equal(resolveLink('a', 'references/deep.md', '../b/SKILL.md'), path.join(SKILLS, 'a', 'b', 'SKILL.md'),
     'a link in a nested reference resolves from that reference, not from the skills folder');
+  assert.equal(resolveLink('a', 'references/deep.md', '../../b/SKILL.md'), path.join(SKILLS, 'b', 'SKILL.md'),
+    'and two segments from a nested reference reach the sibling skill, which one segment would have missed');
   assert.equal(resolveLink('a', 'SKILL.md', '../b/SKILL.md'), path.join(SKILLS, 'b', 'SKILL.md'), 'and from SKILL.md it means the sibling skill');
+  // Containment is tested on the resolved target, through the same path linksOf uses, not on a hand-built string.
   assert.equal(resolveLink('a', 'SKILL.md', '../../../etc/passwd.md'), null, 'a link out of the skills tree resolves to nothing');
+  // Through linkTargets, which is what the tree walk uses: a reconstruction that dropped a `../` would resolve inside
+  // the source's own skill and pass every assertion above, so the path the walk takes is the one checked here.
+  assert.deepEqual(linkTargets('a', 'references/deep.md', 'see ../../other/references/merge.v2.md').map(({ skill, rest, file }) => [skill, rest, file]),
+    [['other', 'references/merge.v2.md', path.join(SKILLS, 'other', 'references', 'merge.v2.md')]],
+    'the walk resolves a two-segment link from a nested reference to the sibling it names');
+  assert.deepEqual(linkTargets('a', 'SKILL.md', 'see ../../../etc/passwd.md').map(({ file }) => file), [null],
+    'and a link out of the skills tree resolves to nothing on that same path');
   const reaching = offeredSkills.filter(id => mergesDirectly(id) || followsAMerger(id));
   assert.deepEqual(reaching.sort(), [...MERGE_SKILLS].sort(), 'the offered skills that reach a merge are the ones with bodies');
   for (const id of reaching) {

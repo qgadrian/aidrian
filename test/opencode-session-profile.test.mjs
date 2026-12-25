@@ -501,6 +501,40 @@ test('saving a profile asks where to use it, and Not now only keeps it', async (
   }
 });
 
+test('an unreadable personal preference refuses instead of asking the host for the team model', async t => {
+  const config = join(directory, '.aidrian/config.json');
+  const local = join(directory, '.aidrian.local.json');
+  const team = { model: 'openai/gpt-6.3-astra', effort: 'high' };
+  const personal = { model: 'openai/gpt-6.3-astra', effort: 'low' };
+  const pins = agents => ({ version: 1, models: { opencode: { agents } } });
+  t.after(() => {
+    writeFileSync(config, JSON.stringify({ version: 1 }));
+    rmSync(local, { force: true });
+  });
+  writeFileSync(config, JSON.stringify(pins({ 'harness-mechanic': team })));
+  // process-proof: the project helper must read both preference files from this checkout on every run.
+  const applied = async () => {
+    const state = fixture({ model: plan.model });
+    await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'inherit', 'session']).run();
+    return state;
+  };
+  writeFileSync(local, JSON.stringify(pins({ 'harness-mechanic': personal })));
+  const good = await applied();
+  assert.deepEqual(good.alerts, []);
+  assert.deepEqual(good.stored.metadata.aidrianModels[worker], personal);
+  for (const content of [JSON.stringify(pins({ 'harness-mechanic': personal })).slice(0, -3), '']) {
+    writeFileSync(local, content);
+    const state = await applied();
+    assert.match(state.alerts[0]?.message ?? '', /Cannot resolve project models/u,
+      `an unreadable ${JSON.stringify(content)} must refuse`);
+    assert.deepEqual(state.calls, []);
+    assert.equal(state.stored.metadata, undefined);
+    const event = { agent: coordinator, tool: 'subagent', sessionID: state.stored.id, input: { agent: worker } };
+    await applyChoices({ session: { get: async () => state.stored } }, event, readCatalog());
+    assert.equal(event.input.model, undefined, 'no dispatch may reach the team model after a failed read');
+  }
+});
+
 test('a native role with an empty prompt is never offered, and a confirmed one that empties is refused by name', async () => {
   const role = { id: 'translator', mode: 'subagent', hidden: false, permissions: [], system: 'Read.' };
   const agents = [role, { ...role, id: 'reader', system: ' \n' }, { ...role, id: 'host-prompt', system: undefined }];

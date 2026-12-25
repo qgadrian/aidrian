@@ -1823,7 +1823,9 @@ A value equal to the agent file's changes nothing.
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
 | `opencode` | `provider/model` in [coordinated sessions](providers/opencode.md#coordinated-sessions-and-personal-settings) | variant ID supported by that model, such as `low` |
 
-For OpenCode, configuration loading checks for non-empty strings. Coordinated launch checks
+For OpenCode, configuration loading checks for non-empty strings. A `config.json` or
+`.aidrian.local.json` that is there but cannot be read, parsed, or used refuses the whole
+selection, so the team value never stands in for an unread personal one. Coordinated launch checks
 the resolved model and variant against the live catalogue. The optional coordinator applies
 choices to fresh direct specialist calls. Ordinary Build and Plan calls keep native behaviour.
 The installed native role can supply a model ahead of team defaults; see the linked setup guide.

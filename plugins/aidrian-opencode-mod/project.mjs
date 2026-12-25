@@ -11,7 +11,8 @@ try {
   if (process.argv[2] === '--identity') console.log(JSON.stringify({ identity }));
   else {
     const loaded = project && loadConfig(project);
-    if (loaded?.errors.length) throw new Error();
+    // A preference file that is there but unread must refuse, never fall back to the team or host default.
+    if (project?.errors.length || loaded?.errors.length) throw new Error();
     const roles = projectRoles(JSON.parse(process.argv[2]), loaded?.config.models.opencode.agents, project?.localModels?.opencode?.agents);
     const product = quorumRoles('product', (loaded?.config ?? DEFAULTS).quorum);
     const catalog = readCatalog();

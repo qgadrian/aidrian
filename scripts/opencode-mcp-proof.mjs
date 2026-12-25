@@ -46,8 +46,12 @@ export function verifyEnforcement({ innerOnly, events, results, received, trace 
   const [before, after, repaired] = JSON.parse(readFileSync(fixture, 'utf8')).events;
   const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
   const key = (entry) => JSON.stringify(entry);
-  const optional = new Set((innerOnly ? [after, { ...outer, hook: 'execute.after' }] : []).map(key));
-  assert.deepEqual(events.filter((entry) => !optional.has(key(entry))), [outer, ...(innerOnly ? [before] : []), repaired]);
+  // Each after callback is optional, since its delivery for a refused call is unconfirmed, but it is allowed at most
+  // once and only where the host would deliver it: the inner call's before it, then the wrapper's, between the two
+  // before callbacks and the repaired call. The sequence is checked whole, so a repeat or a misplaced one fails.
+  const optional = innerOnly ? [after, { ...outer, hook: 'execute.after' }] : [];
+  const delivered = optional.filter((entry) => events.some((seen) => key(seen) === key(entry)));
+  assert.deepEqual(events, [outer, ...(innerOnly ? [before] : []), ...delivered, repaired]);
   assert.equal(standardToolName(repaired.tool, infoRead(repaired.info)), null);
   assert.equal(standardToolName(before.tool, infoRead(before.info)), standard);
   assert.deepEqual(received, [], 'unexpected MCP tools/call');

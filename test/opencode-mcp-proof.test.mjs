@@ -29,8 +29,8 @@ test('a probe nested under an aidrian project shadows its tracker, telemetry and
 });
 
 // The inner-only shape is the one the bridge's code implies for a refused code-mode call, not a recorded run
-// (scripts/opencode-mcp-proof.mjs): the verifier must reject the old successful shape, and accept the refusal with or
-// without the after-call callbacks, whose delivery for a refused call is unconfirmed.
+// (scripts/opencode-mcp-proof.mjs): the verifier must reject the old successful shape, and accept the refusal with each
+// after-call callback, whose delivery for a refused call is unconfirmed, present or absent in its own place alone.
 test('the bridge blocks the wrapper, and refuses the inner code-mode call in the inner-only run too', () => {
   const outer = { hook: 'execute.before', tool: 'execute', codemode: false, info: { name: 'execute', options: {} } };
   const denied = JSON.stringify({ error: { message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } });
@@ -54,7 +54,17 @@ test('the bridge blocks the wrapper, and refuses the inner code-mode call in the
       { results: [proof.results[0], { tool_call_id: 'call_1', content: '{"error":{"message":"unrelated"}}' }] },
     ]) assert.throws(() => verifyEnforcement({ ...proof, ...change }), assert.AssertionError);
   }
+  const outerAfter = { ...outer, hook: 'execute.after' };
   verifyEnforcement({ ...inner, events: [outer, events[0], events[2]] });
+  verifyEnforcement({ ...inner, events: [outer, events[0], events[1], events[2]] });
+  verifyEnforcement({ ...inner, events: [outer, events[0], outerAfter, events[2]] });
+  // An after callback is optional, not free: each comes at most once, and only where the host would deliver it.
+  for (const sequence of [
+    [outer, events[1], outerAfter, events[0], events[2]],
+    [outer, events[0], events[1], outerAfter, events[2], events[1]],
+    [outer, events[0], events[1], events[1], outerAfter, events[2]],
+    [outer, events[0], outerAfter, events[1], events[2]],
+  ]) assert.throws(() => verifyEnforcement({ ...inner, events: sequence }), assert.AssertionError, JSON.stringify(sequence.map(e => e.hook + ' ' + e.tool)));
   assert.throws(() => verifyEnforcement({ ...inner, received: ['control'] }), assert.AssertionError);
   assert.throws(() => verifyEnforcement({ ...inner, trace: full.trace }), assert.AssertionError);
   assert.throws(() => verifyEnforcement({ ...inner, results: [{ tool_call_id: 'call_0', content: 'inert-probe-complete' }, full.results[1]] }), assert.AssertionError);

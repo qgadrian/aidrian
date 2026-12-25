@@ -3361,9 +3361,16 @@ the ref is pruned between the lookup and the diff, the command exits 2 rather th
 protection: a lookup that failed is not a branch without a copy, which has nothing unpushed to protect. A copy git
 reports as broken is a branch without one, by the rule above, so the selection is the one the integration branch gives
 on its own, and under a cap a test of an already-pushed commit can take the place of an unpushed one there.
-The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
-runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
-Which files it left out is the difference between `--list` and `--list --all`.
+The command never leaves one out in silence, and never only by number: the line that names the base says how many it
+left to CI and that `--all` runs every one, in the run line on stdout and under `--list` on stderr; then a block on
+stderr, in both forms, names every one of them, one file per line, under
+`aidrian test changed: left to CI (testing.changedLimit <limit>):`. stdout carries none of those names, so under
+`--list` it stays the file list a caller passes to a runner, and in the run form the line that names the command.
+Every left-out name is printed, however many there are: the question a reader of a capped exit 0 has is whether the test
+that covers the line they just wrote is among the ones the run never exercised, and a count, or a list cut at some
+number of names, answers that for every file but the one they are looking for. The limit already keeps every file the
+change edits and every one the unpushed part selects, so each name in the block is a test of the change that this run
+did not exercise, whichever commit of the branch selected it.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

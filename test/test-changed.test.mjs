@@ -57,7 +57,11 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   // So a --base that has moved on names the commit the comparison runs from, its fork point, and not that branch's tip.
   assert.equal(changeBase(dir, { base: 'base' }), changeBase(dir, { base: 'HEAD' }), 'the base a run names is the base it used');
   // Every list says how many files it holds and the base it was read against, on stderr, so stdout stays the list alone.
-  const counted = (tests, rest = '') => new RegExp(`^aidrian test changed: ${tests} test file\\(s\\) against \\w+${rest.replace(/[().]/gu, '\\$&')}\\n$`, 'u');
+  // `left` is the block that names every file the limit held back, which follows the counted line on stderr; with none
+  // held back the line is the whole of stderr, so the regular expression stays anchored at its end.
+  const quoted = (text) => text.replace(/[().]/gu, '\\$&');
+  const leftOut = (...files) => `aidrian test changed: left to CI \\(testing\\.changedLimit \\d+\\):\\n${files.map(quoted).join('\\n')}\\n`;
+  const counted = (tests, rest = '', left = '') => new RegExp(`^aidrian test changed: ${tests} test file\\(s\\) against \\w+${quoted(rest)}\\n${left}$`, 'u');
   const first = await changed('--list');
   assert.deepEqual([first.status, first.stdout], [0, 'test/new.test.mjs\ntest/setup.test.mjs\n']);
   assert.match(first.stderr, counted(2));
@@ -110,11 +114,19 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   const note = '1 more touch the change and are left to CI (testing.changedLimit 1), --all runs them';
   const capped = await changed('--list');
   assert.deepEqual([capped.status, capped.stdout], [0, 'test/helper.mjs\ntest/served.test.mjs\n']);
-  assert.match(capped.stderr, counted(2, `; ${note}`), 'the list never leaves a file out in silence');
-  assert.match((await changed()).stdout, new RegExp(`^aidrian test changed: 2 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/helper\\.mjs test/served\\.test\\.mjs$`, 'mu'));
+  // Which file, not only how many: a reader of a capped exit 0 must see whether the test that covers their own change is
+  // among the ones the run never exercised, without running the command twice and diffing the two lists.
+  const named = 'aidrian test changed: left to CI (testing.changedLimit 1):\ntest/linked.test.mjs\n';
+  assert.match(capped.stderr, counted(2, `; ${note}`, leftOut('test/linked.test.mjs')), 'the list names the file it left out, and never in silence');
+  assert.ok(!capped.stdout.includes('test/linked.test.mjs'), 'and stdout stays the file list a runner is given');
+  const capRun = await changed();
+  assert.match(capRun.stdout, new RegExp(`^aidrian test changed: 2 test file\\(s\\) against \\w+; ${note.replace(/[().]/gu, '\\$&')}: true test/helper\\.mjs test/served\\.test\\.mjs$`, 'mu'));
+  assert.ok(capRun.stderr.includes(named), 'the run form names it too, on stderr, where stdout is the line that names the command');
+  assert.ok(!capRun.stdout.includes('test/linked.test.mjs'), 'and never in the command the run line names');
   const all = await changed('--list', '--all');
   assert.deepEqual([all.status, all.stdout], [0, 'test/helper.mjs\ntest/linked.test.mjs\ntest/served.test.mjs\n']);
   assert.match(all.stderr, counted(3), '--all leaves none out, and says so by naming no more');
+  assert.ok(!all.stderr.includes('left to CI'), 'and names none as left out');
   config([], { changedCommand: 'c8 node --test' });
   // As a tracked folder that a file replaced looks to git until its removal is staged: a listed path below a file.
   const listing = (args, cwd, options) => {
@@ -192,7 +204,8 @@ test("with no --base the change is read against the integration branch, not the 
   };
   const one = await limited(1);
   assert.deepEqual([one.status, one.stdout], [0, 'test/late.test.mjs\n'], 'the one slot goes to the test the next push adds, not the pushed one it ranks level with');
-  assert.match(one.stderr, /^aidrian test changed: 1 test file\(s\) against \w+; 1 more touch the change and are left to CI \(testing\.changedLimit 1\), --all runs them\n$/u);
+  // And it names the test it left to CI: the pushed commit's, so a reader sees that the run covered the next push alone.
+  assert.match(one.stderr, /^aidrian test changed: 1 test file\(s\) against \w+; 1 more touch the change and are left to CI \(testing\.changedLimit 1\), --all runs them\naidrian test changed: left to CI \(testing\.changedLimit 1\):\ntest\/early\.test\.mjs\n$/u);
   const two = await limited(2);
   assert.deepEqual([two.status, two.stdout], [0, 'test/early.test.mjs\ntest/late.test.mjs\n'], 'and the pushed commit\'s test takes the next slot, where there is one');
   assert.match(two.stderr, /^aidrian test changed: 2 test file\(s\) against \w+\n$/u, 'nothing left out, so the line names none');
@@ -583,15 +596,21 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
   assert.deepEqual(Object.fromEntries(ranks), { 'test/z.test.mjs': 0, 'test/call-args.test.mjs': 1, 'test/a.test.mjs': 2, 'test/caller.test.mjs': 2, 'test/aa.test.mjs': 3, 'test/call-setup.mjs': 1, 'test/helper.mjs': 2 });
   const kept = (limit, also = []) => closestTests(ranks, also, limit);
   const others = ['test/call-setup.mjs', 'test/helper.mjs'];
-  assert.deepEqual(kept(2), { tests: ['test/call-args.test.mjs', ...others, 'test/z.test.mjs'], total: 7 }, 'a file not named as a test runs and takes no place');
+  assert.deepEqual(kept(2), { tests: ['test/call-args.test.mjs', ...others, 'test/z.test.mjs'], total: 7, left: ['test/a.test.mjs', 'test/aa.test.mjs', 'test/caller.test.mjs'] }, 'a file not named as a test runs and takes no place');
   assert.deepEqual(kept(3).tests, ['test/a.test.mjs', 'test/call-args.test.mjs', ...others, 'test/z.test.mjs']);
-  assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', ...others, 'test/rule.test.mjs', 'test/z.test.mjs'], total: 8 }, 'past the limit too');
-  assert.deepEqual(closestTests(ranked(['test/helper.mjs']), [], 1), { tests: ['test/aa.test.mjs', 'test/helper.mjs'], total: 2 }, 'an edited helper brings a test that uses it');
-  for (const limit of [0, 7, 50]) assert.equal(kept(limit).tests.length, 7, `limit ${limit}`);
+  // What it held back, by name, is what the run must print: the selection and `left` together are every file the change
+  // touched, so a reader of a capped run sees the ones it never exercised instead of counting them.
+  for (const limit of [1, 2, 3, 6]) {
+    assert.deepEqual([...kept(limit).tests, ...kept(limit).left].sort(), [...ranks.keys()].sort(), `limit ${limit}: the two lists are the whole change`);
+    assert.deepEqual(kept(limit).left.filter((file) => ranks.get(file) === 0), [], `limit ${limit}: a file the change edits is never among them`);
+  }
+  assert.deepEqual(kept(1, ['test/aa.test.mjs', 'test/rule.test.mjs']), { tests: ['test/aa.test.mjs', ...others, 'test/rule.test.mjs', 'test/z.test.mjs'], total: 8, left: ['test/a.test.mjs', 'test/call-args.test.mjs', 'test/caller.test.mjs'] }, 'past the limit too');
+  assert.deepEqual(closestTests(ranked(['test/helper.mjs']), [], 1), { tests: ['test/aa.test.mjs', 'test/helper.mjs'], total: 2, left: [] }, 'an edited helper brings a test that uses it');
+  for (const limit of [0, 7, 50]) assert.deepEqual([kept(limit).tests.length, kept(limit).left], [7, []], `limit ${limit}`);
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_support.py': 'from app.models import User\n', 'tests/test_order.py': 'from factories import order\nfrom test_support import user\n' }).ranked(['app/models.py']);
-  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3 }, 'a suite named otherwise has no limit');
+  assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3, left: [] }, 'a suite named otherwise has no limit');
   const NAMES = ['__tests__/stock.js', 'test/a-test.mjs', 'test/a.spec.ts', 'test/a_test.js', 'test/test-a.mjs', 'test/test.mjs'];
-  assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6 }, 'each name Node or Jest finds counts');
+  assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6, left: NAMES.slice(1) }, 'each name Node or Jest finds counts');
   const helpers = ['test/a-spec.mjs', 'test/a_spec.mjs', 'test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
   assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other');
   // `keep` orders and holds back; it never adds. A path the base left out of the change, such as a file one commit

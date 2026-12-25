@@ -55,7 +55,8 @@ With `env -C`, write a literal absolute path: a run in a variable's folder suppo
 that read a whole folder, so no changed file's name leads to them. `testing.changedLimit` is 40: when a change touches
 more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest, and says how
 many it left and that `--all` runs them: in the run line on stdout, and on stderr under `--list`, whose stdout is the
-file list alone. Which ones it left is the difference between `--list` and `--list --all`.
+file list alone. It names each of them too, one per line, in a block on stderr in both forms, so a capped run says
+which test it did not exercise and never stands as evidence for one it left out.
 The ones the change edits and the `changedAlso` ones count toward the 40 and are always kept, even past it,
 and so are the ones of the change the unpushed part also selects, so the 40 are never spent on an already-pushed commit's
 tests ahead of the next push's.
@@ -147,8 +148,18 @@ A test that does not test the deadline itself gives the code the time the test s
   "at once" is no wait at all.
 - A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
   `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
+- A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
+  Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
+  and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails
+  for a busy machine and passes for an idle one on the same code (`HANG_STOP` in `test/guard-budget.test.mjs`).
+  `node --import test/fixtures/slow-start.mjs <hook>` with `SLOW_START_MS` blocks a hook's start for that long, which is
+  how a loaded machine's slow start is reproduced; it spends no processor time, so a processor-time bound measures the
+  same work with it as without.
 
 A test of the deadline itself keeps the real clock, and no production deadline changes for a test.
+A hook's own answer time is wall clock, so no test bounds it: what says a hook answers inside the host's timeout is its
+deadline ending inside that timeout, checked against `hooks.json`, and the work it does before the deadline, bounded in
+processor time.
 
 ## Hooks in the test's process
 

@@ -14,9 +14,13 @@
 // node runner's zero summary, so its row shows no test passed, and supports no claim.
 // A common file is named by half the tests of a big suite, so config.json `testing.changedLimit` caps how many run: the
 // closest to the change (closestTests), with a line that says how many are left to CI, on stdout in the run line and on
-// stderr under `--list`. The test files the change edits, the ones `testing.changedAlso` adds, the ones of the change
+// stderr under `--list`, and the names of every one of them on stderr in both forms, which is where stdout is the file
+// list alone. The test files the change edits, the ones `testing.changedAlso` adds, the ones of the change
 // the unpushed part also selects (recentTests), and a file not named as a test run past it too.
-// `--all` runs every one, so what a limit left out is the difference between the two lists.
+// Every left-out name is printed, with no cap: a reader's question is whether the test that covers the change they just
+// made is among the ones the run never exercised, and a count, or a list cut at some number of names, answers it for
+// every file but the one they are looking for. A count alone was read as a whole run once (docs/hooks.md#push-first).
+// `--all` runs every one too, so the two lists still differ by exactly the names this one prints.
 // What the limit promises, and no more: it never drops a test of the change in favour of one only an already-pushed
 // commit selects. What the change holds is the base's business, above (changeBase), and a selection no limit touched is
 // the same with `--all`.
@@ -248,6 +252,8 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
 // change and is not added. The change is a net difference from the base, so a file one commit edited and a later one
 // restored is not in it, though it differs from the pushed copy; the base decides that, never the limit
 // (docs/hooks.md#push-first names the case).
+// `left` is what it held back, by name and sorted, for the caller to print: a run says which files it never exercised,
+// not only how many.
 export function closestTests(ranks, also, limit, keep = []) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);
   const kept = new Set(keep.filter((file) => all.has(file)));
@@ -255,7 +261,7 @@ export function closestTests(ranks, also, limit, keep = []) {
   const counted = [...all.keys()].filter((file) => COUNTED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || order(a) - order(b) || (a < b ? -1 : 1));
   const must = (file) => all.get(file) === 0 || kept.has(file);
   const left = new Set(limit ? counted.slice(limit).filter((file) => !must(file)) : []);
-  return { tests: [...all.keys()].filter((file) => !left.has(file)).sort(), total: all.size };
+  return { tests: [...all.keys()].filter((file) => !left.has(file)).sort(), total: all.size, left: [...left].sort() };
 }
 
 // The test files the part of the change no push carries yet selects on its own, for closestTests's `keep`: the change
@@ -412,7 +418,7 @@ const quote = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replac
 export const commands = {
   test: {
     usage: `changed [--base <revision>] [--all] [--list] | ${RUN_USAGE}`,
-    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against --base or where the branch left the default branch, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones, the ones the unpushed part of the change selects on its own, and any file not named as a test; --list prints them, with the base and how many the limit left out on stderr; or run one test command, in the background too, and record how it ended for the pull request body rule',
+    about: 'run only the test files the change touches: changed test files and the ones that name a changed file, against --base or where the branch left the default branch, and the ones testing.changedAlso adds, the closest testing.changedLimit of them unless --all, always with the changed and added ones, the ones the unpushed part of the change selects on its own, and any file not named as a test; --list prints them, with the base and the name of every file the limit left out on stderr; or run one test command, in the background too, and record how it ended for the pull request body rule',
     async run(args) {
       if (args[0] === 'run') return runTest(args.slice(1));
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { base: { type: 'string' }, list: { type: 'boolean' }, all: { type: 'boolean' } } });
@@ -467,9 +473,15 @@ export const commands = {
         console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
         return 2;
       }
-      const { tests, total } = closestTests(ranks, also, limit, recent);
-      const left = total - tests.length;
-      const rest = left ? `; ${left} more touch the change and are left to CI (testing.changedLimit ${limit}), --all runs them` : '';
+      const { tests, left } = closestTests(ranks, also, limit, recent);
+      const rest = left.length ? `; ${left.length} more touch the change and are left to CI (testing.changedLimit ${limit}), --all runs them` : '';
+      // Every file the limit held back, by name, on stderr in both forms: under `--list` stdout is the file list a caller
+      // passes to a runner, and in the run form it is the line that names the command. No cap and no filter: the limit
+      // already keeps every file the change edits and every one the unpushed part selects, so each name here is one the
+      // whole change selected, and the reader is the only one who knows which of them covers the line they just wrote.
+      const nameLeft = () => {
+        if (left.length) console.error(`aidrian test changed: left to CI (testing.changedLimit ${limit}):\n${left.join('\n')}`);
+      };
       // The runner would read it as an option, which can filter out every test and pass.
       const dashed = tests.filter((file) => file.startsWith('-'));
       if (dashed.length) {
@@ -481,6 +493,7 @@ export const commands = {
         // The base too, on stderr beside the count, so a reader of the list sees what the selection was read against:
         // on stdout it would reach the caller that passes the list to a runner.
         console.error(`aidrian test changed: ${tests.length} test file(s) against ${base}${rest}`);
+        nameLeft();
         return 0;
       }
       if (!tests.length) {
@@ -494,6 +507,7 @@ export const commands = {
       const runner = testRunner(root, command);
       const line = `${command} ${tests.map((file) => quote(literalPattern(file, runner))).join(' ')}`;
       console.log(`aidrian test changed: ${tests.length} test file(s) against ${base}${rest}: ${line}`);
+      nameLeft();
       return recordedRun({ file: line, shell: true, line: ['aidrian', 'test', ...args].map(quote).join(' '), label: 'aidrian test changed', cwd: root, project, config });
     },
   },

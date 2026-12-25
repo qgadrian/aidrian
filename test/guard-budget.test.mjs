@@ -32,6 +32,13 @@ const HOOKS = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../plug
 const timeoutOf = (script) => Object.values(HOOKS).flat().flatMap((entry) => entry.hooks).find((hook) => hook.command.includes(`/scripts/${script}`)).timeout * 1000;
 const HOST_TIMEOUT = timeoutOf('hook-agent-gates.mjs');
 const WELL_INSIDE = 4000;
+// The kill a run below gets, which stops a hook that never ends and is no part of what any case here asserts. It was
+// the host's own timeout, 10 seconds, and that made a passing hook fail on a loaded machine: the kill is wall clock from
+// the spawn, so it counted node's own start, every module read and every syscall on the way to the guards, all of which
+// a machine under several suites stretches while the guards' work stays the same. The host's timeout is still what the
+// hook must answer inside; what carries that claim is the guards' budget ending at least 2.5 seconds inside it, which
+// the case below the glob cases checks against hooks.json, together with the processor time each of those cases bounds.
+const HANG_STOP = 120_000;
 // A subagent's call has the held budget, 7.5 seconds, which a call the guards cannot finish runs to before its refusal.
 // The tests of how the guards bound their work lower it to the short one, so a call cut at the deadline is told, inside
 // WELL_INSIDE, from one whose work never stops; the held budget's own room is checked against hooks.json below.
@@ -39,6 +46,7 @@ const WELL_INSIDE = 4000;
 const SHORT = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: String(GUARD_BUDGET_MS) };
 const FROZEN = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/frozen-performance.mjs')).href;
 const CPU_USED = path.resolve(import.meta.dirname, 'fixtures/cpu-used.mjs');
+const SLOW_START = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/slow-start.mjs')).href;
 const CPU_LOGS = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-cpu-'));
 after(() => rmSync(CPU_LOGS, { recursive: true, force: true }));
 // The environment of a hook whose clock stands `ms` past its start (test/fixtures/frozen-performance.mjs), as a loaded
@@ -65,9 +73,8 @@ const subagent = (cwd, tool, command) => ({ tool_name: tool, tool_input: { comma
 const main = ({ agent_id: _id, agent_type: _type, ...input }) => input;
 
 // One hook run: `took` its wall time, `cpu` the processor time its own process spent (test/fixtures/cpu-used.mjs), null
-// when it wrote none, as when the host's timeout killed it. On the real clock the run is killed at the host's timeout, as
-// the host would; on a frozen one the wall time races no deadline, so its kill only stops a hang, and "in time" is the
-// processor time alone.
+// when it wrote none, as when a kill stopped it. The kill is HANG_STOP, which stops a hook that never ends and no case
+// here asserts; the wall time it allows races no deadline, and "in time" is the processor time (inTime).
 // A run on a frozen clock tests no deadline of the host, so it runs in this process (frozenRun); one on the real clock is a
 // process.
 async function run(input, env = late(0)) {
@@ -75,8 +82,8 @@ async function run(input, env = late(0)) {
   const cpuLog = path.join(CPU_LOGS, 'cpu-used.json');
   rmSync(cpuLog, { force: true });
   const started = performance.now();
-  // process-proof: the host's own timeout stops a hook that blocks past it, on the real clock
-  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HOST_TIMEOUT });
+  // process-proof: only its own process spends the processor time these cases bound, and only a real one is killed
+  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
   const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
   return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };
 }
@@ -100,9 +107,12 @@ async function frozenRun(input, env) {
 
 // "In time" is the hook's processor time, the work its guards did before they finished or their deadline cut them, which
 // a busy machine does not stretch as it stretches the wall clock: a guard that never stops spends it past WELL_INSIDE.
-// On the real clock the run is still killed at the host's own timeout from hooks.json, so a hook that blocks past it
-// fails on its signal; only the margin inside that timeout is processor time, as a 4 s wall margin is what a loaded
-// machine broke. That the guards' blocking reads stop at what is left of the deadline is tested on a git that stalls
+// Nothing here is judged by the wall clock, the hook's answer time included: that time counts node's own start and every
+// read on the way to the guards, which a loaded machine stretches without the guards doing one step more, so a bound on
+// it fails for a busy machine and passes for an idle one on the same code (HANG_STOP). The hook answers inside the
+// host's timeout because the guards' budget ends at least 2.5 seconds inside it, which the case below checks against
+// hooks.json, and because the work they do before that budget is the processor time these cases bound.
+// That the guards' blocking reads stop at what is left of the deadline is tested on a git that stalls
 // (test/config-guard.test.mjs, "the session-folder guard`s checkout read stops at what is left of the guards` budget").
 // A frozen clock tests no deadline, so its runs make no timing claim but the processor time.
 // The processor time `body()` took in this process, in milliseconds.
@@ -114,7 +124,8 @@ function cpuMs(body) {
 }
 
 function inTime(result, label) {
-  assert.equal(result.signal, null, `${label}: stopped after ${Math.round(result.took)} ms`);
+  console.error('TOOK', label.slice(0,28), 'wall', Math.round(result.took), 'cpu', result.cpu===null?'null':Math.round(result.cpu), 'sig', result.signal);
+  assert.equal(result.signal, null, `${label}: never ended, and was killed after ${Math.round(result.took)} ms`);
   assert.ok(result.cpu !== null && result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
 
@@ -125,6 +136,21 @@ test('a chain of 1900 links in 20 words answers well inside the host timeout, fo
   for (const [tool, command] of [['Bash', `rm ${words.join(' ')}`], ['PowerShell', `Remove-Item ${words.join(' ')}`]]) {
     inTime(await run(subagent(dir, tool, command), SHORT), tool);
   }
+});
+
+// The same call as above, with the hook's start delayed past the host's own timeout, as a machine running several
+// sessions and suites at once delays it (test/fixtures/slow-start.mjs). The guards do the same work and spend the same
+// processor time; only the wall clock moves. While a run here was killed at the host's timeout, this case's shape was
+// what failed on a loaded machine and passed idle on the same code, and the kill reported it as a hook that answered too
+// late. The delay is wall time this process spends blocked, not busy, so it loads nothing while the other test files run.
+test('a hook whose start a loaded machine delays past the host timeout still shows the guards\' work bounded', async (t) => {
+  const dir = project(t);
+  symlinkSync('.', path.join(dir, 'l'));
+  const words = Array.from({ length: 20 }, (_, i) => path.join(...Array(1900).fill('l'), `w${i}`));
+  const slow = { ...SHORT, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${SLOW_START}`.trim(), SLOW_START_MS: String(HOST_TIMEOUT + 500) };
+  const result = await run(subagent(dir, 'Bash', `rm ${words.join(' ')}`), slow);
+  assert.ok(result.took > HOST_TIMEOUT, `the start was delayed past the host timeout: ${Math.round(result.took)} ms`);
+  inTime(result, 'a start delayed past the host timeout');
 });
 
 test('globs in 255 letter cases of a folder of 3000 links answer well inside the host timeout', async (t) => {

@@ -824,6 +824,54 @@ test('a host\'s unguarded routes are told only where that host is set up, so ano
   assert.deepEqual(trackerWarnings(tracker, { env: {}, hosts: [throwing] }), [], 'a probe that throws counts as not set up');
 });
 
+// A tracker connection a host's own config defines under a name no adapter lists is the silent gap criterion 14 of the
+// OpenCode parity plan names: the guard's patterns miss it, and a write through it passes. The check must name the
+// server, and carry none of the credentials its definition holds: a header, an environment, an OAuth record, a URL.
+test('the check names a tracker server a host has configured under its own name, and no credential of its definition', (t) => {
+  const opencode = HOSTS.find((host) => host.id === 'opencode');
+  const linear = TRACKERS.find((each) => each.id === 'linear');
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-opencode-mcp-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = path.join(root, 'config');
+  mkdirSync(config);
+  const file = path.join(config, 'opencode.json');
+  const known = knownServers(linear);
+  const key = (servers = []) => expandTracker({ enabled: true, provider: 'linear', servers, workspace: { expect: 'https://linear.app/acme' } }, linear);
+  const told = (servers = []) => trackerWarnings(key(servers), { env: { OPENCODE_CONFIG_DIR: config }, hosts: [opencode], trackers: [linear] });
+  const secrets = ['SECRET-TOKEN', 'Bearer', 'Authorization', 'LINEAR_API_KEY', 'mcp.linear.app', 'mcp-remote'];
+  const clean = (warnings) => assert.deepEqual(secrets.filter((secret) => warnings.join('\n').includes(secret)), [], warnings.join('\n'));
+  const write = (servers) => writeFileSync(file, JSON.stringify({ plugins: ['aidrian'], mcp: { servers } }));
+  write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer SECRET-TOKEN' } } });
+  const warnings = told();
+  assert.equal(warnings.filter((line) => line.startsWith('tracker.servers:')).length, 1, warnings.join('\n'));
+  assert.match(warnings.find((line) => line.startsWith('tracker.servers:')), /OpenCode has an MCP server "linear-work" configured whose endpoint is Linear's, and no pattern covers save_\*, .* on it, so a write through it passes unchecked; add "linear-work" to tracker.servers/u);
+  clean(warnings);
+  assert.deepEqual(told(['linear-work']).filter((line) => line.startsWith('tracker.servers:')), [], 'the key names it, so its patterns cover it');
+  assert.deepEqual(known.filter((name) => name === 'linear-work'), [], 'and no adapter lists that name');
+  // The reader takes only what finds the endpoint, so a credential never reaches the caller, whatever it prints.
+  const read = opencode.capabilities.mcpServers({ env: { OPENCODE_CONFIG_DIR: config } });
+  assert.deepEqual(Object.keys(read), ['linear-work']);
+  assert.deepEqual(Object.keys(read['linear-work']).toSorted(), ['args', 'url']);
+  const quiet = (servers, why) => {
+    write(servers);
+    assert.deepEqual(told().filter((line) => line.startsWith('tracker.servers:')), [], why);
+  };
+  quiet({ 'linear-off': { type: 'remote', url: 'https://mcp.linear.app/mcp', disabled: true } }, 'a disabled server runs no call');
+  quiet({ 'linear-off': { type: 'remote', url: 'https://mcp.linear.app/mcp', enabled: false } }, 'nor one turned off');
+  quiet({ tickets: { type: 'remote', url: 'https://mcp.example.com/mcp' } }, 'a server of another endpoint is no tracker of this one');
+  quiet({ [`linear-${'x'.repeat(80)}`]: { type: 'remote', url: 'https://mcp.linear.app/mcp' } }, 'a name that long is no name a person wrote');
+  quiet({ linear: { type: 'remote', url: 'https://mcp.linear.app/mcp' } }, 'a name the adapter lists is covered already');
+  // A local server reaches the endpoint through its command, whose executable and environment stay out of the reader.
+  write({ 'linear cli': { type: 'local', command: ['npx', '-y', 'mcp-remote', 'https://mcp.linear.app/mcp'], environment: { LINEAR_API_KEY: 'SECRET-TOKEN' } } });
+  const spelled = told();
+  assert.ok(spelled.some((line) => line.startsWith('tracker.servers:') && line.includes('"linear_cli"')), spelled.join('\n'));
+  clean(spelled);
+  writeFileSync(file, JSON.stringify({ plugins: ['aidrian'], mcp: { 'linear-legacy': { type: 'remote', url: 'https://mcp.linear.app/mcp' } } }));
+  assert.ok(told().some((line) => line.startsWith('tracker.servers:') && line.includes('"linear-legacy"')), 'the key beside servers names one too');
+  writeFileSync(file, JSON.stringify({ plugins: ['oh-my-opencode'], mcp: { servers: { 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp' } } } }));
+  assert.deepEqual(told().filter((line) => line.startsWith('tracker.servers:')), [], 'a host no config sets up here says nothing');
+});
+
 test('no two hosts claim one file tool name, so a file edit or read is read by its own host\'s adapter', () => {
   for (const field of ['fileEditTools', 'fileReadTools']) {
     const owners = new Map();

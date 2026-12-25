@@ -129,18 +129,66 @@ function ancestors(root) {
   return folders;
 }
 
+// Every config file OpenCode reads for the project at `root`: the file OPENCODE_CONFIG names, the global config, then
+// each folder from `root` up, its .opencode folder beside it. `root` left out reads the global config alone.
+function configFiles(env, root) {
+  const folders = absolute(root) ? ancestors(root).flatMap((folder) => [folder, path.join(folder, '.opencode')]) : [];
+  return [
+    ...(absolute(env.OPENCODE_CONFIG) ? [env.OPENCODE_CONFIG] : []),
+    ...[globalFolder(env), ...folders].flatMap((folder) => NAMES.map((name) => path.join(folder, name))),
+  ];
+}
+
 // Whether OpenCode's global config, the file OPENCODE_CONFIG names, or the config of the project at `root`, or of a
 // folder above it, when `root` is given, lists this plugin. Never throws.
 export function setUp({ env = process.env, root } = {}) {
   try {
-    const vars = env ?? {};
-    const folders = absolute(root) ? ancestors(root).flatMap((folder) => [folder, path.join(folder, '.opencode')]) : [];
-    const files = [
-      ...(absolute(vars.OPENCODE_CONFIG) ? [vars.OPENCODE_CONFIG] : []),
-      ...[globalFolder(vars), ...folders].flatMap((folder) => NAMES.map((name) => path.join(folder, name))),
-    ];
-    return files.some(listsThisPlugin);
+    return configFiles(env ?? {}, root).some(listsThisPlugin);
   } catch {
     return false;
   }
+}
+
+// The most servers read, and the longest name read: a config past either is no config a person wrote.
+const SERVERS_MAX = 64;
+const NAME_MAX = 64;
+// The keys of `mcp` that name no server, from its config schema, https://opencode.ai/config.json, which takes a server
+// both under `mcp.servers` and as a key of `mcp` itself: `servers` holds them, and `timeout` their limits.
+const RESERVED = new Set(['servers', 'timeout']);
+
+// What one entry of `mcp` gives the reader, or null for one that defines no running server: only the strings that locate
+// its endpoint, its `url` and the arguments of its command, never its executable, headers, environment, OAuth record or
+// identity, so no credential a config holds can leave this reader whatever its caller prints.
+function endpointOnly(definition) {
+  if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return null;
+  if (definition.disabled === true || definition.enabled === false) return null;
+  const command = Array.isArray(definition.command) ? definition.command.slice(1).filter((each) => typeof each === 'string') : [];
+  return { url: typeof definition.url === 'string' ? definition.url : undefined, args: command };
+}
+
+// The MCP servers OpenCode's config files define for the project at `root`, as { name: { url, args } }, the union over
+// every file: a name any file defines as a running server is read, since a caller that warns of a server must warn
+// wherever one may run, and one every file disables or turns off is read from none. A server is read from `mcp.servers`
+// and from `mcp`'s own keys beside it, which OpenCode reads too. Never throws: a file it cannot read or parse holds none.
+export function mcpServers({ env = process.env, root } = {}) {
+  const found = Object.create(null);
+  try {
+    for (const file of configFiles(env ?? {}, root)) {
+      const text = configText(file);
+      const config = text === null ? undefined : jsoncValue(text);
+      const mcp = config?.mcp;
+      if (typeof mcp !== 'object' || mcp === null || Array.isArray(mcp)) continue;
+      const entries = [...Object.entries(mcp).filter(([name]) => !RESERVED.has(name)),
+        ...(typeof mcp.servers === 'object' && mcp.servers !== null && !Array.isArray(mcp.servers) ? Object.entries(mcp.servers) : [])];
+      for (const [name, definition] of entries) {
+        if (Object.keys(found).length >= SERVERS_MAX) return found;
+        if (name.trim() === '' || name.length > NAME_MAX || name in found) continue;
+        const server = endpointOnly(definition);
+        if (server) found[name] = server;
+      }
+    }
+  } catch {
+    return found;
+  }
+  return found;
 }

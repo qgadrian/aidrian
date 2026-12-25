@@ -3507,6 +3507,18 @@ The probe does not follow skill instructions or test model selection.
   The name mapper checks the full namespace and tool even for a built-in spelling. It preserves valid
   MCP identities that share a resource tool's spelling and rejects unrelated metadata.
   This does not cover changes made by later callbacks.
+- `aidrian check` reads the MCP servers OpenCode's own config files define here, from `mcp.servers` and from `mcp`'s
+  own keys beside it, both of which its config schema, `https://opencode.ai/config.json`, takes as a server.
+  It reads the file `OPENCODE_CONFIG` names, the global config, and each folder from the project's root up with its
+  `.opencode` folder, as the setup probe walks them. A server whose `url` or command arguments reach a
+  tracker adapter's endpoint, under a name no adapter lists, such as `linear-work` on `mcp.linear.app`, is named in a
+  `tracker.servers:` warning with the write verbs no pattern of the loaded key covers, since a write through it passes
+  unchecked ([tracker](../config.md#tracker)). The reader keeps a definition's `url` and the arguments of its `command`
+  alone, never the executable, `headers`, `environment`, `oauth` or `identity`, and only the server's name, spelled as
+  OpenCode's registry spells it, reaches a warning, so no credential a config holds leaves it whatever the caller
+  prints. A server every file disables or turns off is read from none; one any file leaves running is named. It reads
+  at most 64 servers and no name over 64 characters. A connection outside those files, such as one a later plugin
+  registers, is still invisible to this check.
 - `node scripts/opencode-tracker-read-proof.mjs` tests direct calls with session guards on and explicit
   tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,

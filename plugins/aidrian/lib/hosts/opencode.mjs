@@ -11,7 +11,7 @@ import path from 'node:path';
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
 import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
-import { setUp } from './opencode-setup.mjs';
+import { mcpServers, setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
 
@@ -324,6 +324,10 @@ export default {
     // (opencode-setup.mjs): `aidrian check` names OpenCode's unguarded routes, and the gap below, only then
     // (lib/tracker-check.mjs).
     setUp,
+    // The MCP servers OpenCode's own config files define here, `mcpServers({ env, root })`, by name and endpoint alone
+    // (opencode-setup.mjs): `aidrian check` reads them to name a tracker connection the guard's patterns miss, and
+    // prints the name only, never a header, an environment, an OAuth record or a URL (lib/tracker-check.mjs).
+    mcpServers,
     // Setup detection cannot confirm which guards run in a session.
     unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.

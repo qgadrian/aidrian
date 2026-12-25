@@ -2569,6 +2569,13 @@ spells it another way. A write through any of these passes unchecked. Replacing 
 The host a session runs on gets one `Tracker guard:` line about it at [session start](hooks.md#start-lines).
 A host that is not set up here, or that no adapter can find, gets no warning, which is the limit of this check.
 
+Where a host's adapter reads its MCP config, as [OpenCode's](providers/opencode.md#details-and-verification) does, `aidrian check`
+also names a server that host has configured whose endpoint is the tracker's, under a name no adapter lists, such as
+`linear-work` on `mcp.linear.app`: its writes match no pattern, so each passes unchecked until `servers` names it.
+The check reads a server's name and its endpoint alone, and prints the name only: no header, environment, OAuth record
+or URL of a definition reaches its output. A name a file disables everywhere is left out, and one any file leaves
+running is named, since a server that may run is a write path.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `tracker.enabled` | `false` | `true` turns the key on. It needs a pattern in `writeTools`, and one of `workspace`, `team`, or `project`. |

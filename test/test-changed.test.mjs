@@ -24,6 +24,10 @@ test('a rule adds its tests, each once, when one of its paths matches a changed 
   assert.deepEqual(alsoTests(['docs/deep/a.md'], RULES), ['test/setup.test.mjs', 'test/text.test.mjs']);
   assert.deepEqual(alsoTests(['lib/a.mjs', 'docs/a.txt'], RULES), []);
   assert.deepEqual([alsoTests([], [{ paths: ['**'], tests: ['test/setup.test.mjs'] }]), alsoTests(['a'], undefined)], [[], []], 'no change, or no rule, adds nothing');
+  // The catch-all the docs offer for a test no changed path names (docs/hooks.md#push-first, docs/config.md#testing)
+  // fires on any change at all, so a name git carries through `-z`, such as one holding a newline, is no exception.
+  assert.deepEqual(alsoTests(['guides/two\nlines.md'], [{ paths: ['**'], tests: ['test/setup.test.mjs'] }]), ['test/setup.test.mjs'],
+    'the documented catch-all fires on a changed path whose name holds a line separator');
 });
 
 test('aidrian test changed lists and runs the tests testing.changedAlso adds, and stops on a rule it cannot follow', async (t) => {
@@ -301,9 +305,24 @@ test('the pass against the pushed copy spends its limit only on tests the select
     'the one place goes to the unpushed change, not to a test only the pushed commit selects');
   assert.match(capped.stderr, /1 more touch the change and are left to CI/u);
   assert.ok(!capped.stdout.includes('test/restored.test.mjs'), 'and the restored test file is no part of the change, so it took no place');
+
+  // A lookup of the pushed copy git could not finish is not a branch without one. Read as absence it would take this
+  // protection away in silence, and the one place would go to the test only the pushed commit selects.
+  const lookup = (program, args, options) => (args.includes('--verify') && args.includes('refs/remotes/origin/slice')
+    ? { status: 128, stdout: '', stderr: '' }
+    // process-proof: every other call answers from the real repository, so only the copy's lookup differs.
+    : spawnSync(program, args, options));
+  try {
+    stubGitSpawn(lookup);
+    const unread = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+    assert.deepEqual([unread.status, unread.stdout], [2, ''], 'so the command stops rather than spend the place on a pushed test');
+    assert.match(unread.stderr, /could not read the branch's remote copy/u);
+  } finally {
+    stubGitSpawn();
+  }
 });
 
-test('an ancestry question git could not answer stops the command, and one it answered with no ancestor does not', async (t) => {
+test('a read git could not finish stops the command, and an answer of no common ancestor does not', async (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-ancestry-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const write = (file, text) => {
@@ -334,21 +353,39 @@ test('an ancestry question git could not answer stops the command, and one it an
   // Git answers the ancestry question with 1 and nothing when it sees no common ancestor, and with any other status
   // when it could not answer: a missing object, or a call that timed out. The first is an answer, the second is not.
   // The plugin's calls carry its gate settings, so the subcommand is an argument among them, never the first.
-  const ancestry = (status) => (program, args, options) => (args.includes('merge-base')
-    ? { status, stdout: '', stderr: '' }
-    // process-proof: every call but the ancestry question answers from the real repository, so only that one differs.
-    : spawnSync(program, args, options));
+  // `statusOf` gives the status for the revision each question is about, the last word of the call, or null to let the
+  // real repository answer it: the integration ref and the pushed copy must be able to fail apart, since a run that
+  // read one failure as absence and fell through to the other would pass a test that failed both.
+  const ancestry = (statusOf) => (program, args, options) => {
+    const status = args.includes('merge-base') ? statusOf(args.at(-1)) : null;
+    // process-proof: every call the stub does not answer comes from the real repository, so only the question differs.
+    return status === null ? spawnSync(program, args, options) : { status, stdout: '', stderr: '' };
+  };
+  const unanswered = (rev) => new RegExp(`could not read what HEAD and ${rev} have in common`, 'u');
   try {
     // The status git gives for a question it could not answer, such as a missing object.
-    stubGitSpawn(ancestry(128));
-    assert.equal(changeBase(dir, {}), null, 'a question git could not answer is no licence to narrow the base');
+    stubGitSpawn(ancestry(() => 128));
+    assert.throws(() => changeBase(dir, {}), unanswered('refs/remotes/origin/main'), 'a question git could not answer is no licence to narrow the base');
     const stopped = await list();
     assert.deepEqual([stopped.status, stopped.stdout], [2, ''], 'so the command stops, rather than selecting against the pushed copy');
-    assert.match(stopped.stderr, /git cannot read the change against a base; pass --base <revision>/u);
-    assert.equal(changeBase(dir, { base: 'refs/remotes/origin/main' }), null, 'nor does a named base fall back to a tip comparison');
+    assert.match(stopped.stderr, /could not read what HEAD and refs\/remotes\/origin\/main have in common, so no base was chosen/u);
+    assert.throws(() => changeBase(dir, { base: 'refs/remotes/origin/main' }), unanswered('refs/remotes/origin/main'), 'nor does a named base fall back to a tip comparison');
+
+    // The same failure with the pushed copy's own question answerable: a fallthrough would reach the copy and exit 0,
+    // so only a run that keeps the two outcomes apart stops here.
+    stubGitSpawn(ancestry((rev) => (rev === copy ? null : 128)));
+    assert.throws(() => changeBase(dir, {}), unanswered('refs/remotes/origin/main'), 'a readable pushed copy answers no question about the integration ref');
+    const halted = await list();
+    assert.deepEqual([halted.status, halted.stdout], [2, ''], 'so the command stops there too');
+
+    // And the reverse: the integration ref answers with no common ancestor, so the copy is next, and its own question fails.
+    stubGitSpawn(ancestry((rev) => (rev === copy ? 128 : 1)));
+    assert.throws(() => changeBase(dir, {}), unanswered('refs/remotes/origin/slice'), 'the copy git could not place is no base either');
+    const unplaced = await list();
+    assert.deepEqual([unplaced.status, unplaced.stdout], [2, ''], 'and the command stops rather than read the change against it');
 
     // And the one it gives when it sees no common ancestor, which a shallow checkout leaves for both refs.
-    stubGitSpawn(ancestry(1));
+    stubGitSpawn(ancestry(() => 1));
     assert.equal(changeBase(dir, {}), copy, 'the pushed copy is usable with no ancestry between them in view');
     const shallow = await list();
     assert.deepEqual([shallow.status, shallow.stdout], [0, 'test/fresh.test.mjs\n'], 'so the change against it is read, rather than no change at all');
@@ -356,6 +393,24 @@ test('an ancestry question git could not answer stops the command, and one it an
     stubGitSpawn();
   }
   assert.equal((await list()).stdout, 'test/fresh.test.mjs\ntest/pushed.test.mjs\n', 'and with the ancestry readable again, the whole branch');
+
+  // A ref whose commit object git cannot read, as a pruned object or an interrupted fetch leaves: the ref resolves, and
+  // git refuses to peel it with 1 and nothing, exactly as it answers for a ref that is not there at all. Read as absence
+  // it would hand the base to the readable pushed copy, and the run would omit the tests of the pushed change.
+  const refs = [];
+  for (const build of [
+    () => ['commit-tree', '-m', 'unreadable', 'HEAD^{tree}'],
+    ([commit]) => ['update-ref', 'refs/remotes/origin/main', commit],
+  ]) {
+    // process-proof: only git writes the commit object and the remote-tracking ref that the removal below breaks.
+    refs.push(execFileSync('git', build(refs), { cwd: dir }).toString().trim());
+  }
+  const [unreadable] = refs;
+  rmSync(path.join(dir, '.git/objects', unreadable.slice(0, 2), unreadable.slice(2)));
+  assert.throws(() => changeBase(dir, {}), /could not read refs\/remotes\/origin\/main as a commit/u, 'a name that resolves and will not peel is no absent base');
+  const pruned = await list();
+  assert.deepEqual([pruned.status, pruned.stdout], [2, ''], 'so the command stops rather than select against the pushed copy');
+  assert.match(pruned.stderr, /could not read refs\/remotes\/origin\/main as a commit, so no base was chosen/u);
 });
 
 test('a base HEAD has more than one best common ancestor with is compared against as it is', (t) => {

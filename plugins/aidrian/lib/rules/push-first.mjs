@@ -39,10 +39,14 @@ export function check(command, { cwd = process.cwd(), env = process.env, now = D
 }
 
 // The branch at `cwd` and its remote copy, as { branch, remote, ref }, `ref` the full ref, or null when HEAD is no branch
-// or the branch has no remote copy.
+// or the branch has no remote copy. It throws when git could not finish one of the reads: each answers with 0 and the
+// value, or with 1 and nothing when there is none, so any other status is a question git did not answer, and reading it
+// as a branch with no remote copy would drop a caller's protection in silence (test-changed.mjs recentTests). This rule
+// reads it inside the hook's own guard, which lets the command through when a rule throws (scripts/hook-bash.mjs).
 export function remoteCopy(cwd, git = runGit) {
   const line = (args) => {
     const result = git(args, cwd);
+    if (![0, 1].includes(result.status)) throw new Error(`git could not read the branch's remote copy: git ${args.join(' ')} exited ${result.status}`);
     return result.status === 0 && result.stdout.trim() !== '' ? result.stdout.trim() : null;
   };
   const branch = line(['symbolic-ref', '--quiet', '--short', 'HEAD']);

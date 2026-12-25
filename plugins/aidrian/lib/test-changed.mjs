@@ -59,45 +59,52 @@ const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 // whole suite on the pushed head, and this command is what a session runs instead of that suite, so leaving a pushed
 // commit out made the local check pass on a change it had not read.
 // Every answer is the commit changedFiles compares against, never a tip it reads a merge base from: the base a run
-// names is then the base it used.
+// names is then the base it used. Each of these is an answer git gave; it throws on a read git could not finish, so a
+// base it could not read is never passed off as a base that is not there (against, push-first.mjs remoteCopy).
 // Where HEAD and a revision have more than one best common ancestor, as criss-cross merges leave, the revision itself is
 // the base, and changedFiles compares against it as it is: git refuses `diff --merge-base` there, and choosing one of
 // the ancestors would pick between selections that differ, with nothing to say which. It is a different comparison, not
 // a wider one: it counts what others merged into the revision since, and leaves out a file the checkout and that tip
 // changed to the same contents after the ancestors, whose test either ancestor would select (docs/hooks.md#push-first).
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
-  // What `rev` offers as a base, or null when git cannot read it as a commit: `commit` is `rev` resolved, `shared` the
+  // What `rev` offers as a base, or null when nothing of that name is there: `commit` is `rev` resolved, `shared` the
   // one ancestor `rev` has in common with HEAD where there is exactly one, `rev` itself where there is more than one,
-  // and null where git says there is none; `failed` when git could not say at all.
-  // Git answers the ancestry question with 0 and the list, or with 1 and nothing for no common ancestor. Any other
-  // status is a question it could not answer, such as a missing object or a call that timed out, and reading that as
-  // no common ancestor would move the base to something narrower while the run reported an ordinary selection — a
-  // smaller answer passed off as a whole one, which is the failure this command exists to remove.
+  // and null where git says there is none. It throws on a read git could not finish, which is no answer at all:
+  // reading one as absence would move the base to something narrower, or to none, while the run reported an ordinary
+  // selection — a smaller answer passed off as a whole one, which is the failure this command exists to remove.
+  // Git refuses to peel a name with 1 and nothing both for a name that resolves to nothing and for one whose commit
+  // object it cannot read, as a pruned object or an interrupted fetch leaves, so resolving the name on its own, which
+  // needs no object, separates a base that is not there from a base git could not read.
+  // Git answers the ancestry question with 0 and the list, or with 1 and nothing for no common ancestor; any other
+  // status is a question it could not answer, such as a missing object or a call that timed out.
   // `guard` is for a revision a caller named, which git must not read as an option.
   const against = (rev, guard = []) => {
     const read = git(['rev-parse', '--verify', '--quiet', ...guard, `${rev}^{commit}`], root);
-    if (read.status !== 0) return null;
+    if (read.status !== 0) {
+      const named = git(['rev-parse', '--verify', '--quiet', ...guard, rev], root);
+      if (named.status !== 0) return null;
+      throw new Error(`git could not read ${rev} as a commit`);
+    }
     // The commit it resolved to, never `rev` again: a hash is no option, whatever a caller passed.
     const commit = read.stdout.trim();
     const merged = git(['merge-base', '--all', 'HEAD', commit], root);
-    if (![0, 1].includes(merged.status)) return { commit, shared: null, failed: true };
+    if (![0, 1].includes(merged.status)) throw new Error(`git could not read what HEAD and ${rev} have in common`);
     const bases = merged.status === 0 ? merged.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
     return { commit, shared: bases.length === 1 ? bases[0] : (bases.length ? commit : null) };
   };
   // A caller's own revision is the comparison it asked for, with no history in common too, as changedFiles reads it then.
   if (base) {
     const given = against(base, ['--end-of-options']);
-    return given && !given.failed ? (given.shared ?? given.commit) : null;
+    return given ? (given.shared ?? given.commit) : null;
   }
   // A default branch that shares no commit with HEAD, as for an orphan branch, is no base at all: its tree is unrelated,
   // and comparing against it would select unrelated tests and miss the ones the change needs. The branch's own remote
   // copy comes first there, and with neither, the command says it cannot read the change.
   const merged = against(`refs/remotes/origin/${defaultBranch}`);
-  if (merged?.failed) return null;
   if (merged?.shared) return merged.shared;
   const copy = remoteCopy(root, git);
   const from = copy ? against(copy.ref) : null;
-  if (!from || from.failed) return null;
+  if (!from) return null;
   // The copy as it is where git reports no ancestor between them, as a shallow checkout holding both trees does: it is
   // the same line of work either way, and git compares the checkout with the pushed tree whether or not it can see how
   // they are joined. An unrelated default branch gets no such benefit of the doubt.
@@ -418,7 +425,14 @@ export const commands = {
         return 2;
       }
       const config = project ? commandConfig(project) : null;
-      const base = changeBase(root, { base: values.base ?? null, defaultBranch: config?.git.defaultBranch });
+      let base = null;
+      try {
+        base = changeBase(root, { base: values.base ?? null, defaultBranch: config?.git.defaultBranch });
+      } catch (error) {
+        // A read git could not finish. A base that is not there is no error of its own: the line below reports it.
+        console.error(`aidrian test changed: ${error.message}, so no base was chosen: run it again`);
+        return 2;
+      }
       const files = base ? changedFiles(root, base) : null;
       if (!files) {
         console.error(`aidrian test changed: git cannot read the change against ${values.base ?? base ?? 'a base'}; pass --base <revision>`);

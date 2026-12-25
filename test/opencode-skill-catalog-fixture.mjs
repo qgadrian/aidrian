@@ -19,22 +19,21 @@ export function checkNotice(id, notice) {
       // R3-10: the gate answers about permission, not about CI, so no summary of it may stand in for a check verdict.
       'The gate answers about permission, never about readiness', 'reads no live CI',
       'report it as the checks being green',
-      // R2-6: the repository is resolved from the checkout's remotes before the lookup, and a bare slug names no host.
-      "Resolve the repository from this checkout's remotes before the lookup", 'asking when the slug matches more than',
-      '`-R <host>/<owner>/<repo>`', 'since a bare owner/repo names none',
-      'Report `reason` as returned, which need not be the host one',
+      // R5-12 and R2-6: the URL is the identity, and no remote is read, so no credential can reach the host this way.
+      "Take the pull request's URL and nothing else", "never read this checkout's remotes to resolve one",
+      'URLs can carry a credential into this session',
       'Never call a head reviewed, signed off, approved or green']
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
       'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
-      'Every command here reads', 'no `gh pr merge`', 'no `gh pr ready`', 'no product-feedback',
-      "marking it ready is the Human's step",
-      // Round 4: the loop is gone, so the notice says the body does not wait and why, and states the one head rule
-      // that replaced the per-verdict branches (R3-8). No deadline is promised anywhere, since none is kept (R3-9).
+      'Every command here reads', 'no `gh pr merge`', 'no `gh pr ready`', 'no push',
+      // Round 4: the loop is gone rather than corrected, and the notice says so.
       'It does not wait', 'a polling loop written as prose is a program nothing runs and no test checks',
       'reads the verdict once, reports it, and stops',
-      'The head is read either side of that one call', 'the verdict ties to no commit',
-      'A check verdict is not eligibility, and this body establishes none', 'hand over no merge command']
+      // R5-12.
+      "Take the pull request's URL and nothing else", "never read this checkout's remotes",
+      'URLs can carry\na credential into this session',
+      'A check verdict is not eligibility', 'hand over no merge command']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',
       'behavior comparisons', 'Do not run evaluations or claim comparisons', 'worktree', 'lint', 'generator']

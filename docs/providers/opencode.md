@@ -2913,10 +2913,11 @@ thing, which is a person's call at that point.
 **Neither body judges eligibility.** The first version of each tried to, and was wrong in five places at once: it
 read a sign-off record that answers about a flow list rather than about approval, took its snapshot before a
 command that makes several forge reads of its own, called a planned head reviewed, let a bare number resolve
-against a different repository, and expected a refusal shape the gate does not promise. Whether a pull request may
-be merged is the gate's judgement, and on this host the gate refuses, so there is no state in which either body
-could establish that a merge is safe. Both therefore ask the gate, check the answer is about the right pull
-request, quote it as data, say what they read and when, and hand over no merge command at all — not even as text.
+against a different repository, and expected a refusal shape the gate does not promise.
+Whether a session may merge a pull request unasked is the gate's judgement — permission, not readiness — and on
+this host the gate refuses, so there is no state in which either body could establish that a merge is safe.
+Both therefore ask the gate, check the answer is about the right pull request, quote it as data, say what they
+read and when, and hand over no merge command at all — not even as text.
 A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
 deliberate, and smaller than a command printed without the checks that would justify it.
 
@@ -2964,13 +2965,33 @@ that reads live CI, and its verdict is stale as soon as anything moves. Both bod
 run both, at the head they are about to merge. Describing the gate as "what judges eligibility" was wrong in an
 earlier round; it judges permission, not readiness.
 
-**Identity carries the host, from the first lookup.** A bare `owner/repo` names no host, and `aidrian pr checks`
-compares a bare value against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so the
-same slug and number on GitHub Enterprise and on GitHub.com can be confused. A URL argument is used unchanged and
-never re-resolved from its number. Anything else — a number, a slug, or no argument — is resolved against this
-checkout's remotes *before* the first `gh pr view`, which then carries `--repo <host>/<owner>/<repo>`; when the
-slug matches more than one remote or none, the body asks and stops rather than letting `gh` pick. Every later `gh`
-call takes the URL and every numbered `aidrian` call takes `-R <host>/<owner>/<repo>`.
+**The URL is the identity, and nothing resolves one.** Both bodies take the pull request's URL and nothing else,
+reading host, owner, name and number from the URL text with no command at all; given a number, a slug or no
+argument they report that the request names no repository on no host, ask for the URL, and stop.
+Two resolutions are forbidden outright. Reading the checkout's remotes is forbidden because `git remote -v`,
+`git remote get-url` and `git config --get remote.*` print fetch and push URLs in full, and an HTTPS remote can
+embed a token or a password, which would then sit in the session's tool result — a credential path introduced by
+an earlier attempt to resolve identity in prose, and removed rather than filtered. Letting `gh` choose is
+forbidden because without an argument it answers for the current branch in its own default repository, and
+`gh pr view --repo ...` with no argument is refused by `gh` outright (`argument required when using the --repo
+flag`, verified against gh 2.108.0). A bare `owner/repo` also names no host, and `aidrian pr checks` compares a
+bare value against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so every numbered
+`aidrian` call carries `-R <host>/<owner>/<repo>`.
+
+**One bracket over every read.** Each body reads the head, then everything else, then the head again. When the two
+differ, either is empty, or any read failed, the pull request moved while it was being read, and nothing is
+attributed to a commit — not the state, not the labels, not the base, not the gate's refusal, not the check
+verdict. One rule stated before the report governs every verdict, so no branch of a table can miss it, and the
+pinned SHA is defined only where the two reads agree.
+
+**Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept as
+a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary depends
+on, the file that must carry it, and the phrases that do, and a case fails when any invariant is unmet in a file it
+governs. Three rounds had moved text between notice and body, each caught only because some phrase happened to
+name the moved sentence, and two clauses left with no case failing at all. Because a list still only names what
+someone thought of, `bodies[id].delivered` records the SHA-256 of the delivered text — notice and body together —
+and any edit to either fails until a person reads the diff against the invariants and sets the new digest. The
+digest catches movement, not adequacy; the read it forces is the point.
 
 The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
 replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`

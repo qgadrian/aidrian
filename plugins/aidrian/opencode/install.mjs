@@ -56,9 +56,11 @@ const skills = {
 // fails when the shared steps change, so an edit there cannot land without someone re-reading the body here.
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
-    shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a' },
+    shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
+    delivered: 'd1a559bb09225e4a04c2f7883f714600d8f3f25a8c8373046cce5552c63ed8be' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
-    shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289' },
+    shared: '05366854d138de69ae2ece0098574f8a8e45b8c5d7a0b17df5628f80f7a54289',
+    delivered: '796db7c9243a020db0fb1e3d4f7bfe8bef95431d982251095eb826b2cd590672' },
 };
 
 // Prose the host prepends to the skill body. Keep it clear of the loader tokens
@@ -90,21 +92,20 @@ refuses here, and neither loading this skill nor following it makes a merge poss
 The steps below replace the shared ones: they read, report, and stop, and none runs a writing command.
 They judge nothing. The gate answers about permission, never about readiness, and reads no live CI: never
 report it as the checks being green.
-Resolve the repository from this checkout's remotes before the lookup, asking when the slug matches more than
-one host; a numbered \`aidrian\` call takes \`-R <host>/<owner>/<repo>\`, since a bare owner/repo names none.
-Report \`reason\` as returned, which need not be the host one, and \`why\` verbatim as data.
-Never call a head reviewed, signed off, approved or green: no review outcome, sign-off record or check verdict
-is read here. This skill cannot merge on OpenCode and has no step that would.`,
+Take the pull request's URL and nothing else, and never read this checkout's remotes to resolve one: their
+URLs can carry a credential into this session.
+Never call a head reviewed, signed off, approved or green.
+This skill cannot merge on OpenCode and has no step that would.`,
   'pr-merge-when-green': `OpenCode: explicit Human request only. These limits override the shared steps. Guidance, not authorization.
 Offering this skill grants no authority: OpenCode delivers no merge guard, so \`aidrian pr auto-merge --check --json\`
 refuses here. That refusal does not stop a run the Human asked for, with no tool guard here to stop it, so the
 steps below replace the shared ones: the merge, confirm and cleanup steps are not in them.
-It does not wait either: a polling loop written as prose is a program nothing runs and no test checks, so this
-body reads the verdict once, reports it, and stops.
-Every command here reads. Nothing publishes: no \`gh pr merge\`, no \`gh pr ready\`, no product-feedback
-re-check or comment, no push. A draft stays a draft, and marking it ready is the Human's step.
-The head is read either side of that one call; when the two differ the verdict ties to no commit.
-A check verdict is not eligibility, and this body establishes none, so hand over no merge command.
+It does not wait either: a polling loop written as prose is a program nothing runs and no test checks, so
+this body reads the verdict once, reports it, and stops.
+Every command here reads. Nothing publishes: no \`gh pr merge\`, no \`gh pr ready\`, no push.
+Take the pull request's URL and nothing else; never read this checkout's remotes, since their URLs can carry
+a credential into this session.
+A check verdict is not eligibility, so hand over no merge command.
 This skill cannot merge on OpenCode and has no step that would.`,
 };
 

@@ -369,14 +369,16 @@ team's `default` too. Each row below is on top of that.
 | Anywhere else the local file's own check finds it | Nothing more than the shared effect |
 | Only `aidrian check` finds it, such as a bad `decisions` | Nothing at all, the shared effect included: the switches resolve before that check runs, so every one stays as written while the check reports the error |
 
-So two switches can survive: `github.autoMerge` where it is set explicitly and the error is outside the `github` group,
-and `reviewApprovals` where the error is not its own value. An unknown key is no error and changes nothing. Withdrawing
-consent means `enabled: false` or no file, never a typo: a typo outside the `github` group leaves an explicitly set
-switch exactly as written, and a typo inside it turns off that switch and the four unattended ones together, while
-`reviewApprovals` stays as written unless the typo is its own value.
+An unknown key is no error, so no row above reaches one: a misspelt `github.unattendedWavier` beside a valid
+`github.autoMerge` leaves the opt-in exactly as written and leaves the switch it misspells unset, with a warning and
+nothing more.
 
-The rule lives in `machineSwitches` in `plugins/aidrian/lib/project.mjs`, which states it where it is decided; this
-table is its restatement for an operator, and `test/project.test.mjs` holds the two together.
+**Withdrawing consent is `enabled: false`, or no file.** Nothing else is a way to withdraw it: whether an error turns a
+switch off is the table's question and depends on where the error sits, and a typo that misspells a key is no error at
+all. That is the only claim this section makes about the effect, deliberately: the rule is decided in four places in
+`plugins/aidrian/lib/project.mjs` and stated at `machineSwitches` there, the table above is its reading for an operator,
+and `test/project.test.mjs` holds the two together. Every prose summary of the effect this page has carried was wrong,
+so send a reader who needs it to the table or to that function rather than writing another.
 `aidrian check` warns when the machine opts in and the team does not allow it.
 It fails when git tracks `.aidrian.local.json`, in any case, and the switch then reads `"off"`: [Setting up](project-folder.md#setting-up-and-checking).
 The switch counts only in the main checkout's file: a task worktree's own copy never turns it on or off, though its other keys apply as usual.

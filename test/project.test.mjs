@@ -219,6 +219,15 @@ test('.aidrian.local.json: which switches an error turns off depends on where th
   for (const [where, raw, switches, own, checked] of places) {
     assert.deepEqual(read(raw), { switches, own, checked }, where);
   }
+  // An unknown key is no error at all, so no place in the table reaches one: the opt-in stands as written, the switch
+  // the typo misspells is simply unset, and the only trace is a warning. This is the one claim docs/config.md still
+  // makes beneath the table, and a misspelling is the likeliest typo, so it is the one a reader most needs true.
+  for (const misspelt of [{ autoMerge: { enabled: true }, unattendedWavier: { enabled: true } }, { autoMerge: { enabled: true, enabeld: true } }]) {
+    writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ ...ON, github: misspelt }));
+    const project = findProject(dir);
+    assert.deepEqual([project.localAutoMerge, project.localUnattendedWaiver, project.errors.length], ['on', 'unset', 0], JSON.stringify(misspelt));
+    assert.equal(project.warnings.length, 1, JSON.stringify(project.warnings));
+  }
   // Withdrawal holds from every place: no file, an explicit false, and a file git tracks.
   assert.equal(read({ ...ON, github: { autoMerge: { enabled: false } } }).switches.split(' ')[0], 'off', 'an explicit false withdraws');
   rmSync(path.join(dir, '.aidrian.local.json'));

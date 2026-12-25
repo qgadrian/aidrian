@@ -2572,9 +2572,13 @@ A host that is not set up here, or that no adapter can find, gets no warning, wh
 Where a host's adapter reads its MCP config, as [OpenCode's](providers/opencode.md#details-and-verification) does, `aidrian check`
 also names a server that host has configured whose endpoint is the tracker's, under a name no adapter lists, such as
 `linear-work` on `mcp.linear.app`: its writes match no pattern, so each passes unchecked until `servers` names it.
-The check reads a server's name and its endpoint alone, and prints the name only: no header, environment, OAuth record
-or URL of a definition reaches its output. A name a file disables everywhere is left out, and one any file leaves
-running is named, since a server that may run is a write path.
+The check reads a server's name and the scheme, host and port of its endpoint alone, and prints the name only: no
+header, environment, OAuth record, userinfo, path or query of a definition reaches its output. A name a file disables
+everywhere is left out, and one any file leaves running is named, since a server that may run is a write path.
+A `{env:NAME}` reference standing for the whole value or for the host leaves the endpoint unresolved: the warning says
+so and still names the uncovered write verbs, since they are uncovered either way. A config file that exists and cannot
+be read or parsed gets its own line, naming the file and which read failed, whether or not that host counts as set up
+here, because the same read decides that too and its silence would read as "that host is not set up here".
 
 | Key | Default | Meaning |
 | --- | --- | --- |

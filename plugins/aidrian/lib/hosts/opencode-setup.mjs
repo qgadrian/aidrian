@@ -80,30 +80,40 @@ export function namesThisPlugin(spec) {
 }
 
 // The text of the config file `file`, read through the one descriptor whose kind and size were checked, so a file swapped
-// after the check is never what is read; null for a file that is missing, no regular file, or over MAX_BYTES. A named
-// pipe opens without waiting (O_NONBLOCK) and is refused. A link is followed: a person's config may live in a dotfiles folder.
-function configText(file) {
+// after the check is never what is read: { text } for one that was read, { why } for one that exists and could not be,
+// in the words a warning uses, and null for one that is missing, which is no failure. A named pipe opens without
+// waiting (O_NONBLOCK) and is refused. A link is followed: a person's config may live in a dotfiles folder.
+function configRead(file) {
   let fd;
   try {
     fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_BYTES) return null;
+    if (!stat.isFile()) return { why: 'it is no regular file' };
+    if (stat.size > MAX_BYTES) return { why: `it is over ${MAX_BYTES} bytes` };
     const buffer = Buffer.alloc(stat.size);
-    return buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8');
-  } catch {
-    return null;
+    return { text: buffer.subarray(0, readSync(fd, buffer, 0, stat.size, 0)).toString('utf8') };
+  } catch (error) {
+    return error?.code === 'ENOENT' ? null : { why: 'it could not be opened' };
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
 }
 
+// The config of the file `file`: { config } for one that parsed to an object, { why } for one that exists and could not
+// be read or parsed, and null for one that is missing. A document that is no object holds no key this reader reads.
+function configOf(file) {
+  const read = configRead(file);
+  if (read === null || read.why) return read;
+  const config = jsoncValue(read.text);
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) return { why: 'it is no JSONC document' };
+  return { config };
+}
+
 // Whether the config file `file` lists this plugin. A file that is missing, no regular file, too large, or not JSONC counts as none.
 function listsThisPlugin(file) {
-  const text = configText(file);
-  if (text === null) return false;
   try {
-    const config = jsoncValue(text);
-    if (typeof config !== 'object' || config === null) return false;
+    const { config } = configOf(file) ?? {};
+    if (!config) return false;
     const entries = [config.plugins, config.plugin].flatMap((list) => (Array.isArray(list) ? list : []));
     return entries.some((entry) => namesThisPlugin(typeof entry === 'string' ? entry : entry?.package));
   } catch {
@@ -149,46 +159,101 @@ export function setUp({ env = process.env, root } = {}) {
   }
 }
 
-// The most servers read, and the longest name read: a config past either is no config a person wrote.
+// The most servers read, the longest name read, and the most unread files reported: a config past either cap is no
+// config a person wrote, and a folder a walk cannot enter would otherwise report every name it tried.
 const SERVERS_MAX = 64;
 const NAME_MAX = 64;
+const UNREAD_MAX = 8;
+
+// A reference to a variable, which a client expands in its own environment and this reader never resolves
+// (docs/project-folder.md). Two constants, since a global one carries its lastIndex from one test to the next.
+const REFERENCE = /\{env:[A-Za-z_][A-Za-z0-9_]*\}/u;
+const REFERENCES = /\{env:[A-Za-z_][A-Za-z0-9_]*\}/gu;
+// A value that is one reference whole, which may stand for an endpoint: a remote server's `url` is often written so.
+const WHOLE_REFERENCE = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/u;
+// What a reference stands in for while a value is parsed. A URL that still holds it past the scheme, host and port
+// is one whose endpoint this reader cannot name.
+const PLACEHOLDER = 'reference.invalid';
+
+// What the HTTP URL `value` says of its endpoint: its scheme, host and port, which is all `trackerOfEndpoint` reads and
+// the only part no credential can hide in; `unresolved` for a value a variable reference leaves without a host this
+// reader can name, whether the reference stands for the host or for the whole value, as the `url` of a remote server
+// often does; null for anything else, a credential argument such as `Authorization: Bearer …` among it, which parses as
+// a URL of another scheme. A userinfo, path, query and fragment are each dropped unread.
+function originOf(value) {
+  const referenced = REFERENCE.test(value);
+  const url = URL.parse(referenced ? value.replaceAll(REFERENCES, PLACEHOLDER) : value);
+  if (!url || !['http:', 'https:'].includes(url.protocol)) return referenced && WHOLE_REFERENCE.test(value) ? 'unresolved' : null;
+  const origin = `${url.protocol}//${url.host}`;
+  return referenced && origin.includes(PLACEHOLDER) ? 'unresolved' : origin;
+}
 // The keys of `mcp` that name no server, from its config schema, https://opencode.ai/config.json, which takes a server
 // both under `mcp.servers` and as a key of `mcp` itself: `servers` holds them, and `timeout` their limits.
 const RESERVED = new Set(['servers', 'timeout']);
 
-// What one entry of `mcp` gives the reader, or null for one that defines no running server: only the strings that locate
-// its endpoint, its `url` and the arguments of its command, never its executable, headers, environment, OAuth record or
-// identity, so no credential a config holds can leave this reader whatever its caller prints.
+// What one entry of `mcp` gives the reader, or null for one that defines no running server: the scheme, host and port of
+// its `url` and of each argument of its command that is a URL, and `unresolved`, whether a variable reference left one
+// of those without a host. A local server has no `url`, so its command line is the only path to its endpoint; its
+// executable, every argument that is no URL, and the headers, environment, OAuth record and identity of either
+// transport are dropped unread, so no value this reader returns can hold a credential.
 function endpointOnly(definition) {
   if (typeof definition !== 'object' || definition === null || Array.isArray(definition)) return null;
   if (definition.disabled === true || definition.enabled === false) return null;
-  const command = Array.isArray(definition.command) ? definition.command.slice(1).filter((each) => typeof each === 'string') : [];
-  return { url: typeof definition.url === 'string' ? definition.url : undefined, args: command };
+  const command = Array.isArray(definition.command) ? definition.command.slice(1) : [];
+  const read = [typeof definition.url === 'string' ? definition.url : undefined, ...command]
+    .map((each) => (typeof each === 'string' ? originOf(each) : null));
+  const [url, ...args] = read;
+  return {
+    url: url === 'unresolved' ? undefined : url ?? undefined,
+    args: args.filter((each) => each !== null && each !== 'unresolved'),
+    unresolved: read.includes('unresolved'),
+  };
 }
 
-// The MCP servers OpenCode's config files define for the project at `root`, as { name: { url, args } }, the union over
-// every file: a name any file defines as a running server is read, since a caller that warns of a server must warn
-// wherever one may run, and one every file disables or turns off is read from none. A server is read from `mcp.servers`
-// and from `mcp`'s own keys beside it, which OpenCode reads too. Never throws: a file it cannot read or parse holds none.
+// The MCP servers OpenCode's config files define for the project at `root`, as { servers, unread }: `servers` is
+// { name: { url, args, unresolved } }, the union over every file, since a name any file defines as a running server may
+// run, and one every file disables or turns off is read from none; a server is read from `mcp.servers` and from `mcp`'s
+// own keys beside it, which OpenCode reads too. `unread` is each read this reader could not make, { file, why }, so a
+// caller says which one failed instead of reporting an empty success: a file that exists and cannot be opened, read,
+// parsed, or read whole, past either cap. Never throws: a failure of the walk itself is one more unread entry.
 export function mcpServers({ env = process.env, root } = {}) {
-  const found = Object.create(null);
+  const servers = Object.create(null);
+  const unread = [];
+  const fail = (file, why) => {
+    if (unread.length < UNREAD_MAX) unread.push({ file, why });
+  };
   try {
     for (const file of configFiles(env ?? {}, root)) {
-      const text = configText(file);
-      const config = text === null ? undefined : jsoncValue(text);
-      const mcp = config?.mcp;
-      if (typeof mcp !== 'object' || mcp === null || Array.isArray(mcp)) continue;
+      const read = configOf(file);
+      if (read === null) continue;
+      if (read.why) {
+        fail(file, read.why);
+        continue;
+      }
+      const mcp = read.config.mcp;
+      if (mcp === undefined) continue;
+      if (typeof mcp !== 'object' || mcp === null || Array.isArray(mcp)) {
+        fail(file, 'its "mcp" key holds no object');
+        continue;
+      }
       const entries = [...Object.entries(mcp).filter(([name]) => !RESERVED.has(name)),
         ...(typeof mcp.servers === 'object' && mcp.servers !== null && !Array.isArray(mcp.servers) ? Object.entries(mcp.servers) : [])];
       for (const [name, definition] of entries) {
-        if (Object.keys(found).length >= SERVERS_MAX) return found;
-        if (name.trim() === '' || name.length > NAME_MAX || name in found) continue;
+        if (Object.keys(servers).length >= SERVERS_MAX) {
+          fail(file, `it defines more MCP servers than this check reads, ${SERVERS_MAX}`);
+          return { servers, unread };
+        }
+        if (name.length > NAME_MAX) {
+          fail(file, `it names an MCP server in over ${NAME_MAX} characters`);
+          continue;
+        }
+        if (name.trim() === '' || name in servers) continue;
         const server = endpointOnly(definition);
-        if (server) found[name] = server;
+        if (server) servers[name] = server;
       }
     }
   } catch {
-    return found;
+    fail(null, 'this reader failed');
   }
-  return found;
+  return { servers, unread };
 }

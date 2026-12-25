@@ -3513,12 +3513,24 @@ The probe does not follow skill instructions or test model selection.
   `.opencode` folder, as the setup probe walks them. A server whose `url` or command arguments reach a
   tracker adapter's endpoint, under a name no adapter lists, such as `linear-work` on `mcp.linear.app`, is named in a
   `tracker.servers:` warning with the write verbs no pattern of the loaded key covers, since a write through it passes
-  unchecked ([tracker](../config.md#tracker)). The reader keeps a definition's `url` and the arguments of its `command`
-  alone, never the executable, `headers`, `environment`, `oauth` or `identity`, and only the server's name, spelled as
-  OpenCode's registry spells it, reaches a warning, so no credential a config holds leaves it whatever the caller
-  prints. A server every file disables or turns off is read from none; one any file leaves running is named. It reads
-  at most 64 servers and no name over 64 characters. A connection outside those files, such as one a later plugin
-  registers, is still invisible to this check.
+  unchecked ([tracker](../config.md#tracker)). The reader keeps the scheme, host and port of that `url` and of each
+  argument of the command that is an HTTP URL, which is the whole of what finds an endpoint and the only part no
+  credential hides in: a userinfo, path, query and fragment are dropped, as are the executable, every argument that is
+  no HTTP URL, and `headers`, `environment`, `oauth` and `identity`. A local server has no `url`, so its command line
+  is its only path to an endpoint, which is why those arguments are read at all. Only the server's name, spelled as
+  OpenCode's registry spells it, reaches a warning. A server every file disables or turns off is read from none; one
+  any file leaves running is named.
+- Two answers of that check are not "no server here". A `{env:NAME}` reference, which this repository tells a team to
+  write for a secret in an argument or a URL ([project folder](../project-folder.md)), is never resolved: where it
+  stands for the whole value or for the host, the warning says the endpoint a variable reference leaves unresolved, and
+  whether that server is the tracker's cannot be told, so its uncovered write verbs are named anyway; where it stands
+  for a part past the host, such as a query, the endpoint is known and the ordinary warning follows.
+  A config file that exists and cannot be read whole gets its own line, naming the file and which read failed: it is no
+  regular file, it is over 1 MiB, it could not be opened, it is no JSONC document, its `mcp` key holds no object, it
+  defines more than 64 MCP servers, or it names one in over 64 characters. The same read backs `capabilities.setUp`, so
+  such a file also leaves OpenCode counted as not set up here, and that line is what keeps its silence from reading as
+  "OpenCode is not set up here". At most eight such lines, so a folder the walk cannot enter does not fill the screen.
+  A connection outside those files, such as one a later plugin registers, is still invisible to this check.
 - `node scripts/opencode-tracker-read-proof.mjs` tests direct calls with session guards on and explicit
   tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,

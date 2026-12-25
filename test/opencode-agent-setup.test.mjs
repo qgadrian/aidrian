@@ -72,11 +72,36 @@ test('managed sync preserves non-instruction changes, disabled and retired roles
   const read = () => readdirSync(folder).map(name => readFileSync(join(folder, name), 'utf8'));
   const before = read();
   const sync = () => setup(root, 'sync', ['--managed'], true);
-  assert.deepEqual(sync(), [...ids, 'aidrian-retired'].sort().map(id => ({ id, action: 'preserve' })));
+  const reasons = { 'aidrian-retired': 'retired', [ids[4]]: 'config' };
+  assert.deepEqual(sync(), [...ids, 'aidrian-retired'].sort()
+    .map(id => ({ id, action: 'preserve', reason: reasons[id] ?? 'metadata' })));
   assert.deepEqual(read(), before);
   fs.appendFileSync(file, 'local edit');
-  assert.throws(sync, /Unmanaged or edited/u);
+  assert.deepEqual(sync().find(item => item.id === id), { id, action: 'preserve', reason: 'edited', path: file });
   assert.ok(readFileSync(file, 'utf8').endsWith('local edit'));
+  const foreign = ['operator.md', 'zz-notes.md'].map(name => join(folder, name));
+  for (const path of foreign) writeFileSync(path, 'notes');
+  const blocked = read();
+  assert.throws(sync, error => error.message.endsWith(`: ${foreign.join(', ')}`) && /every role/u.test(error.message));
+  assert.deepEqual(read(), blocked);
+});
+
+test('an edited managed role is named and preserved while every other role syncs', t => {
+  const { root } = fixture(t);
+  const ids = [id, 'aidrian-coordinator', 'aidrian-architect'];
+  setup(root, 'install', ids, true);
+  const folder = join(root, 'agents');
+  const originals = ids.map(role => revision(root, role, body => `${body.split('\n---\n')[0]}\n---\n\nOld prompt\n`));
+  const path = join(folder, `${id}.md`);
+  const edited = `${readFileSync(path, 'utf8')}local edit`;
+  writeFileSync(path, edited);
+  assert.deepEqual(setup(root, 'sync', ['--managed'], true), [
+    { id: 'aidrian-architect', action: 'sync' },
+    { id: 'aidrian-coordinator', action: 'sync' },
+    { id, action: 'preserve', reason: 'edited', path },
+  ]);
+  assert.equal(readFileSync(path, 'utf8'), edited);
+  assert.deepEqual(ids.slice(1).map(role => readFileSync(join(folder, `${role}.md`), 'utf8')), originals.slice(1));
 });
 
 test('managed sync stops if a JSON disable appears during staging', t => {
@@ -139,7 +164,10 @@ test('review team rejects mixed selections and preserves disabled and edited rol
   const file = join(root, 'agents', `${edited}.md`);
   writeFileSync(file, 'local edits');
   for (const operation of ['install', 'sync']) {
-    assert.throws(() => setup(root, operation, team, true), /Unmanaged or edited/u);
+    const rows = setup(root, operation, team, true);
+    assert.deepEqual(rows.find(item => item.id === edited), { id: edited, action: 'preserve', reason: 'edited', path: file });
+    assert.deepEqual(rows.filter(item => ![edited, disabled].includes(item.id)).map(item => item.action),
+      rows.slice(2).map(() => 'unchanged'));
   }
   assert.equal(setup(root, 'remove', team, true).find(item => item.id === edited).action, 'preserve');
   assert.equal(readFileSync(file, 'utf8'), 'local edits');
@@ -285,7 +313,7 @@ test('edited files lose management and links are refused', t => {
   run('install');
   const edited = readFileSync(file, 'utf8').replace('mode:', 'disabled: true\nmode:');
   writeFileSync(file, edited);
-  assert.throws(() => run('sync'), /edited/u);
+  assert.deepEqual(setup(root, 'sync', [id], true), [{ id, action: 'preserve', reason: 'edited', path: file }]);
   assert.equal(run('remove'), 'preserve');
   assert.equal(readFileSync(file, 'utf8'), edited);
   rmSync(join(root, 'agents'), { recursive: true });

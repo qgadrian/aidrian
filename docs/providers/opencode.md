@@ -2858,6 +2858,12 @@ one consistent host version throughout each run.
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
+- The warning that check prints quotes `capabilities.unguarded` and sends a person to [Limits](#limits), and this page
+  cites four declarations of the [adapter](adding-a-host.md#the-adapters-fields) by name. Both sides are held together
+  by `test/opencode-capability-guide.test.mjs`: the anchor must be a heading here, the Guards row above must link the
+  section that documents `sessionGuards`, each cited `<name>: <value>` must be the declared one, `capabilities.mergeGuard`
+  is named as the gap only while the adapter declares none, and the route this page gives `session.handoff.continue` must
+  be the one `handoffContinue.routes` leaves it. Rewording any of those lines is free; changing what they claim is not.
 - On macOS, `node scripts/opencode-feedback-proof.mjs` loads the Git-installed review skill
   on OpenCode 2.6.6. For the same simulated draft, the shared CLI reports `owed` with
   `not_run` (exit 2) when feedback is required and `clear` with `off` (exit 0) otherwise.

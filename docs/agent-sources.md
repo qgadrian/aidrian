@@ -70,6 +70,16 @@ The read-only preamble asks the role to avoid direct edits. Each agent denying c
 the line `You are read-only: do not create or edit files, and run only commands that change nothing.`
 This still permits commands that change nothing. No corresponding per-role restriction prevents delegation.
 
+## Named agents in the body
+
+A body that names another plugin agent in backticks, such as `` `explorer` ``, gets a generated line on the hosts that
+rename them: Codex maps each to `aidrian-<name>`, OpenCode to its agent ID, and both say that any other agent the body
+names is the project's own, kept under its own name. The same line carries `NO_SUBSTITUTE` from `scripts/build.mjs`:
+a named agent the host does not offer is a blocker to report, never a reason to dispatch another in its place.
+Claude Code gets no such line, because it renames nothing and so lists no ID beside a project role's name;
+there the `knowledge` skill's agent rule states it alone. `test/project-first-specialists.test.mjs` holds the rule
+against the prompt each host loads, the OpenCode catalog and the Codex roles' `developer_instructions`.
+
 ## Provider files
 
 Each `providers/<provider>.json` maps an agent name to that host's fields.

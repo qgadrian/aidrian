@@ -42,6 +42,9 @@ export const CODEX_AGENTS = path.join(PLUGIN, 'codex/agents');
 export const OPENCODE_AGENTS = path.join(PLUGIN, 'opencode/agents');
 export const OPENCODE_REGISTRATION = path.join(PLUGIN, 'opencode/agents.generated.json');
 export const PREFIX = 'aidrian-';
+// Only a prompt that lists this plugin's host IDs offers one for a surface a project role owns, so the hosts that
+// emit such a list carry this with it. The `knowledge` skill states the rule; the list is where it is tempting to break.
+export const NO_SUBSTITUTE = 'A named agent the host does not offer is a blocker: report it by name and never dispatch another in its place.';
 export const HOOKS_FILE = path.join(PLUGIN, 'hooks/hooks.json');
 export const OPENCODE_ROUTES = path.join(PLUGIN, 'opencode/routes.generated.json');
 const rel = (file) => path.relative(ROOT, file);
@@ -270,7 +273,7 @@ function codexPreamble(meta, body, pluginAgents) {
   const named = pluginAgents.filter((name) => name !== meta.name && namesAgent(body, name));
   if (named.length) {
     const renames = named.map((name) => `\`${name}\` is \`${PREFIX}${name}\``).join(', ');
-    lines.push(`- This plugin's agents named below have Codex names: ${renames}. Spawn them by those names; any other agent named below is the project's own.`);
+    lines.push(`- This plugin's agents named below have Codex names: ${renames}. Spawn them by those names; any other agent named below is the project's own. ${NO_SUBSTITUTE}`);
   }
   lines.push(
     '- `Agent` or `subagent_type` means spawn that Codex agent, `SendMessage` means follow up with it, and the `Skill` tool means load the named skill.',
@@ -315,7 +318,7 @@ function renderOpenCodeAgent({ file, meta, body, addons }, settings, pluginAgent
     '',
     'On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.',
   ];
-  if (named.length) lines.push(`Keep project agent IDs unchanged. Only when the \`knowledge\` skill's agent rule selects a plugin agent, use its OpenCode ID: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}.`);
+  if (named.length) lines.push(`Keep project agent IDs unchanged. Only when the \`knowledge\` skill's agent rule selects a plugin agent, use its OpenCode ID: ${named.map((name) => `\`${PREFIX}${name}\``).join(', ')}. ${NO_SUBSTITUTE}`);
   if (meta.skills?.length) lines.push(`Before starting, load these skills: ${meta.skills.map((skill) => `\`${skill}\``).join(', ')}.`);
   return ['---', ...lines, '', text, ''].join('\n');
 }

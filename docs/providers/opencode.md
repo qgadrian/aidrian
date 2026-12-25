@@ -425,6 +425,9 @@ models and variants, or restore inheritance. Diagnostics shows the review engine
 and conflicting roles. Personal terminal choices are keyed by launch directory.
 Without a named profile, they override personal project choices, then installed native models, then
 team defaults for roles without a model. Re-export to update installed defaults.
+A project preference file that is present but unreadable or malformed refuses the inspection
+("Cannot resolve project models") instead of falling back to the team or host default,
+so no picker, profile, or dispatch can quietly ask for a model the files never named.
 The picker shows separate sources for the model and effort. For example, an effort-only
 personal project setting keeps an installed native model. A native model without a variant
 uses its own default instead of a team variant. A terminal selection replaces both fields.

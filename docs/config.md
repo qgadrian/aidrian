@@ -477,6 +477,8 @@ pull request on GitHub once more, and its line says which of these holds; `--jso
 It never merges itself: the session runs that merge, through the [merge guard](hooks.md#merge-guard),
 after the `pr-merge-when-green` steps waited for every check. The read must give the head the gate passed:
 a head pushed in between exits 3, as does a failed read of the pull request.
+Those steps read the head the same way: each read's own status stands, a read that fails or returns no 40-character SHA
+is `unread`, and an `unread` head stops the run with the failed read instead of a retry for a branch that moved.
 
 It is on only when all of these hold, checked in this order; the last two, `closes` and `trust`, only in a session no Human attends, but for the settled bot answer `trust` refuses in every session.
 `feedback` holds for every merge, attended or not, and the [merge guard](hooks.md#merge-guard) makes the same check

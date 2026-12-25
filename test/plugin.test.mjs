@@ -441,6 +441,62 @@ test('a project run\'s driver the Human told to merge has one route, which every
   assert.match(route, /When the gate exits 3, read the head again with step 2's command; when that fails too, report the failed read instead of a command\./u);
 });
 
+// A verdict belongs to the commit a read established. Step 1's two head reads sat in command substitutions, so each
+// read's exit status was dropped and `-q .headRefOid` gave the empty string on a failure: both reads failing left
+// `head` and `now` equally empty, the table's only gate held, and the run carried a verdict for a head nothing read.
+const step1Of = (text) => text.slice(text.indexOf('## 1. Wait for a verdict'), text.indexOf('## 2. Merge'));
+
+test('pr-merge-when-green step 1 reports a failed head read instead of an empty head', () => {
+  const step = step1Of(readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8'));
+  const block = /```bash\n([\s\S]*?)```/u.exec(step)[1];
+  const dir = mkdtempSync(path.join(tmpdir(), 'merge-head-'));
+  const sha = 'a'.repeat(40);
+  const script = block.replaceAll('<n>', '1').replaceAll('<owner>/<repo>', 'o/r')
+    .replaceAll('<deadline>', String(Math.floor(Date.now() / 1000) + 600));
+  // `aidrian pr checks` says ready; `gh` cannot read the pull request: an expired token, a revoked scope, or a rate limit.
+  const line = (ghBody) => {
+    writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\n${ghBody}\n`, { mode: 0o755 });
+    // process-proof: the step's own bash runs the block against a failing `gh`, which is what the hosts execute
+    const run = spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim().split('\n').at(-1);
+  };
+  try {
+    writeFileSync(path.join(dir, 'aidrian'), '#!/bin/sh\necho "ready: every check passed"\nexit 0\n', { mode: 0o755 });
+    const both = line('echo "gh: HTTP 401: Bad credentials" >&2\nexit 1');
+    assert.match(both, /^exit 0 head unread now unread$/u, `a failed read is named, never an empty head: ${both}`);
+    // One read failing is not two matching heads either: the second read is the one that fails here.
+    const second = line(`[ -e seen ] && { echo "gh: HTTP 403: rate limit" >&2; exit 1; }\ntouch seen\necho ${sha}`);
+    assert.match(second, new RegExp(`^exit 0 head ${sha} now unread$`, 'u'), second);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Two mechanics of that block, recorded rather than gated: `h` is a global in the calling shell, since `local` is not
+// POSIX and the snippet is one-shot, so a later edit reusing `h` in the same block would alias it; and the `||` arm
+// fires on any failure in the `&&` chain, a failed `echo` on a closed stdout included, which prints the SHA and
+// `unread` together — the capture then fails the length test and `--match-head-commit` refuses. Both degrade safe.
+test('pr-merge-when-green step 1 keeps each head read\'s status and never calls a failed read a moving branch', () => {
+  const step = step1Of(readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8'));
+  const block = /```bash\n([\s\S]*?)```/u.exec(step)[1];
+  const lines = block.split('\n');
+  const readers = lines.filter((line) => /headRefOid/u.test(line));
+  assert.equal(readers.length, 1, 'one reader holds the head read, so neither call can drop its status');
+  // The read's own status gates the value, and a 40-character SHA is the only one that stands.
+  assert.match(readers[0], /^sha\(\) \{ h=\$\(gh pr view [^)]+\) && \[ \$\{#h\} -eq 40 \] && echo "\$h" \|\| echo unread; \}$/u, readers[0]);
+  assert.deepEqual(lines.filter((line) => /^(?:head|now)=\$\(sha\)$/u.test(line)), ['head=$(sha)', 'now=$(sha)'], 'both heads come from that reader');
+  const printed = lines.filter((line) => line.startsWith('echo '));
+  assert.equal(printed.length, 1, 'one line reports the verdict');
+  assert.doesNotMatch(printed[0], /\$\(/u, 'the reported heads come from the guarded reads, not from a fresh substitution');
+  const row = step.split('\n').find((line) => /^\| 0 \|/u.test(line));
+  // Both values are named: "either `unread`" left the mixed case, one read of the two failing, to a reading that
+  // sends it to the retry branch — a failed read reported as a moving branch, the misdiagnosis this step removed.
+  assert.match(row, /`head` or `now` is `unread`: stop, the read failed, no moved head/u, row);
+  assert.ok(row.indexOf('unread') < row.indexOf('the branch is still moving'), 'the failed read is ruled out before the retry');
+  assert.match(row, /different: run the call again, at most 3 times, then stop: the branch is still moving/u, row);
+});
+
 test('pr-merge-when-green pins each merge to the judged head, in order, and cleans up one worktree without --force', () => {
   const dir = path.join(PLUGIN, 'skills/pr-merge-when-green');
   const files = ['SKILL.md', ...readdirSync(path.join(dir, 'references')).map((file) => `references/${file}`)];

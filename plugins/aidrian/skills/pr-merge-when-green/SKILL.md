@@ -69,20 +69,22 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 
 ## 1. Wait for a verdict
 
-Before the first poll, compute the deadline once from `--cap`, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass that
-same number to every call. One shell call polls every 30 seconds for up to 10 minutes, or to the deadline when sooner;
-give it an 11-minute timeout. It ties the verdict to one commit:
+Compute the deadline once, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass it to every call.
+One shell call polls every 30 seconds for up to 10 minutes, or to the deadline when sooner, with an 11-minute
+timeout. It ties the verdict to one commit:
 
 ```bash
-head=$(gh pr view <n> --repo <owner>/<repo> --json headRefOid -q .headRefOid)
+sha() { h=$(gh pr view <n> -R <owner>/<repo> --json headRefOid -q .headRefOid) && [ ${#h} -eq 40 ] && echo "$h" || echo unread; }
+head=$(sha)
 end=$(( $(date +%s) + 600 )); [ "$end" -gt <deadline> ] && end=<deadline>
 until aidrian pr checks <n> -R <owner>/<repo>; code=$?; [ "$code" -ne 2 ] || [ "$(date +%s)" -ge "$end" ]; do sleep 30; done
-echo "exit $code head $head now $(gh pr view <n> --repo <owner>/<repo> --json headRefOid -q .headRefOid)"
+now=$(sha)
+echo "exit $code head $head now $now"
 ```
 
 | Exit | Verdict | Next |
 | --- | --- | --- |
-| 0 | `ready` | step 2 with `<sha>`, the `head` value, when `now` is the same; when it differs, run the call again, at most 3 times, then stop: the branch is still moving |
+| 0 | `ready` | `head` or `now` is `unread`: stop, the read failed, no moved head; same SHA: step 2 with `<sha>`, the `head` value; different: run the call again, at most 3 times, then stop: the branch is still moving |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 3 | error | stop with the error |

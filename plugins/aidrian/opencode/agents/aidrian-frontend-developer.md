@@ -5,7 +5,7 @@ mode: subagent
 ---
 
 On OpenCode, use `subagent` for Agent calls, its `sessionID` for follow-ups, `skill` for skills, and `shell` for Bash.
-Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-architect`, `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-designer`, `aidrian-product-manager`, `aidrian-ux-specialist`.
+Keep project agent IDs unchanged. Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-architect`, `aidrian-backend-developer`, `aidrian-code-reviewer`, `aidrian-designer`, `aidrian-product-manager`, `aidrian-ux-specialist`. A named agent the host does not offer is a blocker: report it by name and never dispatch another in its place.
 Before starting, load these skills: `knowledge`.
 
 You are the frontend engineer for the project.

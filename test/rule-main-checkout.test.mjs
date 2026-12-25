@@ -105,12 +105,9 @@ test('an attempt clone is no shared main checkout, even when the run link cannot
   // (holdsMainDenial), which `decide` never reaches because it reads the project from a target's folder. An attempt
   // clone is no shared main checkout there either: a session clearing its own work folder is doing its own
   // housekeeping, not deleting the checkout every session shares.
-  // Asserted on holdsMainDenial itself, not only through the Bash hook: these commands reach no refusal through the
-  // hook today, for reasons of their own in how removals are read, so a `check` assertion alone would pass whatever
-  // this reader answers. The reader is where the wrong answer is, so that is where the case reads it.
   for (const command of [`rm -rf ${work}`, 'rm -rf .', 'rm -rf ..', `rm -rf ${folder}`]) {
-    assert.equal(holdsMainDenial(bashTargets(command, work), work, 'this command removes or moves'), null, command);
-    assert.equal(check({ tool_name: 'Bash', tool_input: { command } }, { cwd: work, env: ENV }), null, `through the hook: ${command}`);
+    assert.equal(check(command, { cwd: work, env: ENV }), null, command);
+    assert.equal(holdsMainDenial(bashTargets(command, work), work, 'this command removes or moves'), null, `the reader itself: ${command}`);
   }
 });
 

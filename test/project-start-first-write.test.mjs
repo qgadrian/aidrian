@@ -6,7 +6,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -18,6 +18,8 @@ import { appendToRun, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { handle } from '../plugins/aidrian/scripts/hook-agent-gates.mjs';
 import { DRIVER, ORIGIN, runFixture } from './project-start-fixture.mjs';
+import { anchorClones, attemptClone } from '../plugins/aidrian/lib/attempt-clone.mjs';
+import { check as mainCheckoutCheck } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 
 const SESSION = '0199a7f1-0000-7000-8000-00000000f157';
 const OWN_BRANCH = 'feat/eng-1-export';
@@ -140,4 +142,31 @@ test('the first calls of an issue session, before the start has read its id', as
     const now = markInStart(first, fx.work, { reread: read, home: fx.home });
     assert.deepEqual([now.pending, now.project, now.issue], [undefined, 'launch', 'ENG-1']);
   });
+});
+
+// A linked clone is the half the unlinked case cannot speak for. There `roots.main` is the run's own main checkout, not
+// the clone, so the reader that judges a target holding the main checkout (checkout.mjs holdsMainDenial) must still
+// refuse removing that checkout from inside the clone: it is the one every session of the project shares. The clone's
+// own folders do not lie inside it, so it loses nothing. `removalDenial` calls that reader with no guardedMain gate,
+// so the Bash entry really arrives at it.
+test('a linked clone may clear its own folders, and may never remove the run`s main checkout', (t) => {
+  const fx = firstWrites(t);
+  fx.window();
+  fx.ownMark();
+  anchorClones({ session: SESSION, env: fx.env, home: fx.home });
+  t.after(() => anchorClones(null));
+  // The precondition: with no link this would be the unlinked case again, which answers differently by design.
+  const linked = attemptClone(fx.work);
+  assert.deepEqual([linked?.main, linked?.unlinked], [realpathSync(fx.dir), undefined], JSON.stringify(linked));
+  // The guard is this reader's first condition, and it reads the project at the call's own folder, which is the clone.
+  const config = path.join(fx.work, '.aidrian/config.json');
+  const team = JSON.parse(readFileSync(config, 'utf8'));
+  writeFileSync(config, JSON.stringify({ ...team, git: { ...team.git, mainCheckout: { guard: true } } }));
+  const guard = (command) => mainCheckoutCheck(command, { cwd: fx.work, env: fx.env });
+  const removeMain = guard(`rm -rf ${fx.dir}`);
+  assert.match(removeMain ?? '', /which holds the main checkout/u, `the run's main checkout by its path: ${removeMain}`);
+  // And the clone's own folders stay the session's to clear.
+  for (const command of [`rm -rf ${fx.work}`, 'rm -rf .', 'rm -rf ..', `rm -rf ${fx.folder(1)}`]) {
+    assert.equal(guard(command), null, command);
+  }
 });

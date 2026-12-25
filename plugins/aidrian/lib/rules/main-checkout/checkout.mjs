@@ -118,10 +118,13 @@ export function holdsMainDenial(targets, cwd, verb) {
   if (!project || !targets.length) return null;
   const { config } = loadConfig(project);
   const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-  // The third reader of these roots, after `judged` and `guardedMain`, and it needs their answer about an attempt
-  // clone: on an unlinked one `roots.main` is the clone itself, so this refused a session clearing its own work or
-  // attempt folder as though it were deleting the checkout every session shares.
-  if (!roots || roots.attempt) return null;
+  // The third reader of these roots, after `judged` and `guardedMain`, and the only one where an attempt clone changes
+  // an answer: there `main` and `current` already differ for a linked clone, so the exemption is a no-op, while here
+  // `roots.main` is the run's own main checkout. So only the unlinked clone is exempt, where `roots.main` is the clone
+  // itself and this refused a session clearing its own work or attempt folder. A linked clone keeps the refusal of
+  // `rm -rf <the run's main checkout>`, which is the checkout every session of the project shares, and loses nothing:
+  // neither its work folder nor its attempt folder lies inside that checkout.
+  if (!roots || (roots.attempt && roots.unlinked)) return null;
   const root = canonical(roots.main);
   for (const target of targets) {
     const system = systemPath(joinSpelled(cwd, target));

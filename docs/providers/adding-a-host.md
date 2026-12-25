@@ -27,6 +27,10 @@ The adapter's required `delivery` field names which of these three the host is:
 OpenCode 2.0 and later ships as a `bridge` host with nonblocking hooks and a root Stop hook that can request another
 model turn. Its tool guards are off until a project sets the plugin option `sessionGuards: true`
 ([OpenCode](opencode.md#optional-session-guards)), so a `bridge` host declares that default in `capabilities.unguarded`.
+A declaration the host's guide answers for is held to that guide: `test/opencode-capability-guide.test.mjs` reads the
+anchor `capabilities.unguarded.doc` names, the Guards row's link to the section that documents the option, and each
+guide line that cites a declaration as `<name>: <value>`, so a renamed heading or a stale cited value fails rather than
+waits for a reread. It compares identifiers, anchors, and values, never a sentence; the test says what it cannot see.
 Kimi Code stays an example of the `installer` shape, as a review of this page reported
 it: it was not run here, is not supported, and its case has no code yet. Check it against the host before relying on it.
 

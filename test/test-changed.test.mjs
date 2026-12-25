@@ -346,7 +346,10 @@ test('a read git could not finish stops the command, and an answer of no common 
     ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
     () => write('lib/pushed.mjs', 'export const pushed = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'pushed'],
     ['update-ref', 'refs/remotes/origin/slice', 'HEAD'], ['rev-parse', 'HEAD'],
-    () => write('lib/fresh.mjs', 'export const fresh = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'unpushed']]) {
+    () => write('lib/fresh.mjs', 'export const fresh = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'unpushed'],
+    // The fork point, for a ref the permission cases point at a commit that is really there, so that a readable ref
+    // answers with a base of its own and only an unreadable one falls to the copy.
+    ['rev-parse', 'HEAD~2']]) {
     if (typeof step === 'function') {
       step();
       continue;
@@ -355,6 +358,7 @@ test('a read git could not finish stops the command, and an answer of no common 
     made.push(execFileSync('git', step, { cwd: dir }).toString().trim());
   }
   const copy = made.find((out) => /^[0-9a-f]{40}$/u.test(out));
+  const forked = made.at(-1);
   const list = () => cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
 
   // Git answers the ancestry question with 1 and nothing when it sees no common ancestor, and with any other status
@@ -464,13 +468,19 @@ test('a read git could not finish stops the command, and an answer of no common 
   // counts as a name holding nothing, including one it says nothing at all about, such as a ref file this session may
   // not read, where the base falls to the pushed copy. With `.git/refs` itself unreadable the repository is not found,
   // git answers otherwise, and the command refuses. Root reads every file, so it meets neither state.
+  // The ref holds the fork point here, a commit that is really there, so that the mode is what the first case turns:
+  // readable, that commit is the base; unreadable, the copy is. Pointed at anything git already reads as nothing, such
+  // as the broken ref above, both modes would answer the same and the case would pin a state it never made.
   if (process.getuid?.() !== 0) {
     const refs = path.join(dir, '.git/refs');
-    chmodSync(path.join(refs, 'remotes/origin/main'), 0o000);
+    const integration = path.join(refs, 'remotes/origin/main');
+    writeFileSync(integration, `${forked}\n`);
+    assert.equal(changeBase(dir, {}), forked, 'readable, the integration ref is the base');
+    chmodSync(integration, 0o000);
     try {
       assert.equal(changeBase(dir, {}), copy, 'a ref file git may not read holds nothing, as git answers for it');
     } finally {
-      chmodSync(path.join(refs, 'remotes/origin/main'), 0o644);
+      chmodSync(integration, 0o644);
     }
     chmodSync(refs, 0o000);
     try {
@@ -478,6 +488,8 @@ test('a read git could not finish stops the command, and an answer of no common 
     } finally {
       chmodSync(refs, 0o755);
     }
+  } else {
+    t.diagnostic('root reads every file, so neither state is met');
   }
 });
 

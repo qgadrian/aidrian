@@ -1144,10 +1144,13 @@ test('push-first reads the branch and its remote copy while git traces every cal
   assert.equal(unpushed(dir), null, 'and it lacks no commit of the branch');
 });
 
-test('push-first leaves a branch with no remote copy alone', () => {
+test('push-first leaves a branch with no remote copy alone, and a read git could not finish is no such branch', () => {
   const { dir } = repo();
   assert.equal(unpushed(dir), null);
   assert.equal(pushFirst('npm run check', { cwd: dir, env: {}, now: Date.now() + 3_600_000 }), null);
+  // Through the seam, so it costs no process: a status git gives a call it could not finish is no answer, and reading it
+  // as a branch without a copy would drop the unpushed change's protection where a caller counts on it (recentTests).
+  assert.throws(() => remoteCopy('/w', () => ({ status: 128, stdout: '', stderr: '' })), /could not read the branch's remote copy/u);
 });
 
 test('aidrian test changed finds the changed test files and the ones that name a changed file', () => {

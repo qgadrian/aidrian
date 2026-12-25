@@ -2933,19 +2933,21 @@ deliberate, and smaller than a command printed without the checks that would jus
   no head reviewed, signed off or eligible, because it reads neither a review outcome nor a sign-off record.
   A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
-- `pr-merge-when-green`: its waiting is usable here; the merge, confirm and cleanup steps are not in the body at
-  all. The same gate refusal applies, but step 0 would read it only as auto-merge being off, which does not stop a
+- `pr-merge-when-green`: it reports the current check verdict once; the merge, confirm, cleanup and waiting
+  steps are not in the body at all. The same gate refusal applies, but step 0 would read it only as auto-merge being off, which does not stop a
   run the Human asked for — which is why the body is replaced rather than annotated. It is read-only from
   preflight on: a draft stays a draft, and marking it ready is the Human's step, named in the report, with no
-  product-feedback re-check or comment. It waits with `aidrian pr checks`, which takes a number and `-R` and never
-  a URL, and refuses a repository that is no remote of the checkout. That command reads once and returns no SHA,
-  so the wait and the head the verdict belongs to are the body's own and are the only things it keeps: its block
-  exits 3 on a `gh pr view` that fails or returns an empty SHA, rather than comparing two empty strings and
-  reading them as a head that did not move, and one `--json` poll carries the verdict and its detail from the
-  same observation. A failing verdict stops the run at once; a pending one stops it only once the `--cap`
-  deadline has passed, so a normal wait is not abandoned while CI is still running. Then it reports the head the
-  verdict was observed at, when, that the verdict covers the checks alone and establishes no eligibility, and
-  what the Human must re-check. It prints no merge command.
+  product-feedback re-check or comment. **It does not wait.** The shared skill polls until the checks are final;
+  that loop is not in this body. Four review rounds each found a new defect in it — two deadlines compared
+  wrongly, two SHA reads whose agreement only one branch checked, an inconsistent lookup recipe — because a
+  shell loop written as prose inside Markdown is a program nothing runs and no test can exercise, which
+  [the working agreement](../working-agreement.md) rules out. So the body reads the verdict once with
+  `aidrian pr checks` (a number and `-R`, never a URL; it refuses a repository that is no remote of the
+  checkout), reports it, and names re-running the skill or watching the checks as the Human's next step.
+  The head is read either side of that one `--json` call, and both reads must succeed: when they differ, or
+  either fails, the verdict ties to no commit and the body says so — for a failing and a pending verdict exactly
+  as for a ready one, since one rule covers all of them and no branch can miss it. A waiting command the plugin
+  provides, with its own tests, is [a follow-up](#attended-skills), not prose in a body.
   A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
   body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
 
@@ -2962,16 +2964,21 @@ that reads live CI, and its verdict is stale as soon as anything moves. Both bod
 run both, at the head they are about to merge. Describing the gate as "what judges eligibility" was wrong in an
 earlier round; it judges permission, not readiness.
 
-**Identity carries the host.** A bare `owner/repo` names no host, and `aidrian pr checks` compares a bare value
-against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so the same slug and number
-on GitHub Enterprise and on GitHub.com can be confused. Both bodies resolve the pull request once to a URL, which
-carries its host, pass that URL to every `gh` call and to the gate, and pass `-R <host>/<owner>/<repo>` to every
-numbered `aidrian` call.
+**Identity carries the host, from the first lookup.** A bare `owner/repo` names no host, and `aidrian pr checks`
+compares a bare value against the checkout's remotes by path alone (`namesRemote` in `lib/pr-checks.mjs`), so the
+same slug and number on GitHub Enterprise and on GitHub.com can be confused. A URL argument is used unchanged and
+never re-resolved from its number. Anything else — a number, a slug, or no argument — is resolved against this
+checkout's remotes *before* the first `gh pr view`, which then carries `--repo <host>/<owner>/<repo>`; when the
+slug matches more than one remote or none, the body asks and stops rather than letting `gh` pick. Every later `gh`
+call takes the URL and every numbered `aidrian` call takes `-R <host>/<owner>/<repo>`.
 
 The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
 replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`
 and `steps/` included, and those whose packaged files tell a session to follow such a skill's steps — and fails
 when one of them has none, so a future offered skill cannot ship an executable merge workflow to this host.
+A link is followed to the file it names, in either form the catalog uses — `../<skill>/SKILL.md` and
+`../<skill>/references/<file>.md` alike — since a link straight to another skill's reference reaches a fenced
+merge command in one step.
 What it does not cover, stated rather than implied: a merge reached through a second following link, one a skill
 assembles at run time, and one given only in prose outside a command block. It is a check on packaged command
 blocks, not a proof that no path exists; the delivered-body cases and the catalog proof are what bound the

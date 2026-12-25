@@ -1,11 +1,14 @@
 # pr-auto-merge
 
 On OpenCode this skill reports what the merge gate answered. It never merges, and it has no step that could.
-It also judges nothing itself: the gate decides whether a pull request may be merged, and this body only asks it,
-checks that the answer is about the right pull request, and reports it as data. Every command below reads.
+It also judges nothing itself: the gate decides whether a session may merge this pull request without being
+asked, and this body only asks it, checks that the answer is about the right pull request, and reports it as
+data. Every command below reads.
 
-Nothing here establishes that a pull request is eligible, reviewed, or approved. Say what was read, and when,
-and leave the judgement to the gate's own answer and to the Human.
+The gate answers about permission, never about readiness. It reads no live CI, so an allowed answer is no
+statement that the checks pass, and a refusal is no statement that they fail. Nothing here establishes that a
+pull request is eligible, reviewed, approved, or green. Say what was read, and when, and leave the judgement to
+the gate's own answer, to a fresh `aidrian pr checks` verdict, and to the Human.
 
 ## Argument
 
@@ -14,19 +17,24 @@ Run the steps from a checkout of that pull request's repository.
 
 ## 1. Resolve one pull request, once
 
-A bare number is resolved against `gh`'s default repository, which in a checkout with a fork and an upstream
-need not be the repository meant. A bare `owner/repo` names no host, and the same slug and number exist on
-GitHub Enterprise and on GitHub.com. Resolve the pull request once to a URL, which carries its host, and pass
-that URL to every later call.
+Identity must carry a host. A bare number resolves against `gh`'s default repository, which in a checkout with a
+fork and an upstream need not be the repository meant, and a bare `owner/repo` names no host at all: the same
+slug and number exist on GitHub Enterprise and on GitHub.com.
+
+- The argument is a URL: it is `<url>`, used unchanged. Never re-resolve it from a number.
+- The argument is a number, a slug, or absent: read this checkout's remotes first and resolve the repository
+  from them, before any `gh pr view`. When more than one remote matches the slug, or the slug matches none, ask
+  which host is meant and stop until answered. Never guess, and never let `gh` pick.
 
 ```bash
-gh pr view <n> --json number,url,state,isDraft,baseRefName,headRefOid,labels,mergeable,mergeStateStatus
+git remote -v
+gh pr view <n> --repo <host>/<owner>/<repo> --json number,url,state,isDraft,baseRefName,headRefOid,labels,mergeable,mergeStateStatus
 ```
 
-Keep `url` as `<url>`, `headRefOid` as `<head>`, and `baseRefName` as `<base>`; `<host>` is the URL's hostname.
-When the argument named a repository, pass `--repo <host>/<owner>/<repo>` to this view, host included.
-When the argument was a URL, stop and report when the view's `url` is not it, and stop when the read fails or
-returns an empty `url` or `headRefOid`: an empty value is no answer, and nothing below may stand on one.
+`<host>`, `<owner>` and `<repo>` come from the remote, never from the view's own answer, so the lookup is already
+scoped when it runs. Keep `url` as `<url>`, `headRefOid` as `<head>`, and `baseRefName` as `<base>`.
+Stop when the read fails or returns an empty `url` or `headRefOid`: an empty value is no answer, and nothing
+below may stand on one.
 Report and stop when `state` is `MERGED` or `CLOSED`.
 Note the time of this read: it is a snapshot, and nothing below re-establishes it.
 

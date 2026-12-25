@@ -16,22 +16,24 @@ export function checkNotice(id, notice) {
   const required = id === 'pr-auto-merge'
     ? [...merge, 'aidrian pr auto-merge <url> --check --json', 'neither loading this skill nor following it makes a merge possible',
       'none runs a writing command', 'They judge nothing',
-      // R3-10: the gate answers about permission, not about CI, so the notice may not stand in for a check verdict.
-      'The gate judges whether a session may merge unasked, never whether the checks pass',
-      'reads no live CI', 'never report it as the checks being green',
-      // R2-6: the host travels with the identity, on the gate call and on a numbered one alike.
-      'Pass the resolved URL, which carries its host', '`-R <host>/<owner>/<repo>`',
-      'Report `reason` as returned, which need not be the host', 'Never call a head reviewed, signed off or eligible',
-      'no review outcome or sign-off record is read here']
+      // R3-10: the gate answers about permission, not about CI, so no summary of it may stand in for a check verdict.
+      'The gate answers about permission, never about readiness', 'reads no live CI',
+      'report it as the checks being green',
+      // R2-6: the repository is resolved from the checkout's remotes before the lookup, and a bare slug names no host.
+      "Resolve the repository from this checkout's remotes before the lookup", 'asking when the slug matches more than',
+      '`-R <host>/<owner>/<repo>`', 'since a bare owner/repo names none',
+      'Report `reason` as returned, which need not be the host one',
+      'Never call a head reviewed, signed off, approved or green']
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json', 'does not stop a run the Human asked for',
       'no tool guard here to stop it', 'the merge, confirm and cleanup steps are not in them',
-      'Every command here reads', 'no `gh pr ready`', 'no product-feedback re-check',
+      'Every command here reads', 'no `gh pr merge`', 'no `gh pr ready`', 'no product-feedback',
       "marking it ready is the Human's step",
-      // R2-6, R3-8 and R3-9: the host on a numbered call, no verdict on an unread head, and one pending rule.
-      '`-R <host>/<owner>/<repo>`', 'a bare owner/repo matches another host',
-      'It does not wait and returns no SHA', 'every read must succeed', 'a failed or empty one names no head',
-      'A failing verdict stops at once; a pending one only past the deadline',
+      // Round 4: the loop is gone, so the notice says the body does not wait and why, and states the one head rule
+      // that replaced the per-verdict branches (R3-8). No deadline is promised anywhere, since none is kept (R3-9).
+      'It does not wait', 'a polling loop written as prose is a program nothing runs and no test checks',
+      'reads the verdict once, reports it, and stops',
+      'The head is read either side of that one call', 'the verdict ties to no commit',
       'A check verdict is not eligibility, and this body establishes none', 'hand over no merge command']
     : id === 'skill-writer'
     ? ['case-free read-only audit', 'never fix', 'rename or retirement', 'Stop before editing for create, update',

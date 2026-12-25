@@ -114,24 +114,33 @@ test('each delivered merge body states the prohibitions its steps rely on', asyn
       '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check',
       'Never call a head reviewed, signed off, approved or eligible', 'reads no review outcome and no',
       'Never hand over a merge command, even as text', 'Every command below reads',
-      // R2-6: the host travels with every call. R3-10: the gate is not a verdict on the checks.
-      '`<host>` is the URL\'s hostname', '--repo <host>/<owner>/<repo>', 'aidrian pr checks <n> -R <host>/<owner>/<repo>',
-      'may a session merge this pull request without being asked', 'reads no live CI',
+      // R2-6: identity is resolved from the checkout's remotes before the lookup, so the lookup is already scoped.
+      "read this checkout's remotes first and resolve the repository", 'which host is meant and stop until answered',
+      'never guess, and never let `gh` pick'.replace('never', 'Never'), '--repo <host>/<owner>/<repo>',
+      'come from the remote, never from the view', 'aidrian pr checks <n> -R <host>/<owner>/<repo>',
+      // R3-10: the opening says permission, not readiness, so a summary cannot be read as merge readiness.
+      'The gate answers about permission, never about readiness', 'reads no live CI',
+      'eligible, reviewed, approved, or green',
       'Never report it, or describe it to the Human, as the checks being green',
-      'stop when the read fails or'],
+      'Stop when the read fails or'],
     'pr-merge-when-green': [...both, 'It never merges and hands over no merge command', 'Never run `gh pr merge`, however green the verdict',
       'never print one for someone else to run', 'no `gh pr ready`', 'A draft stays a draft',
       'Never mark it ready, and never re-check or comment on product feedback',
-      'A check verdict is not eligibility', 'establishes none', 'the head the verdict was observed at',
-      'a snapshot of the checks alone', 'takes a number, never a URL', 'Every command below reads',
-      // R2-6, R3-8, R3-9, R3-10: the host on every call, no verdict on an unread head, the wait runs to the
-      // deadline, and the two re-checks answer different questions.
-      'from it `<host>` (its hostname)', '-R <host>/<owner>/<repo>', 'matches a remote on another host',
-      'it does not wait, and it returns no SHA', '|| exit 3', '[ -n "$head" ] || exit 3', '[ -n "$now" ] || exit 3',
-      'attribute the verdict to\nno head', 'A failing verdict ends the run at once',
-      'A pending verdict ends it only when the deadline', 'Before the deadline the block keeps polling',
-      'the only one that reads live CI', 'does not read live CI', 'it can allow while checks are pending or failing',
-      'from one observation'],
+      'A check verdict is not eligibility', 'establishes none', 'a snapshot of the checks alone',
+      'takes a number, never a URL', 'Every command below reads',
+      // R3-9, and the round-4 relocation: the loop is gone rather than corrected, so there is no deadline
+      // arithmetic left to get wrong, and the body says plainly that it does not wait.
+      'It does not wait', 'loop written as prose is a program nothing runs and no test checks',
+      'Never poll, never sleep', 'Every verdict', 'is reported and ends the run',
+      'this body does not wait, so say so',
+      // R3-8: one rule for every verdict, so no branch can miss the agreement check.
+      'One rule for every verdict, with no branch of its own',
+      'the verdict belongs to no commit this body can name', 'for `failing` and `pending` exactly as for `ready`',
+      '|| exit 3', '[ -n "$before" ] || exit 3', '[ -n "$after" ] || exit 3', 'from one observation',
+      // R2-6 and R3-10.
+      "read this checkout's remotes first and resolve the repository", 'which host is meant and stop until answered',
+      'come from the remote, never from the view', '-R <host>/<owner>/<repo>',
+      'the gate judges permission, not readiness', 'the only one that reads live CI', 'It reads no live CI'],
   };
   for (const [id, phrases] of Object.entries(required)) {
     const body = read(path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`));
@@ -145,21 +154,39 @@ test('each delivered merge body states the prohibitions its steps rely on', asyn
 // workflow intact. A skill that merges and is not offered is outside this, and so is one that only names a merge in prose.
 // Every Markdown file a skill ships, not SKILL.md alone: a merge step in the skill's own `references/` or `steps/` is
 // as packaged, and as reachable, as one in SKILL.md.
-const packagedFiles = id => readdirSync(path.join(PLUGIN, 'skills', id), { recursive: true })
-  .map(String).filter(name => name.endsWith('.md'))
-  .map(name => read(path.join(PLUGIN, 'skills', id, name)));
+const packagedNames = id => readdirSync(path.join(PLUGIN, 'skills', id), { recursive: true })
+  .map(String).filter(name => name.endsWith('.md'));
+const packagedFiles = id => packagedNames(id).map(name => read(path.join(PLUGIN, 'skills', id, name)));
+
+// A link from one skill's packaged file to any Markdown file of another, `../<skill>/SKILL.md` and
+// `../<skill>/references/merge.md` alike: the catalog already uses the second form, so a matcher that knew only the
+// first reached a fenced merge command in one link without the rule noticing.
+const LINK = /\.\.\/([\w-]+)\/([\w-]+(?:\/[\w-]+)*\.md)/gu;
 
 test('every offered skill whose shared steps reach a merge is delivered a replaced body', () => {
   // Two limbs, because the two skills qualify for different reasons: pr-merge-when-green runs the merge from a block of
   // its own, and pr-auto-merge runs none but tells the session to follow that skill's steps from a packaged file.
-  const mergesDirectly = id => packagedFiles(id).some(text => blocks(text).flat().some(line => MERGES.test(line)));
-  const followsAMerger = id => packagedFiles(id).flatMap(text => [...text.matchAll(/\.\.\/([\w-]+)\/SKILL\.md/gu)])
-    .some(match => existsSync(path.join(PLUGIN, 'skills', match[1], 'SKILL.md')) && mergesDirectly(match[1]));
+  const mergesIn = file => blocks(read(file)).flat().some(line => MERGES.test(line));
+  const mergesDirectly = id => packagedNames(id).some(name => mergesIn(path.join(PLUGIN, 'skills', id, name)));
+  // The link is followed to the file it names, not to the skill: a link to one reference of a skill reaches that
+  // reference, and a skill that merges only in another of its files is reached by the first limb when it is offered.
+  const followsAMerger = id => packagedFiles(id).flatMap(text => [...text.matchAll(LINK)])
+    .some(([, skill, rest]) => {
+      const file = path.join(PLUGIN, 'skills', skill, rest);
+      return existsSync(file) && (mergesIn(file) || (rest === 'SKILL.md' && mergesDirectly(skill)));
+    });
   assert.ok(mergesDirectly('pr-merge-when-green') && !mergesDirectly('pr-auto-merge'), 'one limb each, and neither alone suffices');
   assert.ok(followsAMerger('pr-auto-merge'), 'pr-auto-merge reaches the merge through the other skill');
   // The first limb reads every packaged file, so a merge moved out of SKILL.md into the same skill's references is
-  // still caught. R3-11: what it does not do is follow a second link, or read an instruction given only in prose.
-  assert.ok(packagedFiles('pr-merge-when-green').length > 1, 'the scan covers more than SKILL.md');
+  // still caught. R3-11: the link form is no longer SKILL.md alone, and a reference link the catalog already uses is
+  // followed to the file it names.
+  assert.ok(packagedNames('pr-merge-when-green').length > 1, 'the scan covers more than SKILL.md');
+  const referenceLinks = packagedFiles('pr-auto-merge').flatMap(text => [...text.matchAll(LINK)])
+    .filter(([, , rest]) => rest !== 'SKILL.md');
+  assert.ok(referenceLinks.length > 0, 'the catalog does link straight to another skill\'s reference, so the form must be matched');
+  for (const [, skill, rest] of referenceLinks) {
+    assert.ok(existsSync(path.join(PLUGIN, 'skills', skill, rest)), `${skill}/${rest} is a real packaged file the matcher resolves`);
+  }
   const reaching = offeredSkills.filter(id => mergesDirectly(id) || followsAMerger(id));
   assert.deepEqual(reaching.sort(), [...MERGE_SKILLS].sort(), 'the offered skills that reach a merge are the ones with bodies');
   for (const id of reaching) {

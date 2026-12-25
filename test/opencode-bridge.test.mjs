@@ -1129,7 +1129,7 @@ test('a route whose script is not a file in the scripts folder is traced missing
   assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'compaction'], 'its route stays registered');
   const lost = [...new Set(GENERATED.filter((route) => route.event === 'PostToolUse').map((route) => route.script))];
   assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [...lost.map((script) => ({ step: 'unregistered', script, status: 'missing' })), { step: 'setup', status: 3 }]);
-  assert.deepEqual(notices, [`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses a subagent's call on a blocking route: ${lost.join(', ')}.`]);
+  assert.deepEqual(notices, [`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's: ${lost.join(', ')}.`]);
   const event = shellEvent();
   const before = structuredClone(event);
   assert.equal(await fire(event), undefined);
@@ -1142,9 +1142,10 @@ test('a route whose script is not a file in the scripts folder is traced missing
   assert.deepEqual(half.calls.map((call) => path.basename(call.args[0])), ['hook-here.mjs'], 'the script on disk still runs; one gone at setup or since spawns nothing');
 });
 
-// A blocking route whose script is gone, at setup (`at`) or after it (`since`): a subagent's call is refused, a root's runs.
+// A blocking route whose script is gone, at setup (`at`) or after it (`since`): the call is refused, a root session's own,
+// which carries no agent, as much as a subagent's.
 for (const when of ['at', 'since']) {
-  test(`a blocking route whose script is gone ${when} setup refuses a subagent's call and lets a root's run, and spawns nothing`, async () => {
+  test(`a blocking route whose script is gone ${when} setup refuses the call, a root session's own as much as a subagent's, and spawns nothing`, async () => {
     const scripts = scriptsFolder(`gone-${when}-setup-scripts`, when === 'since' ? ['hook-pre.mjs'] : []);
     const trace = path.join(ROOT, `trace-gone-${when}-setup.jsonl`);
     const context = fakeContext({ sessions: { ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } } });
@@ -1153,17 +1154,18 @@ for (const when of ['at', 'since']) {
     assert.deepEqual(Object.keys(context.hooks), ['execute.before', 'execute.after', 'create.before', ...noticed], 'its route stays registered, with the after-hook its context reaches the model on, and a missing script`s notice is given');
     if (when === 'since') rmSync(path.join(scripts, 'hook-pre.mjs'));
     await assert.rejects(context.hooks['execute.before'](beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL });
-    assert.equal(await context.hooks['execute.before'](beforeEvent()), undefined, 'the root session`s call runs');
+    await assert.rejects(context.hooks['execute.before'](beforeEvent()), { message: SPAWN_REFUSAL }, 'the root session`s call, which carries no agent, is refused too');
     assert.equal(calls.length, 0, 'nothing spawned');
     const steps = traceLines(trace).map(({ at, ...rest }) => rest).filter((line) => line.step !== 'setup');
     const missing = { step: 'run', script: 'hook-pre.mjs', status: 'missing' };
-    assert.deepEqual(steps, [...(when === 'at' ? [{ step: 'unregistered', script: 'hook-pre.mjs', status: 'missing' }] : []), missing, { step: 'refuse', status: 'spawn' }, missing]);
+    const refuse = { step: 'refuse', status: 'spawn' };
+    assert.deepEqual(steps, [...(when === 'at' ? [{ step: 'unregistered', script: 'hook-pre.mjs', status: 'missing' }] : []), missing, refuse, missing, refuse]);
   });
 }
 
 // A blocking route whose script exits 1, once removed after the call's check (`gone`, as Node exits on a script it cannot
 // load) or still on disk (`kept`, a hook error).
-test('a blocking route`s script gone when it exits 1 refuses a subagent`s call and lets a root`s run; one still there is a hook error', async () => {
+test('a blocking route`s script gone when it exits 1 refuses the call, a root session`s own as much as a subagent`s; one still there is a hook error', async () => {
   const scripts = scriptsFolder('exit-one-scripts', ['hook-pre.mjs']);
   const file = path.join(scripts, 'hook-pre.mjs');
   const exitsOne = (gone) => fakeSpawn((child, call) => {
@@ -1185,10 +1187,10 @@ test('a blocking route`s script gone when it exits 1 refuses a subagent`s call a
   const gone = await runs(true, 'gone');
   await assert.rejects(gone.fire(beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL });
   writeFileSync(file, '');
-  assert.equal(await gone.fire(beforeEvent()), undefined, 'the root session`s call runs');
+  await assert.rejects(gone.fire(beforeEvent()), { message: SPAWN_REFUSAL }, 'the root session`s call, which carries no agent, is refused too');
   assert.equal(gone.spawn.calls.length, 2, 'each call spawned the script, which was gone by its exit');
   const missing = { step: 'run', script: 'hook-pre.mjs', status: 'missing' };
-  assert.deepEqual(gone.steps(), [missing, { step: 'refuse', status: 'spawn' }, missing]);
+  assert.deepEqual(gone.steps(), [missing, { step: 'refuse', status: 'spawn' }, missing, { step: 'refuse', status: 'spawn' }]);
   writeFileSync(file, '');
   const kept = await runs(false, 'kept');
   const call = kept.fire(beforeEvent({ sessionID: 'ses_child' }));
@@ -2108,12 +2110,16 @@ test('a child that exits 2 but never closes its pipes is read at the kill time w
   assert.deepEqual(calls[0].killed, [], 'an exited child is not killed');
 });
 
-test('a route runner that throws or rejects never drops a peer`s answer: its exit 2 still refuses, and a subagent`s call fails closed', async () => {
+test('a route runner that throws or rejects never drops a peer`s answer: its exit 2 still refuses with its own reason, a root caller`s call as much as a subagent`s', async () => {
   const routes = [{ event: 'PreToolUse', script: 'hook-a.mjs' }, { event: 'PreToolUse', script: 'hook-b.mjs' }];
   for (const broken of [() => { throw new Error('runner'); }, async () => { throw new Error('runner'); }]) {
-    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }) });
+    const traces = [];
+    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }), trace: (step, fields) => traces.push([step, fields.status]) });
+    // A caller with no agent is a root session. One guard denied this call and said why, so that denial reaches the
+    // operator whoever called: the generic startup refusal stands in only where nothing denied.
     await assert.rejects(transform('execute.before', steps(null))({}), { message: 'peer refused' });
-    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: SPAWN_REFUSAL });
+    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: 'peer refused' });
+    assert.deepEqual(traces, [['refuse', 'hook'], ['refuse', 'hook']], 'the denial is recorded as the hook`s, not as a startup failure');
     const applied = [];
     await transform('experimental.idle', { ...steps(null), routes: undefined, run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'back' }), select: () => ({ routes: [{ event: 'Stop', script: 'hook-a.mjs' }, { event: 'Stop', script: 'hook-b.mjs' }] }), apply: (event, verdict) => { applied.push(verdict.reason); } })({});
     assert.deepEqual(applied, ['back']);
@@ -2209,21 +2215,29 @@ test('unsupported dispatch rewrites refuse without changing the input or exposin
   assert.equal(untouched.input, before);
 });
 
-test('a subagent`s call fails closed on a blocking route when a script does not start or the call is in code mode; the root`s runs', async () => {
-  const child = { ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } };
+// `beforeEvent`'s session is no child of any other, so its call carries no agent at all: these two cases drive
+// a caller with none through both fail-closed refusals, which must hold for it as they do for a subagent.
+const CHILD_SESSIONS = Object.freeze({ ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } });
+
+test('a call whose guard script does not start fails closed on a blocking route, a root session`s own as much as a subagent`s', async () => {
   for (const [name, spawn] of Object.entries({ error: fakeSpawn((made) => queueMicrotask(() => made.emit('error', ENOENT()))), throws: { spawn: () => { throw new Error('spawn failed'); }, calls: [] } })) {
-    const sub = await guardBridge(`spawn-${name}`, { spawn, context: fakeContext({ sessions: child }) });
+    const sub = await guardBridge(`spawn-${name}`, { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
     await assert.rejects(sub.fire(beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL }, name);
     const root = await guardBridge(`spawn-${name}-root`, { spawn });
-    assert.equal(await root.fire(beforeEvent()), undefined, `${name}: the root session's call runs`);
+    await assert.rejects(root.fire(beforeEvent()), { message: SPAWN_REFUSAL }, `${name}: the root session's call too`);
   }
+});
+
+test('a code-mode call fails closed on a blocking route, a root session`s own as much as a subagent`s, and one that is not runs', async () => {
   const spawn = fakeSpawn();
-  const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: child }) });
+  const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
   await assert.rejects(coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true })), { message: CODEMODE_REFUSAL });
   assert.equal(spawn.calls.length, 0, 'nothing is sent for it');
-  await coded.fire(beforeEvent({ codemode: true }));
+  await assert.rejects(coded.fire(beforeEvent({ codemode: true })), { message: CODEMODE_REFUSAL }, 'the root session`s code-mode call too');
+  assert.equal(spawn.calls.length, 0, 'nothing is sent for the root`s either');
   await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: false }));
-  assert.equal(spawn.calls.length, 2, 'the root`s code-mode call and the subagent`s plain call run');
+  await coded.fire(beforeEvent());
+  assert.equal(spawn.calls.length, 2, 'a call that is not in code mode still runs, the subagent`s and the root`s');
 });
 
 test('a PostToolUse answer gives no block, and its context, an exit 2`s stderr, is appended to the completed call`s result', async () => {
@@ -2428,9 +2442,12 @@ test('no callback but execute.before ever rejects: a throw in any step of the co
     }
   }
   assert.deepEqual(applied, Array(5).fill(['back', null, null]).flat(), 'a callback whose steps all work applies its verdict, and a runner that fails is a script that gave no answer');
-  // On execute.before a step that fails lets the call run, and a trace that fails keeps the refusal.
+  // On execute.before a step that fails lets the call run, and a trace that fails keeps the refusal. `run` is the one
+  // exception: a route whose runner fails is a script that did not start, and that fails closed for every caller,
+  // this one included, which carries no agent.
   const pre = { ...good, select: () => ({ routes: [{ event: 'PreToolUse', script: 'hook-x.mjs' }] }), run: () => ({ exit: 0, stdout: '' }) };
-  for (const step of ['select', 'call', 'run', 'apply']) assert.equal(await transform('execute.before', { ...pre, [step]: fails.rejects(step) })({}), undefined, step);
+  for (const step of ['select', 'call', 'apply']) assert.equal(await transform('execute.before', { ...pre, [step]: fails.rejects(step) })({}), undefined, step);
+  await assert.rejects(transform('execute.before', { ...pre, run: fails.rejects('run') })({}), { message: SPAWN_REFUSAL }, 'run rejects');
   assert.equal(await transform('execute.before', { ...pre, apply: fails.throws('apply') })({}), undefined, 'apply throws');
   await assert.rejects(transform('execute.before', { ...pre, run: () => ({ exit: 2, stderr: 'no' }) })({}), { message: 'no' });
   assert.equal(await resolving(fails.throws('one'))(), undefined);

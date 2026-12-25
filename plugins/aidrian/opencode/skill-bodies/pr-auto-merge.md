@@ -101,10 +101,10 @@ Report, under a label for the Human such as `For <name>`:
   checks were **skipped on a draft and never ran**, which it lists separately as draft skips, and what a skip
   means is the project's own `github` configuration — every `requiredChecks` entry must succeed, and whether any
   other skip counts as unexpected depends on that project's `conditionalChecks` — which this body does not read
-  and must not assert. And run bare it performs its own selection through `gh`'s default repository and prints
-  neither the pull request it chose nor the head it read, so in a clone with a fork and an upstream its verdict
-  may be about the upstream's pull request of the same branch name rather than the head anyone is about to
-  merge. A `ready` verdict is not on its own evidence that a pull request is green. The answer above is neither
+  and must not assert. And run bare it performs its own selection through `gh`'s default repository, which in a
+  clone with a fork and an upstream can answer for the upstream's pull request of the same branch name. It
+  names the pull request and the head its verdict is about, so check both against the pull request in hand
+  rather than assuming them. A `ready` verdict is not on its own evidence that a pull request is green. The answer above is neither
   re-check: it was read at the time named here;
 - how critical it is: blocking, high, medium, or low.
 

@@ -29,8 +29,10 @@ export function checkNotice(id, notice) {
     : id === 'pr-merge-when-green'
     ? [...merge, 'aidrian pr auto-merge --check --json',
       'on this host the skill cannot do what it is for',
-      'The body below replaces the shared steps and runs no command at all', 'it cannot merge, cannot wait, and cannot',
-      'judge the checks here', 'Report the next step first, then those three facts, and stop',
+      // #1201 and #1202: the command waits and names the head its verdict is about, so the notice no longer says the
+      // host cannot wait or judge. What it states is the body's own position: it runs nothing, so it establishes nothing.
+      'The body below replaces the shared steps and runs no command at all', 'it cannot merge or mark ready here, and it',
+      'waits for nothing and judges nothing itself', 'Report the next step first, then those three facts, and stop',
       // Adrian's decision: the skill stays offered, and the notice names who merges and where.
       // R9-26: this pinned the stale claim after the body was corrected - the opener may be the session forbidden to
       // merge, for a draft issue-implement published from here. The notice names the condition too now.

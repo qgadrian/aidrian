@@ -151,16 +151,34 @@ test('the code-span extractor reads a double-backtick span whole, so none hides 
     'and what it contains is then rejected, which the split form never saw');
 });
 
-test('every command either body names in prose is complete and fixed', async () => {
+// The commands each delivered text names in prose, exactly - the inventory for a named command, as COMMANDS is for one
+// in a block. "Complete and fixed" alone said nothing about *which* commands a body hands a person, so a body could gain
+// one without any case naming it; #1202 gave `pr-merge-when-green` a waiting form to name, which is how that gap showed.
+// `git config --get remote.*` is named only to forbid it and is excused by FORBIDDEN_EXAMPLES below.
+const NAMED_IN_PROSE = {
+  'pr-auto-merge': ['aidrian pr auto-merge --check --json', 'aidrian pr checks', 'gh pr comment', 'gh pr edit',
+    'gh pr merge', 'gh pr ready', 'gh pr review', 'git config --get remote.*', 'git remote -v', 'git remote get-url'],
+  'pr-merge-when-green': ['aidrian pr auto-merge --check --json', 'aidrian pr checks', 'aidrian pr checks --wait',
+    'gh pr comment', 'gh pr edit', 'gh pr merge', 'gh pr ready', 'gh pr review', 'git config --get remote.*',
+    'git remote -v', 'git remote get-url'],
+};
+
+test('every command either body names in prose is complete and fixed, and is one of the commands it may name', async () => {
   const entries = await delivered();
   for (const id of MERGE_SKILLS) {
-    const named = codeSpans(entries.get(id).content)
-      .filter((span) => NAMES_COMMAND.test(span.trim()) && !FORBIDDEN_EXAMPLES.includes(span));
+    const spans = codeSpans(entries.get(id).content).filter((span) => NAMES_COMMAND.test(span.trim()));
+    assert.deepEqual([...new Set(spans)].sort(), NAMED_IN_PROSE[id],
+      `${id}: the delivered text names a command the inventory does not list, or stopped naming one it does`);
+    const named = spans.filter((span) => !FORBIDDEN_EXAMPLES.includes(span));
     assert.ok(named.length > 0, `${id}: the delivered text does name commands`);
     for (const span of named) {
       assert.doesNotMatch(span, UNSAFE_IN_A_COMMAND,
         `${id}: a named command carries a placeholder or shell syntax, so someone is being asked to fill it in: \`${span}\``);
     }
+  }
+  // Every inventory entry is itself fixed, FORBIDDEN_EXAMPLES aside, so the list cannot admit a placeholder by being a list.
+  for (const span of Object.values(NAMED_IN_PROSE).flat()) {
+    if (!FORBIDDEN_EXAMPLES.includes(span)) assert.doesNotMatch(span, UNSAFE_IN_A_COMMAND, span);
   }
   // Non-vacuous: the handover forms earlier heads carried are each rejected, and each is caught on its own, so no
   // example passes for the wrong reason - the vacuity R7-21 found in the pattern this replaces.
@@ -275,14 +293,15 @@ const INVARIANTS = {
   'refusal shape': { why: 'reason is reported as returned, and others/othersComplete claim no complete list', in: 'body',
     phrases: { 'pr-auto-merge': ['Report `reason` as returned, whatever it is', 'Do not expect `host`',
       '`others` absent: report that no further refusals were listed', 'An absent entry is not a passed check'] } },
-  // The follow-up is no longer named in the body: a skill body is not a tracker, so the waiting command is issue #1201
-  // and the guide names it. What stays pinned here is the three things the body must say it cannot do, and - after the
-  // critic found the body disqualifying `aidrian pr checks` and then handing a person that same command with the
-  // caveat stripped - that both of its limits travel with the command wherever the body names it.
-  'no wait, and no check verdict': { why: 'the skill says plainly that this host cannot wait and cannot judge the checks', in: 'body',
-    phrases: { 'pr-merge-when-green': ['It cannot wait', 'It cannot judge the checks',
-      'program nothing runs and no test checks',
-      'returns no commit and no pull request', 'skipped on a draft and never ran'] } },
+  // #1201 and #1202 shipped the waiting command the body used to say did not exist, and `aidrian pr checks` now reports
+  // the pull request and the head its verdict is about. The three facts the body stated were "cannot merge, cannot wait,
+  // cannot judge the checks"; two of those reasons were facts about the command and are now false, so what is pinned is
+  // the part that stayed true: this body itself runs nothing, waits for nothing and establishes no verdict, and the wait
+  // and the head tie live in the command, with cases of their own, for a person to run.
+  'the wait and the verdict are the command`s, not this body`s': { why: 'the body itself runs nothing and judges nothing, and says where the wait and the head tie do live', in: 'body',
+    phrases: { 'pr-merge-when-green': ['This body waits for nothing', 'runs no loop and no command',
+      'It judges nothing itself', 'names the pull request and the head its verdict is about',
+      'skipped on a draft and never ran'] } },
   // R9-27: the body asserted this project's configuration without reading any, and had the empty-list meaning backwards.
   // It now says what the verdict means in terms of the consuming project's own configuration. R8-22 holds in both
   // bodies: the sibling told a person the command reads the head they are about to merge, which it does not.
@@ -295,8 +314,8 @@ const INVARIANTS = {
       "the project's own `github` configuration, which", 'this body does not read and must not assert',
       'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
       'run bare it resolves through `gh`\'s default',
-      'prints neither the pull request it\n   chose nor the head it read',
-      'rather than the head anyone is about to',
+      'names the pull request and the head its verdict is about',
+      'check both against the pull request in hand',
       'never report the command as the way to find out whether a pull request is green',
       'does not hand it over as though those limits had gone away'],
       // The clauses both bodies must carry live in CHECKS_CAVEAT, asserted by the case above for every body that names
@@ -308,9 +327,12 @@ const INVARIANTS = {
 };
 
 // The caveat `aidrian pr checks` must carry wherever a delivered body names it, in one place rather than per body.
+// The two last clauses changed with #1202: the command names the pull request and the head its verdict is about, so the
+// caveat is no longer "it tells you neither" but "it tells you both, and they are what you check it against".
 const CHECKS_CAVEAT = ['skipped on a draft and never ran', "the project's own `github` configuration",
   'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
-  'must not assert', 'neither the pull request it', 'rather than the head anyone is about to'];
+  'must not assert', 'names the pull request and the head its verdict is about',
+  'check both against the pull request in hand'];
 
 test('every delivered body that names the checks command carries its caveat, whichever body it is', async () => {
   const entries = await delivered();
@@ -333,24 +355,48 @@ test('every delivered body that names the checks command carries its caveat, whi
 // `in: 'body'` and the fixture pinned the notice's stale wording - a pin holding text in place rather than holding a
 // property. An invariant that names the right claim in one file cannot notice the wrong claim in the other, so the
 // claim this one is about is asserted as an absence, across both texts a session receives.
+// Each entry pins an absence both ways: `shipped` is wording that really shipped and the pattern must catch, and
+// `corrected` is the replacement it must not catch, so neither a stale claim survives nor the correction is rejected.
+// The last three are #1202's: the body and the notice stated, as this host's reason, three facts about
+// `aidrian pr checks` that the command no longer makes true. A body may not keep a reason the code has removed.
 const CONTRADICTED = [
   { claim: 'the merge belongs to the session that opened the pull request',
     why: 'issue-implement can publish a draft from OpenCode, so for those the opener is the session forbidden to merge',
-    pattern: /(?:happens|merge[sd]?|belongs|goes back)[^.]*\b(?:in|to|with) the session that opened\b/iu },
+    pattern: /(?:happens|merge[sd]?|belongs|goes back)[^.]*\b(?:in|to|with) the session that opened\b/iu,
+    shipped: 'Claude Code and Codex deliver the merge guard: the merge happens there, in the session that opened the pull request.',
+    corrected: 'it happens in a session there, not necessarily the one that opened the pull request' },
+  { claim: 'the checks command reports no commit and no pull request identity',
+    why: '#1202: its verdict names the pull request number and the head it was read for, in the line and in --json',
+    pattern: /\b(?:returns|reports|prints|names|gives)\s+(?:no|neither)\b[^.]*\b(?:commit\b|pull request it\b|pull request identity\b|head it read\b)/iu,
+    shipped: 'prints neither the pull request it chose nor the head it read, so its verdict may be about that one',
+    corrected: 'it names the pull request and the head its verdict is about, so check both against the pull request in hand' },
+  { claim: 'the checks cannot be waited for here',
+    why: '#1201: `aidrian pr checks --wait` waits for them, with cases of its own, so no prose loop is needed',
+    pattern: /\bcannot wait\b|\bit cannot wait for the checks\b/iu,
+    shipped: 'it cannot merge, cannot wait, and cannot judge the checks here',
+    corrected: 'This body waits for nothing: it runs no loop and no command, and the wait lives in the command' },
+  { claim: 'nothing a session here can run establishes the check verdict',
+    why: 'a session here can run the checks command; what this body establishes is a separate question from what it can run',
+    pattern: /\b(?:not established|establishes nothing|establishe[sd] by nothing)\b[^.]*\bthis session can run\b|\bcannot judge the checks\b/iu,
+    shipped: 'Whether the checks pass is not established by anything this session can run',
+    corrected: 'Nothing in this body establishes whether the checks pass, and this report claims nothing about them' },
 ];
 
 test('neither text a session receives carries a claim the other corrects', async () => {
   const entries = await delivered();
   for (const id of MERGE_SKILLS) {
+    // The description is in the delivered text too: a claim the body dropped must not stay on the one line a person
+    // reads before choosing the skill, which is where `cannot wait` survived its first correction.
+    const text = deliveredText(entries.get(id));
     for (const { claim, why, pattern } of CONTRADICTED) {
-      assert.doesNotMatch(entries.get(id).content, pattern, `${id} still says ${claim} — ${why}`);
+      assert.doesNotMatch(text, pattern, `${id} still says ${claim} — ${why}`);
     }
   }
-  // Non-vacuous: the sentence the notice carried until round 10 is matched by the pattern that now forbids it.
-  assert.match('Claude Code and Codex deliver the merge guard: the merge happens there, in the session that opened the pull request.',
-    CONTRADICTED[0].pattern, 'the pattern does catch the wording that shipped');
-  assert.doesNotMatch('it happens in a session there, not necessarily the one that opened the pull request',
-    CONTRADICTED[0].pattern, 'and does not catch the correction');
+  // Non-vacuous both ways, each entry on its own: the wording that shipped is caught, and the correction is not.
+  for (const { claim, pattern, shipped, corrected } of CONTRADICTED) {
+    assert.match(shipped, pattern, `${claim}: the pattern does not catch the wording that shipped`);
+    assert.doesNotMatch(corrected, pattern, `${claim}: the pattern catches the correction too`);
+  }
 });
 
 test('every trust-boundary invariant is carried by an asserted phrase, in the file that must carry it', async () => {

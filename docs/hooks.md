@@ -3276,10 +3276,13 @@ aidrian test changed --base origin/main
 
 `aidrian test changed` reads the change against `--base`, else its merge base with the default branch on `origin`,
 uncommitted and untracked files included. It counts from where the branch left that base, so
-what others merged there since selects no test, and every commit of the branch, pushed or not, is part of the change:
-CI runs the whole suite on the pushed head, and this command stands in for that suite, so a commit already pushed selects
-its tests here too. The branch's own remote copy is the base only where git finds no merge base, as on a branch of
-unrelated history or one whose `origin/<default branch>` was never fetched. Every run names the base it read, so `--base`
+what others merged there since selects no test, and a commit the branch already pushed is part of the change as much as
+an unpushed one: CI runs the whole suite on the pushed head, and this command stands in for that suite.
+The change is the checkout's net difference from that base, a diff of two trees and not a walk of the commits between
+them, so a file one commit edited and a later one restored differs from neither tree and selects no test, with `--all` too.
+The branch's own remote copy is the base only where git finds no merge base, as on a branch of
+unrelated history or one whose `origin/<default branch>` was never fetched. Every run names the commit it compared
+against, the fork point of the base it was given and not that ref's tip, so `--base`
 is only for a change against something else, such as another branch's head.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
@@ -3304,9 +3307,14 @@ closest to the change first: the test files it edits and the ones `testing.chang
 after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
 reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
 runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
-takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit. The command never leaves one out in
-silence: the line that names the base says how many it left to CI and that `--all` runs every one, with `--list` too,
-where that line goes to stderr and the files alone to stdout.
+takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit.
+The tests the unpushed part of the change selects on its own, read against the branch's remote copy, run past the limit
+too, and come before the rest where two are equally close: reading the whole branch would otherwise let a test of a
+commit pushed days ago take the place of one the next push adds, and remove from the local run a test the narrower
+comparison ran. So widening the base only ever adds to the selection.
+The command never leaves one out in silence: the line that names the base says how many it left to CI and that `--all`
+runs every one, in the run line on stdout and under `--list` on stderr, where stdout is the file list alone.
+Which files it left out is the difference between `--list` and `--list --all`.
 When the command ends in jest or `node --test`, by the program its last command runs, as the shell lexer reads it with
 wrappers such as `npx` peeled, or the package.json script it runs, followed through `npm test`, `npm run <name>`, and
 their pnpm, yarn, and bun forms, with the words after the script's name passed on to its command as the package

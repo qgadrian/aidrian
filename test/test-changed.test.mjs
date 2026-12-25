@@ -50,6 +50,8 @@ test('aidrian test changed lists and runs the tests testing.changedAlso adds, an
   // A new test file: nothing names it, and the check that reads the whole folder runs beside it.
   write('test/new.test.mjs', '');
   assert.deepEqual(changedFiles(dir, 'base'), ['test/new.test.mjs'], 'what others merged into the base since is no part of the change');
+  // So a --base that has moved on names the commit the comparison runs from, its fork point, and not that branch's tip.
+  assert.equal(changeBase(dir, { base: 'base' }), changeBase(dir, { base: 'HEAD' }), 'the base a run names is the base it used');
   // Every list says how many files it holds and the base it was read against, on stderr, so stdout stays the list alone.
   const counted = (tests, rest = '') => new RegExp(`^aidrian test changed: ${tests} test file\\(s\\) against \\w+${rest.replace(/[().]/gu, '\\$&')}\\n$`, 'u');
   const first = await changed('--list');
@@ -176,8 +178,26 @@ test("with no --base the change is read against the integration branch, not the 
   const listed = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
   assert.deepEqual([listed.status, listed.stdout], [0, 'test/early.test.mjs\ntest/late.test.mjs\n'], "the pushed commit's test runs before the next push");
   assert.equal(listed.stderr, `aidrian test changed: 2 test file(s) against ${forked}\n`, 'the list says which base it was read against');
-  // With no copy of the default branch to fork from, the branch's own remote copy is all git has.
-  assert.equal(changeBase(dir, { defaultBranch: 'never-fetched' }), 'refs/remotes/origin/slice');
+
+  // A limit must not let the pushed commit's test take the place of the unpushed one's: the wider base would then
+  // remove a test from the local run, which is the failure this selection exists to prevent.
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  const limited = async (changedLimit) => {
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, testing: { changedLimit } }));
+    return cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+  };
+  const one = await limited(1);
+  assert.deepEqual([one.status, one.stdout], [0, 'test/late.test.mjs\n'], 'the one slot goes to the test the next push adds, not the pushed one it ranks level with');
+  assert.match(one.stderr, /^aidrian test changed: 1 test file\(s\) against \w+; 1 more touch the change and are left to CI \(testing\.changedLimit 1\), --all runs them\n$/u);
+  const two = await limited(2);
+  assert.deepEqual([two.status, two.stdout], [0, 'test/early.test.mjs\ntest/late.test.mjs\n'], 'and the pushed commit\'s test takes the next slot, where there is one');
+  assert.match(two.stderr, /^aidrian test changed: 2 test file\(s\) against \w+\n$/u, 'nothing left out, so the line names none');
+  rmSync(path.join(dir, '.aidrian'), { recursive: true, force: true });
+
+  // With no copy of the default branch to fork from, the branch's own remote copy is the base, as the commit it names.
+  // process-proof: the commit the fallback must name is the one git itself records for that ref.
+  const copy = execFileSync('git', ['rev-parse', 'refs/remotes/origin/slice'], { cwd: dir }).toString().trim();
+  assert.equal(changeBase(dir, { defaultBranch: 'never-fetched' }), copy, 'the commit changedFiles compares against, not the ref it would read it from');
 });
 
 // A checkout of `files` with no git: the two calls touchedTests makes, answered from the texts.

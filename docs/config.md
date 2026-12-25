@@ -3672,10 +3672,15 @@ with exit 2, so a rule never guards nothing in silence. Each entry runs before e
 
 `testing.changedLimit` caps how many test files `aidrian test changed` runs, for a suite where one common file brings
 half of the tests ([Push first](hooks.md#push-first) gives the order). The test files the change edits, the ones
-`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit. Set it only where CI runs the whole suite on every
-pushed head, since a test past the limit then fails there and not before the push.
+`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit.
+Set it only where CI runs the whole suite on every pushed head, since a test past the limit then fails there and not
+before the push.
+The tests the unpushed part of the change selects on its own, read against the branch's remote copy, run past the limit
+too, and come first where two are equally close: the limit then never drops a test because a commit the branch already
+pushed selects one of the same closeness.
 A run that left one out says so, with how many and that `--all` runs them, beside the base it read.
-It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone.
+It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone,
+so which files it left is the difference between `--list` and `--list --all`.
 
 ## Session snapshot
 

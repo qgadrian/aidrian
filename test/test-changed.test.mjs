@@ -247,6 +247,60 @@ test("with no --base the change is read against the integration branch, not the 
   // process-proof: the commit the fallback must name is the one git itself records for that ref.
   const copy = execFileSync('git', ['rev-parse', 'refs/remotes/origin/slice'], { cwd: dir }).toString().trim();
   assert.equal(changeBase(dir, { defaultBranch: 'never-fetched' }), copy, 'the commit changedFiles compares against, not the ref it would read it from');
+
+  // A default branch that resolves but shares no commit with HEAD, as an orphan branch or a shallow checkout leaves, is
+  // no base either: its tree is unrelated. The remote copy must still be reached, and with neither there is no base.
+  // process-proof: only git makes a commit with no parent, which shares no history with this branch.
+  const alone = execFileSync('git', ['commit-tree', '-m', 'alone', 'HEAD^{tree}'], { cwd: dir }).toString().trim();
+  for (const step of [['update-ref', 'refs/remotes/origin/unrelated', alone]]) {
+    // process-proof: the remote-tracking ref of that unrelated history is git's own, as a fetch would leave it.
+    execFileSync('git', step, { cwd: dir });
+  }
+  assert.equal(changeBase(dir, { defaultBranch: 'unrelated' }), copy, 'the remote copy, never the unrelated tip');
+  assert.equal(changeBase(dir, { base: 'refs/remotes/origin/unrelated' }), alone, 'a caller asking for it by --base still gets the comparison it asked for');
+  for (const step of [['update-ref', '-d', 'refs/remotes/origin/slice']]) {
+    // process-proof: the branch must really lose its remote copy, as a prune leaves it, for the last base to be none.
+    execFileSync('git', step, { cwd: dir });
+  }
+  assert.equal(changeBase(dir, { defaultBranch: 'unrelated' }), null, 'and with no remote copy either, no base at all');
+});
+
+test('the pass against the pushed copy spends its limit only on tests the selection can keep', async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-recent-cap-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  write('package.json', JSON.stringify({ scripts: { test: 'true' } }));
+  write('.aidrian/config.json', JSON.stringify({ version: 1, testing: { changedLimit: 1 } }));
+  write('lib/pushed.mjs', '');
+  write('lib/fresh.mjs', '');
+  // Equally close to the change, and named so that the pushed one wins by name alone: aaa before zzz.
+  write('test/aaa-pushed.test.mjs', "import '../lib/pushed.mjs';\n");
+  write('test/zzz-fresh.test.mjs', "import '../lib/fresh.mjs';\n");
+  write('test/restored.test.mjs', 'const at = 0;\n');
+  // A test file a pushed commit edited and an unpushed one restored: it differs from the pushed copy, where it is rank 0,
+  // and not from the base, so the selection does not hold it.
+  for (const step of [['init', '-q', '-b', 'slice'], ['add', '-A'], ['commit', '-q', '-m', 'base'],
+    ['update-ref', 'refs/remotes/origin/main', 'HEAD'],
+    () => write('lib/pushed.mjs', 'export const pushed = 1;\n'),
+    () => write('test/restored.test.mjs', 'const at = 1;\n'), ['add', '-A'], ['commit', '-q', '-m', 'pushed'],
+    ['update-ref', 'refs/remotes/origin/slice', 'HEAD'],
+    () => write('lib/fresh.mjs', 'export const fresh = 1;\n'),
+    () => write('test/restored.test.mjs', 'const at = 0;\n'), ['add', '-A'], ['commit', '-q', '-m', 'unpushed']]) {
+    if (typeof step === 'function') {
+      step();
+      continue;
+    }
+    // process-proof: both diffs must be git's own for the restored file to be in one of them and not the other.
+    execFileSync('git', step, { cwd: dir });
+  }
+  const capped = await cliCall(['test', 'changed', '--list'], { cwd: dir, env: process.env });
+  assert.deepEqual([capped.status, capped.stdout], [0, 'test/zzz-fresh.test.mjs\n'],
+    'the one place goes to the unpushed change, not to a test only the pushed commit selects');
+  assert.match(capped.stderr, /1 more touch the change and are left to CI/u);
+  assert.ok(!capped.stdout.includes('test/restored.test.mjs'), 'and the restored test file is no part of the change, so it took no place');
 });
 
 test('a base HEAD has more than one best common ancestor with is compared against as it is', (t) => {
@@ -350,6 +404,11 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
   assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6 }, 'each name Node or Jest finds counts');
   const helpers = ['test/a-spec.mjs', 'test/a_spec.mjs', 'test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
   assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other');
+  // `keep` orders and holds back; it never adds. A path the base left out of the change, such as a file one commit
+  // edited and a later one restored, stays out however the comparison against the pushed copy ranked it.
+  const outside = closestTests(ranks, [], 1, ['test/a.test.mjs', 'test/restored.test.mjs']);
+  assert.ok(!outside.tests.includes('test/restored.test.mjs'), 'a kept path outside the change is no part of the selection');
+  assert.deepEqual([outside.tests.includes('test/a.test.mjs'), outside.total], [true, 7], 'while a kept path inside it runs past the limit, and the total counts the change alone');
 });
 
 test('a name is matched as each language writes it', () => {

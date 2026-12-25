@@ -62,26 +62,35 @@ const WHOLE = { maxBuffer: WHOLE_TREE_BUFFER };
 // names is then the base it used.
 // Where HEAD and a revision have more than one best common ancestor, as criss-cross merges leave, the revision itself is
 // the base, and changedFiles compares against it as it is: git refuses `diff --merge-base` there, and choosing one of
-// the ancestors would pick between selections that differ, with nothing to say which. Comparing against the revision
-// counts what others merged into it since, so such a branch selects more tests than its fork point would, never fewer.
+// the ancestors would pick between selections that differ, with nothing to say which. It is a different comparison, not
+// a wider one: it counts what others merged into the revision since, and leaves out a file the checkout and that tip
+// changed to the same contents after the ancestors, whose test either ancestor would select (docs/hooks.md#push-first).
 export function changeBase(root, { base = null, defaultBranch = 'main', git = runGit } = {}) {
-  // The commit of `rev` that changedFiles compares against, or null when git cannot read `rev` as a commit: the one
-  // ancestor it shares with HEAD where there is exactly one, else `rev` itself, as with no common ancestor at all.
-  // `guard` is for a revision a caller named, which git must not read as an option.
+  // What `rev` offers as a base, or null when git cannot read it as a commit: `commit` is `rev` resolved, and `shared`
+  // the commit changedFiles compares against — the one ancestor `rev` has in common with HEAD where there is exactly
+  // one, `rev` itself where there is more than one, and null where there is none at all, which no ref of an unrelated
+  // history can answer for. `guard` is for a revision a caller named, which git must not read as an option.
   const against = (rev, guard = []) => {
     const read = git(['rev-parse', '--verify', '--quiet', ...guard, `${rev}^{commit}`], root);
     if (read.status !== 0) return null;
     // The commit it resolved to, never `rev` again: a hash is no option, whatever a caller passed.
     const commit = read.stdout.trim();
     const merged = git(['merge-base', '--all', 'HEAD', commit], root);
-    const shared = merged.status === 0 ? merged.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
-    return shared.length === 1 ? shared[0] : commit;
+    const bases = merged.status === 0 ? merged.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
+    return { commit, shared: bases.length === 1 ? bases[0] : (bases.length ? commit : null) };
   };
-  if (base) return against(base, ['--end-of-options']);
+  // A caller's own revision is the comparison it asked for, with no history in common too, as changedFiles reads it then.
+  if (base) {
+    const given = against(base, ['--end-of-options']);
+    return given && (given.shared ?? given.commit);
+  }
+  // A default branch that shares no commit with HEAD, as for an orphan branch or a shallow checkout, is no base at all:
+  // its tree is unrelated, and comparing against it would select unrelated tests and miss the ones the change needs.
+  // The branch's own remote copy comes first there, and with neither, the command says it cannot read the change.
   const merged = against(`refs/remotes/origin/${defaultBranch}`);
-  if (merged) return merged;
+  if (merged?.shared) return merged.shared;
   const copy = remoteCopy(root, git);
-  return copy ? against(copy.ref) : null;
+  return (copy ? against(copy.ref) : null)?.shared ?? null;
 }
 
 // The files the change touches, from the checkout's top, or null when git cannot say. The change is read from where the
@@ -238,13 +247,18 @@ export function closestTests(ranks, also, limit, keep = []) {
 // It throws when git cannot read the change, which an empty answer would pass off as a branch with nothing unpushed,
 // dropping this protection in silence under an ordinary truncation notice. A remote-tracking ref pruned between the
 // lookup and the diff reaches it.
-export function recentTests(root, { limit, nodeOnly, rules, git = runGit }) {
+// `within` is the selection this pass protects, so its own cap counts only files that selection can keep. Capping first
+// and discarding after spent a place on a file the selection does not hold, such as a test file restored to the base's
+// contents, which is rank 0 here and absent there; the place then went to a test only a pushed commit selects, ahead of
+// an unpushed one still eligible — this branch's own displacement, arriving through the fix for it.
+export function recentTests(root, { limit, nodeOnly, rules, within, git = runGit }) {
   const copy = limit ? remoteCopy(root, git) : null;
   if (!copy) return [];
   const files = changedFiles(root, copy.ref, git);
   if (!files) throw new Error(`git could not read the change against ${copy.remote}/${copy.branch}`);
   if (!files.length) return [];
-  return closestTests(rankedTests(root, files, git, { nodeOnly }), alsoTests(files, rules), limit).tests;
+  const ranks = new Map([...rankedTests(root, files, git, { nodeOnly })].filter(([file]) => within.has(file)));
+  return closestTests(ranks, alsoTests(files, rules).filter((file) => within.has(file)), limit).tests;
 }
 
 // The tests `testing.changedAlso` adds for the changed `files`: a rule's `tests` when one of its `paths` matches a changed
@@ -419,7 +433,9 @@ export const commands = {
       let recent;
       try {
         ranks = rankedTests(root, files, runGit, { nodeOnly });
-        recent = values.base ? [] : recentTests(root, { limit, nodeOnly, rules: config?.testing?.changedAlso });
+        // The paths this selection holds, so the pass that protects it counts no file it would discard.
+        const within = new Set([...ranks.keys(), ...also]);
+        recent = values.base ? [] : recentTests(root, { limit, nodeOnly, rules: config?.testing?.changedAlso, within });
       } catch (error) {
         console.error(`aidrian test changed: ${error.message}, so no test was chosen: run it again`);
         return 2;

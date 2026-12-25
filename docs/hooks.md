@@ -3280,13 +3280,18 @@ what others merged there since selects no test, and a commit the branch already 
 an unpushed one: CI runs the whole suite on the pushed head, and this command stands in for that suite.
 The change is the checkout's net difference from that base, a diff of two trees and not a walk of the commits between
 them, so a file one commit edited and a later one restored differs from neither tree and selects no test, with `--all` too.
-The branch's own remote copy is the base only where git finds no merge base, as on a branch of
-unrelated history or one whose `origin/<default branch>` was never fetched. Every run names the commit it compared
+The branch's own remote copy is the base where that default branch shares no commit with HEAD at all, as on a branch of
+unrelated history, an orphan branch, a shallow checkout, or one whose `origin/<default branch>` was never fetched: an
+unrelated tree is no base, since comparing against it selects unrelated tests and misses the ones the change needs.
+With no remote copy either, the command reads no change and says to pass `--base`. Every run names the commit it compared
 against, the fork point of the base it was given and not that ref's tip, so `--base`
-is only for a change against something else, such as another branch's head.
+is only for a change against something else, such as another branch's head; a revision a caller names is the comparison
+it asked for, with no shared history too.
 Where HEAD and that base have more than one best common ancestor, as criss-cross merges leave, the base is the revision
-itself: git refuses `diff --merge-base` there, and nothing says which ancestor to pick. The run then counts what others
-merged into that branch since, so it selects more tests than a fork point would, never fewer.
+itself: git refuses `diff --merge-base` there, and nothing says which ancestor to pick. That is a different comparison,
+not a wider one. It counts what others merged into that branch since, and it can also be smaller: where both tips changed
+a file to the same contents after the ancestors, the checkout does not differ from the tip in that file, so its test is
+left out, `--all` included, where a comparison with either ancestor would select it.
 A test file is a changed one, a Go `_test.go`
 beside a changed `.go` file, or one that names a changed file: a code file by its name and by its name without the
 extension, `index.*` by its folder and name, any other file by its path. A name counts where a file is written, never
@@ -3315,11 +3320,16 @@ The tests of the change the unpushed part also selects, read against the branch'
 too, and come before the rest where two are equally close: a test of a commit pushed days ago would otherwise take the
 place of one the next push adds, and the local run would be short of exactly the test the push needs. So the limit never
 drops a test of the change in favour of one only an already-pushed commit selects, and a selection it touched says so.
-That is the limit's whole promise. What the change holds is the base's doing, and one case is left uncovered there:
-a file one commit edited and a later one restored is no part of the change, since the change is a net difference, though
-it does differ from the pushed copy. Its test is not selected, `--all` included, and no notice names it, because no
-limit left it out. The file then matches the integration branch, which CI's whole-suite run on the pushed head covers.
-To see it: push a commit that changes a source file, restore that file to the base's contents, and commit again.
+That is the limit's whole promise. What the change holds is the base's doing, by the rule above: the change counts from
+where the branch left the base, so a file that does not differ from the base selects no test. A file the branch changed
+and changed back is that rule applied to the branch's own commits — it stands where it did when the branch started, so
+nothing about it is being pushed. Its test is not selected, `--all` included, and no notice names it, because no limit
+left it out. To see it: push a commit that changes a source file, restore that file to the base's contents, and commit
+again. **A path restored to the base's contents selects nothing**, so a run that names no test for a file you remember
+touching is this rule, not a broken selection; `aidrian test changed --base <the pushed copy>` shows the other comparison.
+One narrowing comes with it, where the restored file itself costs nothing: a test that names only that path, and is
+broken by a different file the branch did change, was selected against the pushed copy and is not selected now. Name
+such a test in [`testing.changedAlso`](config.md#testing), which runs it whatever the change holds.
 Only the base this command chooses itself is widened, so with `--base` the comparison is the one the caller named, and no
 commit outside it ranks a file. Where git cannot read the change against the remote copy, as when the ref is pruned
 between the lookup and the diff, the command exits 2 rather than run a selection short of this protection.

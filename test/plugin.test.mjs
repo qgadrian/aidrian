@@ -456,6 +456,7 @@ test('pr-merge-when-green step 1 reports a failed head read instead of an empty 
   // `aidrian pr checks` says ready; `gh` cannot read the pull request: an expired token, a revoked scope, or a rate limit.
   const line = (ghBody) => {
     writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\n${ghBody}\n`, { mode: 0o755 });
+    // process-proof: the step's own bash runs the block against a failing `gh`, which is what the hosts execute
     const run = spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
     assert.equal(run.status, 0, run.stderr);
     return run.stdout.trim().split('\n').at(-1);
@@ -472,6 +473,10 @@ test('pr-merge-when-green step 1 reports a failed head read instead of an empty 
   }
 });
 
+// Two mechanics of that block, recorded rather than gated: `h` is a global in the calling shell, since `local` is not
+// POSIX and the snippet is one-shot, so a later edit reusing `h` in the same block would alias it; and the `||` arm
+// fires on any failure in the `&&` chain, a failed `echo` on a closed stdout included, which prints the SHA and
+// `unread` together — the capture then fails the length test and `--match-head-commit` refuses. Both degrade safe.
 test('pr-merge-when-green step 1 keeps each head read\'s status and never calls a failed read a moving branch', () => {
   const step = step1Of(readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8'));
   const block = /```bash\n([\s\S]*?)```/u.exec(step)[1];
@@ -485,7 +490,9 @@ test('pr-merge-when-green step 1 keeps each head read\'s status and never calls 
   assert.equal(printed.length, 1, 'one line reports the verdict');
   assert.doesNotMatch(printed[0], /\$\(/u, 'the reported heads come from the guarded reads, not from a fresh substitution');
   const row = step.split('\n').find((line) => /^\| 0 \|/u.test(line));
-  assert.match(row, /either `unread`: stop, the read failed, no moved head/u, row);
+  // Both values are named: "either `unread`" left the mixed case, one read of the two failing, to a reading that
+  // sends it to the retry branch — a failed read reported as a moving branch, the misdiagnosis this step removed.
+  assert.match(row, /`head` or `now` is `unread`: stop, the read failed, no moved head/u, row);
   assert.ok(row.indexOf('unread') < row.indexOf('the branch is still moving'), 'the failed read is ruled out before the retry');
   assert.match(row, /different: run the call again, at most 3 times, then stop: the branch is still moving/u, row);
 });

@@ -69,7 +69,7 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 
 ## 1. Wait for a verdict
 
-Compute the deadline once from `--cap`, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass it to every call.
+Compute the deadline once, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass it to every call.
 One shell call polls every 30 seconds for up to 10 minutes, or to the deadline when sooner, with an 11-minute
 timeout. It ties the verdict to one commit:
 
@@ -84,7 +84,7 @@ echo "exit $code head $head now $now"
 
 | Exit | Verdict | Next |
 | --- | --- | --- |
-| 0 | `ready` | either `unread`: stop, the read failed, no moved head; same SHA: step 2 with `<sha>`, the `head` value; different: run the call again, at most 3 times, then stop: the branch is still moving |
+| 0 | `ready` | `head` or `now` is `unread`: stop, the read failed, no moved head; same SHA: step 2 with `<sha>`, the `head` value; different: run the call again, at most 3 times, then stop: the branch is still moving |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 3 | error | stop with the error |

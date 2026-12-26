@@ -187,7 +187,7 @@ Hook payloads pass through `lib/hosts/` first, so the guard reads every tool as 
 | On | Live | Not live |
 | --- | --- | --- |
 | Claude Code | The `PostToolUse` payload of a real `get_workspace` call on 2.1.318, kept as `test/fixtures/hosts/claude-code/tracker.json` | The payload of a write, which the same fixture builds from the documented shape |
-| OpenCode | Direct tracker calls with [optional session guards](providers/opencode.md#optional-session-guards) | Default installs leave tracker writes unchecked. `aidrian check` cannot confirm runtime activation. |
+| OpenCode | Direct tracker calls with [optional session guards](providers/opencode.md#optional-session-guards). On 2.6.x, a connection of Linear that names its tools in PascalCase answered `GetCurrentUser` with the workspace under `user.organization.url` when the call selected the user's organization, and with no workspace at all when it selected nothing, so that read clears rule 1 and a bare call clears nothing | Default installs leave tracker writes unchecked. `aidrian check` cannot confirm runtime activation. No write has been made through such a connection: the live check is a create the guard refuses, which reaches no workspace |
 | Codex | On 0.166.0, `codex exec --json` called `linear.get_workspace` through the Linear app, with server `codex_apps`, and returned the `url` the guard reads | Any hook on Codex: no session has run the guard with a person's trust. The names and payload come from the source and `test/fixtures/hosts/codex/tracker.json` |
 
 What the Codex source says, at `rust-v0.166.0`:

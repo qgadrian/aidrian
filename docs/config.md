@@ -2649,6 +2649,19 @@ A connection that names its tools in PascalCase shows no `get_workspace` in any 
 `GetCurrentUser`, which the adapter also names, so rule 1 below asks for a read such a connection has. That read answers
 the workspace only under `user.organization.url`, and only when the call selects the user's organization, so a call that
 selects none reports nothing and clears nothing: refused, not passed.
+What such a connection's own input schemas settle, read from the tool list of a live one:
+
+- **A team** comes as `{ key }` or `{ id }`, and the guard judges both values of the object. A `{ id }` is a UUID, which
+  names no team, so it skips the team check as a bare UUID does: the limit `tracker.idHint` states, and the agent is not
+  sent to the `key` form instead. Nothing resolves a UUID from an earlier read.
+- **A project** comes as `{ id }` and nothing else, and that id is a UUID by the connection's own schema. So on such a
+  connection `tracker.project.values`, which holds names, judges nothing that can arrive: the project rule holds for a
+  connection that names a project, and is dormant on one that does not. It still refuses a name passed there.
+- **An item named by UUID** is the rest: an update, a comment (`target: { type, id }`, a field no list of `tracker.team`
+  holds), and every pull request call name their item by UUID only. The documented limit, a write by UUID to another team
+  passes, therefore covers most writes on such a connection, and the workspace rule is what judges them. It is accepted,
+  not worked around: resolving a UUID would need a read the guard does not make.
+
 `MergePullRequest` and `EnablePullRequestAutoMerge` stay out of the write patterns: the merge rule refuses them to every
 session, ahead of the workspace rule and whatever `tracker.enabled` says. `MergeIssueLabels` and its kind merge labels, not
 code, and are neither, so they leave a lesson.
@@ -2839,8 +2852,8 @@ spelled in either case, so `ListIssues` reads as `list_issues` does. The word mu
 That has two limits. A write tool named that way, such as `get_or_create_item`, is not noted
 (the [project run rule](#project-run) reads names stricter, and by a lower-case first word only).
 A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images`.
-`unnotedVerbs` ends the lesson for a call this project does not count a read: Linear lists `authenticate`, which connects
-the server and neither reads nor writes the workspace, and `RetrieveEntities`, which no call has confirmed only reads.
+`unnotedVerbs` ends the lesson for a call this project does not count a read: Linear lists `authenticate` alone, which
+connects the server and neither reads nor writes the workspace.
 Only this note reads that list, so such a call stays a write to the [project run rule](#project-run) and to every other
 rule that enforces one, where a tool in `readVerbs` is a read a run's sessions may call. So a tool whose reading is not
 established goes here, not there.
@@ -3703,7 +3716,16 @@ call whose name does not say it reads (`get_`, `list_`, `search_`, `read_`, and 
 [first-word check](#how-a-write-is-judged)), unless `projectRun.nonTrackerServers` names it as reaching no tracker.
 To this rule a name says it reads only with a read verb other than `query`, which may run any statement, first, and no
 write verb after it, such as `create`, `update`, `delete`, `add`, `set`, or `save`, in any of its words, so
-`get_or_create_item`, `list_and_update`, and `getOrCreate` are writes. The driver runs with the user's own servers, not
+`get_or_create_item`, `list_and_update`, and `getOrCreate` are writes. That check reads a lower-case first word only, so
+a connection that spells its tools another way, as `ListIssues`, is one a run's session can neither read nor write
+through: each of its calls is refused. That is more than a spelling, and no list of names would settle it. Such a
+connection of Linear names an issue by UUID, where `run.issue.key` is an issue key; takes a status as an object, where
+the run sets a string; moves labels with delta operations, where the run has two fields; and offers no list of a team's
+statuses at all. So the adapter names those tools in `run.otherNames`, each with the tool of the run block it stands in
+for, and a run's session is refused each of them with that gap named — `CreateIssue is this connection's name for the
+run's save_issue, which it does not offer` — and told what to do instead, in `run.otherHint`. The refusal that says a
+call is not a write the run's tools make stays for every other tool, and would otherwise send the agent to a tool its
+connection does not have. Both refusals fail closed; neither lets a call through. The driver runs with the user's own servers, not
 `projectRun.mcpServers` alone, so it is held so on every server no adapter maps that `projectRun.nonTrackerServers`
 does not name. `aidrian project preflight` notes each such server. When the base branch's config cannot be read, or the mark names no
 project, which servers reach a tracker cannot be told, so both are refused that on every server no adapter maps; a held

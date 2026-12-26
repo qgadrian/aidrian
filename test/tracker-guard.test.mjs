@@ -1428,6 +1428,14 @@ test('the shipped tracker declares the run tools, statuses, merge verbs, and rea
     for (const field of ['key', 'status', 'label', 'started', 'done']) assert.equal(typeof each.run.issue[field], 'string', field);
     for (const field of ['key', 'body']) assert.equal(typeof each.run.comment[field], 'string', field);
     assert.ok(!(each.run.issue.fields ?? []).includes('description'), 'an issue\'s session patches its body, never replaces it');
+    // Every name a connection of another spelling offers instead stands in for a tool this run block names, so the
+    // refusal that names the gap can never name a tool the run does not drive, and no entry outlives its own tool.
+    const own = [each.run.issue.tool, each.run.comment.tool, ...(each.run.textRead?.tools ?? []), each.run.labelRead, each.run.statusRead].filter((tool) => typeof tool === 'string');
+    for (const { name, instead } of each.run.otherNames ?? []) {
+      assert.ok(typeof name === 'string' && !name.includes('*'), `${each.id}: an other-style name is an exact name: ${name}`);
+      assert.ok(own.includes(instead), `${each.id}: ${name} stands in for ${instead}, which this run block does not name`);
+    }
+    if ((each.run.otherNames ?? []).length > 0) assert.ok(typeof each.run.otherHint === 'string' && each.run.otherHint !== '', `${each.id}: those names need the next step this tracker offers instead`);
     const named = [...(each.mergeVerbs ?? []), ...(each.readyCalls ?? []).map((call) => call.tool)];
     const unwatched = named.filter((verb) => !each.writeVerbs.some((write) => nameMatches(write, verb.replace(/\*$/u, 'x'))));
     assert.deepEqual(unwatched, RULE_ONLY[each.id] ?? [], `${each.id}: every other merge verb and ready call is a write too`);
@@ -1623,6 +1631,61 @@ test('Linear\'s PascalCase writes are judged for the team and project their obje
   assert.equal(linearWrite('UpdateIssue', { issue: { key: 'ENG-1', id: UUID } }), null, 'a key beside the UUID of the same item');
 });
 
+// #1212 criterion 9, against the input schemas a live PascalCase connection publishes rather than against the issue's
+// prose. What those schemas add to the shapes above: a create takes its labels, milestone, estimate, and priority as
+// objects of their own, which name no team and no project and must leave the team and project rules alone; and a
+// comment names its item in `target`, a field no list of `tracker.team` holds, so it falls under the write-by-UUID limit
+// `tracker.idHint` states. Each is still judged for the connected workspace, which is the rule that reaches every write.
+test('Linear\'s live create and comment shapes are judged for the workspace, and only their team and project fields for a team', () => {
+  const project = { project: { values: ['Notes launch'] } };
+  const create = { title: 'x', team: { key: 'ENG' }, project: { id: UUID }, labels: [{ name: 'bug' }, { id: UUID }], milestone: { type: 'next' }, estimate: { points: 2 }, priority: { type: 'High' } };
+  assert.equal(linearWrite('CreateIssue', create, linearRead, project), null, 'the listed team, with every other object the live schema allows');
+  assert.match(judgeTrackerWrite({ tracker: linearTracker(project), names: { human: 'the Human' } }, 'mcp__linear__CreateIssue', create, null)?.reason ?? '', /has not read the connected workspace/u, 'and the workspace rule still reaches it');
+  assert.match(linearWrite('CreateIssue', { ...create, team: { key: 'OPS' } }, linearRead, project) ?? '', /team is "OPS"/u, 'the team rule still reads its own field');
+  // A comment names its item in `target`, which no field of `tracker.team` holds: a write by UUID to another team
+  // passes, the limit `tracker.idHint` states, and the workspace rule is what judges it.
+  const comment = { body: 'x', target: { type: 'Issue', id: UUID } };
+  assert.equal(linearWrite('PostComment', comment), null, 'a comment on an item of this workspace');
+  assert.equal(linearWrite('PostComment', { body: 'x', target: { type: 'Issue', id: 'OPS-7' } }), null, 'target is read by no rule of tracker.team');
+  assert.match(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, 'mcp__linear__PostComment', comment, null)?.reason ?? '', /has not read the connected workspace/u);
+  // The live schema takes a project by UUID only, so no project name can reach that field: the project rule never
+  // judges a name on such a connection, which docs/config.md#tracker records.
+  assert.equal(linearWrite('UpdateIssue', { issue: { id: UUID }, project: { id: UUID } }, linearRead, project), null, 'a project by UUID, the one shape the live schema takes');
+  assert.match(linearWrite('UpdateIssue', { issue: { id: UUID }, project: { id: 'Other launch' } }, linearRead, project) ?? '', /project is "Other launch"/u, 'and a name there is still refused');
+});
+
+// What a live connection that names its tools in PascalCase answers `GetCurrentUser` with, in the workspace the key of
+// this block expects: the same two shapes the reader tests hold, here under that workspace.
+const LINEAR_CURRENT_USER = { user: { id: 'redacted-id', organization: { id: 'redacted-id', name: 'Redacted', slug: 'redacted', url: LINEAR_WORKSPACE } } };
+
+// #1212 criterion 10, through the real hooks: a create for another team is refused before the call, so nothing reaches
+// the connection, and no tool of the exchange leaves a `tracker-unlisted` lesson.
+test('on a PascalCase connection a create for another team is refused through the real hooks, and its tools file no lesson', async (t) => {
+  const tracker = { enabled: true, provider: 'linear', workspace: { expect: LINEAR_WORKSPACE }, team: { key: 'ENG', values: ['Engineering'] } };
+  const { run, inbox, file } = project(t, { version: 1, tracker });
+  const pre = (tool, input) => run(PRE, { tool_name: `mcp__linear__${tool}`, tool_input: input });
+  const post = (tool, response) => run(POST, { tool_name: `mcp__linear__${tool}`, tool_response: response });
+  const listed = { title: 'x', team: { key: 'ENG' } };
+  // The connection offers no `get_workspace` in any spelling, so the first write must ask for the read it has.
+  const first = await pre('CreateIssue', listed);
+  assert.equal(first.status, 2, 'the first write asks for the read');
+  assert.match(first.stderr, /Call mcp__linear__get_workspace or mcp__linear__GetCurrentUser so it reports user\.organization\.url or url/u);
+  assertRuns(await post('GetCurrentUser', LINEAR_CURRENT_USER));
+  assert.equal(JSON.parse(readFileSync(file(), 'utf8')).value, LINEAR_WORKSPACE, 'the read lands its record from the nested path');
+  assertRuns(await pre('CreateIssue', listed));
+  // So the refusal below is the team rule's, on a create that would otherwise have run.
+  const other = await pre('CreateIssue', { title: 'x', team: { key: 'OPS' } });
+  assert.equal(other.status, 2, 'a create for another team never reaches the connection');
+  assert.match(other.stderr, /team is "OPS", and tracker\.team\.values allows "Engineering"/u);
+  // A call that selects no organization reports no workspace, so it clears nothing: an unreadable read refuses.
+  assertRuns(await post('GetCurrentUser', CURRENT_USER_BARE));
+  assert.equal(JSON.parse(readFileSync(file(), 'utf8')).unreadable, true);
+  assert.match((await pre('CreateIssue', listed)).stderr, /the read returned no user\.organization\.url or url/u);
+  // Neither the write, the read, nor a read of the same connection the lists name by its first word asks for a lesson.
+  for (const [tool, response] of [['CreateIssue', OK], ['GetCurrentUser', LINEAR_CURRENT_USER], ['ListIssues', OK], ['RetrieveEntities', OK]]) assertRuns(await post(tool, response), tool);
+  assert.deepEqual(inbox().map((row) => row.key), [], 'no tracker-unlisted lesson');
+});
+
 test('a write pattern names one server, which no underscore of a tool\'s name stands in for', () => {
   // plainName drops the `mcp__<server>__` delimiter too, so the server is compared as it is written: a server whose own
   // name ends in a write verb is not that verb's tool.
@@ -1681,7 +1744,36 @@ test('Linear\'s read-only tools and authenticate file no unlisted-tool lesson un
   for (const short of ['Getaway', 'ListingCreate', 'Aggregator']) assert.equal(unlistedTool(tracker, `mcp__linear__${short}`), true, short);
   // The run rule is untouched: a PascalCase read is still refused to an issue's session, which fails closed.
   assert.equal(readsByName('mcp__linear__ListIssues'), false, 'the strict read names are unchanged');
-  assert.match(linearJudge(linearChild, 'ListIssues') ?? '', /is not a write the run's tools make/u);
+  assert.match(linearJudge(linearChild, 'ListIssues') ?? '', /is this connection's name for the run's list_issues, which it does not offer/u, 'still refused, now with the name gap named');
+});
+
+// #1212 criterion 7: the run block names the tools of one connection's spelling, and the other spelling's tools cannot
+// drive it: they name an issue by UUID where `run.issue.key` is an issue key, take a status as an object where the run
+// sets a string, and move labels with delta operations where the run has two fields. So such a call is refused, and the
+// refusal must name that gap instead of sending the agent to a tool its connection does not offer.
+test('a project run\'s session is refused Linear\'s other-style names with the name gap named, not sent to a tool its connection lacks', () => {
+  for (const [short, instead] of [
+    ['CreateIssue', 'save_issue'], ['UpdateIssue', 'save_issue'], ['PostComment', 'save_comment'],
+    ['ListIssues', 'list_issues'], ['ListIssueLabels', 'list_issue_labels'],
+  ]) {
+    // Every spelling of the same tool, including the one a connector that runs a name's words together sends.
+    for (const spelled of [short, short.toLowerCase()]) {
+      for (const writer of [linearChild, driver]) {
+        const reason = linearJudge(writer, spelled, { team: { key: 'ENG' } });
+        assert.match(reason ?? '', new RegExp(`${spelled} is this connection's name for the run's ${instead}, which it does not offer`, 'u'), `${writer.role}: ${spelled}`);
+        assert.doesNotMatch(reason ?? '', /Write only through save_issue/u, `${writer.role}: ${spelled} is never sent to a tool this connection does not offer`);
+      }
+    }
+  }
+  // The run's own tools keep their own refusals: naming the gap adds no name to the run block.
+  assert.match(linearJudge(linearChild, 'save_issue', { id: 'ENG-2', state: 'started' }) ?? '', /id is "ENG-2"/u);
+  assert.equal(linearJudge(linearChild, 'save_issue', { id: 'ENG-1', state: 'started' }), null, 'its own issue still passes');
+  // Outside a run nothing changes: a merge, a ready call, and the workspace rule are what judge these names there.
+  for (const writer of [null, { role: 'unattended' }]) {
+    for (const short of ['CreateIssue', 'ListIssues']) assert.equal(linearJudge(writer, short, { team: { key: 'ENG' } }), null, `${writer?.role ?? 'attended'}: ${short}`);
+  }
+  assert.match(linearJudge({ role: 'held', why: 'x' }, 'CreateIssue', {}) ?? '', /because x/u, 'a held session keeps its own hold');
+  assert.match(linearJudge(linearChild, 'MergePullRequest', PULL) ?? '', /merges code through the tracker/u, 'and a code merge keeps its own refusal, ahead of the gap');
 });
 
 test('the shipped tracker\'s read-only tools a first word does not name pass for an issue\'s session', () => {

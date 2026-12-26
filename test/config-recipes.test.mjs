@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 const RECIPES = path.join(ROOT, 'plugins/aidrian/recipes');
 const EXAMPLE = path.join(ROOT, 'examples/consumer');
@@ -94,6 +96,68 @@ test('each working-style question of the setup reference offers 2 to 4 choices',
   assert.ok(numbered.length >= 2 && numbered.length <= 4, `the working-style question offers ${numbered.length} numbered choices`);
   const followUp = section.match(/^- \*\*/gmu) ?? [];
   assert.ok(followUp.length === 0 || (followUp.length >= 2 && followUp.length <= 4), `the follow-up question offers ${followUp.length} choices`);
+});
+
+// The OpenCode session-guard choice lives on the plugin entry and not in `.aidrian/config.json`, so a consumer picking
+// a recipe met it only in an `aidrian check` warning after installing, which is after the choice. Each recipe section
+// now says which install state it leaves and links the one section that explains the three, and the setup skill's
+// reference carries the choice too, since the plugin ships that file and not this doc. A clause may say what an install
+// asks for and never that a guard is live, which no config file shows (docs/providers/opencode.md, the host row).
+const GUARD_SECTION = 'session-guards-on-opencode';
+const HEADINGS = { 'full-autonomy-solo': 'Full autonomy, solo', 'full-autonomy': 'Full autonomy', autopilot: 'Autopilot', 'hands-on': 'Hands-on' };
+// A `## ` section's body, by its exact heading line: "Full autonomy, solo" is no match for "Full autonomy".
+// Wrapped at the page's width, so each clause is read with its whitespace collapsed.
+const section = (doc, heading) => doc.split(`\n## ${heading}\n`)[1]?.split(/^## /mu)[0].replace(/\s+/gu, ' ') ?? null;
+// What the guard section says a default install does not run, one phrase for each blocking route the option admits and
+// a default install leaves unregistered (`SESSION_GUARDS` beyond `GUARDS`). The map is listed here and checked against
+// the routes, so a route added to the option with no phrase in the section fails instead of going unsaid.
+const SCRIPT_PHRASES = {
+  'hook-bash.mjs': 'Bash rule',
+  'hook-write.mjs': 'write rule',
+  'hook-mcp-github.mjs': 'GitHub',
+  'hook-tracker-pre.mjs': 'tracker',
+  'hook-agent-gates.mjs': 'agent gate',
+  'hook-subagent-stop.mjs': 'child-Stop',
+};
+// The Bash rules the section names by name, the ones that matter most where nobody attends the session: a private word
+// kept out of public GitHub text, and the three that hold a merge and a ready mark. Each is read back from the hook's
+// own `RULES` table, so a renamed rule fails here rather than leaving the section naming nothing.
+const NAMED_RULES = ['public-text', 'merge-review', 'ready-hold', 'ready-checks'];
+const HOOK_BASH = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-bash.mjs'), 'utf8');
+
+test('a default OpenCode install registers no blocking route, as the guard section says', () => {
+  const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row));
+  assert.deepEqual([...new Set(extra.map((row) => row.script))].sort(), Object.keys(SCRIPT_PHRASES).sort());
+  // The claim the section rests on: without the option, the event those routes need is not in the install's events.
+  assert.deepEqual(Object.keys(eventsFor(GUARDS)).filter((event) => extra.some((row) => row.event === event)), []);
+  assert.deepEqual([...new Set(extra.map((row) => row.event))].sort().filter((event) => Object.hasOwn(eventsFor(SESSION_GUARDS), event)),
+    [...new Set(extra.map((row) => row.event))].sort(), 'the option admits every event those routes need');
+});
+
+test('each recipe says which OpenCode session-guard install state it leaves, and what that state does not run', () => {
+  const guards = section(DOC, 'Session guards on OpenCode');
+  assert.ok(guards, 'docs/config-recipes.md has no "Session guards on OpenCode" section');
+  for (const [script, phrase] of Object.entries(SCRIPT_PHRASES)) {
+    assert.ok(guards.includes(phrase), `the guard section names nothing for ${script}`);
+  }
+  for (const rule of NAMED_RULES) {
+    assert.ok(guards.includes(`\`${rule}\``), `the guard section does not name ${rule}`);
+    assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
+  }
+  assert.ok(guards.includes('config guard'), 'the guard section does not name the config guard');
+  assert.deepEqual(Object.keys(HEADINGS).sort(), names, 'every recipe has a heading here');
+  for (const name of names) {
+    const text = section(DOC, HEADINGS[name]);
+    assert.ok(text, `docs/config-recipes.md has no "${HEADINGS[name]}" section`);
+    assert.match(text, /\*\*On OpenCode\*\*/u, `the ${name} recipe names no OpenCode clause`);
+    assert.ok(text.includes(`(#${GUARD_SECTION})`), `the ${name} recipe does not link the guard section`);
+    assert.match(text, /default install/u, `the ${name} recipe does not say which install state it leaves`);
+    assert.match(text, /no blocking route|no Bash rule/u, `the ${name} recipe does not say what that state leaves unrun`);
+    assert.doesNotMatch(text, /guards are (?:live|running|active|registered)/u, `the ${name} recipe claims a live guard`);
+  }
+  assert.match(SETUP, /"sessionGuards": true/u, 'the setup reference names no session-guard choice');
+  assert.match(SETUP, /registers no blocking route/u, 'the setup reference does not say what a default install leaves unrun');
+  assert.match(SETUP, /Never report the guards as live/u, 'the setup reference does not forbid reporting a live guard');
 });
 
 for (const name of names) {

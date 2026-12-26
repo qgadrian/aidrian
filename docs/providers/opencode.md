@@ -603,9 +603,15 @@ Specialists already started keep their model; other sessions and both defaults s
 A new model starts without a prompt cache, and a new provider receives the conversation so far.
 A model or agent picked in the prompt but not yet sent wins over the session's own. aidrian compares
 the prompt's model afterwards and warns when it differs. It cannot read the prompt's agent, so it
-asks the operator to check that each time. Applying **Native inheritance** clears the profile. The
+asks the operator to check that each time. Applying the same profile again repeats the same
+assignments; the confirmation then names only what still changes. Applying **Native inheritance**
+clears the profile. Each role returns to the native, team, personal project or terminal assignment
+the profile replaced, not to an empty profile. The
 session's model stays unless a native, team, personal project or terminal assignment sets one, and
 the agent becomes or stays `aidrian-coordinator`.
+On success the terminal reports that the profile, or native inheritance, was applied to this session
+and names the agent to check in the prompt. Where the prompt still shows another model, it says so
+instead and names the agent and model to select before sending.
 The preview lists one role per line without the `aidrian-` prefix, or two lines when a model name is
 too long for the dialog. It names a source only for assignments that the chosen profile did not set.
 Confirmations use the same table, except adaptive effort and model alternatives, which show exact identifiers.
@@ -629,6 +635,11 @@ Cancel discards the draft. Saving alone does not select a new profile. Editing a
 one affects future launches. Renaming updates project and personal selections.
 If a profile changes, disappears or gets renamed during preview, reopen the picker
 and review the assignments again before setting a default.
+Only an explicit confirmation of the assignments continues. Dismissing any step of a selection,
+including the scope and the native specialist picker, leaves both defaults and the open session
+exactly as they were and writes nothing.
+**Clear project default** returns that project to the personal default, shown beside the action,
+and to native inheritance only when there is none.
 Saving or clearing a project default requires the same verified project throughout.
 If the terminal or selected session leaves the launch directory, return there and
 reopen Model profiles. The home screen needs no open session.

@@ -416,9 +416,10 @@ export function settings(context) {
     // Saving native inheritance is valid even before a primary model is selected.
     // start() always validates the actual launch against the current catalogue.
     if (name !== 'inherit') launchPlan(preview, overrides, models, selected);
+    // Only an explicit confirmation continues, as every other consent on this surface requires.
     const ok = await dialog.confirm({ title: `Assignments · ${name}`,
       message: previewTable(assignmentRows(preview.roles, overrides, selected), name) });
-    if (!ok) return;
+    if (ok !== true) return;
     scope ||= await choose(`Use ${name}`);
     if (!scope) return;
     if (scope === 'session') return apply(name, session, () => saveSelection(state));

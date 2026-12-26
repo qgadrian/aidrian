@@ -14,17 +14,17 @@ export default {
   },
   readTool: 'get_workspace',
   // `prepare_*` counts: those tools are the step before file bytes reach the workspace. `mark_notification` stays out,
-  // since it changes only one person's inbox. The PascalCase patterns are the same verbs as a connection that names its
-  // tools that way spells them. `Merge*` stays out: `MergeIssueLabels` merges labels, and `MergePullRequest` is a code
-  // merge, refused to every session by `mergeVerbs` below whatever the workspace rule says. The four whole names repeat
-  // what those patterns already cover on most hosts, for the one host that does not: a Codex app connector runs a tool's
-  // words together, and only a whole name matches a respelling (lib/tracker-guard.mjs namesCall). A write under a
-  // PascalCase name no entry here matches leaves an unlisted-tool lesson, which is how such a name is found.
-  // `UpdatePullRequest` is a write too; the ready rule below judges its `statusAction` first, whatever `enabled` says.
+  // since it changes only one person's inbox. A connection that names its tools in PascalCase spells the same verbs
+  // `CreateIssue`; a Codex app connector lowercases those names and runs their words together, as `createissue`. A
+  // pattern matches as it is written (lib/tracker-guard.mjs namesCall), so each verb of that group is listed in both
+  // spellings, and the one with no underscore covers the snake_case tool too. `Merge*` stays out: `MergeIssueLabels`
+  // merges labels, and `MergePullRequest` is a code merge, refused to every session by `mergeVerbs` below whatever the
+  // workspace rule says, so `merge_*` keeps its underscore. `UpdatePullRequest` is a write under `Update*`; the ready
+  // rule judges its `statusAction` first, whatever `enabled` says. A write under a verb no pattern here names leaves an
+  // unlisted-tool lesson, which is how a verb these lists have not caught up with is found.
   writeVerbs: [
-    'save_*', 'create_*', 'delete_*', 'share_*', 'unshare_*', 'update_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*',
-    'Create*', 'Update*', 'Delete*', 'Post*', 'Save*',
-    'CreateIssue', 'UpdateIssue', 'PostComment', 'DeleteIssue', 'UpdatePullRequest',
+    'save*', 'create*', 'delete*', 'post*', 'update*', 'share_*', 'unshare_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*',
+    'Save*', 'Create*', 'Delete*', 'Post*', 'Update*',
   ],
   workspaceField: 'url',
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
@@ -75,6 +75,9 @@ export default {
     { tool: 'ManagePullRequestAutopilot', field: 'action', values: ['engage', 'updateScopes'], unless: { field: 'scopes', only: ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers'] } },
   ],
   // Tools that only read, under a name the guard's first-word check does not know. Each matches in any case, so
-  // `extract_images` covers `ExtractImages` too. `authenticate` connects the server and writes nothing to the workspace.
-  readVerbs: ['extract_images', 'RetrieveEntities', 'authenticate'],
+  // `extract_images` covers `ExtractImages` too.
+  readVerbs: ['extract_images', 'RetrieveEntities'],
+  // Tools that ask for no unlisted-tool lesson without being a read: `authenticate` connects the server, so it writes
+  // nothing to the workspace and reads none either. Every rule that enforces one still counts it a write.
+  unnotedVerbs: ['authenticate'],
 };

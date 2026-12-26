@@ -200,7 +200,9 @@ function checkTracker(raw, file, errors, defaults) {
   const value = provided ? expandTracker(raw, provided) : raw;
   for (const key of Object.keys(value)) if (!Object.hasOwn(defaults, key) && !TRACKER_SHORT_KEYS.includes(key)) errors.push(`${file}: unknown key "tracker.${key}"`);
   for (const key of ['workspaceInput', 'idHint']) if (raw[key] !== undefined && !isText(raw[key])) errors.push(`${file}: "tracker.${key}" must be a non-empty string`);
-  if (raw.readVerbs !== undefined && !isTexts(raw.readVerbs)) errors.push(`${file}: "tracker.readVerbs" must be a list of tool patterns after the server`);
+  for (const key of ['readVerbs', 'unnotedVerbs']) {
+    if (raw[key] !== undefined && !isTexts(raw[key])) errors.push(`${file}: "tracker.${key}" must be a list of tool patterns after the server`);
+  }
   const perCall = isText(value.workspaceInput);
   if (Object.hasOwn(value, 'enabled') && typeof value.enabled !== 'boolean') errors.push(`${file}: "tracker.enabled" must be ${TYPES.boolean[1]}`);
   const workspace = checkTrackerGroup('workspace', value.workspace, file, errors);
@@ -251,6 +253,7 @@ function checkTracker(raw, file, errors, defaults) {
     ...(perCall && paired ? { workspaceInput: value.workspaceInput } : {}),
     ...(isText(value.idHint) ? { idHint: value.idHint } : {}),
     ...(isTexts(value.readVerbs) ? { readVerbs: value.readVerbs } : {}),
+    ...(isTexts(value.unnotedVerbs) ? { unnotedVerbs: value.unnotedVerbs } : {}),
   };
 }
 

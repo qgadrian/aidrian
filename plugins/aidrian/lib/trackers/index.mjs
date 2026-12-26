@@ -39,6 +39,7 @@ export function expandTracker(value, adapter) {
   if (isObject(value.project)) expanded.project = { ...adapter.project, ...value.project };
   if (value.idHint === undefined && adapter.idHint) expanded.idHint = adapter.idHint;
   if (value.readVerbs === undefined && adapter.readVerbs) expanded.readVerbs = adapter.readVerbs;
+  if (value.unnotedVerbs === undefined && adapter.unnotedVerbs) expanded.unnotedVerbs = adapter.unnotedVerbs;
   return expanded;
 }
 

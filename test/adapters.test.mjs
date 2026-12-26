@@ -855,7 +855,7 @@ test('the check names a tracker server a host has configured under its own name,
   write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer SECRET-TOKEN' } } });
   const warnings = told();
   assert.equal(warnings.filter((line) => line.startsWith('tracker.servers:')).length, 1, warnings.join('\n'));
-  assert.match(warnings.find((line) => line.startsWith('tracker.servers:')), /OpenCode has an MCP server "linear-work" configured whose endpoint is Linear's, and no pattern covers save_\*, .* on it, so a write through it passes unchecked; add "linear-work" to tracker.servers/u);
+  assert.match(warnings.find((line) => line.startsWith('tracker.servers:')), /OpenCode has an MCP server "linear-work" configured whose endpoint is Linear's, and no pattern covers save\*, .* on it, so a write through it passes unchecked; add "linear-work" to tracker.servers/u);
   clean(warnings);
   assert.deepEqual(told(['linear-work']).filter((line) => line.startsWith('tracker.servers:')), [], 'the key names it, so its patterns cover it');
   assert.deepEqual(known.filter((name) => name === 'linear-work'), [], 'and no adapter lists that name');
@@ -954,7 +954,7 @@ test('a variable reference that leaves an endpoint unresolved is named, and one 
   const write = (value) => writeFileSync(file, JSON.stringify({ plugins: ['aidrian'], mcp: { servers: value } }));
   write({ 'linear-work': { type: 'remote', url: '{env:LINEAR_MCP_URL}' } });
   assert.equal(servers().length, 1, told().join('\n'));
-  assert.match(servers()[0], /OpenCode has an MCP server "linear-work" configured whose endpoint a variable reference leaves unresolved, so whether it is Linear's cannot be told, and no pattern covers save_\*, .* on it/u);
+  assert.match(servers()[0], /OpenCode has an MCP server "linear-work" configured whose endpoint a variable reference leaves unresolved, so whether it is Linear's cannot be told, and no pattern covers save\*, .* on it/u);
   write({ 'linear-work': { type: 'remote', url: 'https://{env:LINEAR_HOST}/mcp' } });
   assert.match(servers()[0] ?? '', /endpoint a variable reference leaves unresolved/u, 'a reference inside the host hides it too');
   write({ 'linear-work': { type: 'remote', url: 'https://mcp.linear.app/mcp?key={env:LINEAR_TOKEN}' } });

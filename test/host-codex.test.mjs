@@ -10,6 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
+import { TRACKERS } from '../plugins/aidrian/lib/trackers/index.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'plugins/aidrian/bin/aidrian');
@@ -32,7 +33,8 @@ function check(t, tracker, codexConfig) {
   return spawnSync(CLI, ['check', '--project', dir], { encoding: 'utf8', env: { ...process.env, CODEX_HOME: home } });
 }
 
-const LINEAR_VERBS = ['save_*', 'create_*', 'delete_*', 'share_*', 'unshare_*', 'update_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*'];
+// Read from the adapter, so a verb added there cannot leave a stale copy here.
+const LINEAR_VERBS = TRACKERS.find((each) => each.id === 'linear').writeVerbs;
 const INSTALLED = '[plugins."aidrian@aidrian-harness"]\nenabled = true\n';
 const trust = (key) => `[hooks.state."aidrian@aidrian-harness:hooks/hooks.json:${key}"]\ntrusted_hash = "sha256:x"\n`;
 const TRUSTED = `${INSTALLED}${trust('pre_tool_use:5:0')}${trust('post_tool_use:3:0')}`;
@@ -100,9 +102,9 @@ test('a key written in the raw form covers the app route, so the check does not 
 });
 
 test('a key covering only some write verbs on a server is warned of the rest', (t) => {
-  const { stderr } = check(t, { ...WRITTEN_OUT, readTools: ['mcp__codex_apps_linear__get_workspace'], writeTools: ['mcp__codex_apps_linear__save_*'] }, TRUSTED);
-  assert.match(stderr, /no pattern covers create_\*, .* on Linear's server "codex_apps_linear"/u);
-  assert.doesNotMatch(stderr.split('\n').find((line) => line.includes('codex_apps_linear')) ?? '', /save_\*/u);
+  const { stderr } = check(t, { ...WRITTEN_OUT, readTools: ['mcp__codex_apps_linear__get_workspace'], writeTools: ['mcp__codex_apps_linear__save*'] }, TRUSTED);
+  assert.match(stderr, /no pattern covers create\*, .* on Linear's server "codex_apps_linear"/u);
+  assert.doesNotMatch(stderr.split('\n').find((line) => line.includes('codex_apps_linear')) ?? '', /\bsave\*/u);
 });
 
 test('a written-out key with a hyphenated server is warned of Codex\'s spelling, on any tracker', (t) => {

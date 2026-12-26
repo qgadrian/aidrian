@@ -38,7 +38,7 @@ test('the short key loads with the adapter filling in tools and fields, on every
   assert.equal(tracker.project, null);
   for (const server of ['linear', 'linear-server', 'plugin_linear_linear', 'claude_ai_Linear', 'codex_apps_linear']) {
     assert.ok(tracker.readTools.includes(`mcp__${server}__get_workspace`), server);
-    assert.ok(tracker.writeTools.includes(`mcp__${server}__save_*`), server);
+    assert.ok(tracker.writeTools.includes(`mcp__${server}__save*`), server);
     assert.ok(tracker.writeTools.includes(`mcp__${server}__resolve_diff_thread`), server);
   }
   assert.ok(!tracker.writeTools.some((pattern) => pattern.includes('mark_notification')), 'it changes only one inbox');
@@ -76,7 +76,7 @@ test('`servers` adds a connection under a name the adapter does not know', (t) =
   const { config, errors } = load(t, { ...SHORT, servers: ['acme-linear'] });
   assert.deepEqual(errors, []);
   assert.ok(config.tracker.readTools.includes('mcp__acme-linear__get_workspace'));
-  assert.ok(config.tracker.writeTools.includes('mcp__acme-linear__save_*'));
+  assert.ok(config.tracker.writeTools.includes('mcp__acme-linear__save*'));
   assert.ok(config.tracker.readTools.includes('mcp__linear__get_workspace'), 'beside the known ones');
 });
 

@@ -18,7 +18,7 @@ import { snapshotPath } from '../lib/gate-snapshot.mjs';
 import { isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, toolNames } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
-import { readTrackerValue, serverPrefix, trackerOfTool, unlistedTool } from '../lib/tracker-guard.mjs';
+import { namesCall, readTrackerValue, serverPrefix, trackerOfTool, unlistedTool } from '../lib/tracker-guard.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 export async function handle(input) {
@@ -28,7 +28,10 @@ export async function handle(input) {
   const { tracker } = config;
   await recordReads(input, tracker, project);
   if (tracker.enabled !== true) return;
-  if (!toolNames(input).some((name) => tracker.readTools.includes(name))) {
+  // One `readTools` entry covers every spelling of its tool (tracker-guard.mjs namesCall), as the guard's own match and
+  // its note of an unlisted tool read it: a read a host respelled must land its record here too, or every write is
+  // refused for a read the session already made, with no lesson left to say why.
+  if (!toolNames(input).some((name) => tracker.readTools.some((read) => namesCall(read, name)))) {
     // Loaded only for a tool it notes, so the other MCP calls pay nothing for it.
     if (unlistedTool(tracker, input.tool_name, input.raw_tool_name)) (await import('../lib/lesson-signals.mjs')).noteUnlistedTool(input, project, config);
     return;

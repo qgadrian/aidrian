@@ -2585,10 +2585,11 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
 - `readTools` and `writeTools` on the known server names: `mcp__linear__` and `mcp__linear-server__` on any host,
   `mcp__plugin_linear_linear__` and `mcp__claude_ai_Linear__` on Claude Code, and `mcp__codex_apps_linear__` on Codex.
   Each also comes in every host's spelling: Codex replaces a hyphen in a server's name, so `linear-server` also gives `mcp__linear_server__`.
-- `get_workspace` as the read tool on each, and the write patterns `save_*`, `create_*`, `delete_*`, `share_*`, `unshare_*`,
-  `update_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`, with `Create*`,
-  `Update*`, `Delete*`, `Post*`, and `Save*` for a connection that names the same tools in PascalCase, and the whole names
-  `CreateIssue`, `UpdateIssue`, `PostComment`, `DeleteIssue`, and `UpdatePullRequest`.
+- `get_workspace` as the read tool on each, and the write patterns `save*`, `create*`, `delete*`, `post*`, `update*`,
+  `share_*`, `unshare_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`,
+  with `Save*`, `Create*`, `Delete*`, `Post*`, and `Update*` for a connection that names the same tools in PascalCase.
+  The five verbs of that group carry no underscore, so one pattern covers `save_issue` and the `saveissue` a Codex app
+  connector sends; `merge_*` keeps its underscore, so a label merge stays out of the write patterns.
 - `url` as `workspace.field`, `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
@@ -2599,12 +2600,14 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   A name here with no `*` matches with case and underscores ignored.
 
 Some Linear connections name their tools in PascalCase, such as `CreateIssue`, which Codex's app connector sends in lowercase, as `createissue`.
-Every name in `readTools`, `writeTools`, and `readVerbs` with no `*` matches with case and underscores ignored too, so one entry
-covers all three spellings of its tool. A pattern that ends in `*` matches as it is written: `save_*` covers `save_issue`,
-and `Create*` covers `CreateIssue`, but neither covers a name whose words a host ran together. So a PascalCase write the
-patterns above match is judged for the connected workspace, team, and project exactly as its snake_case counterpart is,
-on a Codex app connector only where a whole name lists it; one that no entry matches still passes unchecked outside a project run,
-and leaves a `tracker-unlisted:<tool>` lesson that names it.
+Every name in `readTools`, `writeTools`, `readVerbs`, and `unnotedVerbs` with no `*` matches with case and underscores ignored
+too, so one entry covers all three spellings of its tool: the guard, the recorder that lands a read's workspace, and the
+unlisted-tool note all read it that way. Only the name after the server is read so; the `mcp__<server>__` prefix matches as it
+is written, so a server whose own name ends in a verb is no tool of that verb.
+A pattern that ends in `*` matches as it is written: `Create*` covers `CreateIssue` and `create*` covers `createissue` and
+`create_issue`, so a verb a host may respell needs a pattern per spelling. A write the patterns above match is judged for
+the connected workspace, team, and project whichever spelling it arrives in; one under a verb no pattern names still passes
+unchecked outside a project run, and leaves a `tracker-unlisted:<tool>` lesson that names it.
 A new-style connection shows no `get_workspace`, so until its own read is in `readTools` every write on it meets rule 1 below
 and is refused with the read to call: refused, not passed.
 `MergePullRequest` and `EnablePullRequestAutoMerge` stay out of the write patterns: the merge rule refuses them to every
@@ -2671,7 +2674,7 @@ a name under a file, is an absent config and no failed read.
 | `tracker.servers` | `[]` | With `provider`: more server names, beside the ones the adapter knows, such as `acme-linear`. An error beside a file's `writeTools`, which replaces the list it adds to. |
 | `tracker.workspace.expect` | | The workspace a write must belong to, as `readTools` report it. |
 | `tracker.workspace.field` | the adapter's | The field of the read's response that holds that value. |
-| `tracker.readTools` | the adapter's, or `[]` | The MCP tools that read the connected workspace, as exact tool names, with no `*`; one on each server in `writeTools`. |
+| `tracker.readTools` | the adapter's, or `[]` | The MCP tools that read the connected workspace, as exact tool names, with no `*`; one on each server in `writeTools`. Each covers its tool in every spelling, and the record a read lands follows the same match. |
 | `tracker.writeTools` | the adapter's, or `[]` | The MCP tools that write to the tracker, as [tool patterns](#agents) that start with `mcp__`. |
 | `tracker.team.key` | | The team's issue key prefix, such as `NOTES` in `NOTES-12`, with no hyphen or whitespace. |
 | `tracker.team.values` | with `provider`, the team's key | The team names a write may set; at least one. |
@@ -2680,7 +2683,8 @@ a name under a file, is an absent config and no failed read.
 | `tracker.project.values` | | The project names a write may set; at least one. |
 | `tracker.project.field` | the adapter's | The tool input field that names a project. |
 | `tracker.workspaceInput` | the adapter's | For a tracker whose every write names its workspace: that input field. It needs no read tool. |
-| `tracker.readVerbs` | the adapter's | Tools that only read under names the [first-word check](#how-a-write-is-judged) does not know, as patterns after the server. |
+| `tracker.readVerbs` | the adapter's | Tools that only read under names the [first-word check](#how-a-write-is-judged) does not know, as patterns after the server. A project run's sessions may call them. |
+| `tracker.unnotedVerbs` | the adapter's | Tools that ask for no unlisted-tool lesson without being a read, as patterns after the server. Only that note reads this list: every rule that refuses a write still counts one. |
 | `tracker.idHint` | the adapter's | What a refused issue key tells the agent to do when the write is on something else. |
 
 - `workspace`, `team`, and `project` are `null` by default, which leaves them unset.
@@ -2792,8 +2796,10 @@ spelled in either case, so `ListIssues` reads as `list_issues` does. The word mu
 `GetPullRequestDiff` reads and `getaway` does not.
 That has two limits. A write tool named that way, such as `get_or_create_item`, is not noted
 (the [project run rule](#project-run) reads names stricter, and by a lower-case first word only).
-A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images`,
-`RetrieveEntities`, and `authenticate`, which connects the server and writes nothing.
+A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images` and `RetrieveEntities`.
+`unnotedVerbs` ends the lesson for a call that is no read either, such as Linear's `authenticate`, which connects the
+server and neither reads nor writes the workspace: only this note reads that list, so such a call stays a write to the
+[project run rule](#project-run) and to every other rule that enforces one. A tool that reads belongs in `readVerbs`.
 A host that runs a name's words together, as Codex's app connector does, leaves `listissues` with no first word to read,
 so such a read is noted until `readVerbs` or a list names it whole.
 Rejecting a lesson ends it, since the same tool never reopens it.

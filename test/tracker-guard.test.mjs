@@ -560,6 +560,16 @@ test('a write is refused before a read, allowed after a matching one, and refuse
   assertRuns(await write());
 });
 
+test('a read under a name the same entry covers in another spelling lands its record and clears the write', async (t) => {
+  // The recorder, unlistedTool and judgeTrackerWrite read one `readTools` entry, so a host that respells `get_workspace`
+  // must land a record through it: a suppressed lesson and no record would refuse every write with a read already made.
+  const { file, run, write, inbox } = project(t);
+  assertRuns(await run(POST, { tool_name: 'mcp__x__GetWorkspace', tool_response: OK }));
+  assert.deepEqual(JSON.parse(readFileSync(file(), 'utf8')).value, EXPECT);
+  assertRuns(await write());
+  assert.deepEqual(inbox().map((row) => row.key), [], 'and the read asks for no lesson');
+});
+
 test('a read in the shape observed on Claude Code clears the write', async (t) => {
   const { file, read, write } = project(t);
   assertRuns(await read(CLAUDE_CODE_READ));
@@ -1467,6 +1477,31 @@ test('Linear\'s PascalCase writes are judged for the connected workspace, and re
   assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: null, unreadable: true }) ?? '', /the read returned no url/u);
 });
 
+test('a Linear write under a name a host ran together is judged under every verb, not only the ones listed whole', () => {
+  // A Codex app connector lowercases a connector's tool names and runs their words together, so `Create*` reaches none
+  // of them. Every verb the adapter claims must be judged in that spelling too, not just the tools named one by one.
+  for (const short of ['createissue', 'createcomment', 'createproject', 'updateproject', 'updatepullrequest', 'deletecomment', 'savereviewcriterion', 'createissuelabel', 'postcomment']) {
+    const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__codex_apps_linear__${short}`, PULL, null);
+    assert.match(refusal?.reason ?? '', /has not read the connected workspace/u, `${short}: judged`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__codex_apps_linear__${short}`), false, `${short}: judged, so no lesson`);
+  }
+  // A label merge keeps its own spelling rule: `merge_*` never loses its underscore, so none of these is a write verb.
+  for (const short of ['mergeissuelabels', 'mergeprojectlabels']) {
+    assert.equal(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__codex_apps_linear__${short}`, PULL, null), null, short);
+  }
+});
+
+test('Linear\'s authenticate asks for no lesson and is still a write to a project run\'s sessions', () => {
+  // `authenticate` changes the connection's authentication state and reads no workspace, so the run rule must keep
+  // refusing it, while the lesson that only asks for a list entry stays quiet.
+  const call = (short) => runCallKind({ tool: `mcp__linear__${short}`, input: {}, strict: true })?.write ?? false;
+  assert.equal(call('authenticate'), true, 'authenticate is no read to the run rule');
+  assert.equal(unlistedTool(linearTracker(), 'mcp__linear__authenticate'), false, 'and it asks for no lesson');
+  for (const short of ['GetWorkspace', 'getworkspace', 'get_workspace', 'RetrieveEntities']) {
+    assert.equal(call(short), false, `${short} reads`);
+  }
+});
+
 test('Linear\'s PascalCase writes are judged for the team and project their object inputs name', () => {
   const project = { project: { values: ['Notes launch'] } };
   assert.equal(linearWrite('CreateIssue', { team: { key: 'ENG' } }), null, 'the listed team by its key');
@@ -1485,6 +1520,22 @@ test('Linear\'s PascalCase writes are judged for the team and project their obje
   assert.match(linearWrite('UpdateIssue', { issue: { id: 'OPS-7' } }) ?? '', /issue is "OPS-7", whose prefix is not tracker\.team\.key "ENG"/u);
   assert.equal(linearWrite('UpdateIssue', { issue: { id: 'ENG-7' } }), null, 'an issue of the listed team');
   assert.equal(linearWrite('UpdateIssue', { issue: { id: UUID } }), null, 'an issue by UUID');
+  // An object that names its item more than one way is judged on every way it names: the guard reads one field and the
+  // connector may act on the other, so naming a listed value beside an unlisted one clears nothing.
+  assert.match(linearWrite('UpdateIssue', { issue: { key: 'ENG-1', id: 'OPS-7' } }) ?? '', /issue is "OPS-7", whose prefix is not tracker\.team\.key "ENG"/u);
+  assert.match(linearWrite('CreateIssue', { team: { key: 'ENG', id: 'OPS' } }) ?? '', /team is "OPS", and tracker\.team\.values allows "ENG"/u);
+  assert.match(linearWrite('CreateIssue', { project: { id: 'Other launch', key: 'Notes launch' } }, linearRead, project) ?? '', /project is "Other launch"/u);
+  assert.equal(linearWrite('UpdateIssue', { issue: { key: 'ENG-1', id: UUID } }), null, 'a key beside the UUID of the same item');
+});
+
+test('a write pattern names one server, which no underscore of a tool\'s name stands in for', () => {
+  // plainName drops the `mcp__<server>__` delimiter too, so the server is compared as it is written: a server whose own
+  // name ends in a write verb is not that verb's tool.
+  const settings = config({ writeTools: ['mcp__x__save_*', 'mcp__x__delete_issue'] });
+  for (const tool of ['mcp__x_delete__issue', 'mcp__xdelete__issue', 'mcp__x_get__workspace']) {
+    assert.equal(judgeTrackerWrite(settings, tool, {}, null), null, `${tool} is on another server`);
+  }
+  assert.equal(judgeTrackerWrite(settings, 'mcp__x__DeleteIssue', {}, null)?.routine, true, 'and the entry still covers its own tool respelled');
 });
 
 test('Linear\'s merge verbs stay out of the write rules, and a name no list knows is still noted', () => {

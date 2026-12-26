@@ -77,10 +77,14 @@ export function mcpRead(host, ask) {
 // "that host is not set up". `aidrian check` is no hook, so it owes no session the silence a hook owes.
 // Its own subject, since it says a read failed and coverage is unknown, where a `tracker.servers:` line says an
 // uncovered write path exists: one prefix for two conditions costs every test and reader that sorts them by it.
-export function unreadWarnings(host, ask, read = mcpRead(host, ask)) {
+// The subject is what the read was for: the install this config describes always, and the tracker connections it may
+// define only where `tracker` is the loaded key with the guard on. A project that configures no tracker is told of
+// none, so its reader is not sent looking for a key it does not have.
+export function unreadWarnings(host, ask, read = mcpRead(host, ask), tracker = null) {
+  const connections = tracker?.enabled === true ? ', and whether it defines a tracker connection no pattern covers' : '';
   return read.unread.map(({ file, why }) =>
     `host.config: ${host.name}'s config ${typeof file === 'string' ? file : 'files'} could not be read whole (${typeof why === 'string' ? why : 'this check does not say why'}), ` +
-    'so whether it sets this plugin up here, and whether it defines a tracker connection no pattern covers, is unknown; ' +
+    `so whether it sets this plugin up here, and what it asks this plugin for${connections}, is unknown; ` +
     'read it, or remove it, and run this check again');
 }
 
@@ -156,7 +160,7 @@ export function trackerWarnings(tracker, { env = process.env, hosts = HOSTS, tra
   // Read each host's own MCP config once, for every host: a read that failed is told whether that host counts as set up
   // here or not, since the failed read is itself why it may not.
   const reads = new Map(hosts.map((host) => [host.id, mcpRead(host, { env, root })]));
-  for (const host of hosts) warnings.push(...unreadWarnings(host, { env, root }, reads.get(host.id)));
+  for (const host of hosts) warnings.push(...unreadWarnings(host, { env, root }, reads.get(host.id), tracker));
   for (const host of hosts.filter((each) => here.has(each.id))) {
     for (const [written, spelled] of respelled(tracker, host)) {
       warnings.push(`tracker.writeTools: ${host.name} spells server ${JSON.stringify(written)} as ${JSON.stringify(spelled)}, and no pattern covers that, so a write through it passes unchecked; add its patterns and read tool in that spelling`);

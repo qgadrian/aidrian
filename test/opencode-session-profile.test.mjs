@@ -485,6 +485,72 @@ test('native inheritance keeps the session model over an unsent prompt choice', 
   assert.deepEqual(state.alerts.map(({ title }) => title), ['Check the prompt selection']);
 });
 
+// Every abandonment point is compared as one value: the stored defaults, the session and
+// what the operator was told must all stay as they were, so a write anywhere fails the case.
+test('an abandoned profile selection writes nothing and keeps the previous selection', async () => {
+  const native = { id: 'translator', mode: 'subagent', hidden: false, permissions: [], system: 'Read.' };
+  const abandoned = [
+    { keys: ['profiles', 'openai-low', 'project'], consent: 'true', what: 'a non-boolean answer before a project default' },
+    { keys: ['profiles', 'openai-low', 'personal'], consent: 1, what: 'a non-boolean answer before a personal default' },
+    { keys: ['profiles', 'openai-low', undefined], what: 'the scope dismissed' },
+    { keys: ['profiles', undefined], what: 'the profile list dismissed' },
+    { keys: ['profiles', 'openai', 'session', undefined], agents: [native], what: 'the native picker dismissed' },
+    { keys: ['profiles', 'openai', 'session', 'absent'], agents: [native], what: 'an unknown native role' },
+  ];
+  for (const { keys, consent = true, agents = [], what } of abandoned) {
+    const metadata = { other: 1, ...plan.metadata, coordinatorProfileApplied: true };
+    const state = fixture({ agent: coordinator, model: plan.model, metadata, consent });
+    const saved = { projects: {}, cockpit: {}, personal: 'openai', selections: { [projectId({ root: directory })]: 'openai' } };
+    const before = structuredClone({ saved, session: state.stored });
+    await menu(state, saved, keys, [], agents).run();
+    assert.deepEqual({ saved, session: state.stored }, before, what);
+    assert.deepEqual({ calls: state.calls, toasts: state.toasts, alerts: state.alerts }, { calls: [], toasts: [], alerts: [] }, what);
+  }
+});
+
+test('a custom role takes a profile only through its own confirmation', async () => {
+  const role = { id: 'translator', mode: 'subagent', hidden: false, permissions: [], system: 'Read.' };
+  const state = fixture();
+  const picker = menu(state, { projects: {}, cockpit: {} }, ['profiles', 'openai', 'session', ':review'], [], [role]);
+  await picker.run();
+  assert.deepEqual(state.alerts, []);
+  const asked = picker.menus.find(({ title }) => title === 'Optional native specialists · this session only');
+  assert.deepEqual(asked.options.map(({ title }) => title), ['Review assignments (0 selected)', role.id]);
+  assert.equal(state.stored.metadata.coordinatorProfile, 'openai');
+  assert.equal(state.stored.metadata.aidrianNativeModels, undefined, 'no custom role is authorized unselected');
+  const ctx = { location: { directory }, session: { get: async () => state.stored }, agent: { list: async () => ({ data: [role] }) } };
+  const event = { agent: coordinator, tool: 'subagent', sessionID: state.stored.id, input: { agent: role.id } };
+  await assert.rejects(applyChoices(ctx, event, readCatalog()), /missing role/u);
+  assert.equal(event.input.model, undefined, 'an unconfirmed custom role never receives the profile model');
+});
+
+// Removal returns each role to the layer the profile replaced, here the terminal pin,
+// and not to a bare default that would read the same as a profile with nothing assigned.
+test('reapplying a profile repeats the first result, and removing it returns to the terminal pin', async () => {
+  const pin = { providerID: astra.providerID, id: astra.id, variant: 'high' };
+  const pinned = { [worker]: { model: 'openai/gpt-6.3-astra', effort: 'high' } };
+  const saved = { projects: { [directory]: { [worker]: pin } }, cockpit: {} };
+  const before = structuredClone(saved);
+  const state = fixture({ metadata: { other: 1 } });
+  const applied = async name => {
+    state.calls = [];
+    state.toasts = [];
+    await menu(state, saved, ['profiles', name, 'session']).run();
+    assert.deepEqual(state.alerts, []);
+    const { agent, model, metadata } = state.stored;
+    return structuredClone({ agent, model, metadata, calls: state.calls, toasts: state.toasts });
+  };
+  const first = await applied('openai');
+  assert.deepEqual(first.metadata, { other: 1, coordinatorProfile: 'openai', aidrianModels: pinned, coordinatorProfileApplied: true });
+  assert.deepEqual(first.toasts, ['Profile openai applied to this session. Check that the prompt shows aidrian-coordinator.']);
+  assert.deepEqual(await applied('openai'), first, 'the second application repeats the first');
+  const removed = await applied('inherit');
+  assert.deepEqual(removed.metadata, { other: 1, aidrianModels: pinned });
+  assert.deepEqual(removed.model, first.model, 'removal keeps the session model');
+  assert.deepEqual(removed.toasts, ['Native inheritance applied to this session. Check that the prompt shows aidrian-coordinator.']);
+  assert.deepEqual(saved, before, 'neither default changes');
+});
+
 test('saving a profile asks where to use it, and Not now only keeps it', async () => {
   for (const scope of ['later', undefined, 'session', 'project']) {
     const state = fixture();

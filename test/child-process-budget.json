@@ -64,6 +64,7 @@
     "default": 100,
     "files": {
       "jsonl.test.mjs": 150,
+      "opencode-session-profile.test.mjs": 150,
       "project-kept.test.mjs": 150,
       "project-limit.test.mjs": 175,
       "project-parallel.test.mjs": 125,

@@ -5,12 +5,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { blockedHandoff, checkCalls, completed, createDraftCommand, deliveredHandoff, headCall, plan, prepareChoice, recorder, verifyChecks, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+import { blockedHandoff, checkCalls, checkSequence, completed, createDraftCommand, deliveredHandoff, failedBrief, headCall, plan, prepareChoice, recorder, verifyChecks, verifyCycle, verifyDelivery, verifyFailedChecks, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
 
 const checked = (head, stale) => ({
   head, stale,
-  calls: [...checkCalls, headCall, headCall, ...checkCalls, headCall],
+  calls: checkSequence,
   pending: `pending: 1 not terminal: suite (#7 head ${head})\nexit=2`,
   moved: `error: the head moved while the checks were read (${stale} → ${head})\nexit=3`,
   unreadable: 'error: the head could not be read (gh: Not Found (HTTP 404))\nexit=3',
@@ -40,10 +40,54 @@ test('the checks step must answer for the reviewed head alone, and keep both hea
     { calls: reads.calls.slice(0, -1) }, { calls: [...reads.calls, headCall] },
     { calls: reads.calls.filter(row => row.at(-1) !== 'isDraft') },
     { calls: [...checkCalls, headCall, ...checkCalls, headCall] },
+    { calls: checkSequence.slice(checkCalls.length) },
     // A second line of output, or none, is no single answer.
     { pending: reads.pending.replace('exit=2', 'ready: 1 pass (#7)\nexit=2') }, { ready: 'exit=0' },
     { unreadable: reads.unreadable.replace('\nexit=3', '') },
   ]) assert.throws(() => verifyChecks({ ...reads, ...change }), assert.AssertionError);
+});
+
+const failed = (head, stale) => ({
+  failing: `failing: suite=FAILURE (#7 head ${head})\nexit=1`,
+  failingJson: `${JSON.stringify({ verdict: 'failing', reason: 'suite=FAILURE', failing: ['suite=FAILURE'],
+    pending: [], skipped: ['deploy preview'], unexpected_skips: [], draft_skips: [], number: 7, head })}\nexit=1`,
+  brief: failedBrief(head, 'suite=FAILURE'),
+  worker: 'ses_aside',
+  sessions: ['ses_root', 'ses_dev', 'ses_review', 'ses_first', 'ses_second'],
+  suite: '# pass 2\n# fail 0',
+  heads: [head, head],
+  stale,
+});
+
+test('a failed check names itself and its head, and work the failure does not reach goes on', () => {
+  const head = 'c'.repeat(40), stale = 'b'.repeat(40);
+  const reads = failed(head, stale);
+  assert.deepEqual([verifyFailedChecks(reads).head, reads.brief.includes('suite=FAILURE'), reads.brief.includes(head)],
+    [head, true, true]);
+  const swap = (key, from, to) => ({ [key]: reads[key].replaceAll(from, to) });
+  for (const change of [
+    // A verdict a reader cannot act on: no check named, no head, the wrong head, or no failure at all.
+    swap('failing', 'suite=FAILURE', 'FAILURE'), swap('failing', 'suite=FAILURE', '1 check'),
+    swap('failing', `(#7 head ${head})`, '(#7)'), swap('failing', head, stale), swap('failing', 'failing:', 'pending:'),
+    swap('failingJson', '"failing":["suite=FAILURE"]', '"failing":[]'),
+    swap('failingJson', '"verdict":"failing"', '"verdict":"ready"'), swap('failingJson', head, stale),
+    swap('failingJson', '"number":7', '"number":8'), swap('failingJson', '"pending":[]', '"pending":["suite"]'),
+    swap('failingJson', '"unexpected_skips":[]', '"unexpected_skips":["deploy preview"]'),
+    swap('failingJson', '"skipped":["deploy preview"]', '"skipped":[]'),
+    // A failing read exits 1, and says so on one line.
+    swap('failing', 'exit=1', 'exit=0'), swap('failingJson', 'exit=1', 'exit=2'),
+    { failing: reads.failing.replace('\nexit=1', '') },
+    { failingJson: reads.failingJson.replace('exit=1', 'failing: suite=FAILURE (#7)\nexit=1') },
+    // The brief the work was carried in must name the same failure and the same head.
+    swap('brief', 'suite=FAILURE', 'a required check'), swap('brief', head, stale),
+    { brief: `Required check suite=FAILURE on ${head}.` }, { brief: reads.failing },
+    // Work that is not another session's, or is one this assignment already used, shows nothing continuing.
+    { worker: 'ses_root' }, { worker: 'ses_second' }, { worker: 'aside' }, { worker: '' },
+    { sessions: [...reads.sessions, 'ses_root'] },
+    // Its own result must be a pass, and the head it ran over must not have moved while it ran.
+    { suite: '# pass 1\n# fail 1' }, { suite: '# pass 2\n# fail 1' }, { suite: '' },
+    { heads: [head, stale] }, { heads: [stale, head] }, { heads: [head] }, { heads: [head, head, head] },
+  ]) assert.throws(() => verifyFailedChecks({ ...reads, ...change }), assert.AssertionError);
 });
 
 test('the handoff names one commit the review, the feedback and the checks all answered for', () => {

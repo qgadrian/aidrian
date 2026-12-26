@@ -254,6 +254,19 @@ They refuse a checkout at the folder the records go in the same way, with `state
 A state folder whose path holds a line break gets the same warning and refusal wherever it lies.
 The other local state has fixed places in the state folder; [project-folder.md](project-folder.md#local-state) lists them.
 
+`aidrian pr checks` names the pull request and the head its verdict is about: the printed line keeps its `<verdict>: `
+prefix and ends with `(#<n> head <sha>)`, and `--json` gains `number` and `head`. It reads that head before the check
+rows, and again when the verdict would be `ready`, the verdict a merge acts on; a `failing` or `pending` verdict ends no
+merge, so it costs no second read. A head it cannot establish is never a verdict: the command exits 3 with
+`the head could not be read (<why>)`, where `<why>` is gh's own first line or the field gh did not give, and a head that
+differs between the two reads, or from a `--head <sha>` the caller pins, exits 3 with
+`the head moved while the checks were read (<a> → <b>)`. The two reasons are worded apart so a caller retries the moving
+branch and stops on the unreadable one. `--head` is checked for its 40-character shape at the argument, before gh is
+asked anything, so an empty value a caller's own failed read produced is a usage error rather than a comparison that
+holds. With `--wait` the command polls while the verdict is pending, every `--interval-sec` seconds (30 by default) up to
+`--timeout-sec` (840 by default), and prints the pending verdict when that runs out: no skill writes that loop in shell.
+A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is refused with what to pass instead.
+
 Once `github.conditionalChecks` has an entry, `aidrian pr checks` fails on any other skip; `[]` lets every skip pass, named in the output.
 On a draft, a `SKIPPED` check that this rule or `github.requiredChecks` would fail reads as not run yet instead: it is
 named after "not run on the draft" and under `draft_skips` in `--json`, and does not fail the verdict, since a workflow
@@ -526,6 +539,8 @@ pull request on GitHub once more, and its line says which of these holds; `--jso
 It never merges itself: the session runs that merge, through the [merge guard](hooks.md#merge-guard),
 after the `pr-merge-when-green` steps waited for every check. The read must give the head the gate passed:
 a head pushed in between exits 3, as does a failed read of the pull request.
+Those steps read the head the same way: each read's own status stands, a read that fails or returns no 40-character SHA
+is `unread`, and an `unread` head stops the run with the failed read instead of a retry for a branch that moved.
 
 It is on only when all of these hold, checked in this order; the last two, `closes` and `trust`, only in a session no Human attends, but for the settled bot answer `trust` refuses in every session.
 `feedback` holds for every merge, attended or not, and the [merge guard](hooks.md#merge-guard) makes the same check
@@ -1866,7 +1881,9 @@ A value equal to the agent file's changes nothing.
 | `codex` | a Codex model name, such as `gpt-5.5` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, or `persistent` |
 | `opencode` | `provider/model` in [coordinated sessions](providers/opencode.md#coordinated-sessions-and-personal-settings) | variant ID supported by that model, such as `low` |
 
-For OpenCode, configuration loading checks for non-empty strings. Coordinated launch checks
+For OpenCode, configuration loading checks for non-empty strings. A `config.json` or
+`.aidrian.local.json` that is there but cannot be read, parsed, or used refuses the whole
+selection, so the team value never stands in for an unread personal one. Coordinated launch checks
 the resolved model and variant against the live catalogue. The optional coordinator applies
 choices to fresh direct specialist calls. Ordinary Build and Plan calls keep native behaviour.
 The installed native role can supply a model ahead of team defaults; see the linked setup guide.
@@ -2019,7 +2036,8 @@ Assisted-by: code-reviewer (claude-opus-5-5)
 - On Codex, `tool` and `env` are known, and `agent` and `model` when Codex sends them. The hook can carry a
   `turn_id` with no transcript path. Provider, version, effort and dispatched agents are unavailable. Codex never reports `cloud`.
 - On OpenCode the bridge supplies [attribution instructions](providers/opencode.md#attribution) each model step.
-  The root Stop hook can request another turn. No tool guard enforces attribution on OpenCode.
+  The root Stop hook can request another turn. A tool guard checks attribution there only where the install
+  turned tool guards on, which are off until it does ([its limits](providers/opencode.md#limits)).
   Provider IDs are never inferred from model names on any host.
 
 The rule catches an agent that forgot or mistyped its attribution in an ordinary command. It is not a security
@@ -2609,6 +2627,20 @@ spells it another way. A write through any of these passes unchecked. Replacing 
 [`requires.aidrian`](#plugin-version) to this plugin's version, ends the warning.
 The host a session runs on gets one `Tracker guard:` line about it at [session start](hooks.md#start-lines).
 A host that is not set up here, or that no adapter can find, gets no warning, which is the limit of this check.
+
+Where a host's adapter reads its MCP config, as [OpenCode's](providers/opencode.md#details-and-verification) does, `aidrian check`
+also names a server that host has configured whose endpoint is the tracker's, under a name no adapter lists, such as
+`linear-work` on `mcp.linear.app`: its writes match no pattern, so each passes unchecked until `servers` names it.
+The check reads a server's name and the scheme, host and port of its endpoint alone, and prints the name only: no
+header, environment, OAuth record, userinfo, path or query of a definition reaches its output. A name a file disables
+everywhere is left out, and one any file leaves running is named, since a server that may run is a write path.
+A `{env:NAME}` reference standing for the whole value or for the host leaves the endpoint unresolved: the warning says
+so and still names the uncovered write verbs, since they are uncovered either way, and asks for the reference to be
+resolved before the name is added, since a server that is no tracker's would then have its own calls refused as tracker
+writes. A config file that exists and cannot be read or parsed gets a `host.config:` line of its own, a subject apart
+from these, naming the file and which read failed, whether or not that host counts as set up here, because the same
+read decides that too and its silence would read as "that host is not set up here". A path that cannot exist, such as
+a name under a file, is an absent config and no failed read.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -3730,11 +3762,23 @@ When a changed file, a removed one included, matches one of an entry's `paths`, 
 shows them. `paths` are globs or `re:` entries, as the [review's lists](review.md#paths) take them, and both lists start at the top of the
 checkout. A test there that is no file, or that the default `npm test --` does not load, such as a `.ts` one, stops the command
 with exit 2, so a rule never guards nothing in silence. Each entry runs before every push that matches it: give `**` only tests that take about a second.
+A rule matches a path of the change, so one whose `paths` name a file the change does not hold, such as a path a commit
+edited and a later one restored ([Push first](hooks.md#push-first)), never fires: name the file that can break the test,
+or `**`.
 
 `testing.changedLimit` caps how many test files `aidrian test changed` runs, for a suite where one common file brings
 half of the tests ([Push first](hooks.md#push-first) gives the order). The test files the change edits, the ones
-`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit. Set it only where CI runs the whole suite on every
-pushed head, since a test past the limit then fails there and not before the push.
+`testing.changedAlso` adds, and files not named as a test always run, so a run can hold more files than the limit.
+Set it only where CI runs the whole suite on every pushed head, since a test past the limit then fails there and not
+before the push.
+The tests of the change the unpushed part also selects, read against the branch's remote copy, run past the limit
+too, and come first where two are equally close: the limit then never drops a test because a commit the branch already
+pushed selects one of the same closeness. It promises that and no more; which tests the change holds at all is the base's
+doing ([Push first](hooks.md#push-first) names the one case it leaves uncovered). With `--base` the caller named the
+comparison, so no commit outside it ranks a file and this pass does not run.
+A run that left one out says so, with how many and that `--all` runs them, beside the base it read.
+It goes on stdout in the run line, and on stderr under `--list`, where stdout is the file list alone; and a block on
+stderr names every file it left, one per line, in both forms ([Push first](hooks.md#push-first)).
 
 ## Session snapshot
 

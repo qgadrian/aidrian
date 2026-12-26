@@ -441,6 +441,56 @@ test('a project run\'s driver the Human told to merge has one route, which every
   assert.match(route, /When the gate exits 3, read the head again with step 2's command; when that fails too, report the failed read instead of a command\./u);
 });
 
+// A verdict belongs to the commit a read established. Step 1 used to read the head twice in the shell, bracketing
+// `aidrian pr checks`, which named no commit of its own: #1214 guarded those reads, and this closes the other half by
+// moving the tie into the command, which reports the head its verdict is about and waits for the checks itself.
+const step1Of = (text) => text.slice(text.indexOf('## 1. Wait for a verdict'), text.indexOf('## 2. Merge'));
+const mergeSkill = () => readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/SKILL.md'), 'utf8');
+
+test('pr-merge-when-green step 1 takes the head from the command, and reads none of its own', () => {
+  const step = step1Of(mergeSkill());
+  const block = /```bash\n([\s\S]*?)```/u.exec(step)[1];
+  assert.doesNotMatch(block, /gh |headRefOid/u, 'no shell read of the head is left to drop its status');
+  const call = block.split('\n').find((line) => line.includes('aidrian pr checks'));
+  // The head the run already read reaches the command as an argument, which checks its shape before any gh call, and
+  // the command waits on its own clock: the block keeps the deadline arithmetic alone.
+  assert.match(call, /^aidrian pr checks <n> -R <owner>\/<repo> --head <head> --wait --timeout-sec "\$secs"$/u, call);
+  assert.equal(block.split('\n').filter((line) => line.includes('aidrian')).length, 1, 'one command runs');
+});
+
+test('pr-merge-when-green step 1 reports the command exit code, and stops on a head it could not read', () => {
+  const block = /```bash\n([\s\S]*?)```/u.exec(step1Of(mergeSkill()))[1];
+  const dir = mkdtempSync(path.join(tmpdir(), 'merge-head-'));
+  const sha = 'a'.repeat(40);
+  const script = block.replaceAll('<n>', '1').replaceAll('<owner>/<repo>', 'o/r').replaceAll('<head>', sha)
+    .replaceAll('<deadline>', String(Math.floor(Date.now() / 1000) + 600));
+  const line = (body) => {
+    writeFileSync(path.join(dir, 'aidrian'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    // process-proof: only a real shell shows the verdict, the head and the exit code reaching the model from the one command, with no gh on PATH to read a head from.
+    const run = spawnSync('bash', ['-c', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${dir}:/usr/bin:/bin` } });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim().split('\n');
+  };
+  try {
+    assert.deepEqual(line(`echo "ready: 3 pass (#1 head ${sha})"`), [`ready: 3 pass (#1 head ${sha})`, 'exit 0'],
+      'the head the run merges comes from the verdict line itself');
+    assert.deepEqual(line('echo "error: the head could not be read (gh: HTTP 401: Bad credentials)" >&2\nexit 3').at(-1), 'exit 3');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pr-merge-when-green step 1 tells a moved head from a head it could not read', () => {
+  const step = step1Of(mergeSkill());
+  const rows = Object.fromEntries(step.split('\n').filter((line) => /^\| \d \|/u.test(line)).map((line) => [line[2], line]));
+  assert.match(rows['0'], /step 2 with `<sha>`, the `head` the command printed/u, rows['0']);
+  // The two exit-3 reasons are the point: a moved head retries, and a read that failed stops with the failed read
+  // instead of being reported as a branch that moved, which is the misdiagnosis this step removed.
+  assert.match(rows['3'], /the head moved.*run the call again, at most 3 times, then stop: the branch is still moving/u, rows['3']);
+  assert.match(rows['3'], /any other error, a head it could not read included: stop with it, never as a moved head/u, rows['3']);
+  assert.ok(!/unread/u.test(step), 'the shell reader and its unread value are gone');
+});
+
 test('pr-merge-when-green pins each merge to the judged head, in order, and cleans up one worktree without --force', () => {
   const dir = path.join(PLUGIN, 'skills/pr-merge-when-green');
   const files = ['SKILL.md', ...readdirSync(path.join(dir, 'references')).map((file) => `references/${file}`)];

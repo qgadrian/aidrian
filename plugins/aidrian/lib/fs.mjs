@@ -332,12 +332,14 @@ export function knownFields(value, fields, at, file, errors) {
 }
 
 // A glob as a regular expression over a `/`-separated relative path: `*` matches within one path segment, `**` across
-// segments, and `**/` also matches no folder at all.
+// segments, and `**/` also matches no folder at all. A path is a file name, not a line, so both read every character:
+// `.` leaves out a newline and the line separators, and `**` is the catch-all a project writes to match any path at all
+// (docs/config.md#testing), including a name that holds one of them.
 export function globPattern(glob) {
   let body = '';
   for (const part of glob.split(/(\*\*\/|\*\*|\*)/u)) {
-    if (part === '**/') body += '(?:.*/)?';
-    else if (part === '**') body += '.*';
+    if (part === '**/') body += '(?:[\\s\\S]*/)?';
+    else if (part === '**') body += '[\\s\\S]*';
     else if (part === '*') body += '[^/]*';
     else body += part.replace(/[.+?^${}()|[\]\\]/gu, '\\$&');
   }

@@ -1403,7 +1403,9 @@ function renamedPolicy(t) {
   const config = (value) => writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify(value));
   config({ version: 1, pr: { requiredChecks: ['e2e'] } });
   mkdirSync(path.join(dir, 'bin'));
-  writeFileSync(path.join(dir, 'bin/gh'), `#!/bin/sh\necho '${JSON.stringify([{ name: 'e2e', state: 'SKIPPED' }])}'\n`);
+  // `pr view` answers the head read `aidrian pr checks` makes before the rows, `pr checks` the rows themselves.
+  const view = JSON.stringify({ number: 1, headRefOid: 'a'.repeat(40) });
+  writeFileSync(path.join(dir, 'bin/gh'), `#!/bin/sh\ncase "$2" in\nview) echo '${view}' ;;\n*) echo '${JSON.stringify([{ name: 'e2e', state: 'SKIPPED' }])}' ;;\nesac\n`);
   chmodSync(path.join(dir, 'bin/gh'), 0o755);
   writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n.worktrees/\nbin/\n');
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-cli-state-')));
@@ -1422,9 +1424,16 @@ test('pr checks refuses a config.json with errors: exit 3 with the errors, never
   };
   assert.deepEqual(await checks(), [3, '', RENAMED]);
   config({ version: 1 });
-  assert.deepEqual(await checks(), [0, 'ready: 0 pass; skipped: e2e\n', ''], 'the same gh on the defaults: ready');
+  assert.deepEqual(await checks(), [0, `ready: 0 pass; skipped: e2e (#1 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n`, ''], 'the same gh on the defaults: ready');
   config({ version: 1, github: { requiredChecks: ['e2e'] } });
-  assert.deepEqual(await checks(), [1, 'failing: e2e=SKIPPED (required)\n', ''], 'renamed to github: the policy applies');
+  assert.deepEqual(await checks(), [1, `failing: e2e=SKIPPED (required) (#1 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)\n`, ''], 'renamed to github: the policy applies');
+  // A head the real gh could not give is no verdict at all: the command refuses, naming the read that failed.
+  writeFileSync(path.join(dir, 'bin/gh'), '#!/bin/sh\necho "gh: HTTP 401: Bad credentials" >&2\nexit 1\n');
+  chmodSync(path.join(dir, 'bin/gh'), 0o755);
+  const refused = await checks();
+  assert.equal(refused[0], 3);
+  assert.equal(refused[1], '');
+  assert.match(refused[2], /^error: the head could not be read \(/u);
 });
 
 test('every command that reads config.json stops on its errors before it acts; one that reads none still runs', async (t) => {

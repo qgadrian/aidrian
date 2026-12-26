@@ -20,7 +20,7 @@ import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
-import { check as pushFirst, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
+import { check as pushFirst, remoteCopy, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
 import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { changeBase, literalPattern, needlesOf, testCommand, testRunner, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -1110,10 +1110,47 @@ test('push-first and the record read no config for a line of only readers, and d
   assert.match(pushFirst('make ci', { cwd: dir, env: {}, now: Date.now() + 3_600_000 }), /^Blocked: `make ci` runs the full suite/u);
 });
 
-test('push-first leaves a branch with no remote copy alone', () => {
+test('push-first judges the rest of a line after a lookup git could not finish in one folder', () => {
+  const held = repo();
+  const other = repo();
+  writeFileSync(path.join(held.dir, 'fix.txt'), 'f\n');
+  for (const step of [['push', '-q', 'origin', 'feat/x'], ['add', '-A'], ['commit', '-q', '-m', 'fix']]) {
+    // process-proof: the commit this folder is blocked for, and the remote copy that lacks it, are git's own.
+    held.git(...step);
+  }
+  // A folder git cannot answer for at all, through its own reads rather than a stub above them: a config file git
+  // refuses stops every read in that folder with the status it gives for a call it could not finish.
+  writeFileSync(path.join(other.dir, '.git/config'), '[branch "x"\n  bad =\n');
+  // Two suites in two folders. The second `cd` leaves the folder unknown to the walk, so that call is judged in the
+  // folder of the shell, which is where it runs.
+  const reason = pushFirst(`cd ${other.dir} && npm run check; cd ${held.dir} && npm run check`, { cwd: held.dir, env: {}, now: Date.now() + 3_600_000 });
+  assert.match(reason, /^Blocked: `npm run check` runs the full suite while branch `feat\/x` holds 1 commit\(s\)/u,
+    'the folder it could not read takes no other folder down with it');
+});
+
+test('push-first reads the branch and its remote copy while git traces every call', (t) => {
+  const { dir, git } = repo();
+  // The branch has no push remote of its own, so the lookup falls back through settings git answers for with the status
+  // it gives for a setting that is not there, and tracing puts a line on stderr beside each of those answers.
+  // process-proof: only a real push leaves the remote copy whose lookup must still find it under that noise.
+  git('push', '-q', 'origin', 'feat/x');
+  // Tracing writes a line to stderr for every call git makes, including those answers, and the hook must read them as
+  // answers all the same: it is set in the shell of a person looking into git, which is when this rule misfiring costs most.
+  process.env.GIT_TRACE = '1';
+  t.after(() => delete process.env.GIT_TRACE);
+  // The copy it found, not merely that nothing threw: a lookup that read any of those answers as a branch with no copy
+  // also gives `unpushed` null, so only naming the copy tells the two apart.
+  assert.deepEqual(remoteCopy(dir), { branch: 'feat/x', remote: 'origin', ref: 'refs/remotes/origin/feat/x' }, 'the copy git holds, read through answers tracing wrote beside');
+  assert.equal(unpushed(dir), null, 'and it lacks no commit of the branch');
+});
+
+test('push-first leaves a branch with no remote copy alone, and a read git could not finish is no such branch', () => {
   const { dir } = repo();
   assert.equal(unpushed(dir), null);
   assert.equal(pushFirst('npm run check', { cwd: dir, env: {}, now: Date.now() + 3_600_000 }), null);
+  // Through the seam, so it costs no process: a status git gives a call it could not finish is no answer, and reading it
+  // as a branch without a copy would drop the unpushed change's protection where a caller counts on it (recentTests).
+  assert.throws(() => remoteCopy('/w', () => ({ status: 128, stdout: '', stderr: '' })), /could not read the branch's remote copy/u);
 });
 
 test('aidrian test changed finds the changed test files and the ones that name a changed file', () => {

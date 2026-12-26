@@ -7,9 +7,43 @@ On [OpenCode](providers/opencode.md#limits), the plugin offers `knowledge`, `adr
 `planning-agent`, `initiative-agent`, `agent-issue-writer`, `plan-review`, `quorum`, `design-import`, `knowledge-update`, `specialist-review`, `issue-verify-ac`, `pr-write`, `pr-screenshot`, `pr-review-loop`,
 `worktree-integrate`, `pr-review`, `pr-review-fix`, `orchestration`, `issue-implement`, `plan-implement`,
 `pr-product-feedback`, and by explicit request `issue-plan`, `visual-brief`, `decision-review`, `harness-setup`,
-`persona-audit-triage`, and `skill-writer`.
+`persona-audit-triage`, `skill-writer`, `pr-auto-merge`, `pr-merge-when-green`, `lesson-triage`, and `autopilot`.
 For example, ask “Load the visual-brief skill by ID and summarize this change.”
-Of 40 skills, 29 appear initially, six load only by ID and five are absent. Loading grants no authority.
+Of 40 skills, 29 appear initially, ten load only by ID and one is absent. Loading grants no authority.
+Both merge skills are offered so a session reads the correct refusal rather than improvising one: the merge gate
+refuses on OpenCode for want of the merge guard, and offering them changes nothing about that. There each is
+delivered as a [replaced body](providers/opencode.md#attended-skills) with no merge step in it, no wait, and no
+merge command handed over, since on that host a tool guard stops one only where the install turned tool guards on,
+which are off until it does, and neither body establishes that a merge is safe.
+`pr-auto-merge` runs one fixed command, with nothing substituted into it and nothing for
+anyone to fill in, and so answers only for the pull request of the checkout it runs in, reporting the identity
+that answer names; `pr-merge-when-green` runs none and reports no identity, because on that host it can neither
+wait nor judge the checks. It stays offered because it is the only person-facing text at the moment its ID is
+named, and the only text anywhere saying this host cannot judge the checks; a waiting command with validated
+input is tracked separately.
+`lesson-triage` is delivered as a replaced body for the other reason a body exists on that host: the lesson inbox
+is one store every project on the machine writes into, and the shared steps put words taken from a lesson's title
+and note on a `git grep` line, a lesson's evidence on a `--link` argument, and run the command a stored `expect`
+line names. The replacement reads the inbox, decides each end, and records only the two that need no written
+reason, a duplicate merge and a tier, substituting a lesson id and nothing else; an `issue` or `rejected` end,
+the triage record and a wrong `target` are reported with their ids for the Human, the first two because each
+carries the lesson's own words and the last because changing a target moves the lesson to another project's store,
+which only lands correctly when run from the checkout that owns it.
+`autopilot` is delivered as a replaced body for the merge skills' reason: its phase 4 merges and marks a pull
+request ready, and the gate refuses there. What differs is that it has work to do on that host — phases 1 to 3
+run through skills the catalog already offers — so the body keeps them, stops at the draft, and reports, with the
+Human attending every phase and answering what the shared steps would have settled for themselves. Its report
+never recommends a merge or names one as the next step, since the stop establishes nothing about the checks, the
+rounds or the findings it has just listed. The shared `--continue` launch, which takes over work under way, does
+not run there at all: that host keeps no transcript of the work under way and no continuation route, so the body
+says so and stops rather than improvising a takeover. It runs one command, the shared skill's own
+`aidrian push-preflight`, before any phase, because that host answers `unknown` for push permission and the kept
+phases push and publish. A merge then
+needs a checkout on a host that delivers the merge guard; that is a condition on the host and not on a session,
+because `issue-implement` can publish a draft from OpenCode, so the session that opened the pull request may be
+the one forbidden to merge.
+The one absent skill is `project-autopilot`: `capabilities.projectStart` is unavailable and every issue of a run
+needs a session of its own that nothing there can start, so there is no partial outcome to report honestly.
 [Attended triage](providers/opencode.md#attended-skills) requires unchanged `confirm` settings, separate Human
 approvals and the required owners. Skill maintenance covers only read-only audits without saved cases,
 renames and retirements with all required checks. Stop before edits needing comparisons.

@@ -262,6 +262,34 @@ without returning the skill body.
 Removal [shares the `edit` permission](#limits). The probe checks the offer only:
 it neither authorizes nor requests removal.
 
+A project role is also reached by its original name on a **second** turn. On OpenCode 2.6.7 the probe's
+resume trial dispatched the editor as `synthetic-editor`, then dispatched it again with the child session ID
+from the first turn's background result. The host reopened the same child session, with the root session as
+its parent both times, and the exported prompt reached the model on the dispatch and on the resume.
+No packaged prefix or alias was involved. Each run requires that pair of records: a fresh second child,
+a resume without the child session ID, a prefixed role name or a resumed turn that arrives without the
+role's own prompt all fail. The records come from the host's tool calls, not from the export.
+
+**A project role a packaged role could answer for.** The same probe's last trial gives a project role the
+packaged `aidrian-code-reviewer` description word for word, exports it to project JSON, and installs that
+packaged role as a managed global Markdown file. One root then dispatched both names in turn. On OpenCode 2.6.7
+each dispatch opened its own child session under that root and reached the role it named: the project role's
+exported prompt arrived whole in its child and the packaged prompt in the other, and neither child carried the
+other's prompt. The two definitions sat in different layers, the project role in project JSON and the packaged
+role in global Markdown, and neither layer shadowed or renamed the other: both stayed dispatchable by their own
+IDs within one session. The probe names the role on each dispatch, so this records the host's resolution of a
+name while a rival definition covers the same task, not a model choosing between two descriptions.
+Its verifier throws when a dispatch reaches the rival role, reaches no exported role, carries both prompts,
+shares one child session, runs on the root itself, or names only one role, and the covering test mutates a
+correct record set each of those ways.
+
+**A role requiring a real packaged skill.** That trial declares `skills: [aidrian:knowledge]`, with no fixture
+of that name and the plugin installed from a Git snapshot, so `knowledge` is the packaged skill itself.
+On 2.6.7 the root loaded it and received the real skill body, while the unattended project role requiring it
+received the same `permission.rejected` as a role declaring none: a real requirement changes nothing a role
+may load by itself. When the root's load returns no body, the verifier names the unreachable skill by its ID.
+Attended approval, and whether a role with such a requirement behaves differently once approved, stay unverified.
+
 ### Convention scout on a fixed snapshot
 
 Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.x and a private
@@ -309,14 +337,33 @@ export from a local edit. From the installed `aidrian` package matching the runn
 server plugin, preview all installed managed roles, including custom selections:
 
 ```sh
+cd "$(dirname "$(dirname "$(command -v aidrian)")")"   # in an OpenCode shell: the installed package root
 node scripts/opencode-agent-setup.mjs sync --managed
 ```
 
+The path is relative to the package root, so run it from there. Outside an OpenCode shell the root is
+`$XDG_CACHE_HOME/opencode/npm/git-aidrian-*/*/node_modules/aidrian`; with more than one match, take the one
+`opencode plugin list` names by its commit. On 2.6.7 every verb ran from that installed root, not only from a
+checkout.
+
 `--managed` works only with `sync`, without other selectors. It never installs missing
 roles or removes retired ones. Only checksum-valid Markdown roles with identical packaged
-front matter qualify for instruction updates. `preserve` means review manually: the role
-is unknown, reserved in JSON, or differs in permissions, mode, model or other metadata.
-Edited or unmanaged files stop discovery because they could override another role.
+front matter qualify for instruction updates. `preserve` means review manually, and its `reason`
+says which review: `edited` for a file whose checksum no longer matches, which also carries the `path`
+to review; `config` for an ID reserved in global `opencode.json`; `retired` for a role no longer in the
+catalog; `metadata` for a role that differs in permissions, mode, model or other front matter;
+and `installed` for a file `install` found already in place.
+
+An edited managed role preserves **that role alone**: every other role still syncs, and the edited one
+is reported with its path. A person running `sync --managed` is bringing their installed roles up to a new
+package, usually because the host reported that one differs, so refusing every role would leave them all
+stale over one file setup was never going to write.
+
+A file setup cannot identify is different, and stops **every** role deliberately: any name in the agents
+folder other than `aidrian-<role>.md` could declare a `name` of its own in Markdown and override another
+role's ID, so no role's destination is trustworthy. The message says so and names every such file by its
+full path. Move, delete or review them, or use manual export. `remove` reports an edited role as `preserve`
+and leaves its bytes untouched; restoring or deleting that file stays the person's call.
 Review the preview before deciding whether to repeat with `--apply` before `sync`.
 Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
 and primary mode; for permission differences, inspect effective deny rules instead.
@@ -406,6 +453,9 @@ models and variants, or restore inheritance. Diagnostics shows the review engine
 and conflicting roles. Personal terminal choices are keyed by launch directory.
 Without a named profile, they override personal project choices, then installed native models, then
 team defaults for roles without a model. Re-export to update installed defaults.
+A project preference file that is present but unreadable or malformed refuses the inspection
+("Cannot resolve project models") instead of falling back to the team or host default,
+so no picker, profile, or dispatch can quietly ask for a model the files never named.
 The picker shows separate sources for the model and effort. For example, an effort-only
 personal project setting keeps an installed native model. A native model without a variant
 uses its own default instead of a team variant. A terminal selection replaces both fields.
@@ -688,11 +738,21 @@ On OpenCode 2.4.0, `plugin add` wrote the specifier as it was given, a string in
 global config folder: `{ "plugins": ["github:<owner>/aidrian#<ref>::path:plugins/aidrian"] }`. It installed the
 package under OpenCode's cache folder, pinned in a lock file to the commit the ref named, with `bin/` executable.
 
-Pinned to a release, with that release's tag in place of `main`:
+Pinned to a release, with that release's tag in place of `main`. **Remove the entry it replaces first**: `plugin add`
+appends an entry, so adding a second ref leaves both in `plugins`, and two entries of this package carry the same
+plugin ID.
 
 ```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
 opencode plugin add 'github:<owner>/aidrian#vX.Y.Z::path:plugins/aidrian'
+opencode service restart
 ```
+
+Without the removal, OpenCode 2.6.7 loaded both and refused to check either: `plugin check` printed the second as
+`(check failed)` and `plugin update` printed `Failed to check Server plugin "aidrian": Duplicate plugin ID: aidrian`
+followed by `No plugin updates available`, so the update path stays closed until one entry goes. Removing the extra
+entry and restarting the service restored `aidrian <commit> (current)`. Checked on macOS 26.7.5 and on Linux
+(see [Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
 A release tag installs only from the first release whose `plugins/aidrian/` holds `package.json`: on 2.4.0, the tag
 `v0.85.4`, older than that file, failed with `Could not read package.json` and left the configuration unchanged.
@@ -704,6 +764,21 @@ writes:
 { "plugins": ["github:<owner>/aidrian#main::path:plugins/aidrian"] }
 ```
 
+**Remove the global entry first** where one is configured, or the project entry joins it as a second entry of one
+plugin ID, the same failure the pin above leaves:
+
+```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
+```
+
+The two entries need not share a file. With the global configuration following `#main` and the project pinned to a
+tag, OpenCode 2.6.7 installed both copies in the cache, and `plugin list` printed two `aidrian` rows; `plugin check`
+printed the second as `(check failed)` and `plugin update` printed `Failed to check Server plugin "aidrian":
+Duplicate plugin ID: aidrian`. A session in that project loaded one of them without a word: the trace held one
+`setup` with five routes, all three hooks exited 0, and the shell's `aidrian` resolved to the global `#main` copy, so
+the project's tag pinned nothing. Checked on Linux (see
+[Install trial outside a checkout](#install-trial-outside-a-checkout)).
+
 From a checkout, to try a branch: an absolute path to the plugin folder, which must be a directory.
 
 ```jsonc
@@ -711,6 +786,116 @@ From a checkout, to try a branch: an absolute path to the plugin folder, which m
 ```
 
 To turn it off for one project while the global configuration names it, add `"-aidrian"` to that project's `plugins`.
+That turns the whole bridge off in that project, not only its hooks: on 2.6.7 no hook ran, the trace file stayed
+absent, and the installed `bin/` left the shell's `PATH`, so `aidrian` in that project's shell tool reported
+`command not found`.
+
+### Remove the plugin
+
+`plugin remove` takes the configured specifier, exactly as `plugins` holds it, and edits only that array:
+
+```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
+opencode service restart
+```
+
+Restart the service, or the removal stays invisible: on 2.6.7 `plugin remove` emptied `plugins` and `plugin list`
+still printed the removed entry until `opencode service restart`, after which it printed `No plugins found` and a
+session ran no hook. The same restart applies to `plugin add` and to a changed ref: the running service keeps the
+plugins it loaded. A command that loads plugins, such as `opencode models`, must also run before `plugin list`,
+`plugin check` and `plugin update` see a freshly added entry; against a service with no plugins loaded, `plugin list`
+prints `No plugins found` even with the entry in the configuration.
+
+A changed ref is read stale, and the stale read looks current. After `plugin remove` of one tag and `plugin add` of
+another, 2.6.7 printed the **previous** entry and its commit — the old ref in the `SOURCE` column — from
+`plugin list`, exit 0 and no warning, while `plugin check` called that commit `(current)`. Run a plugin-loading
+command after the change and read it again; that alone refreshed both, with no service restart:
+
+```sh
+opencode models
+opencode plugin list
+```
+
+A changed ref can also read as nothing at all: in one swap of the same home, `plugin list` printed `No plugins
+found`, `plugin check` `No package plugins found` and `plugin update` `No plugin updates available` while the
+configuration named a valid pinned entry whose copy was in the cache. Neither reading is the configuration; only a
+reading taken after a plugin-loading command is. A session is not stale the same way: a `--standalone` run after the
+swap loaded the newly pinned copy, with all three hooks exiting 0. Checked on Linux (see
+[Install trial outside a checkout](#install-trial-outside-a-checkout)).
+
+`plugin remove` keeps the rest of the configuration byte for byte, including unrelated keys such as `theme`, and
+reclaims no disk: OpenCode's cache keeps every installed copy, about 10 MB each, under `$XDG_CACHE_HOME/opencode/npm`
+(`~/.cache/opencode/npm`). Delete those folders by hand to reclaim the space. Managed global roles are separate;
+remove them with `opencode-agent-setup.mjs` ([Managed global setup](#managed-global-setup)) before the plugin goes,
+since that script lives in the package.
+
+### Install trial outside a checkout
+
+Following this section and the [README](../../README.md#opencode) from a disposable home outside any checkout of
+this repository, against the public GitHub repository, on macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7 and
+Node 24.21.0, and on Linux aarch64 (Debian bookworm container, OpenCode 2.6.7 from `opencode.ai/install`, Node
+22.24.0). Each home set its own `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`; one home a host
+had its path hold a space. Both hosts behaved alike on every step they both ran; each bullet below names its hosts,
+and each home went afterwards.
+
+- **Fresh install.** `plugin add` with the README's `#main` specifier exited 0, wrote the specifier verbatim into
+  `plugins` of the global `opencode.json`, and installed the package under
+  `$XDG_CACHE_HOME/opencode/npm/git-aidrian-<hash>/<timestamp>/node_modules/aidrian`, with `bin/aidrian` and
+  `bin/aidrian-knowledge` executable. The staging `package-lock.json` beside it pinned
+  `git+ssh://git@github.com/<owner>/aidrian.git#<commit>::path:plugins/aidrian` at the version `main` held. No
+  credentials were needed for the public repository.
+- **Pinned release.** A tag specifier on its own installed that release's version. Added on top of the `#main`
+  entry it produced the duplicate-ID failure above.
+- **Upgrade.** With one entry, `plugin check` reported `aidrian <commit> (current)` and `plugin update` reported
+  `No plugin updates available`. The branch and tag upgrade behaviour of a *changed* commit is covered by
+  [Update](#update), not repeated here.
+- **Disable, sync and removal.** As the sections above and
+  [Managed global setup](#managed-global-setup) describe, including the preservation checks.
+- **Bridge, hooks and executable.** With a loopback provider, the trace recorded `setup` with five routes and
+  `hook-session-start.mjs`, `hook-bash-post.mjs` and `hook-stop.mjs` each exiting 0. In that session
+  `command -v aidrian` resolved to the installed package's `bin/aidrian`, and
+  `aidrian handoff route --route clear` printed `route: none`.
+- **Missing prerequisite.** On both hosts, with no `node` on the service's `PATH`, the trace recorded
+  `{"step":"off","status":"node"}` then `setup` with status 2, no hook ran, and the shell's `aidrian` failed with
+  `exec: node: not found`. Putting Node 22 back restored all three hooks. On Linux that shell call ended with
+  `Exit code: 127`, and the message named the installed `bin/aidrian` and its line 12, since `/bin/sh` is dash there.
+- **A home whose path holds a space.** On both hosts. On Linux, `HOME=/probe/home with a space`: `plugin add` exited
+  0 and named the spaced path, the package installed under `$HOME/.cache/opencode/npm/...`, a session's trace recorded
+  `setup` with five routes and all three hooks exiting 0, the shell's `aidrian` resolved inside the spaced path, and
+  `aidrian handoff route --route clear` printed `route: none`. With the home's own managed port set, `plugin list`
+  and `plugin check` also read that install as `(current)`.
+- **Alternate XDG paths.** On both hosts. With `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME` each outside `HOME`, both honoured all four: the configuration went to `$XDG_CONFIG_HOME/opencode/opencode.json`, the
+  package to `$XDG_CACHE_HOME/opencode/npm/...`, the log and repositories to `$XDG_DATA_HOME/opencode`, the service
+  locks to `$XDG_STATE_HOME/opencode/locks`, and a session's three hooks exited 0 with the shell's `aidrian` under
+  the alternate cache. Two paths ignore XDG: with `XDG_STATE_HOME` unset the locks fall back to
+  `$HOME/.local/state/opencode`, and the install always writes npm's own cache to `$HOME/.npm/_cacache`, so `HOME`
+  must be set and writable whatever the XDG variables say.
+- **Mismatched versions.** Two entries of this package disagreeing, in one file or across the global and project
+  configurations, and a changed ref read before a plugin-loading command: both above
+  ([Install](#install), [Remove the plugin](#remove-the-plugin)), checked on Linux.
+- **Two homes on one machine.** The documented managed-port collision also happens on Linux, with its own wording
+  ([Troubleshooting](#troubleshooting)).
+- **Setting a service variable.** On both hosts, and they differ: setting one while the service runs is refused on
+  Linux and silently stops the service on macOS ([Running aidrian](#running-aidrian)). With the variable set and the
+  service started again, the service's own `setup` line reached the trace file on both.
+
+What this trial does not establish: the mismatch cases ran on Linux only; whether a *stale loaded
+service* keeps serving the previous copy is unevidenced, since `plugin list` was the only reading taken before the
+refresh and a session always started from the configuration; and what the managed service's own sessions record needs
+`AIDRIAN_OPENCODE_TRACE` in the service's environment, so a managed-service run with the variable only in the
+command's environment left no trace at all and proved nothing about its hooks.
+
+Without a checkout, verify an install with these three, which need nothing from this repository:
+
+```sh
+opencode plugin list                       # the entry and its commit, after a plugin-loading command
+command -v aidrian                         # in an OpenCode shell: the installed package's bin/
+aidrian handoff route --route clear        # read-only; prints `route: none` on this host
+```
+
+Setting `AIDRIAN_OPENCODE_TRACE` to a writable path in the environment that **starts the service** records each
+route and hook exit ([Troubleshooting](#troubleshooting)).
 
 ### Verify the installed scripts
 
@@ -804,7 +989,7 @@ loads the handoff commands' modules on first use. Restart the terminal after edi
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 
-On macOS with Python 3.11 or later and OpenCode 2.6.6, run
+On macOS with Python 3.11 or later and OpenCode 2.6.7, run
 `node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
 The proof checks the temporary directory and its parents. It refuses the test suite's automatic
 cleanup because an unconfirmed shutdown must leave the disposable home intact. The terminal
@@ -818,6 +1003,22 @@ with the stored `localprobe/probe` selection rather than the configured `localpr
 The probe navigates back and checks both session IDs,
 the original stored agent and model, and both empty histories. It expects no model request
 through shutdown. This checks stored selections, not the rendered picker or a populated history.
+
+Back on the original root the same trial then opens **Model profiles → Native inheritance →
+Project default for new orchestrator sessions** and waits for the stored project selection.
+On 2.6.7 saving that default wrote terminal preferences only: the route, both roots, their agents,
+their stored models and their empty histories were exactly what they were before, no third root
+appeared, nothing was saved as the personal default, and the launch confirmation was never asked
+again. `verify` compares all six recordings as one value, so a navigation, an agent or model switch,
+an extra root, an added message or a save under the wrong scope fails the probe.
+This covers the plugin's own part of criterion 17. Ordinary Build and Plan startup is OpenCode's
+feature: the trial uses both as the starting root, so a host that broke them fails this probe as a
+precondition, but the plugin cannot hold that clause. Busy roots, children and cancellation of the
+picker are checked in `test/opencode-session-profile.test.mjs`, not here: applying a profile is
+refused while the session is working, a child root is never offered assignment, and a declined
+confirmation writes nothing. On a root that is already working when the picker opens, that refusal
+still arrives only after the assignments preview, and it reaches the user with the generic
+"Check the local bridge and orchestration profile" advice; no session is written either way.
 
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.
@@ -1214,19 +1415,23 @@ temporary home. The loopback model and its connections close even on failure.
   source, `opencode run` with no service running uses a private server instead, as `--standalone` does, while
   `models`, `reload`, `session list`, `session delete`, and `api` start the service; `stats` and the `service`
   subcommands were not traced. A service a command starts inherits that command's whole environment.
-  For example, in the form the help of `opencode service set` gives on 2.4.0:
+  For example, in the form the help of `opencode service set` gives on 2.4.0. **Stop the service first**: on 2.6.7
+  the two hosts differ on `service set` while the service runs. On Linux it refuses, with `Error: Server process
+  <pid> is still running` and a stack trace, exit 1, and changes nothing; on macOS it writes the value, exits 0
+  silently and leaves the service stopped. Stopping first, then starting, is what both hosts do.
 
   ```sh
+  opencode service stop
   opencode service set env AIDRIAN_NODE /absolute/path/to/node
-  opencode service restart
+  opencode service start
   ```
 
 - Restart the service after changing either, so it runs with the new value: a bridge that found no Node at setup runs
   no hook for the life of that setup; it says so in a system part of every model step and compaction request
   ([Session hooks](#session-hooks-and-what-reaches-the-model)), and in the trace's `off` line
   ([Troubleshooting](#troubleshooting)). A script that fails to start later,
-  or is not on disk when its call checks it, fails that call alone, and on a blocking route refuses a subagent's call
-  ([Hooks](#hooks)).
+  or is not on disk when its call checks it, fails that call alone, and on a blocking route refuses the call, whoever
+  made it, a root session's own as much as a subagent's ([Hooks](#hooks)).
 - `AIDRIAN_NODE` reaches only the bridge's hook scripts. The `aidrian` and `aidrian-knowledge` commands run `node`
   from the shell's `PATH`, so a shell where only `AIDRIAN_NODE` names Node records the ledger through its hooks while
   `aidrian session snapshot` in that shell fails: put Node 22 on the shell's `PATH` as well.
@@ -1364,12 +1569,12 @@ end of the call's result, only once every after-route of the call has read the o
 ([Hook context in a tool result](#hook-context-in-a-tool-result)). Only an `execute.before` callback ever
 rejects, and only for a refusal; every other callback resolves whatever fails inside it. A hook that cannot run, by a
 bridge timeout or crash, lets the call run, as a hook error does on Claude Code, with one exception: on a blocking
-route, a script that does not start refuses a subagent's call. A script missing when its call checks it, or gone when
+route, a script that does not start refuses the call, whoever made it. A script missing when its call checks it, or gone when
 it exits 1, does not start: Node exits 1 on a missing script, which would read as a hook error, so the bridge checks
 each script is a file right before it spawns it, and again when it exits 1. Any other exit 1 stays a hook error.
 A route whose script was missing at setup stays registered for that reason: each call checks again, so the script
-runs once restored, with no restart. Until then a subagent's call on a blocking route is refused, a root session's
-call runs, and a record-only route records nothing.
+runs once restored, with no restart. Until then a call on a blocking route is refused, a root session's own as much as
+a subagent's, and a record-only route records nothing.
 
 A blocking route, on `execute.before`, which `EVENTS` does not name in this version, is built to these rules, and the
 tests reach it through the bridge's `events` seam. It never skips a call for a reason the call's input controls: a
@@ -1384,10 +1589,14 @@ differently refuse it. For `subagent`, the bridge removes a matching `subagent_t
 It refuses a conflicting alias, a changed `agent` or `sessionID`, a dropped model, unknown fields, missing
 required fields or values other than nonblank strings. The context of a call no hook refused is kept for that call's result
 ([Hook context in a tool result](#hook-context-in-a-tool-result)), so a routed `execute.before` registers
-`execute.after` too, even with no `PostToolUse` route. A subagent's call, or one whose caller could not be read ([Session ids](#session-ids)), is
+`execute.after` too, even with no `PostToolUse` route. A call is
 refused when a script does not start, one not on disk when the call checks it included, and when it is made in code
 mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
-direct one.
+direct one. Neither refusal reads who called: a root session's own call is refused as a subagent's is, since a root
+session carries no agent and is the one caller that merges. A code-mode call is refused before any route runs, so it
+is traced `codemode` whatever a route would have said. The refusal for a script that did not start comes after the
+routes answered, and a call can match several: where one of them refused it in words, that refusal is what the caller
+reads, and the startup refusal stands in only where nothing else refused.
 
 `sessionGuards: true` enables `SubagentStop`. The default remains root Stop alone.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
@@ -1534,6 +1743,20 @@ used its own tagged summary marker and second result for a distinct read, and re
 idle. Each read saw one completed compaction. Only the initial requests were held for overlap;
 the scripted trial does not establish simultaneous compactions or model judgment.
 
+The two roots sit in two checkouts, each its own repository on its own branch, under the shared
+project config, and each root's marker file exists only in its own checkout. A root that resolved
+the other checkout never reaches its read, so the read proves the checkout as well as the receipt.
+The probe records each root's directory, branch and head at creation and rereads all three after
+both roots idle. `verifyCheckouts` requires distinct directories, branches and heads, exactly the
+two checkouts in the reread, and the same branch and head at the reread as at creation. The second
+root is created after the first and still cannot stand in for it: the key is the root's own checkout
+and the head its brief was verified against, never which brief is newer. The same key holds the
+continuation record, which compares `{ kind, pr, head }` and never a timestamp
+(`plugins/aidrian/lib/continuation.mjs`); `blockedSiblings` uses record order only to pick each
+pull request's last entry, never to decide which pull request wins. This trial gives each root
+one branch for one run; it does not establish a checkout that moves mid-run, two roots in one
+checkout, or a head that changes between verification and reread.
+
 `node scripts/opencode-launch-proof.mjs` observed `execute.after` before child idle and retained
 the original marker through parent compaction. The bridge parses the original prompt
 at launch, keeping only marker paths and session details in memory for up to 256 launches.
@@ -1565,6 +1788,24 @@ the provider sent. Only the fresh corrected reply may reach the parent as comple
 The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
 neither when to retire the original assignment nor how to give a fresh assignment its own marker.
 
+Read with `node scripts/opencode-brief-compaction-proof.mjs`, the two probes answer what a session
+can know after compaction and resume, and what it cannot. At the resumed launch the parent's
+`session.context` still holds one completed compaction boundary, so the parent can see *that* it
+compacted; the brief-compaction probe showed the original dispatch call and its input gone from
+that same context, before resume and at child idle, while the uncompacted control kept them. A
+parent can therefore learn that it compacted but not which brief it issued, so which obligation
+remains cannot be read from the parent's context at all — only from a record outside it, and the
+continuation record is `{ kind, pr, head }` with no brief, child session or marker path.
+
+Retiring superseded work explicitly needs a signal that does not exist: a per-dispatch record
+naming the child session and its marker path, surviving compaction and restart. Today that pairing
+lives only in the bridge's in-process launch map (up to 256 launches, cleared by restart or
+eviction), the Stop payload carries `review_evidence` and no dispatch evidence, and no compaction
+boundary reaches the Stop hook, so the hook cannot tell a first idle from one after a resume. Until
+such a record exists, retirement stays a judgment the session states in its own words: let prior
+work settle, reconcile completed actions against outstanding obligations, and launch a fresh child
+with the new markers rather than resuming the superseded one.
+
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
 tool batch with different replacement markers. The loopback provider held both requests
@@ -1579,7 +1820,7 @@ across restart, or permission to write handoffs.
 `nice -n 19 node scripts/opencode-busy-resume-proof.mjs` checked one child on the same
 standalone fixture. After the corrected initial answer reached the parent, the provider
 held the first resume response. With that request open and the first tool result in hand,
-the parent sent a second resume to the same ID. OpenCode 2.6.6 acknowledged it before
+the parent sent a second resume to the same ID. OpenCode 2.6.6 and 2.6.7 acknowledged it before
 release (8 s fallback release fails the proof). The next child request carried the first
 draft followed by the second prompt.
 Both resume prompts appeared in dispatch records. The single resumed correction named
@@ -1734,27 +1975,39 @@ as a map or a list of `NAME=value`; or text the public-text guard refuses, such 
 secret. No check can tell conversation text from tool output inside a recorded result: that text is bounded by the
 fixture's `live` flag, its provenance line, and the pull request's review.
 
-| Script | Runs on OpenCode | Verified | Why not |
-| --- | --- | --- | --- |
-| `hook-bash-post.mjs` | yes | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
-| `hook-session-start.mjs` | yes | live on OpenCode 2.6.4 (root session, project names) | |
-| `hook-prompt.mjs` | no | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
-| `hook-agent-gates.mjs` | opt-in | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
-| `hook-enter-worktree.mjs` | no | - | Claude Code's `EnterWorktree` tool, which OpenCode does not have |
-| `hook-bash.mjs` | opt-in | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
-| `hook-write.mjs` | opt-in | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
-| `hook-mcp-github.mjs` | opt-in | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
-| `hook-tracker-pre.mjs` | opt-in | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
-| `hook-ask.mjs` | no | - | No verified refusal and control pair |
-| `hook-agent-pre.mjs` | no | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
-| `hook-markdown-wrap.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
-| `hook-agent-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
-| `hook-plan-exit.mjs` | no | - | Claude Code's `ExitPlanMode` tool |
-| `hook-tracker-post.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
-| `hook-compact.mjs` | no | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
-| `hook-stop.mjs` | yes | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | opt-in | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. |
-| `hook-session-end.mjs` | yes | live on OpenCode 2.6.6 | `node scripts/opencode-root-delete-proof.mjs` deleted a completed root without children. Its issue reads disappeared and a second root's records stayed byte-for-byte identical. |
+Every hook of `hooks.json` has a row below: the routes `npm run build` wrote for its script, the OpenCode callback each
+registers on, whether it runs here, what the host does in its place where it does not, and the work or the missing input
+that is left. `test/opencode-bridge.test.mjs` derives the installed route from `routes.generated.json` and the `HOOKS`
+map, so a route added, dropped, or moved to another callback fails the page until its row says so.
+A route marked `no call matches` is registered on tool names the leaf never returns, so no call here reaches its script.
+A row marked `opt-in` registers its callback only in an install whose plugin entry carries the
+[extra checks](#optional-session-guards); in every other install the call reaches the tool with no script of this
+plugin's in between, and a child's idle runs none of its own.
+Native equivalent is `—` where the script's own route runs in every install, so nothing stands in for it, `none` where
+the host has nothing that covers the same ground, and otherwise the host behaviour that does. Where it is `none` and
+the script never runs, the last column names the input OpenCode does not supply, not a verdict.
+
+| Script | Installed route | Runs on OpenCode | Native equivalent | Verified | Outstanding or why none |
+| --- | --- | --- | --- | --- | --- |
+| `hook-bash-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.4 (root check records and delegated runs) | Pull request ledger and worktree links verified by fixtures only. |
+| `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
+| `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | no | native prompt context | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
+| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. `opencode_worktree_create` makes a worktree and no OpenCode 2.4.1 tool moves a session into one, so no call carries the worktree this rule reads. |
+| `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
+| `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
+| `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
+| `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
+| `hook-ask.mjs` | `PreToolUse` on `execute.before` | no | none | - | Missing evidence: a refusal and a control for the host's `question` tool, the pair `bash-refusal.json` and `bash-control.json` give for the shell, so the guard registry admits this script on no install. |
+| `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
+| `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
+| `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
+| `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode 2.4.1 registers no plan mode to leave, so no call carries an approved plan to record. |
+| `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
+| `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
+| `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
+| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. |
+| `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
 
 ### Live Bash probe
 
@@ -1885,7 +2138,15 @@ contained only its own output.
 
 `SessionEnd` runs `hook-session-end.mjs` for a session with no parent, on its `session.deleted` event, and on nothing
 else: `session.archived` runs no hook, and what an archived session leaves, such as its gate snapshot, goes with the
-snapshot's 30-day sweep. The event carries the session's id alone, and the session may no longer be readable, so the
+snapshot's 30-day sweep. Archiving is not deletion, and the host tells the two apart in the only two places the bridge
+reads: the event (`session.archived` and `session.unarchived`, never `session.deleted`) and a read of the session,
+which keeps answering for an archived session, with `time.archived` set, and answers a deleted one with a refusal.
+So an archived session is the recoverable one, and its records are kept for exactly that reason; nothing reports it as
+gone. On OpenCode 2.6.7, `node scripts/opencode-root-delete-proof.mjs` archived a root that had run its Stop, waited
+past where its delete's hook appeared, and found no `SessionEnd` row and its recorded issue reads untouched. The probe
+concludes that from a trace that holds the root's own Stop row: a trace with no row at all cannot say whether the hook
+ran, so the probe refuses there instead of reading a missing row as proof. Its unarchive cleared `time.archived`, and
+its delete then removed its reads alone. The event carries the session's id alone, and the session may no longer be readable, so the
 bridge does not fetch the deleted session: it runs the hook only for a session a finished walk ended at, its own or a child's, and
 that holds no parent link ([Session ids](#session-ids)), with the last folder such a walk gave as its folder and
 `cwd`, and the root's id as `session_id`. A start of that session that still runs ends first, within its own
@@ -1897,6 +2158,13 @@ carries no `reason` and no `transcript_path`, so the hook deletes the session's 
 OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
 server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
 therefore keeps descendant IDs even when the parent read fails or its folder is unavailable.
+No child outlives its root: on OpenCode 2.6.7, the root-delete probe listed one live child by `parentID`, deleted the
+root, and saw the root's own `session.deleted` published first and the child's after it, with the child unreadable and
+its listing empty once both came. A surviving child therefore sees nothing; what the bridge protects is the root's own
+records, which wait for the sweep whenever a child it knows is still live when the root's end arrives. The probe takes
+an empty listing as no children only from a complete answer, one that carries a cursor: a listing that could not answer
+is no proof of absence, as `endCall` treats a page of another shape, a page that names more, and a read that threw or
+never came, each as a reason to keep the root's records.
 A bridge test pauses the parent read after the child names its parent. Even with an empty child page,
 deleting the root then leaves its gate snapshot, gated mark and tracker record intact.
 When a previously unreadable middle session names its parent, the bridge transfers its known descendants
@@ -2064,7 +2332,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
 | `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. |
-| `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false` and an empty `background` list, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once supplied, the bridge omits this field on later idles for the same session and user message ID, even if Stop sent no reminder. |
+| `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false` and an empty `background` list, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once supplied, the bridge omits this field on later idles for the same session and user message ID, even if Stop sent no reminder. That answer lives in the bridge's own process, and the hook's [continuation object](../hooks.md#the-continuation-object) backs it, not replaces it: the record in the project's continuation store outlives the bridge, so a restarted bridge that supplies the same evidence again adds no second send-back. Both hold, and the record is written only by the send-back that names the obligation. |
+| `dispatch_evidence` | `hook-stop.mjs` ([the dispatch record](../hooks.md#the-dispatch-record), `reviewLoopOwed`) | At root idle with `stop_hook_active: false` and an empty `background` list, the latest dispatch the bridge saw that root make, as `child`, the child session, and `marker`, the absolute `Handoff file:` path the bridge parsed out of the prompt the dispatcher wrote. The prompt itself never travels. The bridge keeps one entry a root, cleared whole at 256 roots and at that root's deletion, and keeps it whether or not `sessionGuards` is on. It supplies the field on every settled root idle: the record in the project's continuation store, which outlives the bridge, is what keeps the session from hearing the same brief twice. |
 | `background_tasks` | `hook-stop.mjs` (the announce, review-loop, and merge hand-back checks), `hook-subagent-stop.mjs` (the running-children check) | The idle hook's `background`, which the bridge sends as it came, as `opencode.background`, which the adapter maps. Its entries name a `kind` and no standard `id`, `type`, or `status`: a `shell` entry's id is its `shellID`, a `subagent` entry's its `childSessionID`, a `codemode` entry's its `jobID`, and an `image` or `video` entry has none. The stop checks count only an entry with a string `id`, so the mapping gives an entry of the idle session's own the id its kind names, and a descendant's entry none |
 | `prompt` | `hook-prompt.mjs`, for its handoff lines alone | The prompt hook's `prompt`, read only on a host with a continue route, and OpenCode declares none |
 | `source` | `hook-session-start.mjs`, for a clear alone | None: OpenCode's `session.created` event names no source such as a clear, and the value is read only on a host with a continue route |
@@ -2139,7 +2408,17 @@ its mode. `at` is the time, `script` a hook script's file name, `status` a word 
 `count` a number: how many calls this setup of the bridge has counted unguarded, on an `unguarded` line.
 It never writes a command, a path, a payload field, stderr, or stdout there, a value of another shape is left out, and
 a relative path writes nothing.
-Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRACE <file>`, then a service restart.
+Set it as `AIDRIAN_NODE` is set, with the service stopped: on Linux `service set` refuses while the service runs,
+with `Error: Server process <pid> is still running`, and changes nothing ([Running aidrian](#running-aidrian)):
+
+```sh
+opencode service stop
+opencode service set env AIDRIAN_OPENCODE_TRACE /absolute/path/to/trace.json
+opencode service start
+```
+
+A command that runs its own private server, `--standalone` or `opencode run` with no service, takes the variable
+from its own environment instead, and the service's copy reaches only the service's sessions.
 
 | `step` | When | `status` |
 | --- | --- | --- |
@@ -2147,9 +2426,9 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 | `off` | Once, at setup, when it found no Node, before `setup` | `node` |
 | `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
-| `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses a subagent's call |
+| `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses the call, a root session's own as much as a subagent's |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a subagent's call whose script did not start), or `codemode` (a subagent's call in code mode) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (a call in code mode) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -2159,12 +2438,18 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
 - An `unregistered` line: OpenCode refused that hook, so the scripts it names do not run in that process, or the
   script is `missing` from the installed package at setup. A missing script is checked again on each call, so it runs
   once restored, with no restart; until then it runs nothing, and a script missing when its call checks it, or gone
-  when it exits 1, refuses a subagent's call on a blocking route. The bridge gives the session a notice of it, as
+  when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's. The bridge gives the session a notice of it, as
   of `off` and of `routes`; when `context` is the hook that did not register, the trace is the sign.
 - `skip` with `cwd`: the call's `workdir` names no folder on this machine, or the session's folder is gone, as a
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
 - `run` with `0` and no row: the folder holds no project with `.aidrian/`, or the command made no pull request call
   the [session ledger](../hooks.md#session-ledger) records.
+- `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
+  already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
+  takes the same default managed port as the first. On Linux the same collision named no PID: `Managed service port
+  <port> on 127.0.0.1 is already in use by another process`, under `Error: Server process exited with code 1`. Give
+  the second home its own port, as that message says, with its service stopped:
+  `opencode service stop`, `opencode service set port <port>`, `opencode service start`. Checked on 2.6.7.
 
 What OpenCode 2.4.0 showed with the plugin folder loaded by a path entry, as `test/hosts.test.mjs` loads it, and by
 the Git entry `plugin add` wrote, with `--standalone` on every call but those that name `--server`:
@@ -2678,7 +2963,7 @@ can allow both. Avoid blanket approvals. Before approving once, check the exact 
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Six skills load by explicit ID outside initial guidance. Loading grants no permission to act. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the merge gate still refuses here. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells or later plugin changes. They never authorize merging. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -2693,8 +2978,29 @@ active session context could omit earlier turns after compaction, and agent disc
 tested interfaces and versions.
 
 **Harness safeguards.** The harness keeps automatic continuation, project launch and merging
-disabled on this host. Enabling session guards, installing a merge skill or using `--standalone`
-does not enable these features. A person reviews and merges the pull request outside OpenCode.
+disabled on this host. Enabling session guards, installing a merge skill, loading one of the two
+the catalog offers, or using `--standalone` does not enable these features. The two the catalog offers are
+delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
+describes no merge; the gate refuses besides. A person reviews and merges the pull request outside OpenCode.
+
+### Automatic continuation
+
+The adapter lists no [continue route](../handoff.md#the-route-the-host-runs): `handoffContinue.routes` is empty, so
+`aidrian handoff route` prints `route: none` here and no checkpoint resumes by itself. Of the parts automatic
+continuation is made of, each is judged against that adapter and the shared code, and what cannot be reached names the
+input it waits for, never "unsupported":
+
+| Part | On this host | The input it waits for |
+|---|---|---|
+| A complete installed history reader | Not reachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". | A per-session transcript the host keeps where the session cannot write it, and an adapter that finds it from the command's own environment. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
+| A trusted fresh destination | Not reachable. With no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. | An adapter that starts a session in a folder it names, so a destination exists to judge before the work is handed to it. |
+| Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |
+| Exactly one submission | Reachable, and held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
+
+A store whose folder cannot be listed is not a store with no continuation: the shared delivery tells the two apart and
+says so (see [the clear route](../handoff.md#the-clear-route)). On this host nothing claims from that store at a start,
+so the distinction matters only once the adapter lists a route.
 
 **A machine's merge consent is writable from here.** This host merges nothing, but the switch that opts a machine in,
 `github.autoMerge` in `.aidrian.local.json` ([auto-merge](../config.md#auto-merge)), is one file in the checkout, and
@@ -2764,6 +3070,12 @@ one consistent host version throughout each run.
   config, the file `OPENCODE_CONFIG` names, or a config in the project's root or a folder above it names this plugin
   ([the probe](adding-a-host.md#the-adapters-fields)). The probe reads at most 64 folders, the root among them, while
   OpenCode reads up to `/`, so a config deeper above than that loads in OpenCode with no warning from `aidrian check`.
+- The warning that check prints quotes `capabilities.unguarded` and sends a person to [Limits](#limits), and this page
+  cites four declarations of the [adapter](adding-a-host.md#the-adapters-fields) by name. Both sides are held together
+  by `test/opencode-capability-guide.test.mjs`: the anchor must be a heading here, the Guards row above must link the
+  section that documents `sessionGuards`, each cited `<name>: <value>` must be the declared one, `capabilities.mergeGuard`
+  is named as the gap only while the adapter declares none, and the route this page gives `session.handoff.continue` must
+  be the one `handoffContinue.routes` leaves it. Rewording any of those lines is free; changing what they claim is not.
 - On macOS, `node scripts/opencode-feedback-proof.mjs` loads the Git-installed review skill
   on OpenCode 2.6.6. For the same simulated draft, the shared CLI reports `owed` with
   `not_run` (exit 2) when feedback is required and `clear` with `off` (exit 0) otherwise.
@@ -2803,13 +3115,37 @@ one consistent host version throughout each run.
   The local human name overrode the project value, the project AI name remained, and the same request
   included the required knowledge document path and a warning naming the main checkout's current branch.
 - On macOS, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs` uses a fresh standalone
-  host and disposable local Git install for each start: the main checkout, `src/` in a linked worktree
-  using `.aidrian.json` to select `tools/aidrian`, and an unrelated repository. The loopback provider
-  scripts both reads, delegation and the reply. The host must deliver only the current checkout's
-  `always` reminder in the first tool-enabled system context of both root and project specialist.
-  Each reader's `read` call must name the exact file and return its fresh marker. The root must receive
-  the matching child completion. This checks delivery and access, not autonomous reading, understanding,
-  upgrades, switching checkouts in a running session or removal of its working directory.
+  host and disposable local Git install for each of five starts: the main checkout, a subdirectory of it,
+  the root of a linked worktree, `src/` in that worktree using `.aidrian.json` to select `tools/aidrian`,
+  and an unrelated repository. The loopback provider scripts both reads, delegation and the reply.
+  Each start proves all three of what a location supplies. **Knowledge:** the host must deliver only the
+  current checkout's `always` reminder in the first tool-enabled system context of both root and project
+  specialist, each reader's `read` call must name the exact file and return its fresh marker, and the root
+  must receive the matching child completion. **Branch:** the root's first context must name that
+  repository's main-checkout branch, labelled as the main checkout's; every checkout holds a different
+  branch, and a session in the linked worktree must never be handed the worktree's own branch in its place.
+  **Ledger:** after the run, the state root must hold exactly one project folder, that location's own, and
+  every session origin must name that one folder, so the subdirectory and the worktree share the main
+  checkout's ledger while the unrelated repository keeps its own. The state root sits outside every
+  checkout, since the session-folder writer refuses one inside a checkout of the same repository and then
+  records no origin at all (`lib/session-origins.mjs` `held`). On OpenCode 2.6.7 all five starts passed.
+  This checks delivery and access, not autonomous reading, understanding or upgrades.
+- **Not checked, and what each needs.** *Switching checkouts in a running session:* `opencode run` takes one
+  directory and no start route runs again after a native session move, so a moved session keeps the knowledge
+  and ledger of the directory it started in while its shell and the main-checkout rule follow the new one
+  (`scripts/opencode-move-proof.mjs` proves the shell and rule half). Closing it needs a
+  host event for a changed session directory, which 2.6.7 does not emit to a plugin. *Removal of the working
+  directory:* when the host still names the removed path the start lines come from the checkout above it, and
+  when the process's own directory is gone and the payload names none the hook prints nothing and exits 0;
+  neither says the working directory went away. Closing it needs the refusal below.
+- **A location whose knowledge or ledger cannot be read is not named.** Three reproductions, each run against
+  `plugins/aidrian/scripts/hook-session-start.mjs` with a disposable home: with the knowledge index
+  unreadable or malformed, the line reads `Project knowledge: 0 buckets, 0 docs` with the same problem count
+  as a healthy folder, so it cannot be told from a project that indexed nothing; with `.aidrian.json`
+  unreadable or malformed, the default `.aidrian/` folder's docs are delivered as the project's with nothing
+  marking them a fallback, which is the layer below standing in for the named folder; and with the state
+  folder unusable, a plain file or an unwritable parent, no line mentions the ledger at all. A read that
+  cannot answer has to refuse and say why. The fix belongs to the start hook, not to these probes.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)). The scripted follow-up verifies
   delivery and correction, not whether a model independently chooses to act on the feedback.
@@ -2819,7 +3155,8 @@ one consistent host version throughout each run.
 - `SessionEnd` runs for a root session's delete alone ([Session end](#session-end)): an archived session's records stay
   until the gate snapshot's 30-day sweep, and so do those of a root the bridge cannot tell is one, such as one it never
   read in this setup, one evicted at the 256 retained-root limit, or one deleted after OpenCode loaded the plugin anew,
-  and of a root whose folder is gone. No session row is written, since the hook reads no transcript here.
+  and of a root whose folder is gone. No session row is written, since the hook reads no transcript here. An archived
+  root stays readable and keeps its records on purpose: a person can open it again, so nothing of it is reported gone.
 - `node scripts/opencode-inflight-proof.mjs` deleted a root while a direct child shell was running on OpenCode
   2.6.4. The host cancelled the shell. The probe delayed deletion events until the child list was empty.
   The bridge retained the root's gate snapshot and tracker record for the sweep. A call that survives
@@ -2839,8 +3176,9 @@ one consistent host version throughout each run.
   Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
   and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
-  and start review. Required product feedback that cannot run leaves the draft open. OpenCode
-  offers neither merge skill. The Human handles merging after review and checks pass.
+  and start review. Required product feedback that cannot run leaves the draft open. OpenCode offers both merge
+  skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced read-only
+  body with no merge step in it. The Human handles merging after review and checks pass.
 - OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
   A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
   of the files, repository, pull request and destination (named body section or new comment).
@@ -2867,7 +3205,8 @@ one consistent host version throughout each run.
 - `test/opencode-bridge.test.mjs` checks that each shipped skill appears exactly once: offered,
   manual-only, or excluded for a stated reason. The check also rejects entries for removed skills.
 - Ask “Load the issue-plan skill by ID for this issue” or name `visual-brief`, `decision-review`,
-  `harness-setup`, `persona-audit-triage` or `skill-writer` the same way. OpenCode's `autoinvoke: false` omits these skills from initial
+  `harness-setup`, `persona-audit-triage`, `skill-writer`, `pr-auto-merge` or `pr-merge-when-green` the same way.
+  OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
@@ -2877,7 +3216,7 @@ one consistent host version throughout each run.
 
 #### Attended skills
 
-The last two skills add OpenCode limits before the shared instructions. These are guidance, not authorization
+The last six skills add OpenCode limits before the shared instructions. These are guidance, not authorization
 or enforcement. Verify the installed source first: a project override can supply different instructions.
 
 - `persona-audit-triage`: never use `auto`. From the target checkout run
@@ -2904,15 +3243,224 @@ or enforcement. Verify the installed source first: a project override can supply
   create, update, audit fixes, missing checks or required comparisons. No substitute runner or case claims.
   A project `skill-writer` wins over the plugin's, so it ships without these limits and without
   `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+The two merge skills are the exception to the sentence above: a notice is not all they get. Their shared steps run
+a merge, and on this host a tool guard stops one only where the install turned tool guards on, which are off until it
+does ([Limits](#limits)), so OpenCode receives a **replaced body** instead of
+the shared steps — `plugins/aidrian/opencode/skill-bodies/<id>.md`, registered in `bodies` in `install.mjs`. The
+delivered text is the notice and that body, and no command block in it runs a merge, a publication or any other
+consequential command. `test/opencode-merge-bodies.test.mjs` asserts the delivered body, not the installer's input,
+and the [catalog proof](#installed-skill-catalog) observes the same bytes on the real CLI.
+
+Each replaced body is a fork, so it can go stale. `bodies` pins the SHA-256 of the shared `SKILL.md` each was
+written against, and the same test fails when the shared steps change, naming the body to re-read and the new
+digest to set. That catches a changed shared skill; it cannot judge whether the replacement still says the right
+thing, which is a person's call at that point.
+
+**Neither body judges eligibility.** The first version of each tried to, and was wrong in five places at once: it
+read a sign-off record that answers about a flow list rather than about approval, took its snapshot before a
+command that makes several forge reads of its own, called a planned head reviewed, let a bare number resolve
+against a different repository, and expected a refusal shape the gate does not promise.
+Whether a session may merge a pull request unasked is the gate's judgement — permission, not readiness — and on
+this host the gate refuses, so there is no state in which either body could establish that a merge is safe.
+Both therefore ask the gate, check the answer is about the right pull request, quote it as data, say what they
+read and when, and hand over no merge command at all — not even as text.
+A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
+deliberate, and smaller than a command printed without the checks that would justify it.
+
+- `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge --check --json` refuses on OpenCode
+  because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
+  impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
+  reports it, instead of improvising an answer or failing on a missing ID. The replaced body runs that one fixed
+  command and nothing else. It reports `reason` as returned — which may be `team`, `local`, `paths` or another
+  check that refuses before the host one — quotes `why` word for word, treats `others` as optional (absent
+  establishes nothing about the other checks; present means `othersComplete` is `false`, so the list is never
+  known to be complete), and takes no step from any of it or from `route`. It reads the outcome from the
+  answer's own fields rather than translating an exit status, names no head reviewed, signed off or eligible,
+  and does not read the pull request's state, draft status, labels or checks at all.
+  A project `pr-auto-merge` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `pr-merge-when-green`: on OpenCode this skill cannot do what it is for, and its body says so and runs nothing.
+  It cannot merge, because the gate refuses here; it waits for nothing, because it runs no loop and no command,
+  the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
+  and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
+  and reads nothing, though the command it names can now answer `ready` while required checks were skipped on a
+  draft and never ran. Since #1201 and #1202 the wait and the head tie are the command's: `aidrian pr checks
+  --wait` waits for the checks, and its verdict names the pull request and the head it was read for, refusing
+  rather than answering for a head it could not read. So the body leads with the
+  person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
+  in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
+  a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
+  opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
+  matters. Where the body names a command a person may run, the caveats travel with it: `aidrian pr checks` can
+  answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
+  own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
+  unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
+  assert. Run bare the command also performs its own selection through `gh`'s default repository, so its verdict
+  may be about another pull request of the same branch name; it names the pull request and the head its verdict
+  is about, which is what the reader checks against the pull request in hand.
+  `pr-auto-merge` carries that same disclosure where it names the command.
+  **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
+  only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
+  "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
+  every OpenCode model step, named skill or not, and that prohibition reaches an improvising session a skill
+  body never can. The body's real contribution is narrower: it is the only person-facing text at the moment the
+  ID is named, and the only text anywhere saying this body establishes no check verdict of its own.
+  A clause saying so rode that start line for three rounds and was reverted. A merge prohibition belongs there;
+  a claim about what the host can establish does not, because a session *can* run `aidrian pr checks`, and a
+  session told in its own system prompt that nothing here establishes the checks is being taught to distrust an
+  answer it can get. The cost of reverting is the coverage that justified it: the no-verdict point now reaches
+  only a session that names one of these skills, not every session, and nothing else depended on the clause.
+  A project `pr-merge-when-green` wins over the plugin's, so it ships without these limits, without the replaced
+  body and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `lesson-triage`: a replaced body for the other reason one exists here. Its shared steps run no merge; what they
+  run is the command line. The lesson inbox is one store every project on this machine writes into, so a lesson's
+  `title`, `note`, `evidence` and stored `expect` are text from outside the session, and the shared steps put two
+  to five words taken from them on a `git grep` and a `gh pr list --search` line, put a lesson's evidence on a
+  `--link` argument, and in `references/recheck.md` **run the command a stored `expect` line names**. With tool
+  guards off by default, that last one executes whatever an earlier session in any project wrote. Quoting is the
+  shared steps' own mitigation, and a mitigation written as prose on a guardless shell is what #1197 learned not
+  to rely on, so the body drops those steps rather than guarding them. What it keeps is the judging, which is the
+  whole of triage and needs no command: it reads the batch with two fixed commands, decides an end per lesson, and
+  records only the two ends that carry no written reason — a duplicate merge and a tier — substituting a lesson id
+  and nothing else. The safety of that substitution is a property of the read path, not of the generator: the
+  inbox is a file, and every id a session handles comes back out of it, so `safeId` in `lib/lesson-inbox.mjs` is
+  enforced where rows are replayed (`fold`) and again where a command takes an id as an argument. A row whose id
+  could carry shell syntax, a leading `-` or a path segment never becomes a lesson, so it can never be listed,
+  dispatched or substituted, and the CLI refuses such an argument before opening any inbox, so its answer
+  discloses nothing about which ids exist. An earlier version argued this from `newId` alone, which is true of
+  generated ids and says nothing about stored ones.
+  Failing closed is not the whole answer: this is the one store whose purpose is that a problem is not lost, so
+  `fold` counts the rows it refuses and `aidrian lesson stats` and `aidrian lesson list` print that count, as
+  `readRows` already does for lines it could not parse. A count, never a per-row error and never the row's own
+  contents, since another project wrote them; nothing is printed when nothing was refused. A row carrying no id at
+  all is skipped as before and not counted, because the line says an id was refused and that would be false of it.
+  `--target` is not among the permitted commands, although it sits beside `--tier` in the shared steps: its value
+  moves the lesson to another project's store, and that move only lands where it should when run from the checkout
+  that owns it or told which folder that is. A permitted command carries no such condition, so a wrong target is
+  reported with its id for the Human instead.
+  The residual is deliberate and stated in the body: an `issue` or `rejected` end needs a written reason on
+  `--link`, and the triage record needs a JSON object holding the lesson's own words, so both are reported with
+  their ids for the Human instead of recorded. `Fix now` lessons are routed by dispatch, where the ids travel in a
+  brief that no shell reads, and `harness-mechanic` and `harness-librarian` resolve what they fix from their own
+  sessions. The permitted commands are an exact list in that test, as the merge bodies' are in theirs.
+  A project `lesson-triage` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+- `autopilot`: a replaced body for the merge skills' reason — its phase 4 merges and marks a pull request ready,
+  and the gate refuses here for want of `capabilities.mergeGuard`. What differs is that it has work to do on this
+  host. Its phases 1 to 3 run through skills the catalog already offers: the entry through `issue-implement`,
+  `plan-implement` or `orchestration`, the draft through `pr-write`, and the review rounds through
+  `pr-review-loop` and `pr-review`. So the body keeps those three, stops at the draft, and reports; it runs no
+  command of its own, because the work of each phase belongs to the skill that phase names.
+  It was absent for one round on the reading that `capabilities.unguarded` ending "Never run unattended" removed
+  its central job. That reading proved too much: attendance is the condition every offered skill here already
+  runs under — `issue-implement` publishes a draft from this host — so it is a condition and not a missing
+  capability, and the one flag genuinely absent is `mergeGuard`, which is `pr-merge-when-green`'s too. That skill
+  is offered, so the precedent governs and this one is offered on the same basis. The honestly absent case is
+  `project-autopilot`, where `capabilities.projectStart` is unavailable, every issue of a run needs a session of
+  its own that nothing here can start, and there is no partial outcome to report.
+  The body states that the Human attends every phase and answers what the shared steps would have settled for
+  themselves, that the pull request stays a draft because marking it ready is a publication and the Human's step,
+  and that no brief written in the session resumes by itself, so the report is what a resume reads. Who merges is
+  stated as a condition on the host, never as a session: a merge needs a checkout on a host that delivers the
+  merge guard, Claude Code or Codex, and because `issue-implement` can publish a draft from here, the session
+  that opened the pull request may be the one forbidden to merge. `test/opencode-autopilot-body.test.mjs` pins
+  that claim as the wrong form's absence across both texts a session receives, with the wrong sentence and the
+  correction each checked against the pattern, which is the shape #1197 arrived at after a correction landed in
+  one text while a fixture held the stale claim in the other.
+  A project `autopilot` wins over the plugin's, so it ships without these limits, without the replaced body
+  and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
+
+**Neither merge body builds a command, and neither hands one over to fill in.** Four of this slice's high-severity
+findings came from one construct: text telling someone to assemble a shell command around a value. Resolving
+identity from `git remote -v` put a credential in the session's own tool result; substituting a supplied pull
+request URL could pass `&`, or crafted syntax, straight to Bash; and handing the operator a command to fill in
+moved the same vector to their terminal, where a copied URL with `&` backgrounds the invocation and leaves the
+flags outside it. Guards over the construct were tried three times. There is no construct left to guard: the
+permitted commands are an exact list in `test/opencode-merge-bodies.test.mjs` — one for `pr-auto-merge`, none
+for `pr-merge-when-green` — and a command block holding anything else fails, whatever its shape. An exact list
+replaced a pattern because a pattern missed command substitution and positional parameters.
+
+**What that costs, and the residual it leaves.** Only `pr-auto-merge` queries the gate, so only it selects and
+reports a pull request at all; `pr-merge-when-green` runs no command and reports no identity. `pr-auto-merge`
+answers only for the pull request of the checkout it runs in, since its command takes no argument; asked about
+another, the session says this checkout cannot answer and names running the skill from that branch's own
+checkout, which needs no reference. The `pr`, `repo`, `head` and `base` it reports all come from the gate's own
+answer, which requests `baseRefName` and returns `base`; the state, draft status, labels and mergeability are
+read by nothing, and both reports say so — the `gh pr view` those came from was the last place a value was
+interpolated. The residual, stated so it can be checked rather than discovered: with no reference, the lookup
+falls to `gh`'s default repository, which the body cannot verify, so in a clone with a fork and an upstream the
+answer may be about the upstream's pull request of the same branch name. The whole control is disclosure — the
+body reports the `pr`, `repo` and `head` the answer named and stops when that is not the pull request asked
+about — which discloses a wrong answer without being able to establish a right one.
+**That is sufficient only because nothing acts on the identity:** the body reports it and stops, writes nothing,
+publishes nothing, files nothing and hands nothing over, and the gate refuses on this host regardless. The
+condition is the residual's trigger, not a restatement of it. If a step is ever added that files, comments,
+marks, merges or hands over anything on the strength of that identity, disclosure stops being sufficient and the
+unverified repository becomes a defect to fix. The sentence is pinned in the body under the `identity from the
+answer` invariant, and what it asserts is pinned by the invariants that forbid each way of acting — `no
+publication`, `no handover`, `no merge`, `no command construction`. Those are the acting paths that exist today;
+a new one would need its own invariant, which is what the sentence tells a future editor to notice.
+Verifying a reference needs a command the plugin ships, where an ampersand in a URL is a case rather than a
+sentence; that is the next slice, named here rather than implied by a body that cannot do it safely.
+
+
+**What a guard cannot see matters more than what it forbids.** Every gap review found in the last rounds of this
+slice was in an extractor, not in a rule: the fence scanner missed tilde fences, then closed on an invalid fence;
+the code-span reader split a double-backtick span and sees nothing outside a span at all. The rules themselves —
+no command built from a value, no handover to fill in, the caveat travels with the command — have been right
+since the bodies stopped constructing commands. So the question to ask of a new guard here is what it cannot
+see. Two things it cannot, recorded rather than fixed, both checkable by reading the test:
+`CONTRADICTED`'s pattern anchors on a literal substring, so it binds a family of phrasings rather than the claim
+and would miss the same claim in the passive voice or in the project's own agreement wording; and the
+prose-command case reads code spans only, so a command written in plain prose is outside it, though the
+merge-command case scans whole lines and still catches the worst form. Where a guard over prose could not be
+made right — "this description claims no merge", which three absence-shaped patterns each failed by rejecting
+both shipping descriptions — the bytes are pinned instead.
+
+**Nothing may leave either file unnoticed.** The required-phrase lists are indexed by invariant rather than kept
+as a flat list: `INVARIANTS` in `test/opencode-merge-bodies.test.mjs` names each property the trust boundary
+depends on, the file that must carry it, and the phrases that do, and a case fails by name when any invariant is
+unmet in a file it governs. Three rounds had moved text between notice and body, each caught only because some
+phrase happened to name the moved sentence, and two clauses left with no case failing at all. Because a list
+still only names what someone thought of, `bodies[id].delivered` records the SHA-256 of everything the host
+receives for the skill — its description, its notice and its body — and any edit to either fails until a person reads the diff against the invariants and
+sets the new digest. The digest catches movement, not adequacy; the read it forces is the point. When an
+invariant is superseded, as the interpolation guards were by the rule against building commands at all, the entry
+that replaces it says which it replaces, so the index reads as a history rather than quietly shrinking.
+
+The rule is not a list of two skills. `test/opencode-merge-bodies.test.mjs` derives which offered skills need a
+replaced body — those running a merge from a command block in any of their packaged Markdown files, `references/`
+and `steps/` included, and those whose packaged files tell a session to follow such a skill's steps — and fails
+when one of them has none, so a future offered skill cannot ship an executable merge workflow to this host.
+A link is followed to the file it names, in either form the catalog uses — `../<skill>/SKILL.md` and
+`../<skill>/references/<file>.md` alike — since a link straight to another skill's reference reaches a fenced
+merge command in one step, and a dotted name such as `merge.v2.md` counts. Every leading `../` is kept and the
+target is resolved relative to the file the link sits in, so a link written in a nested reference reaches the
+sibling it names rather than a path inside its own skill; a target outside the skills tree resolves to nothing.
+What it does not cover, stated rather than implied: a merge reached through a second following link, one a skill
+assembles at run time, and one given only in prose outside a command block. It is a check on packaged command
+blocks, not a proof that no path exists; the delivered-body cases and the catalog proof are what bound the
+consequence when one does.
 
 #### Installed skill catalog
 
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-checks that only 29 appear initially, loads all 35 offered skills by ID, checks the two notices and compares
-shared bodies and base directories. It reads the full code style reference and skill maintenance checklist.
-A second checkout overrides `knowledge` and both restricted skills and checks that all five unavailable IDs fail to load.
+checks that only 29 appear initially, loads all 37 offered skills by ID, checks the four notices and compares
+shared bodies and base directories. For the two merge skills it compares the
+[replaced body](#attended-skills) instead, found by its own file name rather than from the installer's map, so
+the bytes the host returns are checked against the file on disk and not against the code that sent them.
+**What this run does not establish, stated because an earlier version of this paragraph claimed it did:** it
+does not verify a replaced description as rendered. Nothing the host returns here carries one — an attended
+skill is absent from the initial listing, and a skill load returns a body and a base directory — so the run
+checks the two things it can: that the listed descriptions match the files for every skill the host does list,
+and that neither the replacement nor the shared text of an attended skill appears anywhere in the request. That
+the `@`-completion surface renders the description at all rests on a manual reading of the TUI at 2.6.7, not on
+this proof, and the installer's own delivery of it is checked in process by
+`test/opencode-merge-bodies.test.mjs` through the real `install()`.
+It reads the full code style reference and skill maintenance checklist.
+A second checkout overrides `knowledge` and all four restricted skills and checks that all three unavailable IDs fail to load.
 Before the override calls, the CLI must report the same release as in the first checkout.
 The probe does not follow skill instructions or test model selection.
 
@@ -3057,8 +3605,9 @@ The probe does not follow skill instructions or test model selection.
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
   cannot establish human consent. Automatic continuation remains disabled.
-  Other skills, including `lesson-triage`, remain unavailable
-  unless installed separately. [Startup reminders](../hooks.md) instead give read-only commands:
+  `lesson-triage` is now offered, as a [replaced body](#attended-skills) that reads the inbox and records only the
+  two ends needing no written reason, and so is `autopilot`, whose body stops at the draft. `project-autopilot`
+  remains unavailable unless installed separately. [Startup reminders](../hooks.md) also give read-only commands:
   `aidrian lesson list`, `aidrian decisions list`, and `aidrian audits list`. Listing starts no triage or review.
 - `worktree-new` shows the planned path and branch mode. Ask before creation unless the caller already approved
   that exact plan. An existing branch requires explicit reuse approval before adding `--reuse-existing`.
@@ -3148,8 +3697,11 @@ The probe does not follow skill instructions or test model selection.
   The default probe records metadata without running guards.
 - With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
   identity. The model received both refusals and the local server received neither call. A second run
-  skipped only the outer `execute` callback: the shared tracker hook returned success for the identified
-  control and the repaired call stayed blocked. The disposable project disables tracker policy and telemetry.
+  skipped only the outer `execute` callback, and the identified inner call was refused for being in code mode,
+  before the tracker hook ran, so the server received no call there either and the repaired call stayed blocked.
+  That second run's expectation follows from the bridge's code, not from a recorded session, and the run shows no
+  allowed control: showing one needs a direct MCP call outside code mode, which this probe does not make.
+  The disposable project disables tracker policy and telemetry.
   This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
   `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
@@ -3158,6 +3710,35 @@ The probe does not follow skill instructions or test model selection.
   The name mapper checks the full namespace and tool even for a built-in spelling. It preserves valid
   MCP identities that share a resource tool's spelling and rejects unrelated metadata.
   This does not cover changes made by later callbacks.
+- `aidrian check` reads the MCP servers OpenCode's own config files define here, from `mcp.servers` and from `mcp`'s
+  own keys beside it, both of which its config schema, `https://opencode.ai/config.json`, takes as a server.
+  It reads the file `OPENCODE_CONFIG` names, the global config, and each folder from the project's root up with its
+  `.opencode` folder, as the setup probe walks them. A server whose `url` or command arguments reach a
+  tracker adapter's endpoint, under a name no adapter lists, such as `linear-work` on `mcp.linear.app`, is named in a
+  `tracker.servers:` warning with the write verbs no pattern of the loaded key covers, since a write through it passes
+  unchecked ([tracker](../config.md#tracker)). The reader keeps the scheme, host and port of that `url` and of each
+  argument of the command that is an HTTP URL, which is the whole of what finds an endpoint and the only part no
+  credential hides in: a userinfo, path, query and fragment are dropped, as are the executable, every argument that is
+  no HTTP URL, and `headers`, `environment`, `oauth` and `identity`. A local server has no `url`, so its command line
+  is its only path to an endpoint, which is why those arguments are read at all. Only the server's name, spelled as
+  OpenCode's registry spells it, reaches a warning. A server every file disables or turns off is read from none; one
+  any file leaves running is named.
+- Two answers of that check are not "no server here". A `{env:NAME}` reference, which this repository tells a team to
+  write for a secret in an argument or a URL ([project folder](../project-folder.md)), is never resolved: where it
+  stands for the whole value or for the host, the warning says the endpoint a variable reference leaves unresolved, and
+  whether that server is the tracker's cannot be told, so its uncovered write verbs are named anyway, and the line asks
+  for the reference to be resolved before the name is added to `tracker.servers`, since a server that is no tracker's
+  would then have its own calls refused as tracker writes; where it stands for a part past the host, such as a query,
+  the endpoint is known and the ordinary warning follows.
+  A config file that exists and cannot be read whole gets a `host.config:` line of its own, a subject apart from
+  `tracker.servers:`, naming the file and which read failed: it is no regular file, it is over 1 MiB, it could not be
+  opened, it is no JSONC document, its `mcp` key holds no object, it defines more than 64 MCP servers, or it names one
+  in over 64 characters. A path that cannot exist is no such failure: no entry of that name, a path through something
+  that is no folder, such as an `.opencode` file where the walk expects the folder, and a name no filesystem can hold
+  are each an absent config. The same read backs `capabilities.setUp`, so a file it could not read also leaves OpenCode
+  counted as not set up here, and that line is what keeps its silence from reading as "OpenCode is not set up here".
+  At most eight such lines, so one unreadable folder does not fill the screen; a ninth failed read is dropped unsaid.
+  A connection outside those files, such as one a later plugin registers, is still invisible to this check.
 - `node scripts/opencode-tracker-read-proof.mjs` tests direct calls with session guards on and explicit
   tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,

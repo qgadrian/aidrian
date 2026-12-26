@@ -112,7 +112,8 @@ test('a superseded run and a skipped matrix template row are left out: a draft-t
 });
 
 test('parseCliArgs reads a number, #number, -R, and --json, and reports anything else', () => {
-  assert.deepEqual(parseCliArgs(['#12', '-R', 'acme/notes', '--json']), { repo: 'acme/notes', asJson: true, prNumber: '12', unknown: undefined, usage: null });
+  assert.deepEqual(parseCliArgs(['#12', '-R', 'acme/notes', '--json']),
+    { repo: 'acme/notes', asJson: true, prNumber: '12', unknown: undefined, usage: null, head: null, wait: false, timeoutSec: 840, intervalSec: 30 });
   assert.equal(parseCliArgs(['--watch']).unknown, '--watch');
   for (const args of [['12', '-R'], ['12', '-R', '--json'], ['12', '--repo', '-x'], ['12', '--repo=']]) {
     assert.match(parseCliArgs(args).usage ?? '', /needs owner\/repo/, args.join(' '));
@@ -120,51 +121,57 @@ test('parseCliArgs reads a number, #number, -R, and --json, and reports anything
 });
 
 // A forge facade whose `checks` answers with `rows`, or runs `rows` when it is a function.
-const forgeWith = (rows) => ({ checks: (...given) => (typeof rows === 'function' ? rows(...given) : rows) });
+const forgeWith = (rows) => ({
+  checks: (...given) => (typeof rows === 'function' ? rows(...given) : rows),
+  // Every call reads the head before the rows: these cases are about the rows, so this read always succeeds.
+  change: (ref, fields) => (fields === 'isDraft' ? { isDraft: false } : { number: 7, headRefOid: 'a'.repeat(40) }),
+});
 const identity = (value) => ({ host: 'github.com', path: value });
 
-test('runChecks exits by verdict, reads the rows of a pending check, and exits 3 on errors', (t) => {
+test('runChecks exits by verdict, reads the rows of a pending check, and exits 3 on errors', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
   t.mock.method(console, 'error', (line) => lines.push(line));
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['e2e'] } };
-  assert.equal(runChecks(['7'], config, forgeWith([row('e2e', 'SUCCESS')])), 0);
-  assert.equal(runChecks([], config, forgeWith([row('e2e', 'FAILURE')])), 1);
+  assert.equal(await runChecks(['7'], config, forgeWith([row('e2e', 'SUCCESS')])), 0);
+  assert.equal(await runChecks([], config, forgeWith([row('e2e', 'FAILURE')])), 1);
   // The facade reads the rows gh prints while it exits 8 for a pending check (test/forge-github.test.mjs).
-  assert.equal(runChecks([], config, forgeWith([row('e2e', 'PENDING')])), 2);
-  assert.equal(runChecks([], config, forgeWith([])), 3);
-  assert.equal(runChecks(['-R', 'acme/notes'], config, forgeWith([])), 3);
-  assert.equal(runChecks([], config, forgeWith(() => { throw new Error('gh: not found'); })), 3);
-  assert.deepEqual(lines.slice(0, 3), ['ready: 1 pass', 'failing: e2e=FAILURE', 'pending: 1 not terminal: e2e']);
+  assert.equal(await runChecks([], config, forgeWith([row('e2e', 'PENDING')])), 2);
+  assert.equal(await runChecks([], config, forgeWith([])), 3);
+  assert.equal(await runChecks(['-R', 'acme/notes'], config, forgeWith([])), 3);
+  assert.equal(await runChecks([], config, forgeWith(() => { throw new Error('gh: not found'); })), 3);
+  assert.deepEqual(lines.slice(0, 3), ['ready: 1 pass (#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)', 'failing: e2e=FAILURE (#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)', 'pending: 1 not terminal: e2e (#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)']);
   assert.equal(lines.at(-1), 'error: could not read the checks with gh (gh: not found)');
 });
 
-test('runChecks reads whether the pull request is a draft only when a check skipped, and a failed read keeps the strict rules', (t) => {
+test('runChecks reads whether the pull request is a draft only when a check skipped, and a failed read keeps the strict rules', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
   t.mock.method(console, 'error', (line) => lines.push(line));
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['E2E'] } };
   const views = [];
+  // Only the draft read is collected here: the head read runs on every call, and has cases of its own below.
   const forge = (rows, isDraft) => ({
     checks: () => rows,
     change: (...given) => {
+      if (given[1] !== 'isDraft') return { number: 7, headRefOid: 'a'.repeat(40) };
       views.push(given);
       if (isDraft instanceof Error) throw isDraft;
       return { isDraft };
     },
   });
   const skipped = [row('E2E', 'SKIPPED')];
-  assert.equal(runChecks(['7', '-R', 'acme/notes'], config, forge(skipped, true), () => [identity('acme/notes')]), 0);
+  assert.equal(await runChecks(['7', '-R', 'acme/notes'], config, forge(skipped, true), () => [identity('acme/notes')]), 0);
   assert.deepEqual(views, [['7', 'isDraft', { repo: 'acme/notes' }]]);
-  assert.equal(lines.at(-1), 'ready: 0 pass; not run on the draft, judged once it is marked ready: E2E');
-  assert.equal(runChecks(['7'], config, forge(skipped, false)), 1, 'a ready pull request');
-  assert.equal(runChecks(['7'], config, forge(skipped, new Error('gh: HTTP 502'))), 1, 'an unreadable view');
+  assert.equal(lines.at(-1), 'ready: 0 pass; not run on the draft, judged once it is marked ready: E2E (#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)');
+  assert.equal(await runChecks(['7'], config, forge(skipped, false)), 1, 'a ready pull request');
+  assert.equal(await runChecks(['7'], config, forge(skipped, new Error('gh: HTTP 502'))), 1, 'an unreadable view');
   views.length = 0;
-  assert.equal(runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0);
+  assert.equal(await runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0);
   assert.deepEqual(views, [], 'nothing skipped: no view');
 });
 
-test('-R works only for a remote of this checkout, whose config.json holds the policy; another repository is an error', (t) => {
+test('-R works only for a remote of this checkout, whose config.json holds the policy; another repository is an error', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
   t.mock.method(console, 'error', (line) => lines.push(line));
@@ -172,18 +179,18 @@ test('-R works only for a remote of this checkout, whose config.json holds the p
   const calls = [];
   const gh = forgeWith((...given) => (calls.push(given), [row('e2e', 'SUCCESS')]));
   const remotes = () => [identity('acme/notes'), identity('upstream-org/notes')];
-  assert.equal(runChecks(['7', '-R', 'Acme/Notes'], config, gh, remotes), 0);
-  assert.equal(runChecks(['7', '-R', 'github.com/upstream-org/notes'], config, gh, remotes), 0, 'a fork upstream is the same project');
+  assert.equal(await runChecks(['7', '-R', 'Acme/Notes'], config, gh, remotes), 0);
+  assert.equal(await runChecks(['7', '-R', 'github.com/upstream-org/notes'], config, gh, remotes), 0, 'a fork upstream is the same project');
   assert.deepEqual(calls.at(-1), ['7', { repo: 'github.com/upstream-org/notes' }], 'the -R value goes to the forge as given');
   const before = calls.length;
-  assert.equal(runChecks(['7', '-R', 'other/app'], config, gh, remotes), 3);
+  assert.equal(await runChecks(['7', '-R', 'other/app'], config, gh, remotes), 3);
   assert.equal(calls.length, before, 'gh is never asked about another repository');
   assert.equal(lines.at(-1), "error: other/app is not a remote of this checkout, and the check policy comes from this checkout's config.json: " +
     'run aidrian pr checks from a checkout of other/app');
-  assert.equal(runChecks(['7'], config, gh, () => []), 0, 'without -R, gh reads the current repository');
+  assert.equal(await runChecks(['7'], config, gh, () => []), 0, 'without -R, gh reads the current repository');
 });
 
-test('namesRemote reads -R values and remote URLs to one repository; checkoutRepos lists a checkout\'s remotes', (t) => {
+test('namesRemote reads -R values and remote URLs to one repository; checkoutRepos lists a checkout\'s remotes', async (t) => {
   for (const value of ['acme/notes', 'github.com/Acme/notes', 'https://github.com/acme/notes.git', 'git@github.com:acme/notes.git',
     'ssh://git@github.com/acme/notes/']) {
     assert.equal(namesRemote(value, [identity('acme/notes')]), true, value);
@@ -198,7 +205,7 @@ test('namesRemote reads -R values and remote URLs to one repository; checkoutRep
   assert.deepEqual(checkoutRepos(tmpdir()), [], 'outside a checkout: no remotes, so any -R is refused');
 });
 
-test('-R compares the host and the whole path: a namespaced repository on another host is another repository', (t) => {
+test('-R compares the host and the whole path: a namespaced repository on another host is another repository', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
   t.mock.method(console, 'error', (line) => lines.push(line));
@@ -212,18 +219,18 @@ test('-R compares the host and the whole path: a namespaced repository on anothe
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['e2e'] } };
   const forge = forgeWith([row('e2e', 'SUCCESS')]);
   const checks = (repo) => runChecks(['7', '-R', repo], config, forge, () => remotes);
-  assert.equal(checks('gitlab.com/a/sub/project'), 0);
-  assert.equal(checks('https://GitLab.com/a/sub/project.git'), 0);
-  assert.equal(checks('other.host/b/sub/project'), 3, 'another host and another namespace: another repository');
-  assert.equal(checks('other.host/a/sub/project'), 3, 'the same path on another host: another repository');
-  assert.equal(checks('gitlab.com/b/sub/project'), 3, 'the same host, another namespace: another repository');
+  assert.equal(await checks('gitlab.com/a/sub/project'), 0);
+  assert.equal(await checks('https://GitLab.com/a/sub/project.git'), 0);
+  assert.equal(await checks('other.host/b/sub/project'), 3, 'another host and another namespace: another repository');
+  assert.equal(await checks('other.host/a/sub/project'), 3, 'the same path on another host: another repository');
+  assert.equal(await checks('gitlab.com/b/sub/project'), 3, 'the same host, another namespace: another repository');
   assert.equal(namesRemote('gitlab.com/a/sub/project', [{ host: 'other.host', path: 'b/sub/project' }]), false);
   assert.equal(namesRemote('acme/notes', [{ host: 'ghe.acme.io', path: 'acme/notes' }]), true, 'a bare owner/repo names no host');
   assert.equal(namesRemote('github.com/acme/notes', [{ host: 'ghe.acme.io', path: 'acme/notes' }]), false, 'a named host must match');
   assert.match(lines.at(-1), /gitlab\.com\/b\/sub\/project is not a remote of this checkout/u);
 });
 
-test('-R still names a GitHub remote reached through an SSH alias, ssh.github.com, or a path on the disk, and never with spaces', (t) => {
+test('-R still names a GitHub remote reached through an SSH alias, ssh.github.com, or a path on the disk, and never with spaces', async (t) => {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['e2e'] } };
@@ -237,22 +244,147 @@ test('-R still names a GitHub remote reached through an SSH alias, ssh.github.co
   };
   // A host with no dot is a name from ~/.ssh/config: it hides the real host, so the path decides.
   const alias = checksAt('git@github-work:acme/notes.git');
-  assert.equal(alias('github.com/acme/notes'), 0, 'an SSH alias, -R with the host');
-  assert.equal(alias('acme/notes'), 0, 'an SSH alias, a bare -R');
-  assert.equal(alias('github.com/acme/other'), 3, 'an SSH alias, another path');
+  assert.equal(await alias('github.com/acme/notes'), 0, 'an SSH alias, -R with the host');
+  assert.equal(await alias('acme/notes'), 0, 'an SSH alias, a bare -R');
+  assert.equal(await alias('github.com/acme/other'), 3, 'an SSH alias, another path');
   const port443 = checksAt('ssh://git@ssh.github.com:443/acme/notes.git');
-  assert.equal(port443('github.com/acme/notes'), 0, 'ssh.github.com is github.com');
-  assert.equal(port443('ghe.acme.io/acme/notes'), 3, 'a dotted host that differs is still another repository');
+  assert.equal(await port443('github.com/acme/notes'), 0, 'ssh.github.com is github.com');
+  assert.equal(await port443('ghe.acme.io/acme/notes'), 3, 'a dotted host that differs is still another repository');
   // A bare `acme/notes.git` is a folder git reads relative to the checkout, and a file: URL's host is no network host.
   for (const local of ['/srv/git/acme/notes.git', 'file:///srv/git/acme/notes.git', 'acme/notes.git', 'file://github.com/acme/notes']) {
     assert.deepEqual(remoteRepo(local), { host: null, path: 'acme/notes' }, local);
-    assert.equal(checksAt(local)('acme/notes'), 0, `${local}: its last two parts`);
-    assert.equal(checksAt(local)('github.com/acme/notes'), 0, `${local}: no host to compare`);
-    assert.equal(checksAt(local)('ghe.acme.io/acme/notes'), 0, `${local}: no host to compare, so no host refuses it`);
+    assert.equal(await checksAt(local)('acme/notes'), 0, `${local}: its last two parts`);
+    assert.equal(await checksAt(local)('github.com/acme/notes'), 0, `${local}: no host to compare`);
+    assert.equal(await checksAt(local)('ghe.acme.io/acme/notes'), 0, `${local}: no host to compare, so no host refuses it`);
   }
   const plain = checksAt('git@github.com:acme/notes.git');
-  for (const spaced of [' acme/notes', 'acme/notes ']) assert.equal(plain(spaced), 3, JSON.stringify(spaced));
-  assert.equal(checksAt('https://gitlab.com/a/sub/project.git')('other.host/b/sub/project'), 3);
+  for (const spaced of [' acme/notes', 'acme/notes ']) assert.equal(await plain(spaced), 3, JSON.stringify(spaced));
+  assert.equal(await checksAt('https://gitlab.com/a/sub/project.git')('other.host/b/sub/project'), 3);
   // A backslash path is split on `/` and `:` alone, as the owner/repo key always read it: it names no owner/repo.
-  assert.equal(checksAt('C:\\repos\\acme\\notes.git')('acme/notes'), 3, 'a Windows backslash remote');
+  assert.equal(await checksAt('C:\\repos\\acme\\notes.git')('acme/notes'), 3, 'a Windows backslash remote');
+});
+
+// #1202: the verdict was headless, so the only tie between a verdict and a commit was two shell reads in the skill's
+// step 1, and #1201: the command could not wait, so the wait was a prose loop too. Both now live in the command.
+const HEAD = 'a'.repeat(40);
+const MOVED = 'b'.repeat(40);
+
+// A forge facade whose `checks` answers with `rows`, and whose `change` answers the head read and the draft read.
+// `head` may be an Error to throw, a value to give back, or a function called per read; `calls` collects every read.
+const forgeHead = (rows, { head = HEAD, isDraft = false, calls = [] } = {}) => ({
+  calls,
+  checks: (...given) => (calls.push(['checks', ...given]), typeof rows === 'function' ? rows(...given) : rows),
+  change: (ref, fields, options) => {
+    calls.push([fields, ref, options]);
+    if (fields === 'isDraft') {
+      if (isDraft instanceof Error) throw isDraft;
+      return { isDraft };
+    }
+    const value = typeof head === 'function' ? head() : head;
+    if (value instanceof Error) throw value;
+    return { number: 7, headRefOid: value };
+  },
+});
+
+const policy = () => ({ github: { ...DEFAULTS.github, requiredChecks: ['e2e'] } });
+const capture = (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => lines.push(line));
+  return lines;
+};
+
+test('the verdict names the head it is about, in the printed line and in --json', async (t) => {
+  const lines = capture(t);
+  const forge = forgeHead([row('e2e', 'SUCCESS')]);
+  assert.equal(await runChecks(['7'], policy(), forge), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`, 'the <verdict>: prefix stays, and the head follows the reason');
+  assert.equal(await runChecks(['7', '--json'], policy(), forgeHead([row('e2e', 'SUCCESS')])), 0);
+  const json = JSON.parse(lines.at(-1));
+  assert.deepEqual([json.verdict, json.head, json.number], ['ready', HEAD, 7]);
+  // The head is read before the rows, so no verdict is computed for a pull request whose head could not be read, and
+  // again after them for a ready verdict, which is the one a merge would act on.
+  assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid', 'checks', 'number,headRefOid']);
+});
+
+test('a head read that fails refuses with the failed read, and never prints a verdict', async (t) => {
+  const lines = capture(t);
+  const rows = [row('e2e', 'SUCCESS')];
+  for (const [head, why] of [
+    [new Error('gh: HTTP 401: Bad credentials'), 'gh: HTTP 401: Bad credentials'],
+    ['', 'gh gave no 40-character commit SHA'],
+    [null, 'gh gave no 40-character commit SHA'],
+    ['abc', 'gh gave no 40-character commit SHA'],
+  ]) {
+    const forge = forgeHead(rows, { head });
+    assert.equal(await runChecks(['7'], policy(), forge), 3, why);
+    assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
+    assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid'], 'the checks are never read');
+  }
+  // A pull request gh answers for with no number is as unestablished as one with no head.
+  const noNumber = { checks: () => rows, change: () => ({ headRefOid: HEAD }) };
+  assert.equal(await runChecks(['7'], policy(), noNumber), 3);
+  assert.equal(lines.at(-1), 'error: the head could not be read (gh gave no pull request number)');
+});
+
+test('a head that moved while the checks were read is a refusal of its own, told apart from an unreadable head', async (t) => {
+  const lines = capture(t);
+  const rows = [row('e2e', 'SUCCESS')];
+  const heads = [HEAD, MOVED];
+  assert.equal(await runChecks(['7'], policy(), forgeHead(rows, { head: () => heads.shift() ?? MOVED })), 3);
+  assert.equal(lines.at(-1), `error: the head moved while the checks were read (${HEAD} → ${MOVED})`);
+  // The second read runs only when the verdict would be ready: a failing or pending verdict ends no merge.
+  const failing = forgeHead([row('e2e', 'FAILURE')]);
+  assert.equal(await runChecks(['7'], policy(), failing), 1);
+  assert.deepEqual(failing.calls.map((call) => call[0]), ['number,headRefOid', 'checks']);
+  const second = forgeHead(rows, { head: () => (second.calls.length > 1 ? new Error('gh: HTTP 403: rate limit') : HEAD) });
+  assert.equal(await runChecks(['7'], policy(), second), 3);
+  assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 403: rate limit)', 'the failed read is named, not a moving branch');
+});
+
+test('--head is checked for its shape at the argument, before any forge call, and pins the verdict to that head', async (t) => {
+  const lines = capture(t);
+  for (const given of ['', 'abc', `${HEAD}x`, 'g'.repeat(40), '-R']) {
+    const forge = forgeHead([row('e2e', 'SUCCESS')]);
+    assert.equal(await runChecks(['7', '--head', given], policy(), forge), 3, JSON.stringify(given));
+    assert.equal(lines.at(-1), 'error: --head needs a 40-character commit SHA');
+    assert.deepEqual(forge.calls, [], 'nothing is asked of the forge for a head of the wrong shape');
+  }
+  assert.equal(await runChecks(['7', `--head=${HEAD.toUpperCase()}`], policy(), forgeHead([row('e2e', 'SUCCESS')])), 0);
+  assert.match(lines.at(-1), new RegExp(`head ${HEAD}\\)$`, 'u'), 'a SHA is compared in lower case');
+  assert.equal(await runChecks(['7', '--head', MOVED], policy(), forgeHead([row('e2e', 'SUCCESS')])), 3);
+  assert.equal(lines.at(-1), `error: the head moved while the checks were read (${MOVED} → ${HEAD})`);
+});
+
+test('--wait polls while the checks are pending, and reports the pending verdict at the timeout', async (t) => {
+  const lines = capture(t);
+  const states = ['PENDING', 'PENDING', 'SUCCESS'];
+  const slept = [];
+  const forge = forgeHead(() => [row('e2e', states.shift() ?? 'SUCCESS')]);
+  const seams = { sleep: async (ms) => slept.push(ms), now: () => 0 };
+  assert.equal(await runChecks(['7', '--wait', '--interval-sec', '30'], policy(), forge, () => [], seams), 0);
+  assert.deepEqual(slept, [30_000, 30_000]);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`);
+  // Without --wait the command still reads once.
+  assert.equal(await runChecks(['7'], policy(), forgeHead([row('e2e', 'PENDING')])), 2);
+  assert.equal(lines.at(-1), `pending: 1 not terminal: e2e (#7 head ${HEAD})`);
+  // At the timeout the pending verdict is the answer, with its head: the caller runs the command again.
+  let clock = 0;
+  const timed = { sleep: async (ms) => (clock += ms, slept.push(ms)), now: () => clock };
+  assert.equal(await runChecks(['7', '--wait', '--timeout-sec', '45', '--interval-sec', '30'], policy(), forgeHead([row('e2e', 'PENDING')]), () => [], timed), 2);
+  assert.equal(lines.at(-1), `pending: 1 not terminal: e2e (#7 head ${HEAD})`);
+  for (const args of [['7', '--timeout-sec', '0'], ['7', '--interval-sec', 'soon'], ['7', '--timeout-sec']]) {
+    assert.equal(await runChecks(args, policy(), forgeHead([])), 3, args.join(' '));
+    assert.match(lines.at(-1), /needs a number of seconds above 0/u);
+  }
+});
+
+test('a pull request given as a URL or owner/repo#n is refused as data, with what the command takes instead', async (t) => {
+  const lines = capture(t);
+  for (const given of ['https://github.com/acme/notes/pull/7?x=1&y=2', 'acme/notes#7', 'https://github.com/acme/notes/pull/7']) {
+    const forge = forgeHead([row('e2e', 'SUCCESS')]);
+    assert.equal(await runChecks([given], policy(), forge), 3, given);
+    assert.equal(lines.at(-1), 'error: the pull request must be a number here: pass its number, and -R <owner>/<repo> for another checkout');
+    assert.deepEqual(forge.calls, [], 'a reference of another shape never reaches gh');
+  }
 });

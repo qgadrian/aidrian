@@ -18,7 +18,8 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
+import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
+import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -1129,7 +1130,7 @@ test('a route whose script is not a file in the scripts folder is traced missing
   assert.deepEqual(Object.keys(context.hooks), ['execute.after', 'create.before', 'context', 'compaction'], 'its route stays registered');
   const lost = [...new Set(GENERATED.filter((route) => route.event === 'PostToolUse').map((route) => route.script))];
   assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [...lost.map((script) => ({ step: 'unregistered', script, status: 'missing' })), { step: 'setup', status: 3 }]);
-  assert.deepEqual(notices, [`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses a subagent's call on a blocking route: ${lost.join(', ')}.`]);
+  assert.deepEqual(notices, [`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's: ${lost.join(', ')}.`]);
   const event = shellEvent();
   const before = structuredClone(event);
   assert.equal(await fire(event), undefined);
@@ -1142,9 +1143,10 @@ test('a route whose script is not a file in the scripts folder is traced missing
   assert.deepEqual(half.calls.map((call) => path.basename(call.args[0])), ['hook-here.mjs'], 'the script on disk still runs; one gone at setup or since spawns nothing');
 });
 
-// A blocking route whose script is gone, at setup (`at`) or after it (`since`): a subagent's call is refused, a root's runs.
+// A blocking route whose script is gone, at setup (`at`) or after it (`since`): the call is refused, a root session's own,
+// which carries no agent, as much as a subagent's.
 for (const when of ['at', 'since']) {
-  test(`a blocking route whose script is gone ${when} setup refuses a subagent's call and lets a root's run, and spawns nothing`, async () => {
+  test(`a blocking route whose script is gone ${when} setup refuses the call, a root session's own as much as a subagent's, and spawns nothing`, async () => {
     const scripts = scriptsFolder(`gone-${when}-setup-scripts`, when === 'since' ? ['hook-pre.mjs'] : []);
     const trace = path.join(ROOT, `trace-gone-${when}-setup.jsonl`);
     const context = fakeContext({ sessions: { ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } } });
@@ -1153,17 +1155,18 @@ for (const when of ['at', 'since']) {
     assert.deepEqual(Object.keys(context.hooks), ['execute.before', 'execute.after', 'create.before', ...noticed], 'its route stays registered, with the after-hook its context reaches the model on, and a missing script`s notice is given');
     if (when === 'since') rmSync(path.join(scripts, 'hook-pre.mjs'));
     await assert.rejects(context.hooks['execute.before'](beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL });
-    assert.equal(await context.hooks['execute.before'](beforeEvent()), undefined, 'the root session`s call runs');
+    await assert.rejects(context.hooks['execute.before'](beforeEvent()), { message: SPAWN_REFUSAL }, 'the root session`s call, which carries no agent, is refused too');
     assert.equal(calls.length, 0, 'nothing spawned');
     const steps = traceLines(trace).map(({ at, ...rest }) => rest).filter((line) => line.step !== 'setup');
     const missing = { step: 'run', script: 'hook-pre.mjs', status: 'missing' };
-    assert.deepEqual(steps, [...(when === 'at' ? [{ step: 'unregistered', script: 'hook-pre.mjs', status: 'missing' }] : []), missing, { step: 'refuse', status: 'spawn' }, missing]);
+    const refuse = { step: 'refuse', status: 'spawn' };
+    assert.deepEqual(steps, [...(when === 'at' ? [{ step: 'unregistered', script: 'hook-pre.mjs', status: 'missing' }] : []), missing, refuse, missing, refuse]);
   });
 }
 
 // A blocking route whose script exits 1, once removed after the call's check (`gone`, as Node exits on a script it cannot
 // load) or still on disk (`kept`, a hook error).
-test('a blocking route`s script gone when it exits 1 refuses a subagent`s call and lets a root`s run; one still there is a hook error', async () => {
+test('a blocking route`s script gone when it exits 1 refuses the call, a root session`s own as much as a subagent`s; one still there is a hook error', async () => {
   const scripts = scriptsFolder('exit-one-scripts', ['hook-pre.mjs']);
   const file = path.join(scripts, 'hook-pre.mjs');
   const exitsOne = (gone) => fakeSpawn((child, call) => {
@@ -1185,10 +1188,10 @@ test('a blocking route`s script gone when it exits 1 refuses a subagent`s call a
   const gone = await runs(true, 'gone');
   await assert.rejects(gone.fire(beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL });
   writeFileSync(file, '');
-  assert.equal(await gone.fire(beforeEvent()), undefined, 'the root session`s call runs');
+  await assert.rejects(gone.fire(beforeEvent()), { message: SPAWN_REFUSAL }, 'the root session`s call, which carries no agent, is refused too');
   assert.equal(gone.spawn.calls.length, 2, 'each call spawned the script, which was gone by its exit');
   const missing = { step: 'run', script: 'hook-pre.mjs', status: 'missing' };
-  assert.deepEqual(gone.steps(), [missing, { step: 'refuse', status: 'spawn' }, missing]);
+  assert.deepEqual(gone.steps(), [missing, { step: 'refuse', status: 'spawn' }, missing, { step: 'refuse', status: 'spawn' }]);
   writeFileSync(file, '');
   const kept = await runs(false, 'kept');
   const call = kept.fire(beforeEvent({ sessionID: 'ses_child' }));
@@ -1266,7 +1269,11 @@ const LIB_LEAVES = ['lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', '
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
   const entries = readdirSync(dir, { withFileTypes: true });
-  assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents']);
+  // `skill-bodies` holds Markdown the installer delivers in place of a shared skill's steps, and no code:
+  // test/opencode-merge-bodies.test.mjs holds its contents and keeps it in step with the registration.
+  assert.deepEqual(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), ['agents', 'skill-bodies']);
+  assert.deepEqual(readdirSync(path.join(dir, 'skill-bodies')).filter(name => !/\.(?:md|description)$/u.test(name)), [],
+    'skill-bodies holds a body and its shown description, and no code');
   const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(files, ['agent-export.mjs', 'agents.generated.json', 'agents.mjs', 'bridge.mjs', 'briefs.mjs', 'call.mjs', 'embedded.mjs', 'environment.mjs', 'install.mjs',
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'triage-confirm.mjs']);
@@ -1313,8 +1320,48 @@ test('OpenCode classifies every shipped skill exactly once', () => {
   const root = path.join(PLUGIN, 'skills');
   const shipped = readdirSync(root).filter(id => existsSync(path.join(root, id, 'SKILL.md')));
   const classified = [...offeredSkills, ...unavailableSkills];
-  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [35, 8, 1, 6, 5]);
+  assert.deepEqual([offeredSkills.length, manualSkills().size, excluded.length, attended.length, unavailableSkills.length], [39, 8, 0, 10, 1]);
   assert.deepEqual(classified.sort(), shipped.sort());
+});
+
+// A skill left out needs a reason that outlives the session that left it out, and the only reason that holds is a
+// capability this host does not deliver. Prose in a doc drifts; a key of `capabilities` does not, so each entry names
+// one and the field is read from the adapter rather than restated. Without this case an absence is a judgement call
+// nobody can re-check, which is how `lesson-triage` sat out of the catalog with no stated reason at all.
+// A skill left out needs a reason that outlives the session that left it out, and the only reason that holds is a
+// capability this host does not deliver. An earlier version of this case demanded that every entry name a field the
+// adapter *has*, then exempted the one name in the list - for its only member it reduced to a string equal to itself.
+// The structure was inverted as well: an absence decided by a field the adapter does not declare can never satisfy a
+// presence test, so every future entry of that kind would have needed another exemption. So an entry says how its
+// capability decides - `value`, a field whose contents state the position, or `absence`, a field the adapter does not
+// declare at all - and each is checked the way it claims, with nothing exempted.
+test('every skill OpenCode is not offered names a capability of this host that decides it', async () => {
+  const { default: opencode } = await import('../plugins/aidrian/lib/hosts/opencode.mjs');
+  assert.deepEqual(absent.map(([id]) => id).sort(), [...unavailableSkills].sort(),
+    'the stated absences are exactly the skills the catalog leaves out');
+  assert.ok(absent.length > 0, 'there is at least one absence to check');
+  for (const [id, capability, by, why] of absent) {
+    assert.ok(['value', 'absence'].includes(by), `${id}: ${by} is not how a capability can decide`);
+    const declared = Object.hasOwn(opencode.capabilities, capability);
+    if (by === 'value') assert.ok(declared, `${id}: capabilities.${capability} is not a field of the OpenCode adapter`);
+    else assert.ok(!declared, `${id}: capabilities.${capability} is declared, so its absence cannot be the reason`);
+    assert.ok(why.length > 80, `${id}: the reason is too short to be read as one`);
+    assert.ok(!offeredSkills.includes(id), id);
+  }
+  // Both limbs really discriminate, checked against this adapter: a declared field fails the absence test and an
+  // undeclared one fails the presence test, so neither reduces to a name equal to itself.
+  assert.ok(Object.hasOwn(opencode.capabilities, 'mergeGuard') && !Object.hasOwn(opencode.capabilities, 'projectStart'),
+    'the adapter declares one of these and not the other, so the two limbs are told apart');
+  // `mergeGuard` is what makes `autopilot` stop at the draft rather than what keeps it out: it is offered, with a body
+  // that keeps the phases needing nothing absent. The reading that once excluded it - `unguarded` ending "Never run
+  // unattended" - is retracted, because attendance is the condition every offered skill here already runs under, so it
+  // is asserted below as the condition the body runs under and never as a reason to exclude anything.
+  assert.equal(opencode.capabilities.mergeGuard, false, 'this host delivers no merge guard, so a body stops before a merge');
+  assert.match(opencode.capabilities.unguarded.what, /Never run unattended/u,
+    'and states the attendance condition every offered skill here runs under');
+  for (const id of ['autopilot', 'pr-merge-when-green', 'pr-auto-merge']) {
+    assert.ok(offeredSkills.includes(id), `${id} is offered despite that flag, which is why it is not an absence`);
+  }
 });
 
 test('knowledge update researchers named by the evidence guide are exportable on OpenCode', async () => {
@@ -1330,6 +1377,32 @@ test('the published OpenCode skill list matches the registered catalog', () => {
   const list = guide.match(/On \[OpenCode\]\(providers\/opencode\.md#limits\), the plugin offers ([^.]+)\./u);
   assert.ok(list);
   assert.deepEqual([...list[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), offeredSkills);
+  // The same sentence names which of them load only by ID, in the order the catalog offers them.
+  const request = list[1].match(/and by explicit request (.+)$/su);
+  assert.ok(request, 'the list says which skills load only by explicit request');
+  assert.deepEqual([...request[1].matchAll(/`([\w-]+)`/gu)].map(match => match[1]), attended);
+});
+
+// Three counts a reader acts on, so none of them is prose a check skips. The absent skills are the ones a person
+// can start on another host and OpenCode never registers; both merge skills left that set when the catalog
+// started offering them, which granted no authority and is why the sentence says so.
+test('the published OpenCode counts are the catalog it describes', () => {
+  const guide = readFileSync(path.join(PLUGIN, '../../docs/agents-and-skills.md'), 'utf8');
+  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const initial = offeredSkills.length - attended.length;
+  const total = offeredSkills.length + unavailableSkills.length;
+  // The last clause agrees with its own count: one absence is "one is absent", and the sentence a reader meets must be
+  // English, not a template. The count is still the catalog's, which is what this case is for.
+  const absences = unavailableSkills.length === 1 ? 'one is absent' : `${words[unavailableSkills.length]} are absent`;
+  assert.ok(guide.includes(`Of ${total} skills, ${initial} appear initially, ${words[attended.length]} load only by ID ` +
+    `and ${absences}.`), 'the counts in docs/agents-and-skills.md follow the catalog');
+  const host = readFileSync(path.join(PLUGIN, '../../docs/providers/opencode.md'), 'utf8');
+  const row = host.match(/^\| Startup and skills \|.*$/mu);
+  assert.ok(row && row[0].includes(`${words[attended.length][0].toUpperCase()}${words[attended.length].slice(1)} skills load by explicit ID`), row?.[0]);
+  for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
+    assert.ok(host.includes(`- \`${id}\`: `), `the attended-skills section states ${id}'s limits`);
+    assert.ok(host.includes(`A project \`${id}\` wins over the plugin's`), `${id}'s project override is disclosed`);
+  }
 });
 
 test('registered plan-review leads to shared quorum triggers and role resolution without running Codex', async t => {
@@ -1417,19 +1490,37 @@ test('the server offers knowledge with its own references, preserves existing sk
   for (const name of ['comment-format', 'recheck-run', 'in-a-flow', 'post-and-ask']) {
     assert.ok(existsSync(path.join(path.dirname(feedback.path), `references/${name}.md`)));
   }
-  assert.equal(skills.has('pr-auto-merge'), false);
-  assert.equal(skills.has('pr-merge-when-green'), false);
+  // Both merge skills are registered, each behind a notice that states the host refusal. Registration is not authority:
+  // test/merge-host-capabilities.test.mjs holds the gate's verdict on OpenCode beside this.
+  for (const id of ['pr-auto-merge', 'pr-merge-when-green']) {
+    assert.equal(skills.get(id).autoinvoke, false, id);
+    assert.match(skills.get(id).content, /^OpenCode: explicit Human request only\./u, id);
+    assert.match(skills.get(id).content, /delivers no merge guard/u, id);
+  }
   assert.match(skills.get('worktree-integrate').content, /Dispatch `integrator`/u);
   const manual = manualSkills();
   for (const [id, entry] of skills) {
-    assert.equal(manual.has(id), attended.includes(id) && !limited.includes(id), id);
+    // A skill only a person can start is registered only as an attended one; a notice may restrict it further.
+    if (manual.has(id)) assert.ok(attended.includes(id), id);
     assert.equal(entry.autoinvoke, attended.includes(id) ? false : undefined, id);
     const restriction = manual.has(id) ? 'disable-model-invocation: true\n' : '';
     assert.equal(entry.path, path.join(PLUGIN, 'skills', id, 'SKILL.md'));
-    const header = `---\nname: ${entry.name}\ndescription: ${entry.description}\n${restriction}---\n\n`;
+    // A merge skill's description is replaced for this host too, for the same reason as its body: a human-facing
+    // surface renders it when the ID is named, so the shared one would advertise a capability this host lacks.
+    // Only the replaced ids are compared here: falling back to the entry's own value made the expectation the actual
+    // for the other 35, an assertion that reads as covering every skill while testing nothing. The rest are covered by
+    // the header comparison below, which takes the description from the file.
+    const shown = shownDescription(id);
+    if (shown !== null) assert.equal(entry.description, shown, id);
+    const sharedDescription = shown === null ? entry.description
+      : readFileSync(entry.path, 'utf8').match(/^description: (.+)$/mu)[1];
+    const header = `---\nname: ${entry.name}\ndescription: ${sharedDescription}\n${restriction}---\n\n`;
     const source = readFileSync(entry.path, 'utf8').replaceAll('\r\n', '\n');
     assert.ok(source.startsWith(header));
-    const body = source.slice(header.length);
+    // A merge skill's steps are replaced for this host, by a file of its own name, so the delivered body is that file
+    // and not the shared one. The path stays the shared SKILL.md: the host takes the skill's base directory from it.
+    const replaced = path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`);
+    const body = existsSync(replaced) ? readFileSync(replaced, 'utf8').replaceAll('\r\n', '\n') : source.slice(header.length);
     if (!limited.includes(id)) assert.equal(entry.content, body);
     else {
       assert.ok(entry.content.endsWith(`\n\n${body}`));
@@ -1694,8 +1785,31 @@ function hookRows(page) {
   const lines = section.slice(start, end === -1 ? undefined : end);
   const cells = (line) => line.slice(1, -1).split('|').map((cell) => cell.trim());
   const header = cells(lines[0]);
-  assert.deepEqual(header, ['Script', 'Runs on OpenCode', 'Verified', 'Why not']);
-  return lines.slice(2).map(cells).map(([script, runs, verified, why]) => ({ script: script.replaceAll('`', ''), runs, verified, why }));
+  assert.deepEqual(header, ['Script', 'Installed route', 'Runs on OpenCode', 'Native equivalent', 'Verified', 'Outstanding or why none']);
+  return lines.slice(2).map(cells).map(([script, route, runs, native, verified, why]) =>
+    ({ script: script.replaceAll('`', ''), route, runs, native, verified, why }));
+}
+
+// The Installed route cell of a row, from the routes `npm run build` wrote for that script and the OpenCode callback
+// each event registers on (HOOKS), so a route added, dropped, or moved to another callback fails the page instead of
+// diverging from it unread. The cell carries no matcher, which for the GitHub hook is 700 characters of names: it
+// carries how many matchers an event has, which is what changes when a matcher is added or removed.
+// A matcher that is a plain list of tool names, as the build writes it (`^(?:A|B)$`), and holds no name the leaf
+// returns can match no call here, which the cell says: the route ships and nothing reaches its script. A matcher of
+// any other shape, such as the MCP patterns, is read as reachable, since no table here says which servers an install
+// connects. What the cell does not carry: the matcher text itself, a route's timeout, and its arguments, so a changed
+// matcher that keeps its count, a changed timeout, and a changed flag all pass.
+const NAME_LIST = /^\^\(\?:([A-Za-z0-9_|-]+)\)\$$/u;
+const unmatchable = (routes) => routes.every((route) => {
+  const names = NAME_LIST.exec(route.matcher ?? '')?.[1].split('|');
+  return names ? names.every((name) => !STANDARD_NAMES.includes(name)) : false;
+});
+function routeCell(routes) {
+  const counts = new Map();
+  for (const route of routes) counts.set(route.event, (counts.get(route.event) ?? 0) + 1);
+  const entries = [...counts].map(([event, count]) =>
+    `\`${event}\` on \`${OPENCODE_HOOKS[event]}\`${count > 1 ? ` (${count} matchers)` : ''}`);
+  return `${entries.join(', ')}${unmatchable(routes) ? ', no call matches' : ''}`;
 }
 
 test('the bridge can run the session start and the after-hooks of the tools the leaf names alone on OpenCode', () => {
@@ -1711,7 +1825,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
     SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
   // Each enabled script has a live observation for the scope described in its row.
   assert.deepEqual(rows.filter(row => row.verified === 'fixture only'), []);
-  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.6/u);
+  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.7/u);
   assert.match(rows.find(row => row.script === 'hook-markdown-wrap.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-tracker-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
@@ -1725,10 +1839,57 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   }
 });
 
+// The inventory the page owes every shared hook: the route this host installs for it, what the host does in its place,
+// and either the work that is left or the input the host does not supply. The route column is derived, so the page
+// cannot drift from the shipped list; the last two are prose, held to the shape a reader can act on.
+test('the OpenCode page`s Hooks table states each script`s installed route, its native equivalent, and what is left', () => {
+  const rows = hookRows(PAGE);
+  assert.deepEqual(rows.map((row) => row.script).sort(), [...new Set(GENERATED.map((route) => route.script))].sort(),
+    'one row for each script of the shipped route list');
+  for (const row of rows) {
+    const routes = GENERATED.filter((route) => route.script === row.script);
+    assert.equal(row.route, routeCell(routes), `${row.script}: the installed route`);
+    assert.equal(row.native === '—', row.runs === 'yes', `${row.script}: only a script whose route runs has no stand-in`);
+    assert.notEqual(row.native, '', `${row.script}: what the host does in its place`);
+    // A hook that never runs and has nothing in its place names the input OpenCode does not supply, in its own words:
+    // the check reads only that the cell says something is missing and names it exactly, not whether the name is right.
+    if (row.runs === 'no' && row.native === 'none') {
+      assert.match(row.why, /\bMissing (?:input|evidence)\b/u, `${row.script} names what is missing`);
+      assert.match(row.why, /`[^`]+`/u, `${row.script} names the missing input exactly`);
+    }
+  }
+  assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
+    ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
+  assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
+    ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
+});
+
+test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {
+  const route = (row) => hookRows(PAGE).find((each) => each.script === row).route;
+  const of = (script) => GENERATED.filter((each) => each.script === script);
+  assert.equal(routeCell(of('hook-stop.mjs')), route('hook-stop.mjs'));
+  const moved = of('hook-stop.mjs').map((each) => ({ ...each, event: 'SubagentStop' }));
+  assert.notEqual(routeCell(moved), route('hook-stop.mjs'), 'the same script on another event');
+  assert.notEqual(routeCell([...of('hook-bash.mjs'), { event: 'PostToolUse', matcher: '^(?:Bash)$', script: 'hook-bash.mjs' }]),
+    route('hook-bash.mjs'), 'a second route');
+  assert.notEqual(routeCell(of('hook-mcp-github.mjs').slice(0, 1)), route('hook-mcp-github.mjs'), 'a dropped matcher');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: '^(?:EnterWorktree)$' }]), '`PreToolUse` on `execute.before`, no call matches');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: '^(?:EnterWorktree|Bash)$' }]), '`PreToolUse` on `execute.before`');
+  assert.equal(routeCell([{ event: 'PreToolUse', matcher: 'mcp__.*' }]), '`PreToolUse` on `execute.before`');
+});
+
+test('the OpenCode page says what an opt-in route does and where the install makes that choice', () => {
+  const flat = sectionLines(PAGE, 'Hooks').join(' ').replace(/\s+/gu, ' ');
+  assert.match(flat, /A row marked `opt-in` registers its callback only in an install whose plugin entry carries the \[extra checks\]\(#optional-session-guards\)/u);
+  const hooks = readFileSync(path.join(REPO, 'docs/hooks.md'), 'utf8');
+  assert.match(hooks, /\[hook inventory\]\(providers\/opencode\.md#hooks\)/u, 'the shared page points at the inventory');
+});
+
 test('the hook table check fails on a missing script and on a yes row the bridge cannot run', () => {
   const rows = hookRows(PAGE.replace(/^\| `hook-stop\.mjs` .*\n/mu, ''));
   assert.notDeepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
-  const yes = hookRows(PAGE.replace('| `hook-bash.mjs` | opt-in |', '| `hook-bash.mjs` | yes |')).filter((row) => row.runs === 'yes').map((row) => row.script);
+  const bash = '| `hook-bash.mjs` | `PreToolUse` on `execute.before` |';
+  const yes = hookRows(PAGE.replace(`${bash} opt-in |`, `${bash} yes |`)).filter((row) => row.runs === 'yes').map((row) => row.script);
   assert.notDeepEqual(yes.sort(), DELIVERED);
 });
 
@@ -2108,12 +2269,16 @@ test('a child that exits 2 but never closes its pipes is read at the kill time w
   assert.deepEqual(calls[0].killed, [], 'an exited child is not killed');
 });
 
-test('a route runner that throws or rejects never drops a peer`s answer: its exit 2 still refuses, and a subagent`s call fails closed', async () => {
+test('a route runner that throws or rejects never drops a peer`s answer: its exit 2 still refuses with its own reason, a root caller`s call as much as a subagent`s', async () => {
   const routes = [{ event: 'PreToolUse', script: 'hook-a.mjs' }, { event: 'PreToolUse', script: 'hook-b.mjs' }];
   for (const broken of [() => { throw new Error('runner'); }, async () => { throw new Error('runner'); }]) {
-    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }) });
+    const traces = [];
+    const steps = (agent) => ({ select: () => ({ routes }), call: () => ({ base: ROOT, agent }), run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'peer refused' }), trace: (step, fields) => traces.push([step, fields.status]) });
+    // A caller with no agent is a root session. One guard denied this call and said why, so that denial reaches the
+    // operator whoever called: the generic startup refusal stands in only where nothing denied.
     await assert.rejects(transform('execute.before', steps(null))({}), { message: 'peer refused' });
-    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: SPAWN_REFUSAL });
+    await assert.rejects(transform('execute.before', steps('ses_child'))({}), { message: 'peer refused' });
+    assert.deepEqual(traces, [['refuse', 'hook'], ['refuse', 'hook']], 'the denial is recorded as the hook`s, not as a startup failure');
     const applied = [];
     await transform('experimental.idle', { ...steps(null), routes: undefined, run: (route) => (route.script === 'hook-a.mjs' ? broken() : { exit: 2, stderr: 'back' }), select: () => ({ routes: [{ event: 'Stop', script: 'hook-a.mjs' }, { event: 'Stop', script: 'hook-b.mjs' }] }), apply: (event, verdict) => { applied.push(verdict.reason); } })({});
     assert.deepEqual(applied, ['back']);
@@ -2209,21 +2374,29 @@ test('unsupported dispatch rewrites refuse without changing the input or exposin
   assert.equal(untouched.input, before);
 });
 
-test('a subagent`s call fails closed on a blocking route when a script does not start or the call is in code mode; the root`s runs', async () => {
-  const child = { ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } };
+// `beforeEvent`'s session is no child of any other, so its call carries no agent at all: these two cases drive
+// a caller with none through both fail-closed refusals, which must hold for it as they do for a subagent.
+const CHILD_SESSIONS = Object.freeze({ ses_child: { parentID: 'ses_main', location: { directory: SESSION_DIR } } });
+
+test('a call whose guard script does not start fails closed on a blocking route, a root session`s own as much as a subagent`s', async () => {
   for (const [name, spawn] of Object.entries({ error: fakeSpawn((made) => queueMicrotask(() => made.emit('error', ENOENT()))), throws: { spawn: () => { throw new Error('spawn failed'); }, calls: [] } })) {
-    const sub = await guardBridge(`spawn-${name}`, { spawn, context: fakeContext({ sessions: child }) });
+    const sub = await guardBridge(`spawn-${name}`, { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
     await assert.rejects(sub.fire(beforeEvent({ sessionID: 'ses_child' })), { message: SPAWN_REFUSAL }, name);
     const root = await guardBridge(`spawn-${name}-root`, { spawn });
-    assert.equal(await root.fire(beforeEvent()), undefined, `${name}: the root session's call runs`);
+    await assert.rejects(root.fire(beforeEvent()), { message: SPAWN_REFUSAL }, `${name}: the root session's call too`);
   }
+});
+
+test('a code-mode call fails closed on a blocking route, a root session`s own as much as a subagent`s, and one that is not runs', async () => {
   const spawn = fakeSpawn();
-  const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: child }) });
+  const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
   await assert.rejects(coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true })), { message: CODEMODE_REFUSAL });
   assert.equal(spawn.calls.length, 0, 'nothing is sent for it');
-  await coded.fire(beforeEvent({ codemode: true }));
+  await assert.rejects(coded.fire(beforeEvent({ codemode: true })), { message: CODEMODE_REFUSAL }, 'the root session`s code-mode call too');
+  assert.equal(spawn.calls.length, 0, 'nothing is sent for the root`s either');
   await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: false }));
-  assert.equal(spawn.calls.length, 2, 'the root`s code-mode call and the subagent`s plain call run');
+  await coded.fire(beforeEvent());
+  assert.equal(spawn.calls.length, 2, 'a call that is not in code mode still runs, the subagent`s and the root`s');
 });
 
 test('a PostToolUse answer gives no block, and its context, an exit 2`s stderr, is appended to the completed call`s result', async () => {
@@ -2428,9 +2601,12 @@ test('no callback but execute.before ever rejects: a throw in any step of the co
     }
   }
   assert.deepEqual(applied, Array(5).fill(['back', null, null]).flat(), 'a callback whose steps all work applies its verdict, and a runner that fails is a script that gave no answer');
-  // On execute.before a step that fails lets the call run, and a trace that fails keeps the refusal.
+  // On execute.before a step that fails lets the call run, and a trace that fails keeps the refusal. `run` is the one
+  // exception: a route whose runner fails is a script that did not start, and that fails closed for every caller,
+  // this one included, which carries no agent.
   const pre = { ...good, select: () => ({ routes: [{ event: 'PreToolUse', script: 'hook-x.mjs' }] }), run: () => ({ exit: 0, stdout: '' }) };
-  for (const step of ['select', 'call', 'run', 'apply']) assert.equal(await transform('execute.before', { ...pre, [step]: fails.rejects(step) })({}), undefined, step);
+  for (const step of ['select', 'call', 'apply']) assert.equal(await transform('execute.before', { ...pre, [step]: fails.rejects(step) })({}), undefined, step);
+  await assert.rejects(transform('execute.before', { ...pre, run: fails.rejects('run') })({}), { message: SPAWN_REFUSAL }, 'run rejects');
   assert.equal(await transform('execute.before', { ...pre, apply: fails.throws('apply') })({}), undefined, 'apply throws');
   await assert.rejects(transform('execute.before', { ...pre, run: () => ({ exit: 2, stderr: 'no' }) })({}), { message: 'no' });
   assert.equal(await resolving(fails.throws('one'))(), undefined);
@@ -2612,6 +2788,50 @@ test('deletion during a launch read and conflicting launches discard markers', a
     await pending;
     assert.equal(runner.briefs.has(child), false);
   }
+});
+
+// The dispatch record's source: the brief a root issued reaches its own settled idle as `dispatch_evidence`, which the
+// Stop hook records in the continuation store (lib/continuation.mjs). The parent's receipt of the child's report is the
+// child's own idle, which reaches a hook only where the child-stop guard is on.
+test('a root idle carries the brief it issued, and the child receipt needs the child-stop guard', async () => {
+  const location = { directory: SESSION_DIR };
+  const sessions = {
+    ses_root: { location, time: { created: 1 } },
+    ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' },
+  };
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const open = async (guards) => {
+    const context = fakeContext({ sessions });
+    const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+    await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
+    return { context, spawn, last: () => sent(spawn.calls.at(-1)) };
+  };
+  const dispatch = (context, prompt) => {
+    const output = { sessionID: 'ses_child', status: 'running' };
+    return context.hooks['execute.after'](shellEvent({ tool: 'subagent', id: 'call_agent',
+      input: { agent: 'general', prompt }, result: { output, metadata: output } }));
+  };
+  // The default install: root Stop alone, so the bridge keeps no child brief, and the launch is still recorded.
+  const plain = await open(GUARDS);
+  await dispatch(plain.context, 'private prose\nHandoff file: /tmp/587-one.json');
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  assert.equal(plain.last().hook_event_name, 'Stop');
+  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-one.json' });
+  assert.equal(JSON.stringify(plain.last()).includes('private prose'), false, 'the prompt itself never travels');
+  // A later brief for the same root replaces the one before it, and a prompt with no marker records none.
+  await dispatch(plain.context, 'Handoff file: /tmp/587-two.json');
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-two.json' });
+  // A child's own idle runs its start lines and no stop route in a default install, so no receipt reaches a hook there.
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
+  assert.deepEqual(plain.spawn.calls.map((call) => sent(call).hook_event_name),
+    ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart']);
+  // With the child-stop guard on, the receipt names which child reported to which root: no record is needed for it.
+  const opted = await open([...GUARDS, guard]);
+  await opted.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
+  assert.equal(opted.last().hook_event_name, 'SubagentStop');
+  assert.deepEqual([opted.last().session_id, opted.last().agent_id], ['ses_root', 'ses_child']);
+  assert.equal(Object.hasOwn(opted.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
 });
 
 test('only the original dispatch supplies markers to its verified child after resume', async () => {

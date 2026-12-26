@@ -66,11 +66,15 @@ test('reject mixed and duplicate receipts and tags in either order, even across 
   }
 });
 
+const head = letter => letter.repeat(40);
+
 function sample() {
   const roots = [], events = [], probes = new Map();
   for (const [mode, markers] of [['build', ['AMBER17', 'BLUE42']], ['aidrian-coordinator', ['JADE23', 'RED81']]]) {
     const id = `ses_root${roots.length}`;
-    roots.push({ id, mode, correlation: mode });
+    const directory = `/checkout/${roots.length}`;
+    roots.push({ id, mode, correlation: mode, directory,
+      branch: `slice-${roots.length}`, head: head('ab'[roots.length]) });
     const children = { 'aidrian-explorer': `${id}a`, 'aidrian-code-reviewer': `${id}b` };
     const base = { sessionID: id, status: 'completed' };
     for (const [target, child] of Object.entries(children)) events.push({ ...base, target, child });
@@ -81,8 +85,31 @@ function sample() {
         [mode, 'receipt', 'summary', 'receipt', path, 'read-ok'], markers);
     } });
   }
-  return { roots, events, probes };
+  const recheck = Object.fromEntries(roots.map(({ directory, branch, head }) => [directory, { branch, head }]));
+  return { roots, events, recheck, probes };
 }
+
+// Criterion 10. The key is the root's own checkout and the head its brief was verified against,
+// never which brief is newer: roots[1] is created after roots[0] and must not take its place.
+test('a newer root’s checkout or head cannot stand in for the earlier root’s', () => {
+  for (const change of [
+    ({ roots }) => { roots[0].directory = roots[1].directory; },
+    ({ roots }) => { roots[0].head = roots[1].head; },
+    ({ roots }) => { roots[0].branch = roots[1].branch; },
+    ({ roots, recheck }) => { recheck[roots[0].directory] = recheck[roots[1].directory]; },
+    ({ roots, recheck }) => { recheck[roots[0].directory].head = head('f'); },
+    ({ roots, recheck }) => { recheck[roots[0].directory].branch = 'moved'; },
+    ({ roots, recheck }) => { delete recheck[roots[1].directory]; },
+    ({ recheck }) => { recheck['/checkout/extra'] = { branch: 'slice-9', head: head('f') }; },
+    ({ roots }) => { roots[0].head = roots[0].head.toUpperCase(); },
+  ]) {
+    const result = sample();
+    const check = () => verifyOverlap(result, ['aidrian-coordinator', 'build'], result.probes);
+    check();
+    change(result);
+    assert.throws(check, assert.AssertionError);
+  }
+});
 
 test('one root cannot supply the other root’s overlap, child, compaction, or read', () => {
   for (const change of [

@@ -14,7 +14,7 @@
 //
 // output.mjs spawns each script, pinned to Node resolved to an absolute file at setup, and reads its bounded answer. A
 // script missing when its call checks it, or gone when it exits 1, is a script that does not start: its route stays
-// registered, and it refuses a subagent's call on a blocking route, while a root's runs. `setup` never throws. Only an
+// registered, and it refuses the call on a blocking route, a root session's own as much as a subagent's. `setup` never throws. Only an
 // execute.before callback rejects, for a refusal (output.mjs); every other callback resolves, and a hook that cannot
 // run leaves the call as it would be without the plugin. EVENTS includes the registered root Stop route (routes.mjs);
 // tests reach tool guards, prompt, and compaction paths through the `events` seam. Every callback that runs
@@ -56,7 +56,7 @@ import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
-import { briefFor, dropBriefs, rememberBrief } from './briefs.mjs';
+import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
@@ -122,7 +122,7 @@ async function registerAll(context, seams) {
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
-    reviewTurns: new Map(),
+    reviewTurns: new Map(), launched: new Map(),
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
   // A PreToolUse context reaches the model with its call's result, so a routed before-hook registers the after-hook too.
@@ -214,7 +214,7 @@ function takeContext(runner, event) {
 // read is a `skip` with status `routes`, and a route whose script is not on disk an `unregistered` line with status
 // `missing`; each keeps a notice. A missing script's route stays, and each call checks for the script again
 // (output.mjs run), so a script restored after setup runs without a restart; until then its call meets the script's
-// absence as a script that does not start: a blocking route refuses a subagent's call, and a record-only one records
+// absence as a script that does not start: a blocking route refuses the call, whoever made it, and a record-only one records
 // nothing.
 function routesOf(file, scripts, events, trace, notices, guards) {
   const read = readRoutes(file);
@@ -226,7 +226,7 @@ function routesOf(file, scripts, events, trace, notices, guards) {
     .map((route) => ({ ...route, file: path.join(scripts, route.script) }));
   const missing = [...new Set(routes.filter((route) => !isFile(route.file)).map((route) => route.script))];
   for (const script of missing) trace('unregistered', { script, status: 'missing' });
-  if (missing.length > 0) notices.push(`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses a subagent's call on a blocking route: ${missing.join(', ')}.`);
+  if (missing.length > 0) notices.push(`aidrian's hook scripts not on disk at setup run nothing until restored, as each call checks again, and a script missing when its call checks it, or gone when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's: ${missing.join(', ')}.`);
   return routes;
 }
 
@@ -284,8 +284,9 @@ function toolSteps(runner, hook, given) {
       const call = await callOf(runner, { blocking, name, event, info });
       if (call.skip) return skipped(runner, routes, call);
       if (!blocking && event.tool === 'shell') runner.observeShellCall?.(call);
-      if (runner.briefs && !blocking && name === 'Agent' && event.tool === 'subagent') {
-        await rememberBrief(runner, call).catch(() => {});
+      if (!blocking && name === 'Agent' && event.tool === 'subagent') {
+        noteLaunch(runner, call, CONTEXTS_MAX);
+        if (runner.briefs) await rememberBrief(runner, call).catch(() => {});
       }
       return { ...call, payload: (route) => toolPayload(runner.context, route, call) };
     },
@@ -335,6 +336,10 @@ function idleSteps(runner, hook) {
         runner.reviewTurns.set(sessionID, dispatch.turn);
         review.review_evidence = dispatch.evidence;
       }
+      // The brief this root issued, for the Stop hook to record in the continuation store, which outlives this process.
+      // It is supplied on every settled root idle: the record, not this map, keeps the session from hearing it twice.
+      const launch = measure ? launchOf(runner, sessionID) : null;
+      if (launch) review.dispatch_evidence = launch;
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher, childTokens: who.childTokens };
       const brief = who.agent ? briefFor(runner, who) : {};
@@ -370,6 +375,7 @@ function listen(runner) {
     runner.stops.delete(sessionID);
     runner.reviewTurns.delete(sessionID);
     runner.starts.delete(sessionID);
+    // dropBriefs clears this session's own launch record too.
     dropBriefs(runner, sessionID);
     forgetSession(runner, sessionID);
   });

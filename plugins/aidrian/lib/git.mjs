@@ -158,6 +158,23 @@ function startGit(args, cwd, options, env) {
   return result;
 }
 
+// Whether `result` is git saying there is nothing of that name, such as a ref it does not hold or a setting that is not
+// set: the status is git's answer, and 1 with nothing on stdout is the answer it gives for a name it has nothing for.
+// A read that never finished answers with a null status (runGit above), and any other status is a question git did not
+// answer, which a caller must never read as absence (test-changed.mjs changeBase, rules/push-first.mjs remoteCopy).
+// Only the status says which: stderr carries git's own diagnostics and, with `GIT_TRACE` or one of its relatives set,
+// a line for every call it makes, so a quiet stderr is no part of the answer.
+// The limit that comes with reading the status alone: every state git answers for this way counts as the name holding
+// nothing, and more than one is a state of the repository rather than a name it lacks. A ref git reports as broken, one
+// whose file holds no commit id or a dangling symref, is one it says so about; a ref file, or a folder on the way to it
+// below `.git/refs`, that this process may not read is one it says nothing about at all, and `.git/refs` itself
+// unreadable is not, since the repository is then not found and git answers 128. No answer separates them: `rev-parse`
+// and `show-ref --verify` both answer for each exactly as they answer for a name the repository does not hold, and a
+// probe for the ref's file would be wrong wherever the refs are not files, as reftable storage leaves them.
+export function saidNone({ status, stdout = '' }) {
+  return status === 1 && String(stdout).trim() === '';
+}
+
 // The files of commit `rev`, or with none the tracked files of the working copy, that match `pathspec` under `cwd` and hold
 // the string `text`, as paths from `cwd`, or null when git fails; 1 is git saying there are none.
 export function filesHolding(text, pathspec, cwd, rev, options) {

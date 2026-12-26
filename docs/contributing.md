@@ -53,9 +53,20 @@ or bare `node scripts/run-tests.mjs` is refused while the pushed branch lacks a 
 With `env -C`, write a literal absolute path: a run in a variable's folder supports no line.
 `npm test -- <files>` runs only those files, and push first leaves it alone. `testing.changedAlso` names the tests
 that read a whole folder, so no changed file's name leads to them. `testing.changedLimit` is 40: when a change touches
-more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest. The ones the change edits and the `changedAlso` ones count
-toward the 40 and are always kept, even past it. A file not named as a test is always kept and does not count. Where CI does not run the whole suite on the push, such as on a branch with no pull request or a pull request with a
-merge conflict, run `aidrian test changed --all`. `requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config.
+more test files than that, `aidrian test changed` keeps the closest 40 and leaves out the rest, and says how
+many it left and that `--all` runs them: in the run line on stdout, and on stderr under `--list`, whose stdout is the
+file list alone. It names each of them too, one per line, in a block on stderr in both forms, so a capped run says
+which test it did not exercise and never stands as evidence for one it left out.
+The ones the change edits and the `changedAlso` ones count toward the 40 and are always kept, even past it,
+and so are the ones of the change the unpushed part also selects, so the 40 are never spent on an already-pushed commit's
+tests ahead of the next push's.
+A file not named as a test is always kept and does not count. Where CI does not run the whole suite on the push, such as on a branch with no pull request or a pull request with a
+merge conflict, run `aidrian test changed --all`.
+`requires.aidrian` asks for 0.168.0, the first release that reads the limit; an older installed plugin rejects the config,
+so a session on one sees this command fail on the config rather than run, and updates the plugin before trusting it.
+With no `--base`, the change is the checkout's net difference from where the branch left `origin/main`, so a commit it
+already pushed counts, while a file one commit edited and a later one restored does not, with `--all` either.
+Each run names the commit it compared against: pass `--base` only for a change against something else.
 
 `npm test` and `npm run check` run the suite through `scripts/run-tests.mjs`, which runs `node --test` with its arguments
 and passes the runner's output through. After the run it prints on stderr the ten test files that took the most time,
@@ -137,8 +148,18 @@ A test that does not test the deadline itself gives the code the time the test s
   "at once" is no wait at all.
 - A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
   `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
+- A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
+  Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
+  and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails
+  for a busy machine and passes for an idle one on the same code (`HANG_STOP` in `test/guard-budget.test.mjs`).
+  `node --import test/fixtures/slow-start.mjs <hook>` with `SLOW_START_MS` blocks a hook's start for that long, which is
+  how a loaded machine's slow start is reproduced; it spends no processor time, so a processor-time bound measures the
+  same work with it as without.
 
 A test of the deadline itself keeps the real clock, and no production deadline changes for a test.
+A hook's own answer time is wall clock, so no test bounds it: what says a hook answers inside the host's timeout is its
+deadline ending inside that timeout, checked against `hooks.json`, and the work it does before the deadline, bounded in
+processor time.
 
 ## Hooks in the test's process
 
@@ -368,6 +389,7 @@ as `aidrian`'s does in a clone with no tags. Tag the commit that set the version
 
 ## Not included
 
-- Tool guards on [OpenCode](providers/opencode.md#limits) and trackers other than Linear. The OpenCode root Stop
-  hook can request another turn. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) says what each needs.
+- Trackers other than Linear. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) says what each needs.
+- Tool guards on [OpenCode](providers/opencode.md#limits) by default: the root Stop hook can request another turn, and the
+  plugin option `sessionGuards: true` adds the tool gates and child Stop ([optional session guards](providers/opencode.md#optional-session-guards)).
 - A band for Codex: the optional Claude mod, `aidrian-mod`, is a Claude Code mod alone.

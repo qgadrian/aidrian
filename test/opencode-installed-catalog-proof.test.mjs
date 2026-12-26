@@ -14,9 +14,9 @@ const entries = catalog('/copy');
 const offered = entries.filter(entry => entry.base && !attended.includes(entry.id));
 const missing = entries.find(entry => !entry.base);
 
-test('only two loads need attended limits before the complete shared body', () => {
-  assert.deepEqual([offered.length, attended.length, unavailableSkills.length], [29, 6, 5]);
-  for (const id of ['persona-audit-triage', 'skill-writer']) {
+test('only the limited loads need attended limits before the complete shared body', () => {
+  assert.deepEqual([offered.length, attended.length, limited.length, unavailableSkills.length], [29, 10, 6, 1]);
+  for (const id of limited) {
     const entry = entries.find(item => item.id === id);
     const { content, base } = entry;
     const load = text => loaded(`<skill_content name="${id}">\n# Skill: ${id}\n\n${text}\n\nBase directory for this skill: ${base}\n`, entry);
@@ -89,8 +89,8 @@ function fakeCatalog(lines, started) {
     // Each load of a restricted skill carries the installer's notice; a project override replaces it.
     const refs = override ? [] : [['knowledge', 'references/code-style.md'], ['skill-writer', 'references/checklist.md']];
     assert.equal(project.expectedSteps, ids.length + refs.length + 1);
-    // 35 loads, two reference reads and the initial guidance; three overrides and five missing IDs.
-    assert.equal(project.expectedSteps, override ? 9 : 38);
+    // 37 loads, two reference reads and the initial guidance; five overrides and three missing IDs.
+    assert.equal(project.expectedSteps, override ? 9 : 42);
     for (const [step, id] of ids.entries()) {
       assert.deepEqual(project.call({ messages }, step), ['skill', { id }]);
       const { content, base, override: local } = expected.find(entry => entry.id === id);
@@ -144,12 +144,18 @@ test('initial guidance rejects a leaked manual description or body outside the s
   assert.throws(() => guidance([...list, opening], entries));
   for (const { id, description, content } of entries.filter(entry => attended.includes(entry.id))) {
     for (const leak of [description, content, `<id>${id}</id>`]) {
-      assert.throws(() => guidance([...list, `extra: ${leak}`], entries), { message: id });
+      // A leaked body can carry another attended ID: pr-merge-when-green's steps name pr-auto-merge. The check then
+      // names whichever it reaches first, so every leak is still rejected, and the ID it names is one the leak carries.
+      assert.throws(() => guidance([...list, `extra: ${leak}`], entries), error => {
+        assert.ok(attended.includes(error.message), `${id}: ${error.message}`);
+        assert.ok(error.message === id || leak.includes(error.message), `${id}: ${error.message}`);
+        return true;
+      });
     }
   }
 });
 
-for (const id of ['persona-audit-triage', 'skill-writer']) {
+for (const id of limited) {
   test(`initial guidance rejects standalone ${id} even outside the catalog unless overridden`, () => {
     const list = offered.map(item);
     for (const text of [`Load ${id} by ID`, `\t${id}\n`, `aidrian:${id}.`, id]) {

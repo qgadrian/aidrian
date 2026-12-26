@@ -69,23 +69,23 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 
 ## 1. Wait for a verdict
 
-Before the first poll, compute the deadline once from `--cap`, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass that
-same number to every call. One shell call polls every 30 seconds for up to 10 minutes, or to the deadline when sooner;
-give it an 11-minute timeout. It ties the verdict to one commit:
+Compute the deadline once, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass it to every call.
+`aidrian pr checks` waits and reports the head its verdict is about, so nothing here reads a head. `<head>` is step 0's
+`headRefOid`: it is checked for shape before any gh call, and no other commit gets a verdict. One call waits 10 minutes
+at most, or to the deadline:
 
 ```bash
-head=$(gh pr view <n> --repo <owner>/<repo> --json headRefOid -q .headRefOid)
-end=$(( $(date +%s) + 600 )); [ "$end" -gt <deadline> ] && end=<deadline>
-until aidrian pr checks <n> -R <owner>/<repo>; code=$?; [ "$code" -ne 2 ] || [ "$(date +%s)" -ge "$end" ]; do sleep 30; done
-echo "exit $code head $head now $(gh pr view <n> --repo <owner>/<repo> --json headRefOid -q .headRefOid)"
+secs=$(( <deadline> - $(date +%s) )); [ "$secs" -gt 600 ] && secs=600; [ "$secs" -gt 0 ] || { echo "past the deadline"; exit; }
+aidrian pr checks <n> -R <owner>/<repo> --head <head> --wait --timeout-sec "$secs"
+echo "exit $?"
 ```
 
 | Exit | Verdict | Next |
 | --- | --- | --- |
-| 0 | `ready` | step 2 with `<sha>`, the `head` value, when `now` is the same; when it differs, run the call again, at most 3 times, then stop: the branch is still moving |
+| 0 | `ready` | step 2 with `<sha>`, the `head` the command printed |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
-| 3 | error | stop with the error |
+| 3 | error | `the head moved while the checks were read`: run the call again, at most 3 times, then stop: the branch is still moving; any other error, a head it could not read included: stop with it, never as a moved head |
 
 ## 2. Merge
 

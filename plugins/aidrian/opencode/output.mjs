@@ -6,8 +6,8 @@
 // request's `system`.
 //
 // Only execute.before rejects: an unidentified tool before route selection, a hook's block, two different rewrites of the
-// input, an unsupported subagent rewrite, and the two fail-closed refusals of a subagent's call, a script that did not start, one not on disk included,
-// and a call made in code mode. OpenCode 2.4.1's plugin adapter turns that rejection into a `Tool.Error` whose message
+// input, an unsupported subagent rewrite, and the two fail-closed refusals, which hold for every caller, a root session's
+// own call as much as a subagent's: a script that did not start, one not on disk included, and a call made in code mode. OpenCode 2.4.1's plugin adapter turns that rejection into a `Tool.Error` whose message
 // is the error's (`toolError` in @opencode/plugin's promise adapter), which fails that call alone, so the bridge
 // rejects with a plain Error and imports nothing of OpenCode's. Every other callback resolves whatever its steps do, and so does an
 // execute.before callback whose own steps fail: a bridge crash lets the call run, as a hook error does on Claude Code.
@@ -33,9 +33,11 @@ export const BLOCKING_HOOK = 'execute.before';
 // answer is read as an overflow (readHookResult), which carries no text and never turns an exit 2 into an allow.
 export const CAPTURE_BYTES = 256 * 1024;
 
-// The fail-closed refusals of a subagent's call on a blocking route.
-export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so a subagent\'s call does not run.';
-export const CODEMODE_REFUSAL = 'No recorded OpenCode session shows aidrian\'s hooks reading a code-mode call as they read a direct one, so a subagent\'s code-mode call does not run.';
+// The fail-closed refusals of a call on a blocking route, which hold whoever made it: a check that cannot run is never
+// read as an allow, and a root session, which carries no agent, is refused as a subagent is. SPAWN_REFUSAL is the
+// reason for a call no guard denied in words: a peer guard's own denial comes first where there is one.
+export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so the call does not run.';
+export const CODEMODE_REFUSAL = 'No recorded OpenCode session shows aidrian\'s hooks reading a code-mode call as they read a direct one, so a code-mode call does not run.';
 
 // Whether `file` is a file on disk now.
 export const isFile = (file) => {
@@ -80,7 +82,7 @@ export function capture(stream, bound = CAPTURE_BYTES) {
 // Runs `route`'s script on `call` with `runner`'s spawn, Node, environment, and trace, in the session's folder, and
 // resolves its answer once it closes: { exit, signal, stdout, stderr, overflow }, or { failed: true } when it does not
 // start, Node gone since setup included, which ends this call alone. A script missing when its call checks it, or gone
-// when it exits 1, is one that does not start, traced `missing`, so it refuses a subagent's call on a blocking route:
+// when it exits 1, is one that does not start, traced `missing`, so it refuses the call on a blocking route:
 // Node exits 1 on a missing script, which would read as a hook error and let that call run. Once `ms`, counted from
 // its spawn, ends, a script that has not exited is killed, and its answer is a signal's; one that exited is read with
 // what it wrote.
@@ -278,10 +280,13 @@ async function answer(steps, event, blocking) {
     if (routes.length === 0) return null;
     const call = await steps.call(event, selected);
     if (!call || call.skip) return null;
-    const subagent = typeof call.agent === 'string';
-    if (blocking && subagent && event?.codemode === true) return { refusal: { status: 'codemode', reason: CODEMODE_REFUSAL } };
+    // Neither refusal reads `call.agent`: a root session carries none, and a gate that skipped it would leave the one
+    // caller that merges unguarded.
+    if (blocking && event?.codemode === true) return { refusal: { status: 'codemode', reason: CODEMODE_REFUSAL } };
     const { verdict, blocked, failed } = await answered(routes, (route) => steps.run(route, call));
-    if (blocking && subagent && failed) return { refusal: { status: 'spawn', reason: SPAWN_REFUSAL } };
+    // A call can match several guards. Where one of them denied it, that denial names the policy and what to do about
+    // it, so it is what the caller is told; the startup refusal stands in only where nothing denied. Both fail closed.
+    if (blocking && failed && !verdict.block) return { refusal: { status: 'spawn', reason: SPAWN_REFUSAL } };
     return { verdict, call, blocked };
   } catch {
     return null;

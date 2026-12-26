@@ -34,6 +34,7 @@
 // that lists a route; the agent gate hook loads it on every host, through lib/handoff-guard.mjs, for baseBranchConfig.
 
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -880,17 +881,41 @@ export const CLEAR_STEP = 100;
 // SessionStart after a clear: the ready marker of the host process `hostPid`, claimed, or null. While any session of
 // the store has a `clear` marker armed, the session end that would promote it may not have run yet, so it looks again
 // every CLEAR_STEP, at most CLEAR_WAIT / CLEAR_STEP times more: a count of looks, so a clock set back cannot stretch the
-// wait past the host's timeout. With no armed or ready file at all it returns after one listing. Each look takes the
+// wait past the host's timeout. With no armed or ready file at all it answers after one listing: null when the store
+// truly holds none, and `{ unreadable }`, which deliverCleared turns into a banner, when the listing failed instead
+// (unreadableStore). A refused store, one openStore would keep no marker in, and a host that names no process for the
+// hook are null: no session ever armed a continuation there, so there is none to miss. Each look takes the
 // time afresh for the store's windows, which are strict to the millisecond.
 export async function takeCleared(store, hostPid) {
   if (store.refused || hostPid === null) return null;
   for (let look = 0; ; look += 1) {
     // Read before the take: a session end writes its ready marker before it deletes the armed one.
     const { listed, armed } = clearPending(store, { now: Date.now() });
-    if (!listed) return null;
+    if (!listed) {
+      const unreadable = unreadableStore(store);
+      return unreadable === null ? null : { unreadable };
+    }
     const marker = takeReady(store, { hostPid });
     if (marker || !armed || look >= CLEAR_WAIT / CLEAR_STEP) return marker;
     await sleep(CLEAR_STEP);
+  }
+}
+
+// Why a listing of the store that named no marker at all was a read that failed, or null when it was a store that holds
+// none. Both answer with the same empty listing (lib/handoff-markers.mjs listStore, whose reader answers none for a
+// folder it cannot open), and a resume skipped in silence cannot be told from a session that was never armed one, so the
+// two are told apart by opening the folder once more, asked only after such a listing: a folder that is not there is the
+// store of a project where no session has armed a continuation yet, and every other failure, such as a folder this user
+// may enter and write but not read, is a read that failed while a ready marker may be waiting in it. The path is named
+// only when it is plain text, as the banner prints this sentence.
+function unreadableStore(store) {
+  try {
+    readdirSync(store.dir);
+    return null;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    const named = hasControl(store.dir) ? 'the continuation store' : `the continuation store ${store.dir}`;
+    return `${named} could not be read (${typeof error?.code === 'string' ? error.code : 'unknown'})`;
   }
 }
 
@@ -900,7 +925,11 @@ export async function takeCleared(store, hostPid) {
 // `session`, the new one, is written, and `context` is the continuation. Nothing of either comes from the brief's text,
 // and its path is the real one the check resolved, never the marker's own spelling, and is printed only when it holds
 // no control character; otherwise the banner names the slug alone.
+// A `marker` takeCleared answered `{ unreadable }` with is no marker: the store could not be read, so whether a brief
+// was armed for this session cannot be told. It loads no continuation and says so, rather than letting the session
+// start as a fresh one, which is what a store that truly holds none looks like.
 export function deliverCleared(store, marker, session, { now = Date.now() } = {}) {
+  if (typeof marker?.unreadable === 'string') return unreadableBanner(store, marker.unreadable);
   sweep(store, now);
   const found = readContainedBrief(store, marker.brief);
   // Checked first: every other problem names the folder, and a path is printed only when it is plain text.
@@ -920,6 +949,18 @@ export function deliverCleared(store, marker, session, { now = Date.now() } = {}
   return {
     systemMessage: `Continuing from the handoff brief ${marker.slug}, ${found.path}: send any message to resume.`,
     context: continuationContext({ marker: { ...marker, brief: found.path }, maxChain: store.maxChain, source: 'clear' }),
+  };
+}
+
+// The banner of a session start whose store could not be read, for the reason `why`: no continuation is loaded, and
+// the session is told where an armed brief would be, so a resume is not skipped in silence. The handoffs folder is
+// named only when its path is plain text.
+function unreadableBanner(store, why) {
+  const folder = hasControl(store.handoffs) ? 'the handoffs folder of this project\'s state folder' : store.handoffs;
+  return {
+    systemMessage: `${why}, so whether an earlier session armed a handoff continuation for this one cannot be told, and none was loaded: ` +
+      `before any fresh work, look in ${folder} for a brief of that work, and resume it with the session-continue skill.`,
+    context: null,
   };
 }
 

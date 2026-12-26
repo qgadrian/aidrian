@@ -304,8 +304,11 @@ worktree and clone of the project. Every write is a temporary file and a rename.
 or a brief another user owns, a marker of the wrong shape, and a time outside its window, in the past or the future.
 A store whose state, handoffs, or store folder another user owns, or every user may write, is neither written nor read,
 where the system has user ids (not on Windows, where Node reports every writable folder as writable by others);
-a folder its group may write passes, since a umask of 002 is common. A sweep deletes the armed, ready, taken, started, and
-stamp files after 24 hours, and the chain floors, the kept briefs of the background route, and the records of the task
+a folder its group may write passes, since a umask of 002 is common.
+The store also holds the record of the formal workflow obligations a session was already told about
+([the continuation object](hooks.md#the-continuation-object)).
+A sweep deletes the armed, ready, taken, started, review, and stamp files after 24 hours,
+and the chain floors, the kept briefs of the background route, and the records of the task
 worktrees `aidrian worktree new` made in a session ([agent gates](hooks.md#agent-gates)) after 30 days.
 
 ### When claim cleanup is deferred
@@ -468,7 +471,8 @@ judged.
 4. The session the clear starts takes the ready continuation of its own host process, ended at most 10 seconds before.
    A session in another terminal runs under another host process, so it never takes it. While a `clear` continuation
    is armed but none is ready yet, the hook looks again every 100 ms for at most 600 ms, for a session end that has
-   not finished; a plain clear pays one directory listing. Taking renames the marker to `taken-<session>.json`.
+   not finished; a plain clear pays one directory listing, and a second only when that listing names no marker at
+   all, to tell a store with no continuation from one it could not read. Taking renames the marker to `taken-<session>.json`.
    This receipt cannot deliver again. It blocks another continuation from the old session for 24 hours after
    the clear. A ready marker nobody took stops blocking after its 10-second delivery window.
 5. It holds the brief to the gate's checks again and to the sha256 it armed. When they pass, it records the chain
@@ -485,7 +489,13 @@ Limits:
   background job, and scheduled or loop run in its first step, before it writes the brief and runs the gate.
 - The Human types two things: the clear command and one message.
 - A store inside a checkout of the repository delivers nothing, and the gate's `fallback:` line says so.
-- A hook that cannot read the store lets the session start as it would without one: the Human resumes by hand.
+- A listing of the store that names no marker at all is a store that holds no continuation only when its folder is not
+  there. When the folder is there and cannot be listed, as one this user may enter and write but not read, the start
+  delivers nothing, claims nothing, and shows a banner that says the store could not be read and where to look for a
+  brief: a start that read nothing looks the same as a fresh one, so it must never pass for one. The ready marker stays
+  for the next start that can read it.
+- A failure before that, such as a store the hook cannot open at all, costs the delivery alone: the session starts with
+  its plain start lines, and the Human resumes by hand.
 
 ### The background route
 

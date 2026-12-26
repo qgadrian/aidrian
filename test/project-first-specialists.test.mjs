@@ -1,14 +1,77 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { parse as parseToml } from 'smol-toml';
+import { CODEX_AGENTS, NO_SUBSTITUTE, PREFIX } from '../scripts/build.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { packagedRival, requiredSkill, rival, verifySelection } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const read = (file) => readFileSync(new URL(`../plugins/aidrian/${file}`, import.meta.url), 'utf8');
+
+// A prompt shows what a model was told; only a dispatch shows which role ran. The live probe records one
+// entry a dispatch, so this holds the verifier that reads those entries to the selection itself.
+const selection = () => ({
+  dispatches: [
+    { requested: rival, sessionID: 'ses_child1', parent: 'root', reached: rival, foreign: false },
+    { requested: packagedRival, sessionID: 'ses_child2', parent: 'root', reached: packagedRival, foreign: false },
+  ],
+  skill: { id: requiredSkill, root: 'loaded', child: 'rejected' },
+});
+
+test('the dispatch records prove which role each name reached, and the project role is never stood in for', () => {
+  verifySelection('2.6.7', selection());
+  const mutations = [
+    // The packaged role answered the project role's own dispatch.
+    [records => { records.dispatches[0].reached = packagedRival; }, /reached aidrian-code-reviewer/],
+    // The name resolved to no exported role at all, so a host default ran the task.
+    [records => { records.dispatches[1].reached = null; }, /reached no exported role/],
+    // Both prompts reached one child, so the record cannot say which role ran.
+    [records => { records.dispatches[0].foreign = true; }, /rival role's prompt also reached/],
+    // One child answered both dispatches, so the second name selected nothing.
+    [records => { records.dispatches[1].sessionID = records.dispatches[0].sessionID; }, /separate child session per dispatch/],
+    // The root did the work itself instead of dispatching.
+    [records => { records.dispatches[0].parent = null; }, /expected a child of the root session/],
+    // Only one role was dispatched, so no selection was put to the host.
+    [records => records.dispatches.pop(), /one record per dispatch/],
+    // The required skill is not reachable here, which the finding must name by its ID.
+    [records => { records.skill.root = 'missing'; }, /knowledge: unreachable on this host/],
+    // The unattended project role loaded a required skill it may only ask for.
+    [records => { records.skill.child = 'loaded'; }, /knowledge: the unattended project role must not load/],
+  ];
+  for (const [mutate, message] of mutations) {
+    const records = selection();
+    mutate(records);
+    assert.throws(() => verifySelection('2.6.7', records), message);
+  }
+  for (const version of ['2.6', '1.9.9', '3.0.0']) assert.throws(() => verifySelection(version, selection()), assert.AssertionError);
+});
 
 test('OpenCode maps only plugin owners selected by the shared agent rule', () => {
   const prompt = read('opencode/agents/aidrian-orchestrator.md');
   assert.doesNotMatch(prompt, /Use these OpenCode agent IDs:/);
   assert.match(prompt, /Keep project agent IDs unchanged\. Only when the `knowledge` skill's agent rule selects a plugin agent, .*`aidrian-backend-developer`/);
+});
+
+// The ID list is the one place a prompt offers a packaged ID for a surface a project role owns, so the
+// no-substitution rule is asserted on the text each host loads, not on the generator's inputs.
+test('every host prompt that maps plugin IDs refuses to stand one in for a missing project role', () => {
+  const codex = Object.fromEntries(readdirSync(CODEX_AGENTS).map((file) =>
+    [path.basename(file, '.toml'), parseToml(readFileSync(path.join(CODEX_AGENTS, file), 'utf8')).developer_instructions]));
+  const opencode = Object.fromEntries(Object.entries(readCatalog()).map(([id, { system }]) => [id, system]));
+  const mapping = { opencode: /Only when the `knowledge` skill's agent rule selects a plugin agent, use its OpenCode ID: `aidrian-/,
+    codex: /Spawn them by those names; any other agent named below is the project's own\./ };
+  const listed = {};
+  for (const [host, prompts] of Object.entries({ opencode, codex })) {
+    listed[host] = Object.keys(prompts).filter((id) => mapping[host].test(prompts[id])).toSorted();
+    assert.ok(listed[host].includes(`${PREFIX}orchestrator`), `${host} maps IDs for the orchestrator`);
+    for (const id of listed[host]) assert.ok(prompts[id].includes(NO_SUBSTITUTE), `${host} ${id}: no substitution rule`);
+    for (const id of Object.keys(prompts)) {
+      if (!listed[host].includes(id)) assert.ok(!prompts[id].includes(NO_SUBSTITUTE), `${host} ${id}: rule without an ID list`);
+    }
+  }
+  assert.deepEqual(listed.codex, listed.opencode, 'both hosts map IDs for the same agents');
 });
 
 test('issue and local plan phase zero share the named agent check before dependent work', () => {

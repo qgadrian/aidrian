@@ -940,3 +940,77 @@ test('every worktree of a repository shares one inbox, and two processes appendi
   assert.equal((await rows())[0].branch, 'task');
   assert.match((await run(['list'])).stdout, /from the worktree/);
 });
+
+// A row whose id fails the shape is refused by `fold`, which is right and stays exactly as strict: it is what keeps an
+// id that could carry shell syntax out of every listing and out of the one substitution the OpenCode body makes. What
+// was wrong is the volume. This is the one store whose purpose is that a problem is not lost, and other projects write
+// into it, so a row vanishing from every count without a word is the wrong failure for it. `readRows` already counts
+// lines it could not parse and returns the count; refused rows are counted the same way and surfaced, as a count and
+// never as a per-row error. At zero today it costs nothing and makes a future non-zero visible instead of invisible.
+test('fold counts the rows it refuses, so a refused row is not lost in silence', () => {
+  const at = '2026-01-01T00:00:00.000Z';
+  const row = (id) => ({ event: 'add', id, at, tier: 'P1', kind: 'bug', target: 'plugin', note: 'n', evidence: 'e' });
+  const clean = fold([row('aaaa0001'), row('aaaa0002')]);
+  assert.equal(clean.refused, 0, 'nothing refused, and the count says so rather than being absent');
+  assert.equal(clean.lessons.length, 2);
+  const mixed = fold([row('aaaa0001'), row('a; rm -rf ~'), row('$(id)'), row('../escape'), row('-rf')]);
+  assert.equal(mixed.refused, 4, 'every refused row is counted');
+  assert.deepEqual(mixed.lessons.map((lesson) => lesson.id), ['aaaa0001'], 'and none of them became a lesson');
+  // Rows of one lesson refused together count once each, not once per lesson: the count is of rows.
+  assert.equal(fold([row('$(id)'), { event: 'resolve', id: '$(id)', at, outcome: 'rejected', link: 'x' }]).refused, 2);
+  // A row with no id, or an empty one, is a structurally incomplete row and not a refused id: it is skipped as before
+  // and not counted, because the count's line says an id was refused and that would be false of it. The listing case
+  // below appends exactly those, and they must leave the count at zero.
+  assert.equal(fold([row('aaaa0001'), { event: 'add', at, note: 'n' }, { ...row(''), id: '' }, { event: 'add', id: 7, at }]).refused, 0,
+    'an idless row is skipped, not reported as a refused id');
+});
+
+test('the refused count reaches the reader, in stats and in the listing', async (t) => {
+  const fx = setup(t);
+  await fx.add('kept');
+  // A row another project could have written, appended behind the one the command made.
+  appendFileSync(await fx.inbox(), `${JSON.stringify({
+    event: 'add', id: 'a; rm -rf ~', at: at(1), tier: 'P1', kind: 'bug', target: 'plugin', note: 'refused', evidence: 'e',
+  })}\n`);
+  const stats = await fx.run(['stats']);
+  assert.equal(stats.status, 0, stats.stderr);
+  assert.match(stats.stdout, /1 row refused/u, 'the stats say how many rows were refused');
+  assert.equal((await fx.json(['stats'])).refused, 1, 'and the machine form carries the count');
+  const list = await fx.run(['list']);
+  assert.equal(list.status, 0, list.stderr);
+  assert.match(list.stdout, /1 row refused/u, 'the listing says so too');
+  // The count is all that is said: a refused row's own contents are never echoed, since another project wrote them.
+  for (const output of [stats.stdout, list.stdout, JSON.stringify(await fx.json(['stats']))]) {
+    assert.doesNotMatch(output, /rm -rf/u, 'a refused row is counted, never quoted');
+  }
+  // And a clean inbox says nothing about refusals, so the line is a signal rather than noise.
+  const clean = setup(t);
+  await clean.add('only this');
+  assert.doesNotMatch((await clean.run(['stats'])).stdout, /refused/u, 'nothing refused, nothing said');
+});
+
+// The guarantee every id-bearing command rests on is that `fold` is the only thing turning stored rows into lessons.
+// That was asserted in a comment and nowhere else, and the mistake this slice made twice was checking a property where
+// it is produced rather than where it is consumed - so the chokepoint is checked mechanically here. A module that reads
+// the store's rows and does not fold them has a path to an id the shape never saw.
+test('nothing outside lesson-inbox.mjs reads the store rows without folding them', () => {
+  const lib = path.resolve(import.meta.dirname, '../plugins/aidrian/lib');
+  const files = readdirSync(lib).filter((name) => name.endsWith('.mjs'));
+  // Only the modules that touch this store: a reader of the dispatch log or the session rows is another store's.
+  const touching = files.filter((name) => name !== 'lesson-inbox.mjs'
+    && /from '\.\/lesson-inbox\.mjs'/u.test(readFileSync(path.join(lib, name), 'utf8')));
+  assert.ok(touching.includes('lesson-cli.mjs'), 'the command module is among them, so the scan reaches a real reader');
+  for (const name of touching) {
+    const text = readFileSync(path.join(lib, name), 'utf8');
+    const reads = [...text.matchAll(/(.{0,6})readRows\(/gu)];
+    for (const [, before] of reads) {
+      assert.match(before, /fold\($/u, `${name} reads the store's rows without folding them`);
+    }
+  }
+  // Non-vacuous: there are reads to find, and the pattern rejects a bare one.
+  const bare = [...`const { rows } = readRows(file);`.matchAll(/(.{0,6})readRows\(/gu)];
+  assert.equal(bare.length, 1);
+  assert.doesNotMatch(bare[0][1], /fold\($/u, 'an unfolded read is recognised as one');
+  assert.ok([...readFileSync(path.join(lib, 'lesson-cli.mjs'), 'utf8').matchAll(/readRows\(/gu)].length >= 5,
+    'the command module really makes several reads, so the loop is not empty');
+});

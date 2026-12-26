@@ -62,12 +62,15 @@ export function installFixture(dir) {
   const operator = Buffer.from('{\n  "agents": {}\n}\n');
   mkdirSync(root, { recursive: true });
   writeFileSync(config, operator, { flag: 'wx' });
+  const row = (id, action) => action === 'preserve'
+    ? { id, action, reason: 'edited', path: join(folder, `${id}.md`) }
+    : { id, action };
   function check(operation, apply, first, second) {
     const flags = apply ? ['--apply'] : [];
     const args = [cli, ...flags, operation, coordinator, explorer];
     const output = execFileSync(process.execPath, args, { cwd: dir, env, timeout: 10000 });
     assert.deepEqual(JSON.parse(output), { root, apply, roles: [
-      { id: coordinator, action: first }, { id: explorer, action: second },
+      row(coordinator, first), row(explorer, second),
     ] });
     assert.deepEqual(readFileSync(config), operator);
   }

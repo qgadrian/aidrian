@@ -70,6 +70,16 @@ The read-only preamble asks the role to avoid direct edits. Each agent denying c
 the line `You are read-only: do not create or edit files, and run only commands that change nothing.`
 This still permits commands that change nothing. No corresponding per-role restriction prevents delegation.
 
+## Named agents in the body
+
+A body that names another plugin agent in backticks, such as `` `explorer` ``, gets a generated line on the hosts that
+rename them: Codex maps each to `aidrian-<name>`, OpenCode to its agent ID, and both say that any other agent the body
+names is the project's own, kept under its own name. The same line carries `NO_SUBSTITUTE` from `scripts/build.mjs`:
+a named agent the host does not offer is a blocker to report, never a reason to dispatch another in its place.
+Claude Code gets no such line, because it renames nothing and so lists no ID beside a project role's name;
+there the `knowledge` skill's agent rule states it alone. `test/project-first-specialists.test.mjs` holds the rule
+against the prompt each host loads, the OpenCode catalog and the Codex roles' `developer_instructions`.
+
 ## Provider files
 
 Each `providers/<provider>.json` maps an agent name to that host's fields.
@@ -110,7 +120,11 @@ Each field merges on its own, and the most specific value wins:
    the source's `deny` tools, then the `"*"` defaults, each once ([Claude Code tools](#claude-code-tools)).
    OpenCode appends the source's `deny` and read-only rules after provider permissions because the last matching rule wins.
 4. Project [model settings](config.md#models), overridden by `.aidrian.local.json`, apply to new Claude Code
-   sessions and to Codex roles after reinstallation. OpenCode does not yet read these settings at runtime.
+   sessions and to Codex roles after reinstallation. OpenCode's installed agents take neither file: `scripts/opencode-project-agents.mjs`
+   prints the team's `models.opencode.agents` choices into definitions a person copies into OpenCode's settings
+   ([project model defaults](providers/opencode.md#project-model-defaults)), and with the `orchestration: true` plugin option the
+   cockpit reads both files to assign a role's model and effort at a coordinated launch
+   ([coordinated sessions](providers/opencode.md#coordinated-sessions-and-personal-settings)).
 
 The build fails when a Claude Code entry undoes `access`:
 a `read-only` agent that can still use `Write`, `Edit`, or `NotebookEdit`, or a `write` agent that can use neither `Write` nor `Edit`.

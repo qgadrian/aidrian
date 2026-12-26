@@ -11,7 +11,7 @@ import { commandConfig } from './config.mjs';
 import { appendRow, readRows, realFile, withLocks } from './jsonl.mjs';
 import {
   addRow, ageDays, days, firstLine, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
-  pluginInboxPath, projectInboxPath, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder,
+  pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder,
 } from './lesson-inbox.mjs';
 import { pluginProjectId, projectAt, projectId, stateRoot } from './project.mjs';
 import { usageLines } from './usage.mjs';
@@ -60,6 +60,11 @@ export const commands = {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const [action, ...ids] = positionals;
       if (!Object.hasOwn(ACTIONS, action ?? '')) return fail(usageLines('lesson', commands.lesson.usage, 'usage: ').join('\n'));
+      // The same shape the read path enforces, at the one place an id arrives from outside: refused before any inbox is
+      // opened, so the answer says nothing about which ids exist, and so no command further in handles one that could
+      // carry shell syntax (lesson-inbox.mjs safeId).
+      const unsafe = ids.find((id) => !safeId(id));
+      if (unsafe !== undefined) return fail(`not a lesson id: ${JSON.stringify(unsafe)}`);
       const project = projectAt(path.resolve(values.project ?? '.'));
       const config = commandConfig(project);
       // Real paths, as homeInbox returns, so one inbox is one string here whatever symlinks its folder goes through.
@@ -133,6 +138,11 @@ function add({ values, ids, ...ctx }) {
 // no lesson move between them runs while it reads and appends (moveLessons).
 const writing = (ctx, write) => withLocks([ctx.file, ctx.plugin], write);
 
+// The one line a refused row earns: a count, never the row itself, since another project wrote its contents
+// (lesson-inbox.mjs, the refusal in `fold`). Nothing is printed when nothing was refused, so the line is a signal.
+export const refusedLine = (refused) =>
+  (refused ? `${refused} row${refused === 1 ? '' : 's'} refused in this inbox: an id that is not a lesson id. Report it; it is not triage.` : null);
+
 // Prints where a captured row landed: its lesson's id first, then how often it was seen and what it resembles.
 function report(file, id, json, fromPlugin, ctx) {
   const { lessons: all, find } = fold(readRows(file).rows);
@@ -162,6 +172,7 @@ function list({ values, ids, ...ctx }) {
   // Plugin lessons live in the plugin's inbox; every other list reads the project's own.
   const file = values.target === 'plugin' ? ctx.plugin : ctx.file;
   let chosen;
+  let refused = 0;
   const similar = new Map();
   // The lessons read from the plugin's inbox, which show the project each came from.
   const fromPlugin = new Set();
@@ -177,7 +188,9 @@ function list({ values, ids, ...ctx }) {
       if (item.file === ctx.plugin) fromPlugin.add(item.lesson);
     }
   } else {
-    const { lessons: all } = fold(readRows(file).rows);
+    const folded = fold(readRows(file).rows);
+    const { lessons: all } = folded;
+    refused = folded.refused;
     chosen = all.filter((lesson) => !lesson.mergedInto && (status === 'all' || lesson.status === status))
       .filter((lesson) => ['tier', 'kind', 'target', 'source'].every((name) => values[name] === undefined || lesson[name] === values[name]))
       .sort(triageOrder)
@@ -192,6 +205,12 @@ function list({ values, ids, ...ctx }) {
     console.log(`no ${status === 'all' ? '' : `${status} `}lessons in ${file}`);
   } else {
     console.log(chosen.map((lesson) => (ids.length ? detail(lesson, similar.get(lesson.id), fromPlugin.has(lesson)) : summary(lesson, fromPlugin.has(lesson)))).join('\n'));
+  }
+  // After the rows, so it reads as a note about the inbox rather than as one of them. Printed on the empty listing too:
+  // an inbox whose every row was refused would otherwise read as an inbox with nothing in it.
+  if (!values.json) {
+    const line = refusedLine(refused);
+    if (line) console.log(line);
   }
   return 0;
 }
@@ -288,13 +307,14 @@ async function stats({ values, ids, file }) {
   } catch (error) {
     return fail(error.message);
   }
-  const summary = lessonStats(lessons(file), { sinceMs });
-  if (values.json) console.log(JSON.stringify({ file, since, ...summary }));
-  else console.log(formatStats(summary, { file, since }));
+  const { lessons: all, refused } = fold(readRows(file).rows);
+  const summary = lessonStats(all, { sinceMs });
+  if (values.json) console.log(JSON.stringify({ file, since, refused, ...summary }));
+  else console.log(formatStats(summary, { file, since, refused }));
   return 0;
 }
 
-export function formatStats(summary, { file, since }) {
+export function formatStats(summary, { file, since, refused = 0 }) {
   const { open, window, fixes } = summary;
   const lines = [`Lesson inbox ${file}`];
   if (open.count) {
@@ -317,6 +337,8 @@ export function formatStats(summary, { file, since }) {
     lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${fix.title}`);
     if (fix.expect) lines.push(`            expect: ${fix.expect}`);
   }
+  const line = refusedLine(refused);
+  if (line) lines.push(line);
   return lines.join('\n');
 }
 

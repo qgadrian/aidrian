@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
+import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -259,18 +260,90 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
 
 // Config alone cannot confirm that session guards run.
 const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended: work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
-test('check warns about OpenCode defaults and limits even with session guards requested and no tracker', async (t) => {
+const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
+
+// The three install states of this host's optional guards, each checked on its own, since one answer for all three is
+// how a reader takes a configured option for a running one (docs/providers/opencode.md#limits). The check reads config
+// files alone (lib/hosts/opencode-setup.mjs capabilities.setUp): it reports what an install is configured for, and
+// never that a guard callback is live. Each fixture is written as its own config and read back in full, so the day one
+// state stops reporting as it does here, this says which.
+const INSTALLS = Object.freeze({
+  // 1. The default install: the plugin named as a bare string, no options, so the guard set is never registered.
+  default: '{ "plugins": ["aidrian"] }',
+  // 2. Opted in, setup succeeded: the object form with the one boolean that turns the extra checks on.
+  optedIn: JSON.stringify({ plugins: [{ package: 'aidrian', options: { sessionGuards: true } }] }),
+  // 3. Opted in, setup registered nothing: the same option against a package reference that resolves to nothing on
+  // this machine, so OpenCode loads no plugin of this name and no callback of the guard set exists. On disk this is a
+  // different install from the one above; to a reader of config files it is not.
+  setupFailed: JSON.stringify({ plugins: [{ package: '/aidrian-absent-install/plugins/aidrian', options: { sessionGuards: true } }] }),
+});
+
+test('check reports the default install, an opted-in install and a setup that registered nothing', async (t) => {
   const dir = exampleRepo(t);
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  // The control: with no OpenCode config here, the check claims nothing about this host at all.
   assert.deepEqual(await run(['check'], dir).then(({ status, stderr }) => [status, stderr]), [0, ''], 'no OpenCode config');
   mkdirSync(path.join(dir, '.opencode'));
-  writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), '{ "plugins": ["aidrian"] }');
+  const reported = {};
+  for (const [state, text] of Object.entries(INSTALLS)) {
+    writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), text);
+    const { status, stdout, stderr } = await run(['check'], dir);
+    assert.equal(status, 0, `${state}: ${stderr}`);
+    assert.match(stderr, UNGUARDED, state);
+    assert.equal(unguardedCount(stderr), 1, `${state}: once`);
+    // No line of the report claims a guard ran, on any of the three.
+    assert.doesNotMatch(`${stdout}${stderr}`, /guards? (?:is|are) (?:active|running|live)|registered the guard/u, state);
+    reported[state] = stderr;
+  }
+  // The uncovered paths, named as uncovered in the one line every state prints, so a reader of the check learns them
+  // without opening the guide: an independent shell, a plugin loaded after this one, and a setup that registered nothing.
+  for (const uncovered of ['Independent shells', 'later plugins', 'setup failures']) {
+    assert.ok(reported.default.includes(uncovered), `${uncovered} is named uncovered`);
+  }
+  // The finding, recorded rather than asserted away: the check reads no plugin option, so an install that asked for
+  // the guards reports exactly as one that did not, and a setup that registered nothing reports as a working one.
+  // Telling them apart needs a reader of the entry's `options` (lib/hosts/opencode-setup.mjs), which this check has
+  // none of; until it does, all three states are one answer and no caller may read that answer as any single state.
+  assert.equal(reported.optedIn, reported.default, 'an opted-in install reports as the default one');
+  assert.equal(reported.setupFailed, reported.optedIn, 'a setup that registered nothing reports as a working opt-in');
+});
+
+// The refusal: a config file this check cannot read whole says nothing about the install behind it, so the check must
+// say that read failed. Reporting absence instead makes the loudest state of the three - guards asked for, nothing
+// registered, a config no one can parse - look exactly like a machine where this host is not installed.
+test('check refuses an OpenCode config it cannot read whole instead of reporting the host as absent', async (t) => {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const absent = await run(['check'], dir);
+  assert.deepEqual([absent.status, absent.stderr], [0, ''], 'the control: this host is not set up here');
+  mkdirSync(path.join(dir, '.opencode'));
+  // A config that names this plugin and asks for the guards, truncated before it closes: nothing in it can be trusted,
+  // and `capabilities.setUp` answers false for it, the same false it answers for a machine with no such config.
+  writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), `${INSTALLS.optedIn.slice(0, -2)}`);
   const { status, stderr } = await run(['check'], dir);
   assert.equal(status, 0, stderr);
-  assert.match(stderr, UNGUARDED);
-  assert.equal(stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length, 1, 'once');
-  writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), JSON.stringify({ plugins: [{ package: 'aidrian', options: { sessionGuards: true } }] }));
-  assert.match((await run(['check'], dir)).stderr, UNGUARDED);
+  assert.match(stderr, /^warning: host\.config: OpenCode's config .*opencode\.jsonc could not be read whole \(it is no JSONC document\), so whether it sets this plugin up here, .*is unknown; read it, or remove it, and run this check again$/mu);
+  assert.notEqual(stderr, absent.stderr, 'an unreadable config is not the silence a missing one gets');
+  // It makes no claim about the guards either: an unread config supports neither state, so it names none.
+  assert.equal(unguardedCount(stderr), 0, 'no install state is reported off an unread config');
+});
+
+// `capabilities.setUp` and the config reader behind it read only the variables that locate OpenCode's config files, and
+// no host-detection variable, so the answer is the same whichever host's shell runs the check. Without that, a project
+// would be told it is unguarded by one teammate's host and clean by another's.
+test('check gives the same install answer and the same refusal whichever host runs it', async (t) => {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(dir, '.opencode'));
+  const file = path.join(dir, '.opencode/opencode.jsonc');
+  const asHost = (host) => cliCall(['check'], { cwd: dir, env: { ...process.env, XDG_STATE_HOME: XDG, ...Object.fromEntries(host.detectVars.map((name) => [name, '1'])) } });
+  for (const [label, text] of [['an opted-in install', INSTALLS.optedIn], ['a config that cannot be read', INSTALLS.optedIn.slice(0, -2)]]) {
+    writeFileSync(file, text);
+    const answers = [];
+    for (const host of HOSTS) answers.push((await asHost(host)).stderr);
+    assert.ok(answers[0] !== '', `${label}: the check says something about it`);
+    assert.deepEqual([...new Set(answers)], [answers[0]], `${label}: every host reads it the same`);
+  }
 });
 
 // OpenCode reads the config of every folder above the one a session starts in, so a project nested below a folder

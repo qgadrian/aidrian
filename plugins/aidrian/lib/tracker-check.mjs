@@ -120,12 +120,35 @@ function probedSetUp(host, ask) {
   }
 }
 
+// The clause the unguarded warning adds for what `host`'s own install asks of those guards, from its reader of its
+// config files, `capabilities.sessionGuardsOption({ env, root })`: 'on' for an install whose plugin entry asks for
+// them, 'off' for one where every entry read asks for none, and 'unknown' where a read it could not make leaves that
+// unsaid, with `unread` naming each such read. The clause says what the install asks for and never that a guard ran,
+// which no config file shows: an install whose setup registered nothing therefore reads as the opt-in it is written as,
+// and `unguarded.what` is where that path is named uncovered. 'unknown' says the read failed, never that the install
+// asks for none: the file that could not be read is one that could have carried the entry. A host with no such reader,
+// one that throws, or an answer this list does not hold adds no clause, and its warning stays the one sentence it was.
+function guardsAsked(host, ask) {
+  let read;
+  try {
+    read = host.capabilities?.sessionGuardsOption?.(ask);
+  } catch {
+    return '';
+  }
+  if (read?.sessionGuards === 'on') return ' This install asks for them, which no config file can show took effect.';
+  if (read?.sessionGuards === 'off') return ' This install asks for none of them.';
+  if (read?.sessionGuards !== 'unknown') return '';
+  const files = (Array.isArray(read.unread) ? read.unread : []).map(({ file }) => file).filter((file) => typeof file === 'string');
+  return ` Its config ${files.length ? files.join(', ') : 'files'} could not be read, so whether this install asks for them is unknown.`;
+}
+
 // The warnings for each host its setup probe finds set up here whose adapter says no guard holds its sessions
 // (`capabilities.unguarded`, { what, doc }), whether a tracker is on or not. The probe reads files alone, so the check
-// gives one answer whichever host's shell runs it.
+// gives one answer whichever host's shell runs it, and the clause between the two says what that install asks for.
 export function unguardedWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
   return hosts.filter((host) => typeof host.capabilities?.unguarded?.what === 'string' && probedSetUp(host, { env, root }))
-    .map((host) => `${host.name} is set up here, and ${host.capabilities.unguarded.what}: work there only in a task worktree, and never merge from it (${host.capabilities.unguarded.doc})`);
+    .map((host) => `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${guardsAsked(host, { env, root })} ` +
+      `Work there only in a task worktree, and never merge from it (${host.capabilities.unguarded.doc})`);
 }
 
 // The warnings for `tracker`, the loaded key, with `root` the project's root, which a host's setup probe may read.

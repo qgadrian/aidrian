@@ -261,8 +261,10 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
   assert.match(stderr, /^warning: tracker\.enabled: coverage of all tracker writes on OpenCode is unverified, so writes may pass unchecked: the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup$/mu);
 });
 
-// Config alone cannot confirm that session guards run.
-const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended: work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
+// Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is
+// what the install itself asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs
+// sessionGuardsOption), so this pattern matches every state and the assertions below read each state's own clause.
+const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
 const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
 
 // The three install states of this host's optional guards, each checked on its own, since one answer for all three is
@@ -303,12 +305,34 @@ test('check reports the default install, an opted-in install and a setup that re
   for (const uncovered of ['Independent shells', 'later plugins', 'setup failures']) {
     assert.ok(reported.default.includes(uncovered), `${uncovered} is named uncovered`);
   }
-  // The finding, recorded rather than asserted away: the check reads no plugin option, so an install that asked for
-  // the guards reports exactly as one that did not, and a setup that registered nothing reports as a working one.
-  // Telling them apart needs a reader of the entry's `options` (lib/hosts/opencode-setup.mjs), which this check has
-  // none of; until it does, all three states are one answer and no caller may read that answer as any single state.
-  assert.equal(reported.optedIn, reported.default, 'an opted-in install reports as the default one');
-  assert.equal(reported.setupFailed, reported.optedIn, 'a setup that registered nothing reports as a working opt-in');
+  // What each state says of itself, from the entry's `options` alone (lib/hosts/opencode-setup.mjs sessionGuardsOption):
+  // the two states a config file can tell apart print different clauses, and neither says a callback is live.
+  assert.match(reported.default, /Never run unattended\. This install asks for none of them\. Work there only/u);
+  assert.match(reported.optedIn, /Never run unattended\. This install asks for them, which no config file can show took effect\. Work there only/u);
+  assert.notEqual(reported.optedIn, reported.default, 'an opted-in install no longer reports as the default one');
+  // State 3 keeps no clause of its own, and this is not a gap left unnoticed: whether a registration took effect is in
+  // no config file, so an opt-in whose setup registered nothing reports as the opt-in it is written as. The line above
+  // names that path uncovered rather than claiming anything about it, which is what `setup failures` is doing there.
+  assert.equal(reported.setupFailed, reported.optedIn, 'a setup that registered nothing reports as the opt-in it is written as');
+});
+
+// The sticky `unknown`: a config file that could not be read could have been the one carrying the entry, so an install
+// found elsewhere reports its own option as unknown rather than as asked for or not. Reporting `off` here would tell an
+// operator their install asks for no guards off a file nobody could parse.
+test('check says an install\'s guards option could not be read, not that it asks for none', async (t) => {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(dir, '.opencode'));
+  // One config that is read whole and asks nothing, so this host is set up here, and one above it that is not.
+  writeFileSync(path.join(dir, '.opencode/opencode.jsonc'), INSTALLS.default);
+  const unreadable = path.join(dir, 'opencode.json');
+  writeFileSync(unreadable, INSTALLS.optedIn.slice(0, -2));
+  const { status, stderr } = await run(['check'], dir);
+  assert.equal(status, 0, stderr);
+  assert.match(stderr, UNGUARDED);
+  assert.equal(unguardedCount(stderr), 1, 'once');
+  assert.ok(stderr.includes(`Its config ${unreadable} could not be read, so whether this install asks for them is unknown.`), stderr);
+  assert.doesNotMatch(stderr, /asks for none of them/u, 'an unread file is not an install that asks for nothing');
 });
 
 // The refusal: a config file this check cannot read whole says nothing about the install behind it, so the check must

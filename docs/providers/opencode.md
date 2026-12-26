@@ -3208,7 +3208,9 @@ one consistent host version throughout each run.
   have, which is why the step requires the pass line rather than the run's exit status.
 - Every run says which host cases it did not run, and why, apart: the run summary's `Skipped:` line counts a case
   turned off under `AIDRIAN_SKIP_HOSTS=1` separately from one whose host is not installed, including the OpenCode cases
-  below major version 2 and a CLI whose `--version` prints no version. Read a probe's claim from the cases that ran.
+  below major version 2 and a CLI whose `--version` prints no version, and separately again from one this machine cannot
+  meet, such as a PTY probe that needs macOS or `python3 with termios.tcsetwinsize`
+  ([what a run did not run](../test-processes.md#what-a-run-did-not-run)). Read a probe's claim from the cases that ran.
 - Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
   `aidrian check` detects configuration but cannot certify active callbacks. It warns about default coverage
   and independent shells. Work only in a task worktree and never merge

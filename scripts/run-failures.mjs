@@ -6,8 +6,11 @@
 // lines, and what the run judged itself, into the summary.
 //
 // A skipped case is no pass. A case the run turned off, as AIDRIAN_SKIP_HOSTS=1 turns the host cases off, is a
-// different fact from one whose host is not installed, so a skip reason carries the tag of its class, SKIP_OFF or
-// SKIP_UNAVAILABLE, and the summary counts the classes apart. An untagged skip counts as `other` and keeps no words.
+// different fact from one whose host is not installed, and both differ from one this machine cannot run at all, so a
+// skip reason carries the tag of its class, SKIP_OFF, SKIP_UNAVAILABLE, or SKIP_REQUIRES, and the summary counts the
+// classes apart. An untagged skip counts as `other` and keeps no words, and so does a boolean one, such as
+// `{ skip: process.platform !== 'darwin' }`: it carries no reason to read, so it takes no class and gets none invented
+// for it. Write the prerequisite as a tagged string instead, and the summary names it.
 //
 // An error's message is read for its cause and never written: it can hold a command's arguments, a tool's raw output, a
 // secret, or a private path. Only a name, a code, a number, a line of the repository's own test source, and the fixed
@@ -114,12 +117,14 @@ export function failureOf({ file, name, line, todo, details }, { root, printed =
 // The tag a skip reason starts with, and what the summary calls its class.
 export const SKIP_OFF = 'off: ';
 export const SKIP_UNAVAILABLE = 'unavailable: ';
-const SKIP_CLASSES = [[SKIP_OFF, 'off'], [SKIP_UNAVAILABLE, 'unavailable']];
+export const SKIP_REQUIRES = 'requires: ';
+const SKIP_CLASSES = [[SKIP_OFF, 'off'], [SKIP_UNAVAILABLE, 'unavailable'], [SKIP_REQUIRES, 'requires']];
 // The words a reason may carry out: a tag's own plain text, short, with no path separator of a private home in it.
 const SKIP_REASON = /^[\w .,=()[\]-]{1,80}$/u;
 
 // What the summary keeps of a skipped case, { file, why, reason }, or null for one that is no skip of its own: a case
-// that ran, and a todo. An untagged reason, or a tagged one whose words are not a reason's own, keeps no text.
+// that ran, and a todo. An untagged reason, a boolean skip, which carries none, or a tagged one whose words are not a
+// reason's own, keeps no text.
 export function skipOf({ file, skip, todo }, { root }) {
   if (!skip || (todo !== undefined && todo !== null && todo !== false)) return null;
   const reason = typeof skip === 'string' ? skip : '';
@@ -175,7 +180,7 @@ function failureLines(failed) {
 
 // What the summary calls each class, and what it names beside the count: a class with reasons names them, and `other`,
 // which keeps no words, names the files instead.
-const SKIP_SHOWN = [['off', 'turned off', 'reason'], ['unavailable', 'host unavailable', 'reason'], ['other', 'for another reason', 'file']];
+const SKIP_SHOWN = [['off', 'turned off', 'reason'], ['unavailable', 'host unavailable', 'reason'], ['requires', 'missing a prerequisite', 'reason'], ['other', 'for another reason', 'file']];
 const MAX_SKIP_NAMES = 5;
 
 // The counts of `list` by `key`, most first, each as `<name>` or `<name> ×<count>`.

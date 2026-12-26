@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { driver, prepareCopy, ShutdownUnconfirmed, verifiedText, verifyDelivery, verifyTransition, withHome } from '../scripts/opencode-attended-proof.mjs';
 
 test('shared handoff check and verify preserve the entire printed brief and refuse a changed copy', async () => {
@@ -116,7 +117,7 @@ for (const [failure, change] of Object.entries({
 
 test('a stuck PTY leader exhausts the reap deadline and retains the home', async t => {
   const probe = spawnSync('python3', ['-I', '-c', 'import os, pty, re, signal, sys, termios, time'], { timeout: 5000 });
-  if (probe.status !== 0) return t.skip('Requires python3 with the PTY driver modules');
+  if (probe.status !== 0) return t.skip(`${SKIP_REQUIRES}python3 with the PTY driver modules`);
   const base = mkdtempSync(join(tmpdir(), 'pty-reap-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   // No real process group: advance a fake clock while the leader stays unreapable.
@@ -154,9 +155,9 @@ time.sleep = sleep
   assert.ok(!existsSync(join(home, 'stopped')));
 });
 
-test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' }, t => {
+test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, t => {
   const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
-  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
+  if (probe.status !== 0) return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
   const dir = mkdtempSync(join(tmpdir(), 'pty-timeout-'));
   // The descendant says it is up, with 20 s for it on a loaded machine. Only then does the one-second wait start.
   const stub = `

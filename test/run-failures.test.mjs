@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import failures, { SKIP_OFF, SKIP_UNAVAILABLE, failureOf, formatSummary, reporterArgs, skipOf } from '../scripts/run-failures.mjs';
+import failures, { SKIP_OFF, SKIP_REQUIRES, SKIP_UNAVAILABLE, failureOf, formatSummary, reporterArgs, skipOf } from '../scripts/run-failures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HERE = import.meta.filename;
@@ -84,8 +84,11 @@ test('a skipped case keeps the class its reason`s tag names, and an untagged one
   assert.deepEqual(skipped(`${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`), { file: 'test/run-failures.test.mjs', why: 'off', reason: 'AIDRIAN_SKIP_HOSTS=1' });
   assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}opencode is not on PATH`), { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: 'opencode is not on PATH' });
   assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}opencode 1.x is older than 2.0`).why, 'unavailable');
+  assert.deepEqual(skipped(`${SKIP_REQUIRES}a POSIX platform`), { file: 'test/run-failures.test.mjs', why: 'requires', reason: 'a POSIX platform' });
+  assert.deepEqual(skipped(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`).reason, 'python3 with termios.tcsetwinsize');
   // A tag with words no reason may carry keeps the class and loses the text, by the rule on messages.
   assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}${SECRET}\u0007`), { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: '' });
+  // A boolean skip carries no reason at all, so it takes no class: no tag can be read out of `true`, and none is invented.
   for (const skip of [true, 'the host answered nothing', `${SECRET} is not on PATH`]) {
     const read = skipped(skip);
     assert.deepEqual([read.why, read.reason], ['other', ''], String(skip));
@@ -102,6 +105,7 @@ test('the reporter writes one line a skipped case, and the summary tells a case 
     { type: 'test:pass', data: { file: HERE, name: 'ran', skip: null, todo: null } },
     { type: 'test:pass', data: { file: HERE, name: 'off', skip: `${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`, todo: null } },
     { type: 'test:pass', data: { file: HERE, name: 'no host', skip: `${SKIP_UNAVAILABLE}codex is not on PATH`, todo: null } },
+    { type: 'test:pass', data: { file: HERE, name: 'no python3', skip: `${SKIP_REQUIRES}python3 with termios.tcsetwinsize`, todo: null } },
     { type: 'test:pass', data: { file: HERE, name: 'bare', skip: true, todo: null } },
     { type: 'test:fail', data: failed(new TypeError('x')) },
   ];
@@ -110,18 +114,19 @@ test('the reporter writes one line a skipped case, and the summary tells a case 
   assert.deepEqual(lines.filter((line) => line.why !== undefined), [
     { file: 'test/run-failures.test.mjs', why: 'off', reason: 'AIDRIAN_SKIP_HOSTS=1' },
     { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: 'codex is not on PATH' },
+    { file: 'test/run-failures.test.mjs', why: 'requires', reason: 'python3 with termios.tcsetwinsize' },
     { file: 'test/run-failures.test.mjs', why: 'other', reason: '' },
   ]);
   assert.equal(lines.filter((line) => line.kind !== undefined).length, 1, 'a failure still writes its own line');
 
   const skipped = lines.filter((line) => line.why !== undefined);
   const summary = formatSummary({ status: 0, code: 0, ran: 1, skipped });
-  assert.match(summary, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(codex is not on PATH\), 1 for another reason \(test\/run-failures\.test\.mjs\)$/mu);
+  assert.match(summary, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(codex is not on PATH\), 1 missing a prerequisite \(python3 with termios\.tcsetwinsize\), 1 for another reason \(test\/run-failures\.test\.mjs\)$/mu);
   // Nothing skipped says nothing, and a class the run never saw is never named.
   assert.doesNotMatch(formatSummary({ status: 0, code: 0, ran: 1 }), /Skipped/u);
   const off = formatSummary({ status: 0, code: 0, ran: 1, skipped: [skipped[0], { ...skipped[0] }] });
   assert.match(off, /^Skipped: 2 turned off \(AIDRIAN_SKIP_HOSTS=1 ×2\)$/mu);
-  assert.doesNotMatch(off, /unavailable|another reason/u);
+  assert.doesNotMatch(off, /unavailable|prerequisite|another reason/u);
 });
 
 test('the summary counts each file`s failures, keeps the first, and ends on the exit status, within its bounds', () => {

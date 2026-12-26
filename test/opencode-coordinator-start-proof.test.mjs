@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { configure, terminal, verify, watchConfirmation } from '../scripts/opencode-coordinator-start-proof.mjs';
 
 test('the trial refuses a parent that will remove an unconfirmed home on exit', () => {
@@ -51,9 +52,9 @@ test('only settlement of the real launch confirmation reports a decision', async
   assert.deepEqual(results, [false, true]);
 });
 
-test('neither a buffered nor a delayed source title can signal cancellation', { skip: process.platform !== 'darwin' }, t => {
+test('neither a buffered nor a delayed source title can signal cancellation', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, t => {
   const probe = spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize'], { timeout: 5000 });
-  if (probe.status !== 0) return t.skip('Requires python3 with termios.tcsetwinsize');
+  if (probe.status !== 0) return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
   const dir = mkdtempSync(join(tmpdir(), 'coordinator-cancel-'));
   const stub = String.raw`
 import os, time, tty

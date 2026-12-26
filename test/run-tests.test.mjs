@@ -37,12 +37,14 @@ const FILES = {
     '});',
   ],
   'quiet.test.mjs': ["import test from 'node:test';", "test('does nothing', () => {});"],
-  // Passes, and skips one case a run turned off, one whose host is not there, one with an untagged reason, and holds a todo.
+  // Passes, and skips one case a run turned off, one whose host is not there, one the machine cannot meet, one with an
+  // untagged reason, and holds a todo.
   'hosts.test.mjs': [
     "import test from 'node:test';",
-    "import { SKIP_OFF, SKIP_UNAVAILABLE } from '<run-failures>';",
+    "import { SKIP_OFF, SKIP_REQUIRES, SKIP_UNAVAILABLE } from '<run-failures>';",
     "test('the run turned it off', { skip: SKIP_OFF + 'AIDRIAN_SKIP_HOSTS=1' }, () => {});",
     "test('its host is not there', { skip: SKIP_UNAVAILABLE + 'opencode is not on PATH' }, () => {});",
+    "test('the machine lacks what it needs', { skip: SKIP_REQUIRES + 'python3 with termios.tcsetwinsize' }, () => {});",
     "test('it says no reason', { skip: true }, () => {});",
     "test('it is still to write', { todo: 'later' }, () => {});",
     "test('it ran', () => {});",
@@ -334,7 +336,7 @@ test('a run that skipped a host case says so, and tells one it turned off from a
   // process-proof: only a whole run shows that a pass with every host case skipped no longer reads as coverage
   const run = runTests(where, ['hosts.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stderr, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(opencode is not on PATH\), 1 for another reason \(hosts\.test\.mjs\)$/mu);
+  assert.match(run.stderr, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(opencode is not on PATH\), 1 missing a prerequisite \(python3 with termios\.tcsetwinsize\), 1 for another reason \(hosts\.test\.mjs\)$/mu);
   assert.match(run.stderr, /\nResult: exit 0, the tests and the child-process budget passed\n$/u, 'the skips are no failure of their own');
   // process-proof: a run with nothing skipped must say nothing, so the line only ever reports a real absence
   assert.doesNotMatch(runTests(where, ['quiet.test.mjs']).stderr, /Skipped/u);

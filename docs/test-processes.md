@@ -35,11 +35,28 @@ same rule, in the same pull request, and say why in the pull request's descripti
 
 A skipped case is no pass, so the run summary ends with a `Skipped:` line that counts the skipped cases by class:
 one this run turned off, such as a host case under `AIDRIAN_SKIP_HOSTS=1`, apart from one whose host is not installed,
-and from any other reason, which is named by its file instead. A skip reason carries its class's tag, `off:` or
-`unavailable:`, which `scripts/run-failures.mjs` exports as `SKIP_OFF` and `SKIP_UNAVAILABLE`; write a new skipped case's
-reason with the tag of its class. An untagged reason counts as another reason and its words stay out of the summary, by
-the rule on messages in that file. A run that skipped nothing prints no such line, so the line only ever reports an
-absence the run really has: a run whose host cases all skipped never reads as host coverage.
+apart from one the machine itself cannot meet, and from any other reason, which is named by its file instead. A skip
+reason carries its class's tag, `off:`, `unavailable:`, or `requires:`, which `scripts/run-failures.mjs` exports as
+`SKIP_OFF`, `SKIP_UNAVAILABLE`, and `SKIP_REQUIRES`; write a new skipped case's reason with the tag of its class.
+
+- `off:` is a choice this run made, so another run of the same checkout can take it back.
+- `unavailable:` is a host the harness drives that is not installed, such as `opencode is not on PATH`.
+- `requires:` is a prerequisite of the machine that no setting of the run can turn on: a platform, a kernel feature, or a
+  toolchain, such as `requires: macOS` or `requires: python3 with termios.tcsetwinsize`. It is neither of the other two,
+  so it had no class and fell to another reason until it got one.
+
+An untagged reason counts as another reason and its words stay out of the summary, by the rule on messages in that file.
+So does a **boolean** skip, such as `{ skip: process.platform !== 'darwin' }`: it carries no reason to read, so the
+summary gives it no class and invents no words for it, and counts it by its file among the other reasons. Write the
+prerequisite as a tagged string instead, as `test/opencode-attended-proof.test.mjs` does, which node still reads as no
+skip when the platform matches, and the summary names it:
+
+```js
+test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, t => {
+```
+
+A run that skipped nothing prints no such line, so the line only ever reports an absence the run really has: a run whose
+host cases all skipped never reads as host coverage.
 
 ## Fixture git calls
 

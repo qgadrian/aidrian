@@ -61,11 +61,11 @@ export function checkDelivery(input, project, places = {}) {
   // a handoff the session may not write is no file the agent owes: it sends nothing back.
   const bases = refused.length ? [cwd, ...deliveryRoots(project, cwd)] : [];
   const refusedClaim = (claim) => bases.some((base) => refused.includes(resolveClaim(base, claim)));
-  const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) }).filter((claim) => !refusedClaim(claim));
+  const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) });
   // A marked dispatch file not named for this agent is neither missing nor a claim while it does not exist: an agent
   // with no file tool or shell cannot write it, and the hook cannot tell whose file it is, so it never does. One that
   // exists is a claim like any other. Accepted: an agent that claims such a file and did not write it is let end.
-  const kept = uncovered({ cwd }, missing, unnamed);
+  const kept = uncovered({ cwd }, missing.filter((claim) => !refusedClaim(claim)), unnamed);
   return { claims: claims.filter((claim) => !missing.includes(claim) || kept.includes(claim)), missing: kept, unwritten, rejected, since };
 }
 

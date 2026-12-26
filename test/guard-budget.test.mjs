@@ -38,10 +38,13 @@ const WELL_INSIDE = 4000;
 // a machine under several suites stretches while the guards' work stays the same. The host's timeout is still what the
 // hook must answer inside; what carries that claim is the guards' budget ending at least 2.5 seconds inside it, which
 // the case below the glob cases checks against hooks.json, together with the processor time each of those cases bounds.
+// A kill this far out stopped a hook anyway on a machine running ten suites at once (#1222), so the cases that bound the
+// guards' work on a pathological command no longer run as a program: they hold the clock at the guards' start and run in
+// this process, where no kill and no wall clock takes part.
 const HANG_STOP = 120_000;
 // A subagent's call has the held budget, 7.5 seconds, which a call the guards cannot finish runs to before its refusal.
-// The tests of how the guards bound their work lower it to the short one, so a call cut at the deadline is told, inside
-// WELL_INSIDE, from one whose work never stops; the held budget's own room is checked against hooks.json below.
+// The tests of the deadline itself lower it to the short one, so a call cut at the deadline is told, inside WELL_INSIDE,
+// from one whose work never stops; the held budget's own room is checked against hooks.json below.
 // Those run on the real clock, as tests of the deadline itself.
 const SHORT = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: String(GUARD_BUDGET_MS) };
 const FROZEN = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/frozen-performance.mjs')).href;
@@ -114,7 +117,8 @@ async function frozenRun(input, env) {
 // hooks.json, and because the work they do before that budget is the processor time these cases bound.
 // That the guards' blocking reads stop at what is left of the deadline is tested on a git that stalls
 // (test/config-guard.test.mjs, "the session-folder guard`s checkout read stops at what is left of the guards` budget").
-// A frozen clock tests no deadline, so its runs make no timing claim but the processor time.
+// A frozen clock tests no deadline, so its runs make no timing claim but the processor time; it is also what lets a case
+// assert that the guards finished reading a command, which on the real clock a loaded machine turns into a refusal.
 // The processor time `body()` took in this process, in milliseconds.
 function cpuMs(body) {
   const before = process.cpuUsage();
@@ -124,17 +128,27 @@ function cpuMs(body) {
 }
 
 function inTime(result, label) {
-  console.error('TOOK', label.slice(0,28), 'wall', Math.round(result.took), 'cpu', result.cpu===null?'null':Math.round(result.cpu), 'sig', result.signal);
   assert.equal(result.signal, null, `${label}: never ended, and was killed after ${Math.round(result.took)} ms`);
   assert.ok(result.cpu !== null && result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
 
-test('a chain of 1900 links in 20 words answers well inside the host timeout, for Bash and PowerShell', async (t) => {
+// The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish
+// well inside the host timeout. The clock stands at their start (late(0)), so their budget never runs out and they read
+// every link however slowly this machine runs: what the case bounds is the work, not the machine. On the real clock this
+// case measured the machine instead. Under a 44-way load its wall time went from 653 to 3823 ms while its processor time
+// *fell* from 593 to 219 ms, because the budget cut the guards off and the hook refused the call for the load, which the
+// case then counted as a pass; on a machine running ten suites at once the spawn's hang stop killed it at 120 s and the
+// case failed for a hook that had done the same bounded work (#1222, the sibling of #1219).
+test('the guards read a chain of 1900 links in 20 words whole, for work they finish well inside the host timeout, for Bash and PowerShell', async (t) => {
   const dir = project(t);
   symlinkSync('.', path.join(dir, 'l'));
   const words = Array.from({ length: 20 }, (_, i) => path.join(...Array(1900).fill('l'), `w${i}`));
   for (const [tool, command] of [['Bash', `rm ${words.join(' ')}`], ['PowerShell', `Remove-Item ${words.join(' ')}`]]) {
-    inTime(await run(subagent(dir, tool, command), SHORT), tool);
+    const result = await run(subagent(dir, tool, command), late(0));
+    // The guards finished reading it: a refusal here would be the deadline's, which the frozen clock cannot reach, so
+    // this is the assertion a loaded machine broke while the processor time below stayed the same.
+    assert.equal(result.status, 0, `${tool}: ${result.stderr}`);
+    inTime(result, tool);
   }
 });
 
@@ -153,13 +167,18 @@ test('a hook whose start a loaded machine delays past the host timeout still sho
   inTime(result, 'a start delayed past the host timeout');
 });
 
-test('globs in 255 letter cases of a folder of 3000 links answer well inside the host timeout', async (t) => {
+// The same shape as the chain above, and it measured the machine the same way: under a 44-way load its hook refused the
+// call for the load after 301 ms of processor time, and the case counted that refusal as a pass. With the clock held at
+// the guards' start they match all 255 globs against the folder of 3000 links, and the case bounds that work.
+test('globs in 255 letter cases of a folder of 3000 links cost work the guards finish well inside the host timeout', async (t) => {
   const dir = project(t, { version: 1 });
   mkdirSync(path.join(dir, 'links'));
   for (let i = 0; i < 3000; i += 1) symlinkSync(`/nonexistent/${i}`, path.join(dir, 'links', `l${i}`));
   const cased = (i) => Array.from('links', (c, j) => ((i >> j) & 1 ? c.toUpperCase() : c)).join('');
   const globs = Array.from({ length: 255 }, (_, i) => `${cased(i % 32)}${'/.'.repeat(Math.floor(i / 32))}/x*`);
-  inTime(await run(subagent(dir, 'PowerShell', `Remove-Item ${globs.join(' ')}`), SHORT), 'PowerShell');
+  const result = await run(subagent(dir, 'PowerShell', `Remove-Item ${globs.join(' ')}`), late(0));
+  assert.equal(result.status, 0, `the guards finished reading it: ${result.stderr}`);
+  inTime(result, 'PowerShell');
 });
 
 test('60 Bash(prefix) patterns read a 120 KB command once, so the gates answer in time', async (t) => {

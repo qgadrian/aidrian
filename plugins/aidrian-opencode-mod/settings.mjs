@@ -15,6 +15,7 @@ const sections = {
   prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
   worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', providers: 'Provider usage', profile: 'Session model profile',
   family: 'Include child usage', showEmpty: 'Show unused pinned providers',
+  contextDetail: 'Detailed context breakdown',
 };
 const fields = { seconds: 'Refresh seconds (10–3600)', maximum: 'Sidebar PRs (1–10)', ticketPrefixes: 'Ticket prefixes (ENG|OPS)' };
 
@@ -23,7 +24,7 @@ export function preferences(options, saved = {}) {
   return {
     ...defaults, seconds: 60, maximum: 3, ticketPrefixes: options.ticketPrefixes ?? '',
     providers: options.providerUsage?.enabled !== false, showEmpty: options.providerUsage?.showNoSessionUsage !== false,
-    family: options.providerUsage?.family === true, ...saved,
+    family: options.providerUsage?.family === true, contextDetail: options.contextDetail === true, ...saved,
   };
 }
 

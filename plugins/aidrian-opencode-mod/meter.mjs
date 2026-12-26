@@ -89,8 +89,113 @@ export function contextUsage(messages, models, boundary) {
       const rate = cache.read * 100 / prompt;
       cached = rate >= 99 ? Math.floor(rate * 10) / 10 : Math.round(rate);
     }
-    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
+    return { id: message.id, tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
   }
+}
+
+// The sidebar's rows, each a group of OpenCode's own context buckets, in a fixed order that runs
+// from what every session starts with to what this one put there. `Memory` is the instruction
+// documents a host loads, the global and project `AGENTS.md` and `CLAUDE.md`. A project's knowledge
+// docs are not among them: they arrive as file reads and count under `Work`, since the reading
+// buckets content by how it entered the context and nothing in it marks a read as harness-driven.
+const detailGroups = [
+  ['System', ['baseline']],
+  ['Tools', ['cm_catalog']],
+  ['MCP', ['mcp']],
+  ['Skills', ['skills']],
+  ['Memory', ['agents_global', 'agents_local']],
+  ['Work', ['files', 'shell', 'codemode']],
+  ['Chat', ['chat', 'reasoning', 'agents']],
+  ['Summary', ['compaction']],
+];
+
+// What the cockpit calls each bucket on its own. An id with no name here is shown as it comes, so a
+// bucket a later OpenCode adds still appears, and still counts in the sidebar's `Other` row.
+const bucketNames = {
+  baseline: 'System prompt', cm_catalog: 'Tool definitions', mcp: 'MCP guidance', skills: 'Skills',
+  agents_global: 'Global memory', agents_local: 'Project memory', files: 'File reads',
+  shell: 'Shell output', codemode: 'Code mode', chat: 'Messages', reasoning: 'Thinking',
+  agents: 'Subagents', compaction: 'Compaction summary', notices: 'Notices', media: 'Media',
+};
+
+function bucketTokens(info) {
+  const total = info?.estimatedTotal;
+  if (!Number.isFinite(total) || total <= 0) return;
+  const listed = Array.isArray(info.buckets) ? info.buckets : [];
+  const counted = listed.filter(bucket => Number.isFinite(bucket?.tokens) && bucket.tokens > 0);
+  // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
+  if (!counted.length) return;
+  return { total, tokens: new Map(counted.map(bucket => [bucket.id, bucket.tokens])) };
+}
+
+// Share of the context in use that each group fills, from the experimental context-usage reading.
+// Those buckets are OpenCode's own estimate and add up to `estimatedTotal`, which the measured
+// prompt of the Context gauge does not match, so a row is a share of that estimate and never of the
+// model window: free space belongs to the window and is on the token line instead. `Other` is the
+// remainder, so the rows always account for the whole estimate. A group with nothing in the context
+// is left out. Returns undefined when the reading has no estimate to divide by, or when it is empty.
+export function contextBreakdown(info) {
+  const counted = bucketTokens(info);
+  if (!counted) return;
+  const { total, tokens } = counted;
+  const rows = [];
+  let named = 0;
+  for (const [label, ids] of detailGroups) {
+    const sum = ids.reduce((count, id) => count + (tokens.get(id) ?? 0), 0);
+    named += sum;
+    if (sum > 0) rows.push({ label, tokens: sum, percent: sum * 100 / total });
+  }
+  const other = total - named;
+  if (other > 0) rows.push({ label: 'Other', tokens: other, percent: other * 100 / total });
+  return rows.length ? rows : undefined;
+}
+
+// What a view would read the breakdown at, or null when it must not read at all: the breakdown is
+// off, a revert is staged, or no reply has been measured. The key names the measured reply and its
+// total, because two replies can hold the same tokens and a view asking at the later one gets
+// different sources. A caller reads when the key changes and keeps no answer owed to an older one.
+export function contextRequestKey(usage, { enabled, reverted }) {
+  if (!enabled || reverted || usage?.tokens === undefined) return null;
+  return `${usage.id ?? ''}:${usage.tokens}`;
+}
+
+// One owner per mounted view, as `limitRefresh` is for account limits. The view hands over the
+// session, the key above and the explicit refresh; the same three again read nothing, and anything
+// else starts one read. A read takes a ticket and its answer counts only while that ticket is the
+// newest, so every later start, including the one a stopped read takes and the one disposal takes,
+// abandons the answer owed before it: a reading that arrives after the breakdown was switched off,
+// after a revert, or after the view went away can never show up. `read` is absent on a server
+// without the experimental reading, which stops the view exactly as a null key does.
+export function contextReader(show, read) {
+  let newest = 0;
+  let previous;
+  function update(sessionID, key, revision) {
+    const inputs = `${revision}\n${sessionID}\n${key}`;
+    if (previous === inputs) return;
+    previous = inputs;
+    const ticket = ++newest;
+    const keep = () => ticket === newest;
+    if (!key || !read) return show(undefined);
+    // One chain, so a refused read and a reading the view cannot apply both end at the plain meter
+    // rather than as an unhandled rejection.
+    read(sessionID).then(info => {
+      if (keep()) show(info);
+    }).catch(() => {
+      if (keep()) show(undefined);
+    });
+  }
+  return { update, dispose: () => { newest++; } };
+}
+
+// Every bucket the reading names, largest first, for the cockpit panel, which has the room the
+// sidebar does not. The shares are the sidebar's, so both views divide the one estimate.
+export function contextBuckets(info) {
+  const counted = bucketTokens(info);
+  if (!counted) return [];
+  return [...counted.tokens].map(([id, value]) => ({
+    id, label: bucketNames[id] ?? id, tokens: value, percent: value * 100 / counted.total,
+    text: `${compact.format(value)} · ${Math.round(value * 100 / counted.total)}%`,
+  })).sort((left, right) => right.tokens - left.tokens);
 }
 
 export function meter(percent, thresholds = [20, 40, 70]) {
@@ -114,9 +219,13 @@ export function meterVisible(context, sessionTokens, cost) {
 // match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
 // It also names the figure that matched whenever that is not the capacity on display: an OpenAI cap matches on
 // `limit.input`, which the row never shows, so the badge carries it and the capacity stays as it is.
+// It also names the room left in that window, the one figure the gauges leave out: every share the
+// breakdown shows divides the context in use, so free space has no row there.
 export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
   const which = capMatch?.input ? `${compact.format(capMatch.input)} input ` : '';
   const cap = capacity && capMatch ? ` · matches OpenCode's ${which}cap` : '';
-  return `${compact.format(tokens)}${total} tokens${cap}`;
+  // A full or overrun window is the reading to show, not to drop, so it says `0 free`.
+  const free = capacity ? ` · ${compact.format(Math.max(0, capacity - tokens))} free` : '';
+  return `${compact.format(tokens)}${total} tokens${free}${cap}`;
 }

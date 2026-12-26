@@ -61,16 +61,27 @@ test('Codex discovery skips directories, project executables and symlinks into t
 test('provider totals distinguish missing measurements, zero counters and unpriced replies', () => {
   const reply = { type: 'assistant', model: { providerID: 'example' } };
   const zero = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
-  const label = (...values) => usageLabel(providerUsage(values.map(value => ({ ...reply, ...value })), {})[0], false);
-  assert.equal(label({}), 'Tokens unavailable · cost unavailable');
-  assert.equal(label({ tokens: zero, cost: 0 }), '0 tokens · cost unavailable');
-  assert.equal(label({ tokens: { input: 3 }, cost: 1 }), 'Tokens unavailable · $1.0000');
+  // The totals keep every distinction for their readers; the label carries the spending alone.
+  const row = (...values) => providerUsage(values.map(value => ({ ...reply, ...value })), {})[0];
+  const label = (...values) => usageLabel(row(...values), false);
+  assert.deepEqual(row({}), { id: 'example', tokens: null, cost: null });
+  assert.equal(label({}), '');
+  assert.deepEqual(row({ tokens: zero, cost: 0 }), { id: 'example', tokens: 0, cost: null });
+  assert.equal(label({ tokens: zero, cost: 0 }), '', 'a counted reply nobody priced spends nothing to show');
+  assert.deepEqual(row({ tokens: { input: 3 }, cost: 1 }), { id: 'example', tokens: null, cost: 1 });
+  assert.equal(label({ tokens: { input: 3 }, cost: 1 }), '$1.0000 spent', 'incomplete counters never hide the spending');
   for (const input of [-1, 0.5, '2', Infinity, Number.MAX_SAFE_INTEGER]) {
-    assert.equal(label({ tokens: { ...zero, input, output: 1 }, cost: '1' }), 'Tokens unavailable · cost unavailable');
+    const invalid = { tokens: { ...zero, input, output: 1 }, cost: '1' };
+    assert.deepEqual(row(invalid), { id: 'example', tokens: null, cost: null }, `input ${input}`);
+    assert.equal(label(invalid), '');
   }
   const large = { tokens: { ...zero, input: Number.MAX_SAFE_INTEGER }, cost: Number.MAX_VALUE };
-  assert.equal(label(large, large, { tokens: zero, cost: 1 }), 'Tokens unavailable · cost unavailable');
-  assert.equal(label({ tokens: zero, cost: 1 }, { tokens: zero, cost: 0 }), '0 tokens · $1.0000 (partial)');
+  assert.deepEqual(row(large, large, { tokens: zero, cost: 1 }), { id: 'example', tokens: null, cost: null },
+    'both sums overflow, so neither total survives');
+  assert.equal(label(large, large, { tokens: zero, cost: 1 }), '');
+  assert.deepEqual(row({ tokens: zero, cost: 1 }, { tokens: zero, cost: 0 }),
+    { id: 'example', tokens: 0, cost: 1, costPartial: true });
+  assert.equal(label({ tokens: zero, cost: 1 }, { tokens: zero, cost: 0 }), '$1.0000 spent (partial)');
 });
 
 test('family totals mark incomplete measurements but not unused pins', () => {
@@ -81,10 +92,13 @@ test('family totals mark incomplete measurements but not unused pins', () => {
     message: { list: id => id === 'root' ? [{ ...reply, cost: 1 }] : [measured] },
   };
   const options = { alwaysShowProviders: ['example'] };
-  const label = () => usageLabel(sessionUsage(sessions, 'child', options, true)[0]);
-  assert.equal(label(), '2 tokens (partial) · $1.0000 (partial)');
+  const total = () => sessionUsage(sessions, 'child', options, true)[0];
+  const label = () => usageLabel(total());
+  assert.deepEqual(total(), { id: 'example', tokens: 2, cost: 1, tokensPartial: true, costPartial: true });
+  assert.equal(label(), '$1.0000 spent (partial)');
   sessions.message.list = id => id === 'root' ? [] : [{ ...measured, cost: 1 }];
-  assert.equal(label(), '2 tokens · $1.0000');
+  assert.deepEqual(total(), { id: 'example', tokens: 2, cost: 1 });
+  assert.equal(label(), '$1.0000 spent');
   assert.deepEqual(sessionUsage(null, 'child', { enabled: false }, true), []);
 });
 
@@ -94,12 +108,12 @@ test('active session providers accumulate measured tokens and cost; pins add no 
   const messages = [reply, reply, { ...reply, id: 'cut', model: { providerID: 'openai' } }];
   const rows = providerUsage(messages, {}, 'cut');
   assert.deepEqual(rows, [{ id: 'deepseek', tokens: 40, cost: 0.006 }]);
-  assert.equal(usageLabel(rows[0]), '40 tokens · $0.0060');
+  assert.equal(usageLabel(rows[0]), '$0.0060 spent');
   const pinned = providerUsage(messages, { alwaysShowProviders: ['deepseek', 'anthropic'] });
   assert.deepEqual(pinned.map(row => row.id), ['deepseek', 'openai', 'anthropic']);
   assert.equal(usageLabel(pinned[2]), 'No session usage');
   assert.equal(usageLabel(pinned[2], false), '');
-  assert.equal(usageLabel(rows[0], false), '40 tokens · $0.0060');
+  assert.equal(usageLabel(rows[0], false), '$0.0060 spent');
   assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai', 'opencode-go']);
 });
 

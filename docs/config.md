@@ -2569,6 +2569,20 @@ spells it another way. A write through any of these passes unchecked. Replacing 
 The host a session runs on gets one `Tracker guard:` line about it at [session start](hooks.md#start-lines).
 A host that is not set up here, or that no adapter can find, gets no warning, which is the limit of this check.
 
+Where a host's adapter reads its MCP config, as [OpenCode's](providers/opencode.md#details-and-verification) does, `aidrian check`
+also names a server that host has configured whose endpoint is the tracker's, under a name no adapter lists, such as
+`linear-work` on `mcp.linear.app`: its writes match no pattern, so each passes unchecked until `servers` names it.
+The check reads a server's name and the scheme, host and port of its endpoint alone, and prints the name only: no
+header, environment, OAuth record, userinfo, path or query of a definition reaches its output. A name a file disables
+everywhere is left out, and one any file leaves running is named, since a server that may run is a write path.
+A `{env:NAME}` reference standing for the whole value or for the host leaves the endpoint unresolved: the warning says
+so and still names the uncovered write verbs, since they are uncovered either way, and asks for the reference to be
+resolved before the name is added, since a server that is no tracker's would then have its own calls refused as tracker
+writes. A config file that exists and cannot be read or parsed gets a `host.config:` line of its own, a subject apart
+from these, naming the file and which read failed, whether or not that host counts as set up here, because the same
+read decides that too and its silence would read as "that host is not set up here". A path that cannot exist, such as
+a name under a file, is an absent config and no failed read.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `tracker.enabled` | `false` | `true` turns the key on. It needs a pattern in `writeTools`, and one of `workspace`, `team`, or `project`. |

@@ -2,16 +2,23 @@
 // a route a tracker's adapter, or the adapter of a host set up here, says no hook reaches, a host whose hooks wait on a
 // person, a host set up here with unverified coverage, and a known connection the lists leave out on a host set up
 // here. Each one is silent at run time, since a
-// write that no hook judges passes. These are warnings: the guard is right to stay on for the hosts where it holds.
+// write that no hook judges passes. It also names a connection a host's own config files define under a name no adapter
+// lists, where that host's adapter reads them (`capabilities.mcpServers`), by its name alone.
+// These are warnings: the guard is right to stay on for the hosts where it holds.
 // Only `aidrian check` loads this for all hosts; the start hook asks for one host, so no other hook pays to read a host's files.
 // It also says, by the same setup probe, of a host set up here whose sessions no guard holds at all (unguardedWarnings).
 
 import { nameMatches } from './agent-gates.mjs';
 import { detectHost, HOSTS, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
+import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
 
 const PROBE = 'probe';
 const covered = (writeTools, host, standard) => [standard, host.rawToolName(standard)].some((name) => writeTools.some((pattern) => nameMatches(pattern, name)));
+
+// The write verbs of `adapter` the loaded key leaves uncovered on `server`, in `host`'s spelling.
+const uncovered = (tracker, adapter, host, server) =>
+  adapter.writeVerbs.filter((verb) => !covered(tracker.writeTools, host, `mcp__${server}__${verb.replace(/\*$/u, PROBE)}`));
 
 // The tracker a loaded key belongs to: the one it names, or the one whose known servers its lists name.
 const adapterOf = (tracker, trackers) => trackerById(tracker.provider, trackers) ?? trackerOfTools([...tracker.readTools, ...tracker.writeTools], trackers);
@@ -21,10 +28,60 @@ export function unwatchedOn(tracker, adapter, host) {
   const unwatched = [];
   for (const known of serversOn(adapter, host.id)) {
     const server = host.serverSpelling(known);
-    const verbs = adapter.writeVerbs.filter((verb) => !covered(tracker.writeTools, host, `mcp__${server}__${verb.replace(/\*$/u, PROBE)}`));
+    const verbs = uncovered(tracker, adapter, host, server);
     if (verbs.length) unwatched.push({ server, verbs });
   }
   return unwatched;
+}
+
+// Of `servers`, what `host`'s reader read of its own config (mcpRead), those that reach `adapter`'s endpoints, or whose
+// endpoint a variable reference leaves unresolved, under a name no adapter lists, as { server, verbs, unresolved } for
+// each whose writes the loaded key leaves uncovered, in the host's spelling. Only the name leaves this function: a
+// definition's headers, environment, OAuth record and URL never reach a warning.
+export function configuredOn(tracker, adapter, host, servers, trackers = TRACKERS) {
+  const listed = new Set(serversOn(adapter, host.id).map((known) => host.serverSpelling(known)));
+  const found = [];
+  for (const [name, definition] of Object.entries(servers)) {
+    const server = host.serverSpelling(name);
+    if (listed.has(server)) continue;
+    // A reference the client expands in its own environment leaves the endpoint unknown, so whether this server is the
+    // tracker's cannot be told: that is no reason to pass it, since its writes match no pattern either way.
+    const reaches = trackerOfEndpoint(definition, trackers) === adapter;
+    if (!reaches && !definition.unresolved) continue;
+    const verbs = uncovered(tracker, adapter, host, server);
+    if (verbs.length) found.push({ server, verbs, unresolved: !reaches });
+  }
+  return found;
+}
+
+// What `host`'s adapter reads of its own MCP config, `{ servers, unread }`, with a reader that is absent, throws, or
+// answers in another shape read as one unread entry: a read this check could not make is never an empty success.
+export function mcpRead(host, ask) {
+  const empty = { servers: {}, unread: [] };
+  if (typeof host.capabilities?.mcpServers !== 'function') return empty;
+  let read;
+  try {
+    read = host.capabilities.mcpServers(ask);
+  } catch {
+    return { servers: {}, unread: [{ file: null, why: 'its reader failed' }] };
+  }
+  const servers = read?.servers;
+  if (typeof servers !== 'object' || servers === null || Array.isArray(servers)) {
+    return { servers: {}, unread: [{ file: null, why: 'its reader answered in no shape this check reads' }] };
+  }
+  return { servers, unread: Array.isArray(read.unread) ? read.unread : [] };
+}
+
+// The one line each read a host's MCP config reader could not make: an unparseable or unreadable config also leaves
+// `capabilities.setUp` false, so a host that is set up here then looks absent, and silence here would read as
+// "that host is not set up". `aidrian check` is no hook, so it owes no session the silence a hook owes.
+// Its own subject, since it says a read failed and coverage is unknown, where a `tracker.servers:` line says an
+// uncovered write path exists: one prefix for two conditions costs every test and reader that sorts them by it.
+export function unreadWarnings(host, ask, read = mcpRead(host, ask)) {
+  return read.unread.map(({ file, why }) =>
+    `host.config: ${host.name}'s config ${typeof file === 'string' ? file : 'files'} could not be read whole (${typeof why === 'string' ? why : 'this check does not say why'}), ` +
+    'so whether it sets this plugin up here, and whether it defines a tracker connection no pattern covers, is unknown; ' +
+    'read it, or remove it, and run this check again');
 }
 
 // A server the lists name, written in a form `host` does not send: nothing the lists hold matches what it does send.
@@ -96,6 +153,10 @@ export function trackerWarnings(tracker, { env = process.env, hosts = HOSTS, tra
   for (const { name, reason } of adapter?.unguardedRoutes ?? []) {
     warnings.push(`tracker.enabled: on ${adapter.name}, a write through ${name} passes unchecked: ${reason}`);
   }
+  // Read each host's own MCP config once, for every host: a read that failed is told whether that host counts as set up
+  // here or not, since the failed read is itself why it may not.
+  const reads = new Map(hosts.map((host) => [host.id, mcpRead(host, { env, root })]));
+  for (const host of hosts) warnings.push(...unreadWarnings(host, { env, root }, reads.get(host.id)));
   for (const host of hosts.filter((each) => here.has(each.id))) {
     for (const [written, spelled] of respelled(tracker, host)) {
       warnings.push(`tracker.writeTools: ${host.name} spells server ${JSON.stringify(written)} as ${JSON.stringify(spelled)}, and no pattern covers that, so a write through it passes unchecked; add its patterns and read tool in that spelling`);
@@ -104,6 +165,18 @@ export function trackerWarnings(tracker, { env = process.env, hosts = HOSTS, tra
     for (const { server, verbs } of unwatchedOn(tracker, adapter, host)) {
       const fix = `set "provider": ${JSON.stringify(adapter.id)} and drop both tool lists, and raise "aidrian" under "requires" to this plugin's version, or add its patterns and read tool`;
       warnings.push(`tracker.writeTools: no pattern covers ${verbs.join(', ')} on ${adapter.name}'s server ${JSON.stringify(server)} on ${host.name}, so a write through it passes unchecked; ${fix}`);
+    }
+    for (const { server, verbs, unresolved } of configuredOn(tracker, adapter, host, reads.get(host.id).servers, trackers)) {
+      // A server whose endpoint a reference hides may be no tracker at all: naming it in `tracker.servers` would then
+      // have the guard read its tools as tracker writes and refuse calls that are none, which is the friction that
+      // argues a person into turning the guard off. So that fix is given only once the endpoint can be told.
+      const endpoint = unresolved
+        ? `whose endpoint a variable reference leaves unresolved, so whether it is ${adapter.name}'s cannot be told, and`
+        : `whose endpoint is ${adapter.name}'s, and`;
+      const fix = unresolved
+        ? `resolve the reference so this check can tell its endpoint, and add ${JSON.stringify(server)} to tracker.servers only if it is ${adapter.name}'s`
+        : `add ${JSON.stringify(server)} to tracker.servers`;
+      warnings.push(`tracker.servers: ${host.name} has an MCP server ${JSON.stringify(server)} configured ${endpoint} no pattern covers ${verbs.join(', ')} on it, so a write through it passes unchecked; ${fix}`);
     }
   }
   return warnings;

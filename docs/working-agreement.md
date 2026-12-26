@@ -30,6 +30,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
 - Treat recurring token cost as a design constraint. Before adding a prompt, model call or retry, check
   whether existing evidence or deterministic code can do the job. Keep required verification intact.
 - A hook lets the action run when it cannot read its input: a hook never breaks a session.
+  Only a guard documented to refuse, such as the [merge guard](hooks.md#merge-guard), refuses instead.
+- A reader that cannot read says which read failed. It never passes off an empty value, a default, or the next layer's
+  value (team, project, machine, personal) as the answer; its caller refuses, or uses a fallback knowing the read failed.
 - Plugin text names no project, project path, person, or bare slash command; a project's rules live in its own `.aidrian/`.
 - The harness is provider agnostic: shared rules, code, and config assume no one host.
   Claude Code, Codex, and OpenCode 2.0 and later are today's hosts. OpenCode runs nonblocking hooks and root Stop

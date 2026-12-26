@@ -9,6 +9,19 @@ Assert the observable result: which paths changed, which operation was refused, 
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
 copies of the policy in the expected result and assertions that merely repeat the implementation.
 
+A test that holds a set names what must be in it, never only how many: compare it with an expectation derived from
+another source, or, where extra rows are allowed, assert each required member and that the selection is not empty.
+A pinned count breaks when another branch adds an unrelated row, after both branches passed their checks alone.
+The [child-process budgets](test-processes.md#child-process-budget) cap cost and hold no set, so they stay counts.
+
+## Keep the evidence of a run
+
+- Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the
+  failure's message and diff. The end of the file holds the [run summary](contributing.md#build-and-check).
+- Read the test command's own exit status, never that of a pipeline or of the command that shows the log.
+- After a write, a script that edits several files included, re-read what was written and check that it holds
+  what was intended before reporting it done.
+
 ## Spend processes on what they prove
 
 - Import `../scripts/test-state.mjs` first in a test file. Keep state, homes and repositories disposable.

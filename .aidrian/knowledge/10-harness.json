@@ -12,7 +12,7 @@
       "tags": ["harness_engineering", "docs"]
     },
     "test-practice.md": {
-      "summary": "Writing and reviewing tests: failing and corrected results, isolated fixtures, cliCall, hookCall, and process-proof for new Git and child calls.",
+      "summary": "Writing and reviewing tests: failing results, whole run output, set membership, fixtures, cliCall, hookCall, process-proof for new Git and child calls.",
       "tags": ["testing", "review", "harness_engineering"]
     },
     "test-processes.md": {

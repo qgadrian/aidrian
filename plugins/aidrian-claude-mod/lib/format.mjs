@@ -22,6 +22,7 @@ export const displayText = (text, cap = DISPLAY_CAPS.name) => [...String(text).r
 export const COLORS = Object.freeze({
   quiet: 'subtle', offer: 'warning', due: 'claude', reminded: 'claude', ceiling: 'error', armed: 'cyan',
   text: 'text', muted: 'subtle', passed: 'success', failed: 'error', pending: 'warning', merged: 'merged',
+  unavailable: 'warning',
 });
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -179,6 +180,23 @@ export function changesHeading(prs) {
   return [part(rows.length === 1 ? words.one : words.many)];
 }
 
+// How many sections a snapshot holds: the length of the plugin's `SECTIONS` in its lib/session-snapshot.mjs. A mod
+// cannot import across plugins, so this is its copy, and test/claude-mod-format.test.mjs holds it to that list.
+export const SECTION_COUNT = 8;
+
+// The sections `errors` names, as the band's first segment, in the words of the line's own first segment
+// (session-snapshot.mjs, unavailableSegment). Without it a section whose read was refused draws the same as one that
+// is genuinely empty, and a snapshot whose every section is out draws the same as a clean session with nothing to
+// report. Only a refusal of all SECTION_COUNT sections, where no name is left to lose, is named as such. Each name is
+// drawn as the line's own join draws it, through displayText, so no name reads differently on the two surfaces; []
+// when nothing was refused, and for a snapshot with no `errors`.
+export function unavailableParts(errors) {
+  const names = Array.isArray(errors) ? errors : [];
+  if (names.length === 0) return [];
+  const shown = names.length === SECTION_COUNT ? 'every section' : names.map((name) => displayText(String(name ?? ''))).join(', ');
+  return [part(`⚠️ unavailable: ${shown}`, COLORS.unavailable)];
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The harness row: the P1 lessons, the provisional decisions, the merged worktrees not cleaned, and the untriaged audit
@@ -197,6 +215,7 @@ export function harnessParts({ lessons, decisions, worktrees, audits }) {
 export function bandSegments(snapshot) {
   const snap = isObject(snapshot) ? snapshot : {};
   return [
+    { id: 'unavailable', parts: unavailableParts(snap.errors) },
     { id: 'handoff', parts: handoffParts(snap.handoff) },
     { id: 'changes', parts: changesParts(snap.prs) },
     { id: 'harness', parts: harnessParts(snap) },

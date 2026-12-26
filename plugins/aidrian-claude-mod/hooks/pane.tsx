@@ -621,7 +621,8 @@ function changesCard(ui: Ui, prs: unknown) {
   )
 }
 
-// The handoff segment and the harness row, as the band draws them.
+// Every band segment but the changes: the sections no read reached, the handoff segment, and the harness row, as the
+// band draws them.
 function harnessCard(ui: Ui, snapshot: Record<string, unknown> | null) {
   const { Box, Text } = ui
   const segments = bandSegments(snapshot).filter((segment: Segment) => segment.id !== 'changes')

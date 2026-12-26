@@ -44,6 +44,10 @@ gives the snapshot's line without it.
   58-character budget the band may list fewer numbers than the line, with a larger `+N`: one or more, since dropping a
   short number such as `#1` for a larger `+N` can free no room.
   The band's numbers are always the first of the line's.
+  A section the snapshot could not read opens the band, before the handoff, with `⚠️ unavailable: <names>`, or
+  `⚠️ unavailable: every section` when `errors` names every one of them, the words of the line's own first segment:
+  on the band too, a section whose read was refused never draws the same as one that is genuinely empty. The pane
+  carries it in the card that holds the handoff.
   The line keeps one row: the handoff, then the pull requests, then the harness signals.
 - **The pane.** `/aidrian-mod` shows the same data with one row per ticket, its key, title, and state, and a link to
   its issue, one row per pull request and a link to it, and one row per subagent.

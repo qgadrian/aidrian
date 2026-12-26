@@ -1334,11 +1334,18 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   // instead, and a marked call has one already. Read at most once and only when something asks, since the read costs a
   // git child process of its own (git.mjs checkoutRoots) plus the config and local-file reads of openProject. The
   // refusal's sentence no longer asks it: it takes `atElsewhere`, which is path containment alone (runsInside), so a
-  // marked call makes no lookup at all.
+  // marked call makes no lookup at all. The read is caught as checkCommand's at its own start is: a folder whose
+  // project cannot be read is no project here, the answer below already decides on, so a read that cannot answer leaves
+  // this rule by that decision rather than by a throw out of checkMcp and hook-mcp-github.mjs's handle().
   let folderRead = false;
   let folder = null;
   const at = () => {
-    if (!folderRead) [folderRead, folder] = [true, findProject(cwd)];
+    if (!folderRead) {
+      folderRead = true;
+      try {
+        folder = findProject(cwd);
+      } catch { /* a folder whose project cannot be read is no project here, as in checkCommand. */ }
+    }
     return folder;
   };
   const project = places?.project ?? at();

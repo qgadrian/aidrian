@@ -3127,7 +3127,9 @@ ignores stale or duplicate replies and checks current scope, approvals,
 roles, ownership and live work before continuing under supervision. No acknowledgment, automatic idle
 prompt, extra permission or change to child dispatch follows.
 
-Work only in an attended task worktree. Never merge from OpenCode. The [hook table](#hooks)
+Work only in an attended task worktree. A person reviews and merges the pull request; the one narrow case in which
+`aidrian pr auto-merge` stops refusing here for the host is the [guard receipt](#the-merge-gates-host-row) below, and
+it is evidence of one judged call, not a licence. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.
 
@@ -3164,8 +3166,8 @@ pins this version's text. The replacement is unit-tested on the bridge's callbac
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the merge gate still refuses here. |
-| Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells, a plugin loaded after this one, or a setup that registered nothing. Those three paths stay uncovered in every install. `aidrian check` reads OpenCode's config files alone, so it reports what an install is configured for and never that a callback is live: the default install and an opt-in each report their own clause, read from the plugin entry's `options` (`sessionGuardsOption` in `lib/hosts/opencode-setup.mjs`), and an opt-in whose setup registered nothing reports as the opt-in it is written as, since no config file shows a registration took effect; that path is named uncovered rather than claimed about. A config file the check cannot parse is refused by name, not read as this host being absent, and leaves the option unknown rather than reported as asked for or not. They never authorize merging. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the bodies the catalog delivers for the merge skills describe no merge. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |
+| Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells, a plugin loaded after this one, or a setup that registered nothing. Those three paths stay uncovered in every install. `aidrian check` reads OpenCode's config files alone, so it reports what an install is configured for and never that a callback is live: the default install and an opt-in each report their own clause, read from the plugin entry's `options` (`sessionGuardsOption` in `lib/hosts/opencode-setup.mjs`), and an opt-in whose setup registered nothing reports as the opt-in it is written as, since no config file shows a registration took effect; that path is named uncovered rather than claimed about. A config file the check cannot parse is refused by name, not read as this host being absent, and leaves the option unknown rather than reported as asked for or not. Turning them on authorizes no merge by itself; it is the precondition of the [guard receipt](#the-merge-gates-host-row), which is one row of the merge gate and no clearance for the rest. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
@@ -3178,11 +3180,48 @@ before plugins loaded. After startup, its shell event still lacked a session ID.
 active session context could omit earlier turns after compaction, and agent discovery omitted disabled IDs. These observations apply to the
 tested interfaces and versions.
 
-**Harness safeguards.** The harness keeps automatic continuation, project launch and merging
-disabled on this host. Enabling session guards, installing a merge skill, loading one of the two
-the catalog offers, or using `--standalone` does not enable these features. The two the catalog offers are
+**Harness safeguards.** The harness keeps automatic continuation and project launch disabled on this host, and
+installing a merge skill, loading one of the two the catalog offers, or using `--standalone` enables none of them and
+authorizes no merge. The two the catalog offers are
 delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
-describes no merge; the gate refuses besides. A person reviews and merges the pull request outside OpenCode.
+describes no merge. What a session can reach by itself is the gate, and the row below is the only one of its
+preconditions that this host's optional guards can satisfy.
+
+### The merge gate's host row
+
+`aidrian pr auto-merge` asks, among its other preconditions, whether the session's host delivers the merge guard at all.
+A host whose guards are unconditional answers with `capabilities.mergeGuard`, and this adapter declares `false`, because
+delivery here turns on the install and on the setup that is running: the default install routes no tool guard, so
+nothing would have judged the merge call. It is that declaration, and no prose, that the harness treats as the gap.
+
+What such a host can show instead is the [guard receipt](../hooks.md#the-guard-receipt), which this adapter declares
+with `capabilities.mergeGuardReceipt`. The row then reads one fact and refuses on anything less: a guard of this
+installed copy, registered by the setup now running, judged a call of this session, or of a descendant whose ancestry
+walk finished, within ten minutes. Each of the other four answers refuses with a sentence of its own, and **none of them
+may be exempted**: no record at all; a record of this setup outside the window; a record this setup does not back, whose
+cause says which of four it is — the asking process carries no identifier, another setup's identifier, another installed
+copy or plugin version, or a guard script whose bytes on disk are no longer the ones the setup read; and a record the
+reader refuses, which says nothing either way about whether the guards are running.
+
+What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
+branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the
+paths gate and `fromProjects` each still decide, and a receipt is forgeable by the session it authorizes, since a host
+service and its shell tool run as one uid — it is a discipline boundary, not a security one. Two rules keep that
+contained: the receipt has exactly one reader, this row, and no host declares `capabilities.judgeDispatch` beside a
+receipt, since all three stand-in lifts at the round cap route through the judge's host check and declaring both would
+let one forged record recompose every stand-in at once. This repository's own
+[working agreement](../working-agreement.md) tells its sessions not to merge from this host regardless, which is a rule
+and not a capability.
+
+**Observed once, on a real host.** Before this, every permitting case rested on fixtures, because this repository's own
+install asks for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
+home with `env -i`) reached each end of it: with `sessionGuards: true` the bridge traced its setup as registered — not
+seen before — one judged Bash call made the reader answer with the judged call, a plain shell of the same home answered
+with no identifier of its own, a restart with the guards off answered the same way over the very same bytes, and a
+second guarded setup read its own record as judged and the first setup's as another setup's. The window was not what
+refused in either of the two: the record's digests and its age still held, and the only check that changed was whether
+the asking process carried an identifier. `stale` and a record the reader refuses were not provoked, so those two
+sentences are held by tests alone.
 
 ### Automatic continuation
 
@@ -3309,7 +3348,9 @@ one consistent host version throughout each run.
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
   `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
-- `aidrian pr auto-merge` refuses a detected OpenCode session even with session guards enabled.
+- `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup
+  now running must have judged a call of the session within ten minutes ([the host row](#the-merge-gates-host-row)),
+  which needs session guards and a setup that registered. Every other precondition of the gate still decides.
   By default `gh pr merge` runs unchecked. The optional checks cannot guarantee coverage of every merge path.
 - The rules on OpenCode's files and commands (`.opencode`, `.agents`, `opencode.json`, `opencode.jsonc`, and
   `opencode`'s own subcommands) hold Claude Code and Codex sessions no Human attends, in the places
@@ -3475,16 +3516,17 @@ thing, which is a person's call at that point.
 read a sign-off record that answers about a flow list rather than about approval, took its snapshot before a
 command that makes several forge reads of its own, called a planned head reviewed, let a bare number resolve
 against a different repository, and expected a refusal shape the gate does not promise.
-Whether a session may merge a pull request unasked is the gate's judgement — permission, not readiness — and on
-this host the gate refuses, so there is no state in which either body could establish that a merge is safe.
+Whether a session may merge a pull request unasked is the gate's judgement — permission, not readiness — and no
+reading either body could make would establish it, whatever the gate's host row answers here.
 Both therefore ask the gate, check the answer is about the right pull request, quote it as data, say what they
 read and when, and hand over no merge command at all — not even as text.
-A person assembles the merge themselves, or re-checks from a host that delivers the guard; that cost is
+A person assembles the merge themselves, or re-checks from a host that delivers the guard unconditionally; that cost is
 deliberate, and smaller than a command printed without the checks that would justify it.
 
 - `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge --check --json` refuses on OpenCode
-  because this host does not deliver the merge guard (`capabilities.mergeGuard`), so an unattended merge is
-  impossible here whatever the notice says. What offering it changes is that a session reads that refusal and
+  in every state but one, because this host declares no unconditional delivery of the merge guard
+  (`capabilities.mergeGuard`) and its row is answered by a [guard receipt](#the-merge-gates-host-row) instead, so the
+  notice settles nothing either way. What offering it changes is that a session reads that refusal and
   reports it, instead of improvising an answer or failing on a missing ID. The replaced body runs that one fixed
   command and nothing else. It reports `reason` as returned — which may be `team`, `local`, `paths` or another
   check that refuses before the host one — quotes `why` word for word, treats `others` as optional (absent
@@ -3560,8 +3602,10 @@ deliberate, and smaller than a command printed without the checks that would jus
   sessions. The permitted commands are an exact list in that test, as the merge bodies' are in theirs.
   A project `lesson-triage` wins over the plugin's, so it ships without these limits, without the replaced body
   and without `autoinvoke: false`: apply the limits above to the loaded body, or stop.
-- `autopilot`: a replaced body for the merge skills' reason — its phase 4 merges and marks a pull request ready,
-  and the gate refuses here for want of `capabilities.mergeGuard`. What differs is that it has work to do on this
+- `autopilot`: a replaced body for the merge skills' reason — its phase 4 merges and marks a pull request ready, and
+  this host declares no unconditional delivery of the merge guard (`capabilities.mergeGuard`), so what its row reads
+  instead is a [guard receipt](#the-merge-gates-host-row), one judged call at a time. That changes nothing about which
+  phases this body runs: phase 4 stays out of it. What differs is that it has work to do on this
   host. Its phases 1 to 3 run through skills the catalog already offers: the entry through `issue-implement`,
   `plan-implement` or `orchestration`, the draft through `pr-write`, and the review rounds through
   `pr-review-loop` and `pr-review`. So the body keeps those three, stops at the draft, and reports; it runs no

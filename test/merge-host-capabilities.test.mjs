@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HOSTS, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { hostRefusalLine, identityRefusalLine, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { hostRefusalLine, identityRefusalLine, receiptRefusalLine, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { cliForge, HEAD, repo } from './merge-trust-fixture.mjs';
 import { offeredSkills } from './opencode-skill-catalog-fixture.mjs';
 import { limits } from '../plugins/aidrian/opencode/install.mjs';
@@ -170,7 +170,11 @@ test('a caller with no host and no session id is refused and judged unattended, 
   const claimed = runAutoMergeCommand(['7', '--check', '--json', '--standalone'], r.project,
     { forge: cliForge(r.text).forge, runHost: openCode, session: 'session-1', unattended: () => false, out: { log: (line) => lines.push(line), error: assert.fail } });
   assert.deepEqual([claimed, JSON.parse(lines[0]).reason], [1, 'host'], 'a claimed host keeps its own host refusal');
-  assert.match(JSON.parse(lines[0]).why, /does not deliver the merge guard/u);
+  // This host's guards are conditional, so its row is answered by its guard receipt rather than by a capability. The
+  // suite's environment publishes no setup identifier (scripts/test-state.mjs), which is exactly what a default install
+  // and a shell opened before the plugin's setup carry, so the record this session's reader looks for is backed by no
+  // setup now running - and the flag lifts that no more than it lifted the capability.
+  assert.equal(JSON.parse(lines[0]).why, receiptRefusalLine(openCode, { state: 'foreign', cause: 'no-setup' }));
 });
 
 test('every host is told to keep a head branch an open pull request is based on, and no host gets a command that deletes it', (t) => {
@@ -235,7 +239,9 @@ test('OpenCode offers both merge skills and the gate still refuses there, with n
       const result = JSON.parse(lines[0]);
       const label = `${id}: ${args.join(' ')}`;
       assert.deepEqual([code, result.effective, result.reason, result.command], [1, false, 'host', undefined], `${label}: ${result.why}`);
-      assert.match(result.why, /does not deliver the merge guard/u, label);
+      // The row is answered by this host's guard receipt, and the suite's environment publishes no setup identifier, as
+      // a default install does not: no judged call of this session is backed by any setup now running.
+      assert.equal(result.why, receiptRefusalLine(runHost, { state: 'foreign', cause: 'no-setup' }), label);
     }
   }
 });

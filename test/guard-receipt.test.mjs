@@ -63,6 +63,11 @@ test('a judged call`s receipt reads live, goes stale at its window, and is absen
   assert.equal(stateOf('fresh-1', env, { now: now + LIVE_MS }), 'live', 'the window`s last millisecond still counts');
   assert.equal(stateOf('fresh-1', env, { now: now + LIVE_MS + 1 }), 'stale', 'a session whose guards stopped firing goes stale by itself');
   assert.equal(stateOf('fresh-1', env, { now: now - LIVE_MS - 1 }), 'stale', 'a receipt dated past the window ahead is no proof either');
+  // The window has one edge, not two. A record timed ahead of the reader's clock is refused outright: a guard writing
+  // its own time is never ahead of a reader that runs after it, so nothing a healthy setup does is lost, while a clock
+  // skewed forward would otherwise widen the ten minutes to twenty.
+  assert.equal(stateOf('fresh-1', env, { now: now - 1 }), 'stale', 'a record one millisecond ahead of the reader`s clock backs nothing');
+  assert.equal(stateOf('fresh-1', env, { now }), 'live', 'and the guard`s own instant still counts');
   assert.equal(stateOf('not an id', env, { now }), 'absent', 'a session id the record name cannot be built from');
   assert.equal(noteGuardFiring('not an id', { env, now }), null, 'and nothing is written for one');
   assert.deepEqual(readdirSync(folder), ['fresh-1.json']);
@@ -90,6 +95,30 @@ test('a receipt the setup that wrote it no longer backs reads foreign, and says 
   assert.equal(noteGuardFiring('claimless-2', { env: { ...env, [GUARD_CLAIM_VAR]: 'not json' }, now }), null, 'nor one it cannot read');
   assert.equal(stateOf('restart-1', env, { now }), 'live', 'the record itself is untouched by any of those reads');
   assert.ok(existsSync(record('restart-1')));
+});
+
+// Which fact a reader is told when two of them hold at once. Both answers refuse, so nothing here is unsound; what
+// inverts is the diagnosis, and a diagnosis that points at the file sends whoever reads it to the wrong place.
+test('a process that carries no setup is told so, whatever the record it meets', { skip: WITHOUT_POSIX }, (t) => {
+  const { env, folder, record } = setup(t);
+  const now = Date.now();
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const none = { ...env };
+  delete none[GUARD_SETUP_VAR];
+  // A shell opened before the plugin's setup, meeting a record this reader would refuse on its own: the actionable
+  // fact is the shell's, not the file's.
+  writeFileSync(record('junk-2'), 'not json\n', { mode: 0o600 });
+  assert.deepEqual(read('junk-2', none, { now }), { state: 'foreign', cause: 'no-setup', at: null }, 'junk met by a process with no setup of its own');
+  writeFileSync(record('open-2'), planted({ at: now }), { mode: 0o644 });
+  chmodSync(record('open-2'), 0o644);
+  assert.deepEqual(read('open-2', none, { now }), { state: 'foreign', cause: 'no-setup', at: null }, 'a record others may read, met by the same process');
+  // And with no record at all, which is the common path of an install that routes no guard: the same fact, before any
+  // file is read.
+  assert.deepEqual(read('never-2', none, { now }), { state: 'foreign', cause: 'no-setup', at: null }, 'no record at all');
+  // A process that does carry one still has every file state read for it, unchanged.
+  assert.equal(stateOf('junk-2', env, { now }), 'unreadable');
+  assert.equal(stateOf('open-2', env, { now }), 'unreadable');
+  assert.equal(stateOf('never-2', env, { now }), 'absent');
 });
 
 test('a receipt stops attesting when a named guard script`s bytes change, or another copy wrote it', { skip: WITHOUT_POSIX }, (t) => {

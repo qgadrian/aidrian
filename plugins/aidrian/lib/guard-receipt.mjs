@@ -43,7 +43,8 @@
 //   - `foreign`: a record this setup does not back. Its `cause` says which of four, and must be said, or a restart, a
 //     shell created before the plugin's setup, and an edited guard are indistinguishable to whoever must fix it:
 //     `no-setup`, the asking process carries no identifier at all, which is the restart-without-the-plugin case and
-//     the pre-setup shell; `other-setup`, another setup's identifier; `install`, another installed copy or another
+//     the pre-setup shell, and which is read before the file, so a process with no identifier of its own is told that
+//     rather than told about a record it would have refused anyway; `other-setup`, another setup's identifier; `install`, another installed copy or another
 //     plugin version, which is also what a legitimate mid-session plugin upgrade reads until the next setup rewrites
 //     the record, and that will look like a bug the first time someone meets it; `digest`, a named guard script whose
 //     bytes on disk are no longer the ones the setup read.
@@ -182,6 +183,12 @@ function claimProblem(scripts) {
 // link, a named pipe, another user's file, one others may read or write, junk, or a record with no time is
 // `unreadable`.
 function receiptIn(folder, name, { now, uid, setup }) {
+  // The asking process's own identifier is read before the file, because when both facts hold the process's is the
+  // actionable one: a shell carrying no identifier that also meets junk, or a record others may read, is a shell
+  // opened before the plugin's setup or a session resumed after a restart, and `unreadable` would send whoever must
+  // fix it to the file. Both answers refuse, so only the diagnosis turns on this order. It also spares the common
+  // path - an install that routes no guard, where nothing publishes an identifier - an untrusted file read.
+  if (setup === null) return verdict('foreign', 'no-setup');
   const file = path.join(folder, name);
   const read = readOwnFile(file, { cap: MAX_BYTES, uid });
   if (read === null) return verdict(absent(file) ? 'absent' : 'unreadable');
@@ -193,15 +200,16 @@ function receiptIn(folder, name, { now, uid, setup }) {
     return verdict('unreadable');
   }
   if (!Number.isFinite(value?.at)) return verdict('unreadable');
-  if (setup === null) return verdict('foreign', 'no-setup');
   if (value.setup !== setup) return verdict('foreign', 'other-setup');
   if (value.version !== version() || value.base !== INSTALL_BASE) return verdict('foreign', 'install');
   const scripts = value.scripts !== null && typeof value.scripts === 'object' && !Array.isArray(value.scripts) ? value.scripts : {};
   const problem = claimProblem(scripts);
   if (problem) return problem;
-  // A time ahead of the window is as much a sign of a clock nobody can read as one behind it, and `stale` is the
-  // refusing answer for both.
-  const live = value.at <= now + LIVE_MS && now - value.at <= LIVE_MS;
+  // The window has one edge, not two. A guard writes its own time and a reader runs after it, so on one clock no
+  // healthy record is ever ahead of `now`; a record that is, is a sign of a clock nobody can read, and `stale` is the
+  // refusing answer for it. Admitting LIVE_MS ahead as well would make the effective window twice as wide wherever a
+  // clock runs fast, which is width a forger gets for free and a healthy setup never needs.
+  const live = value.at <= now && now - value.at <= LIVE_MS;
   return verdict(live ? 'live' : 'stale', null, value.at);
 }
 
@@ -223,9 +231,18 @@ export function readGuardReceipt(session, { env = process.env, now = Date.now(),
 // which is `absent`: a refusing state, so this wrapper permits nothing for a host whose guards are unconditional and
 // whose adapter says so with `mergeGuard` instead.
 export function hostGuardReceipt(host, { env = process.env, session, now = Date.now() } = {}) {
-  if (host?.capabilities?.mergeGuardReceipt !== true) return verdict('absent');
+  if (!writesGuardReceipt(host)) return verdict('absent');
   return readGuardReceipt(session, { env, now });
 }
+
+// Whether `host`'s guards write a guard receipt at all, which is the whole of what `capabilities.mergeGuardReceipt`
+// declares. It is a predicate here rather than a capability read at each call site for the reason the declaration's own
+// name makes necessary: `mergeGuardReceipt: true` reads like "a receipt exists", and a caller writing
+// `capabilities.mergeGuardReceipt === true` for itself would be one line away from taking that weak declaration for the
+// strong claim, which is exactly the misreading that kept `mergeGuard` from being flipped. So the declaration is read
+// in this module and nowhere else, and a caller that needs to know asks this and reads a state from the wrapper above.
+// `test/merge-receipt-row.test.mjs` holds the rule.
+export const writesGuardReceipt = (host) => host?.capabilities?.mergeGuardReceipt === true;
 
 // The receipts folder, made the user's alone, swept of records past their age when `sweep`, or null when it is a
 // symlink, not a folder, or another user's, as lib/session-origins.mjs ownFolder makes the origins folder. Throws when

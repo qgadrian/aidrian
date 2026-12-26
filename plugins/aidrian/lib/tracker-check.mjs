@@ -217,7 +217,11 @@ export function trackerWarnings(tracker, { env = process.env, hosts = HOSTS, tra
     }
   }
   const adapter = adapterOf(tracker, trackers);
-  for (const { name, reason } of adapter?.unguardedRoutes ?? []) {
+  // A route whose entry names a `needs` key matters only to a project that set that key: one that configured no project
+  // rule asked for no project confinement, so it is told nothing about a field it never set, and `aidrian check` stays
+  // silent where nothing is wrong. An entry with no `needs` is told always, as every route of a host's own is.
+  for (const { name, reason, needs } of adapter?.unguardedRoutes ?? []) {
+    if (typeof needs === 'string' && !tracker[needs]) continue;
     warnings.push(`tracker.enabled: on ${adapter.name}, a write through ${name} passes unchecked: ${reason}`);
   }
   // Read each host's own MCP config once, for every host: a read that failed is told whether that host counts as set up

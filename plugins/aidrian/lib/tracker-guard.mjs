@@ -447,6 +447,14 @@ function runCall(adapter, short, input) {
 // What the run's tools are, for a refusal's next step.
 const runTools = (adapter) => (adapter?.run ? `${adapter.run.issue.tool} with ${adapter.run.issue.key} or ${adapter.run.comment.tool} with ${adapter.run.comment.key}` : 'no tool: this tracker\'s adapter names none for a project run');
 
+// The caveat a tracker whose connections spell their tools more than one way adds to a next step that names the run's
+// own tools (`run.otherHint`): on a connection of the other spelling none of those tools exists, so the step never
+// leaves a session retrying a tool its connection does not offer. It is added beside those names and never swapped in
+// for them, because one call's name does not say which connection sent it: a session that does have the run's tools
+// still needs them named, and the hint alone would send that one to a tool it lacks instead. Empty for a tracker whose
+// connections come in one spelling.
+const otherSpelling = (adapter) => (typeof adapter?.run?.otherHint === 'string' ? `. ${adapter.run.otherHint}` : '');
+
 // Why the call names no issue the session may write, or null: no issue field, which is a create; a UUID; another key.
 function keyProblem(call, allowed) {
   if (typeof call.key !== 'string' || call.key === '') return `it names no issue in ${call.spec.key}, which makes a new item`;
@@ -474,7 +482,7 @@ const insertedText = (value, anchors) => {
 
 function childRefusal(writer, call, adapter, short, human) {
   const own = `an issue's session of the run ${writer.run} writes only its own issue ${writer.issue}`;
-  if (!call) return refused(`${short} is not a write the run's tools make, and ${own}`, `Write only through ${runTools(adapter)} ${writer.issue}, or put it in the result for ${human}`);
+  if (!call) return refused(`${short} is not a write the run's tools make, and ${own}`, `Write only through ${runTools(adapter)} ${writer.issue}, or put it in the result for ${human}${otherSpelling(adapter)}`);
   const key = keyProblem(call, (key) => key === writer.issue);
   if (key) return refused(`${key}, and ${own}`, `Name ${writer.issue} in ${call.spec.key}, or put the write in the result for ${human}`);
   const allowed = call.kind === 'issue' ? [call.spec.key, call.spec.status, ...(call.spec.fields ?? [])] : [call.spec.key, call.spec.body];
@@ -492,7 +500,7 @@ function childRefusal(writer, call, adapter, short, human) {
 function driverRefusal(writer, call, adapter, short, human) {
   const report = `\`aidrian project report ${writer.run}\``;
   const only = `the run ${writer.run}'s driver writes only what ${report} owes, and the started status of an issue it runs`;
-  if (!call) return refused(`${short} is not a write the run's tools make, and ${only}`, `Write only through ${runTools(adapter)}, with the values ${report} printed`);
+  if (!call) return refused(`${short} is not a write the run's tools make, and ${only}`, `Write only through ${runTools(adapter)}, with the values ${report} printed${otherSpelling(adapter)}`);
   const owed = (writer.owed ?? []).find((each) => each.key === call.key);
   const start = owed ? undefined : (writer.started ?? []).find((each) => each.key === call.key);
   const key = keyProblem(call, () => owed !== undefined || start !== undefined);

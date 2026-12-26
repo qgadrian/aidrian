@@ -56,8 +56,22 @@ export default {
   project: { field: 'project' },
   // A UUID names no team, so the team check skips it: a write by UUID to another team passes.
   idHint: "pass the item's UUID when it is not an issue",
-  // Every write tool of its connection is a named tool that reaches the hooks.
-  unguardedRoutes: [],
+  // Every write tool of its connection is a named tool that reaches the hooks, so no route escapes the guard by being
+  // unnamed. One rule, though, cannot fire on the shape a connection passes: `project.field` takes an object whose `id`
+  // is a UUID and holds no other path, and a UUID names no project, so `tracker.project.values`, which holds names, is
+  // compared against nothing that can arrive. A project that sets that list believes it has project confinement and has
+  // none, which `aidrian check` says here so the belief is corrected where the key is written (lib/tracker-check.mjs
+  // trackerWarnings), rather than in prose alone. It is the field's shape and not the tool names: the same adapter
+  // serves a connection whose project field takes a name, where the rule does its work, and one that later accepts a
+  // name or a slug there makes it live again with no change here. The team rule is untouched, since `{ key }` is in
+  // that schema on every connection.
+  // `needs` keeps it to the projects it is about: one that set no `project` rule asked for no project confinement, and
+  // hearing of a field it never configured would be noise in a check that is otherwise silent when nothing is wrong.
+  unguardedRoutes: [{
+    name: 'the project field of a connection that names a project by UUID alone',
+    reason: 'tracker.project.values holds project names, and that field carries no name on such a connection, so every value it can carry is a UUID that names no project and the rule judges nothing: a write reaches any project of the workspace. Where that field takes a name, the rule holds as the key says',
+    needs: 'project',
+  }],
   // The hosts of the endpoints a Linear MCP server answers on, so a server the team names otherwise in
   // projectRun.mcpServers still maps to this adapter (lib/tracker-guard.mjs trackerOfTool).
   endpoints: ['mcp.linear.app'],
@@ -95,8 +109,10 @@ export default {
       { name: 'ListIssueLabels', instead: 'list_issue_labels' },
     ],
     // What such a session does instead. `RetrieveEntities` is the one entity read of that connection the run rule lets
-    // through, since its own read words are lower-case and these names are not.
-    otherHint: 'A project run drives no connection that names its tools this way: read an entity with RetrieveEntities, and put a write in the result',
+    // through, since its own read words are lower-case and these names are not. It is worded to hold wherever a refusal
+    // names the run's own tools, not only for the names above: the generic refusal of any other tool adds it beside
+    // them (lib/tracker-guard.mjs otherSpelling), so no refusal leaves a session retrying a tool its connection lacks.
+    otherHint: 'A connection that spells its tools another way offers none of the run\'s own tools, and a project run cannot write through it: read an entity with RetrieveEntities and put every write in the result',
   },
   // Tools that merge code, refused on a tracker server to every session: a merge goes through `gh pr merge`, which the
   // merge guard judges, and for a session no Human attends only through pr-auto-merge. A name that matches on any other

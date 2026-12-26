@@ -1,7 +1,10 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { probe, verifyFirst } from '../scripts/opencode-checkout-discovery-proof.mjs';
+import { LOCATIONS, probe, verifyBranch, verifyFirst, verifyLedger } from '../scripts/opencode-checkout-discovery-proof.mjs';
 
 const request = name => [{ role: 'system', content: `Read now: docs/${name}-only.md.` },
   { role: 'user', content: 'Run the probe' }];
@@ -103,4 +106,77 @@ test('each reader needs its own read call, checkout path and fresh tool output',
     assert.throws(() => check(read(id, doc, 'Fixture linked current')), /missing current content/);
     assert.throws(() => check(read(id).reverse()), /missing current content/);
   }
+});
+
+test('every start location names the checkout whose guidance it must receive', () => {
+  assert.deepEqual(Object.keys(LOCATIONS), ['main', 'sub', 'worktree', 'linked', 'unrelated']);
+  for (const [name, { knowledge, branch }] of Object.entries(LOCATIONS)) {
+    assert.ok(['main', 'linked', 'unrelated'].includes(knowledge), name);
+    assert.ok(['main', 'unrelated'].includes(branch), name);
+  }
+  // A subdirectory and the worktree root read the same guidance as the checkout above them.
+  assert.equal(LOCATIONS.sub.knowledge, LOCATIONS.main.knowledge);
+  assert.equal(LOCATIONS.worktree.knowledge, LOCATIONS.linked.knowledge);
+  // Every location in the main repository is told that repository's main-checkout branch.
+  assert.equal(LOCATIONS.worktree.branch, 'main');
+  assert.equal(LOCATIONS.unrelated.branch, 'unrelated');
+});
+
+const branchRequest = (branch, extra = '') => [
+  { role: 'system', content: `The main checkout is on ${branch}, not main; only worktrees change branch.${extra}` },
+  { role: 'user', content: 'Run the probe' }];
+
+test('the branch a location is told is named as the main checkout\'s, never the worktree\'s own', () => {
+  const main = branchRequest('probe/main-checkout');
+  for (const name of ['main', 'sub', 'worktree', 'linked']) verifyBranch(name, [main]);
+  verifyBranch('unrelated', [branchRequest('probe/unrelated-checkout')]);
+  // The other repository's branch must never stand in for this one's.
+  assert.throws(() => verifyBranch('main', [branchRequest('probe/unrelated-checkout')]), /missing branch/);
+  assert.throws(() => verifyBranch('unrelated', [main]), /missing branch/);
+  // A worktree's own branch is not the branch the start lines report.
+  assert.throws(() => verifyBranch('worktree', [branchRequest('probe/linked-worktree')]), /missing branch/);
+  assert.throws(() => verifyBranch('main', [branchRequest('probe/main-checkout', ' probe/linked-worktree')]),
+    /reported probe\/linked-worktree/);
+  assert.throws(() => verifyBranch('main', [branchRequest('probe/main-checkout', ' probe/unrelated-checkout')]),
+    /reported probe\/unrelated-checkout/);
+  // No branch line at all is not a pass.
+  assert.throws(() => verifyBranch('main', [request('main')]), /missing branch/);
+  assert.throws(() => verifyBranch('main', []), /missing branch/);
+});
+
+function ledger(projects, origins) {
+  const root = mkdtempSync(path.join(tmpdir(), 'aidrian-ledger-'));
+  for (const name of projects) mkdirSync(path.join(root, 'projects', name), { recursive: true });
+  mkdirSync(path.join(root, 'session-origins'), { recursive: true });
+  for (const [name, states] of Object.entries(origins)) {
+    writeFileSync(path.join(root, 'session-origins', `${name}.json`),
+      JSON.stringify({ states: states.map(each => path.join(root, 'projects', each)), at: 1 }));
+  }
+  return root;
+}
+
+test('a location records its session in its own project ledger and no other', t => {
+  const roots = [];
+  const build = (...args) => {
+    const root = ledger(...args);
+    roots.push(root);
+    return root;
+  };
+  t.after(() => roots.forEach(root => rmSync(root, { recursive: true, force: true })));
+  verifyLedger(build(['checkout-aaa'], { ses_one: ['checkout-aaa'] }), 'main');
+  verifyLedger(build(['checkout-aaa'], { ses_one: ['checkout-aaa'] }), 'worktree');
+  verifyLedger(build(['unrelated-bbb'], { ses_one: ['unrelated-bbb'] }), 'unrelated');
+  // The checkout above, or beside, must not take this location's place.
+  assert.throws(() => verifyLedger(build(['unrelated-bbb'], { ses_one: ['unrelated-bbb'] }), 'main'),
+    /expected one checkout- project/);
+  assert.throws(() => verifyLedger(build(['checkout-aaa'], { ses_one: ['checkout-aaa'] }), 'unrelated'),
+    /expected one unrelated- project/);
+  assert.throws(() => verifyLedger(build(['checkout-aaa', 'unrelated-bbb'], { ses_one: ['checkout-aaa'] }), 'main'),
+    /expected one checkout- project/);
+  // A session recorded against two state folders cannot say which one its ledger is.
+  assert.throws(() => verifyLedger(build(['checkout-aaa'], { ses_one: ['checkout-aaa', 'checkout-aaa'] }), 'main'),
+    /one state folder/);
+  // An empty or missing ledger is not a measured zero.
+  assert.throws(() => verifyLedger(build(['checkout-aaa'], {}), 'main'), /no session origin/);
+  assert.throws(() => verifyLedger(path.join(tmpdir(), 'aidrian-ledger-absent'), 'main'), /expected one checkout- project/);
 });

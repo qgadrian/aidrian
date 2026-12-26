@@ -515,11 +515,12 @@ test('a new location, account or setting carries no reading over from the one be
   // Turning a source on asks a different question: the earlier reading is not an answer to it.
   view.update({ codex: true });
   assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
-  view.go[1].resolve();
-  view.claude[1].resolve([]);
+  view.go[2].resolve();
+  view.claude[2].resolve([]);
   view.codex[0].resolve([]);
   await setImmediate();
-  assert.deepEqual(view.views.at(-1).groups, [], 'and the refresh that follows brings nothing back');
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: true },
+    'and the refresh that follows it completes with nothing brought back');
 });
 
 test('an already expired batch completes without starting lookups', async t => {

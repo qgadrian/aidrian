@@ -203,10 +203,23 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 
 const localSources = { findCodex, readCodex, last, publish };
 
+// The sources a refresh would read for these ids and settings. A reading from a source that is no
+// longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
+// than kept and dated.
+export function eligibleSources(options, ids) {
+  const eligible = new Set();
+  if (options.enabled === false) return eligible;
+  if (ids.includes('openai') && codexEnabled(options)) eligible.add('openai');
+  if (ids.includes('anthropic') && options.shareLimits === true) eligible.add('anthropic');
+  if (options.goLimits !== false) eligible.add('opencode-go');
+  return eligible;
+}
+
 export async function subscriptions(options, go, signal, ids, sources = localSources) {
   if (options.enabled === false || signal.aborted) return [];
+  const eligible = eligibleSources(options, ids);
   const jobs = [];
-  if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
+  if (eligible.has('openai')) jobs.push(async () => {
     const binary = options.codexBinary ?? await sources.findCodex();
     if (!binary || signal.aborted) return { id: 'openai', name: 'OpenAI · Codex', limits: [] };
     const limits = await sources.readCodex(binary, signal);
@@ -216,12 +229,12 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
   // The last reading on disk, however old: the sidebar shows it with its age rather than nothing.
-  if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => {
+  if (eligible.has('anthropic')) jobs.push(async () => {
     const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
-  if (options.goLimits !== false) jobs.push(async () => {
+  if (eligible.has('opencode-go')) jobs.push(async () => {
     const info = await go();
     signal.throwIfAborted();
     const at = Date.now();
@@ -262,6 +275,15 @@ export function limitRefresh(show, go, sources) {
     if (invalidated) {
       readings = [];
       show([], false);
+    } else {
+      // The list changed without changing what a reading is about, so only a source that left it
+      // loses its reading: nothing else follows that provider any more.
+      const eligible = eligibleSources(options, ids);
+      const kept = readings.filter(group => eligible.has(group.id));
+      if (kept.length !== readings.length) {
+        readings = kept;
+        show(readings, true);
+      }
     }
     if (!local) return;
 

@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, codexWindows, countdown, findCodex, mergeGroups, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -132,6 +132,14 @@ test('a reading is dated in the coarsest unit that says it, and a refresh keeps 
   assert.deepEqual(mergeGroups(previous, []).map(g => g.id), ['openai', 'anthropic'], 'a silent round keeps them all');
   assert.deepEqual(mergeGroups([], [group('openai', 1)]).map(g => g.id), ['openai']);
   assert.deepEqual(mergeGroups(previous, previous), previous, 'a repeated reading is kept once');
+
+  // Which sources a refresh would read, the rule that also decides whose reading may be kept.
+  const pinned = { alwaysShowProviders: true, shareLimits: true, codexBinary: '/bin/codex' };
+  assert.deepEqual([...eligibleSources(pinned, ['openai', 'anthropic'])], ['openai', 'anthropic', 'opencode-go']);
+  assert.deepEqual([...eligibleSources(pinned, [])], ['opencode-go'], 'a provider off the list is not read');
+  assert.deepEqual([...eligibleSources({ ...pinned, shareLimits: false }, ['anthropic'])], ['opencode-go']);
+  assert.deepEqual([...eligibleSources({ ...pinned, goLimits: false }, [])], []);
+  assert.deepEqual([...eligibleSources({ ...pinned, enabled: false }, ['openai'])], []);
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

@@ -197,7 +197,10 @@ export default Plugin.define({
           || row.id === "anthropic" && options.shareLimits
           || row.id === "opencode-go" && options.goLimits !== false
         const unavailable = loaded() && configured && !group
-        const age = stale ? ageLabel(now() - read!) : undefined
+        // A reading is dated once it is stale, and at once when its last window has reset: with no
+        // meter left to show, the age is the only thing that says the source ever answered.
+        const dated = read !== undefined && (stale || limits.length === 0)
+        const age = dated ? ageLabel(now() - read!) : undefined
         return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable, stale, age }
       }).filter(group => group.usage || group.limits.length || group.unavailable || group.age))
       return (

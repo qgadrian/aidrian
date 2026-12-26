@@ -36,14 +36,23 @@ export async function publish(source, values, at, home = homedir()) {
   }
 }
 
-export async function recent(source, now, home = homedir()) {
+// The reading on disk whatever its age, carrying the `at` it was taken at, for a reader that shows an
+// old reading and says how old rather than showing nothing. An expired window is still dropped: a
+// percentage for a window that has already reset describes nothing.
+export async function last(source, now, home = homedir()) {
   try {
     const { at, limits } = JSON.parse(await readFile(file(source, home), 'utf8'));
-    if (!Number.isSafeInteger(at) || at > now || now - at >= 600000) return [];
+    if (!Number.isSafeInteger(at) || at > now) return [];
     return windows(limits, now).map(limit => ({ ...limit, at }));
   } catch {
     return [];
   }
+}
+
+// Only a reading fresh enough to act on, which is what this exchange republishes and compares.
+export async function recent(source, now, home = homedir()) {
+  const limits = await last(source, now, home);
+  return limits.length && now - limits[0].at < 600000 ? limits : [];
 }
 
 // The sandboxed mod invokes this file via its checked Node runner on a terminal refresh.

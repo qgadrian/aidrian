@@ -1271,8 +1271,13 @@ directory. **Refresh cockpit** starts one new read per eligible source, as does 
 location, ordered provider list or limit settings. Unrelated settings leave pending reads, results
 and the next poll alone. Leaving the launch directory or closing the section stops polling.
 The refresh ends when all sources respond or after 15 seconds, whichever comes first.
-The sidebar shows only readings received in time and clears old readings even if none arrived.
-The next poll starts two minutes later. Late or superseded readings cannot update the sidebar
+The sidebar takes the readings received in time and keeps each earlier reading no source replaced,
+dated as below, so a refresh that brings nothing leaves the display as it was. A change of location,
+limit setting or enabled source clears them instead, since those answer for something else, and a
+provider that leaves the read list, as by unpinning it or by turning off **Include child usage** for
+a provider only a child used, loses its own reading, since nothing follows it any more. Reordering
+the list and **Refresh cockpit** keep every reading, so a manual refresh whose read fails leaves what
+is on screen. The next poll starts two minutes later. Late or superseded readings cannot update the sidebar
 or start sharing Codex results. A cache write already submitted can finish without delaying the refresh.
 
 Subscription meters are independent of the Context meter:
@@ -1284,18 +1289,36 @@ Subscription meters are independent of the Context meter:
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.
-- `shareLimits`: `true` reads recent Claude measurements from the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
-  and shares Codex readings with its pane. Enable `shareLimits` in that mod as well and update the
+- `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
+  last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
+  only measurements under ten minutes old. It also shares Codex readings with that pane. Enable `shareLimits` in that mod as well and update the
   installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
   Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
   or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
-Meters show the percentage used and time to reset. Warning, orange and error start at 40%, 60% and 85%.
-Refresh runs every two minutes while mounted. Only reported five-hour and weekly windows appear;
-missing, expired and ten-minute-old readings disappear. An enabled source with a visible provider row
-shows `No account limit reading` when it has no current measurement. These accounts can differ from the selected model.
+Meters show the percentage used and time to reset, one blank line between providers. Warning, orange
+and error start at 40%, 60% and 85%. Refresh runs every two minutes while mounted. Only reported
+five-hour and weekly windows appear, and a window that has already reset disappears, since a
+percentage for it describes nothing.
+
+A reading older than ten minutes stays on display and says how old it is, as `Last read 26m ago`
+under its meters, with the meters in muted text so a stale percentage is never read as the account's
+current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
+A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
+is the only thing that says the source ever answered.
+A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
+timed out keeps its last reading instead of blanking the row. A new location, limit setting or
+enabled source clears every reading, and a provider that leaves the read list loses its own, as
+[above](#context-meter-and-provider-usage); reordering that list and **Refresh cockpit** clear none.
+`No account limit reading` therefore means an enabled source holds no reading for the configuration
+on screen, rather than that one answer was late: it has not answered since the last clear, which is
+also how its row reads while the first read after a clear is still in flight. A source whose last
+window has since reset keeps its age line instead, since it did answer. A retained reading is the last one this mount took and carries no
+account identity, so it can predate a change of signed-in account: the next answer replaces it, and
+**Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
+differ from the selected model.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, with failures

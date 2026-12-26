@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
+import { last, publish, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { unpricedCost, usage } from './profile-outcomes.mjs';
 import { atLaunchDirectory } from './snapshot.mjs';
 
@@ -91,6 +91,38 @@ export function usageLabel(row, showNoSessionUsage = true) {
   const spent = row.cost < 0.00005 ? '<$0.0001' : `$${row.cost.toFixed(4)}`;
   const partial = row.costPartial ? ' (partial)' : '';
   return `${spent} spent${partial}`;
+}
+
+// How long ago a reading was taken, in the coarsest unit that still says it. A reading from the
+// future, which a clock change can leave behind, has no age.
+export function ageLabel(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+// A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed
+// out or had nothing to say leaves its last reading on display, where its age tells the reader how
+// old it is. `limitRefresh` clears them for a new location, limit setting or enabled source, and
+// drops the reading of a source that left the eligible list, since nothing follows it any more.
+// Nothing here knows which account answered, so a reading can outlive a change of signed-in account.
+export function mergeGroups(previous, next) {
+  const kept = previous.filter(group => !next.some(fresh => fresh.id === group.id));
+  return [...next, ...kept];
+}
+
+// What one source's reading comes to on screen: the windows that still lie ahead, and the age that
+// dates them. A reading is dated once it is stale, and at once when no window is left, where the age
+// is the only thing left to say the source ever answered. A source that never answered has neither.
+export function readingState(limits, now) {
+  const answered = limits ?? [];
+  const live = answered.filter(item => item.resetsAt > now);
+  const read = answered.length ? Math.max(...answered.map(item => item.at)) : undefined;
+  if (read === undefined) return { limits: live, stale: false };
+  const stale = now - read >= 600000;
+  return { limits: live, stale, age: stale || !live.length ? ageLabel(now - read) : undefined };
 }
 
 export function windowLabel(kind) {
@@ -183,12 +215,25 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
   }
 }
 
-const localSources = { findCodex, readCodex, recent, publish };
+const localSources = { findCodex, readCodex, last, publish };
+
+// The sources a refresh would read for these ids and settings. A reading from a source that is no
+// longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
+// than kept and dated.
+export function eligibleSources(options, ids) {
+  const eligible = new Set();
+  if (options.enabled === false) return eligible;
+  if (ids.includes('openai') && codexEnabled(options)) eligible.add('openai');
+  if (ids.includes('anthropic') && options.shareLimits === true) eligible.add('anthropic');
+  if (options.goLimits !== false) eligible.add('opencode-go');
+  return eligible;
+}
 
 export async function subscriptions(options, go, signal, ids, sources = localSources) {
   if (options.enabled === false || signal.aborted) return [];
+  const eligible = eligibleSources(options, ids);
   const jobs = [];
-  if (ids.includes('openai') && codexEnabled(options)) jobs.push(async () => {
+  if (eligible.has('openai')) jobs.push(async () => {
     const binary = options.codexBinary ?? await sources.findCodex();
     if (!binary || signal.aborted) return { id: 'openai', name: 'OpenAI · Codex', limits: [] };
     const limits = await sources.readCodex(binary, signal);
@@ -197,12 +242,13 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => {
-    const limits = await sources.recent('anthropic', Date.now());
+  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing.
+  if (eligible.has('anthropic')) jobs.push(async () => {
+    const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
-  if (options.goLimits !== false) jobs.push(async () => {
+  if (eligible.has('opencode-go')) jobs.push(async () => {
     const info = await go();
     signal.throwIfAborted();
     const at = Date.now();
@@ -226,16 +272,34 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
 export function limitRefresh(show, go, sources) {
   let previous;
   let stop;
+  let readings = [];
   function update(options, revision, location, ids) {
     const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
     const binary = codex ? options.codexBinary : undefined;
-    const inputs = [local, revision, { ...location }, [...ids], options.goLimits !== false,
-      codex, binary, options.shareLimits === true];
+    // What a reading is about. A change here means every reading answers for a different thing, so
+    // they all go. The explicit refresh and the provider list restart a refresh without that: a
+    // manual refresh whose read then fails must not empty the sidebar, and a reordered list answers
+    // for the same accounts. Only a provider that left the list loses its own reading, below.
+    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true];
+    const inputs = [identity, revision, [...ids]];
     if (isDeepStrictEqual(previous, inputs)) return;
+    const invalidated = !isDeepStrictEqual(previous?.[0], identity);
     previous = inputs;
     stop?.();
-    show([], false);
+    if (invalidated) {
+      readings = [];
+      show([], false);
+    } else {
+      // The list changed without changing what a reading is about, so only a source that left it
+      // loses its reading: nothing else follows that provider any more.
+      const eligible = eligibleSources(options, ids);
+      const kept = readings.filter(group => eligible.has(group.id));
+      if (kept.length !== readings.length) {
+        readings = kept;
+        show(readings, true);
+      }
+    }
     if (!local) return;
 
     const controller = new AbortController();
@@ -257,7 +321,8 @@ export function limitRefresh(show, go, sources) {
       const groups = await subscriptions(options, () => go(location, signal), signal, ids, sources);
       // A timeout drops only late sources. A replaced or disposed mount drops the whole batch.
       if (!current()) return;
-      show(groups, true);
+      readings = mergeGroups(readings, groups);
+      show(readings, true);
       if (!controller.signal.aborted) timer = setTimeout(refresh, 120000);
     }
     void refresh();

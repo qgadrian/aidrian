@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { codexWindows, countdown, findCodex, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -117,6 +117,59 @@ test('active session providers accumulate measured tokens and cost; pins add no 
   assert.deepEqual(providerUsage([], { codexBinary: '/bin/example', alwaysShowProviders: true }).map(row => row.id), ['openai', 'opencode-go']);
 });
 
+test('a reading is dated in the coarsest unit that says it, and a refresh keeps what it cannot replace', () => {
+  assert.deepEqual([0, 59_999, 60_000, 26 * 60_000, 3_599_999, 3_600_000, 86_399_999, 86_400_000, 8 * 86_400_000]
+    .map(ageLabel), ['0m', '0m', '1m', '26m', '59m', '1h', '23h', '1d', '8d']);
+  // A clock that moved back can date a reading in the future, which has no age to state.
+  for (const ms of [-1, NaN, Infinity, undefined]) assert.equal(ageLabel(ms), undefined);
+
+  const group = (id, percent) => ({ id, name: id, limits: [{ kind: 'seven_day', percent, resetsAt: 1, at: 1 }] });
+  const previous = [group('openai', 42), group('anthropic', 52)];
+  // Go answered, Codex did not: the reading Codex gave before stays, Anthropic's newer one wins.
+  const merged = mergeGroups(previous, [group('opencode-go', 7), group('anthropic', 61)]);
+  assert.deepEqual(merged.map(g => [g.id, g.limits[0].percent]),
+    [['opencode-go', 7], ['anthropic', 61], ['openai', 42]]);
+  assert.deepEqual(mergeGroups(previous, []).map(g => g.id), ['openai', 'anthropic'], 'a silent round keeps them all');
+  assert.deepEqual(mergeGroups([], [group('openai', 1)]).map(g => g.id), ['openai']);
+  assert.deepEqual(mergeGroups(previous, previous), previous, 'a repeated reading is kept once');
+
+  // Which sources a refresh would read, the rule that also decides whose reading may be kept.
+  const pinned = { alwaysShowProviders: true, shareLimits: true, codexBinary: '/bin/codex' };
+  assert.deepEqual([...eligibleSources(pinned, ['openai', 'anthropic'])], ['openai', 'anthropic', 'opencode-go']);
+  assert.deepEqual([...eligibleSources(pinned, [])], ['opencode-go'], 'a provider off the list is not read');
+  assert.deepEqual([...eligibleSources({ ...pinned, shareLimits: false }, ['anthropic'])], ['opencode-go']);
+  assert.deepEqual([...eligibleSources({ ...pinned, goLimits: false }, [])], []);
+  assert.deepEqual([...eligibleSources({ ...pinned, enabled: false }, ['openai'])], []);
+});
+
+test('a reading is dated once it is stale, and at once when its last window has reset', () => {
+  const now = Date.now();
+  const window = (percent, at, resetsIn) => ({ kind: 'seven_day', percent, at, resetsAt: now + resetsIn });
+  // Read a minute ago, reset still ahead: the meter stands on its own, with no age to explain it.
+  const fresh = readingState([window(52, now - 60_000, 3600_000)], now);
+  assert.equal(fresh.limits.length, 1);
+  assert.deepEqual([fresh.stale, fresh.age], [false, undefined]);
+
+  // Read half an hour ago: the meter stays, muted, and says when it was read.
+  const old = readingState([window(52, now - 1800_000, 3600_000)], now);
+  assert.equal(old.limits.length, 1);
+  assert.deepEqual([old.stale, old.age], [true, '30m']);
+  assert.deepEqual(readingState([window(52, now - 600_000, 3600_000)], now).age, '10m', 'the cut is ten minutes');
+  assert.equal(readingState([window(52, now - 599_999, 3600_000)], now).age, undefined);
+
+  // The last window resets a minute after a fresh reading: nothing is left to meter, so the age
+  // carries the row at once rather than waiting for the staleness cut.
+  const reset = readingState([window(52, now - 60_000, -1)], now);
+  assert.deepEqual(reset.limits, []);
+  assert.deepEqual([reset.stale, reset.age], [false, '1m']);
+  // One window of two has reset: the live one still meters, and no age is owed yet.
+  const partial = readingState([window(52, now - 60_000, -1), window(11, now - 60_000, 3600_000)], now);
+  assert.deepEqual([partial.limits.length, partial.age], [1, undefined]);
+
+  // A source that never answered has no windows and no age: its row says so in its own words.
+  for (const empty of [[], undefined]) assert.deepEqual(readingState(empty, now), { limits: [], stale: false });
+});
+
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {
   const home = await mkdtemp(join(tmpdir(), 'limits-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -132,4 +185,11 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   assert.deepEqual(JSON.parse(await readFile(file)), { at, limits: [limit] });
   assert.deepEqual(await recent('anthropic', at + 600000, home), []);
   assert.deepEqual(windows([limit, null, { ...limit, percent: 101 }], limit.resetsAt), []);
+
+  // `last` is the same reading without the freshness cut, so the sidebar can show it and date it.
+  // Its window still has to lie ahead: a percentage for a window that has reset describes nothing.
+  assert.deepEqual(await last('anthropic', at + 600000, home), [{ ...limit, at }]);
+  assert.deepEqual(await last('anthropic', at + 86400000, home), []);
+  assert.deepEqual(await last('anthropic', at - 1, home), [], 'a reading from the future is no reading');
+  assert.deepEqual(await last('anthropic', at, await mkdtemp(join(tmpdir(), 'limits-'))), [], 'and neither is no file');
 });

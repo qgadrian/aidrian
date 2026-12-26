@@ -2824,16 +2824,32 @@ children whose results reach the root in the opposite order to their dispatch ar
 arrived, which is neither the order they were dispatched in nor the order of their numbers. A result that arrives a
 second time names nothing and records nothing, so a reversed order grants no permission to dispatch anything again.
 
-Compaction needs no mechanism of its own, and gets none. The record lives in the store rather than the transcript, so it
-survives a compaction that drops the review result at the source; what compaction costs is the session's own memory of
-an obligation the record calls told. Reviving it on a compaction would make the object announce rather than suppress,
-and no compaction signal reaches this hook to key that on. The blocked siblings cover the case instead: the next
-obligation's send-back names the earlier ones again.
+Compaction has no mechanism of its own, by decision rather than for want of an input. The record lives in the store rather than
+the transcript, so it already survives a compaction that drops the review result at the source; what compaction costs is
+the session's own memory of an obligation the record calls told. Reviving that memory on a compaction would have the
+object raise a reminder of its own, and the rule it keeps is the opposite one: it only ever withholds a send-back
+another check earned, and adds none, so every announcement a session reads here is one of the existing checks'. No
+compaction boundary reaches this hook either, but that is a second fact rather than the reason this behaviour is absent,
+which is a rule the object keeps and not an input it lacks. The blocked siblings cover the case instead: the next
+obligation's send-back names the earlier pull requests again, so a session that forgot one reads it a second time.
 
 The object holds no owner. Discharging a review obligation needs an agent dispatch, and a session cannot dispatch an
 agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a
-coordinator by hand. Two behaviours stay out for want of evidence: a child's obligation, which needs a `SubagentStop`
-payload a default install supplies on no host here, and cancellation, which has no settlement signal to read.
+coordinator by hand. A child's obligation stays out for want of evidence: it needs a `SubagentStop` payload a default
+install supplies on no host here.
+
+Cancellation is a limit of the evidence, and names the input it waits for. Nothing that reaches this hook says a
+recorded obligation ended, by cancellation or otherwise: the record is written when the session is told of one, and
+nothing takes an entry out again — it leaves with the day the store sweeps it on, or when a ninth obligation pushes it
+past the cap. The payload's work in flight answers for no part of it. On OpenCode the idle event's entries carry a
+`kind` and no status of their own ([payload fields](providers/opencode.md#payload-fields)), and each reads as `running`
+because the host lists only work that still runs, so an entry that has left the list names no outcome and a cancelled
+one reads exactly as a finished one; and nothing keys an entry to an obligation in any case, since the record keys
+nothing to a dispatch. The input it waits for is an end payload that names the obligation it ends, by pull request and
+commit, rather than the task it ran as. Until there is one, a cancelled obligation stays on the list and is named again
+as a blocked sibling above rather than being dropped. That is the safe direction, and why it is acceptable here: this
+record keeps a session from hearing one reminder twice, and deciding that work it cannot see is finished is no part of
+its job.
 
 ### The dispatch record
 

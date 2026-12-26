@@ -18,7 +18,7 @@ import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode, { NO_SESSION } from '../plugins/aidrian/lib/hosts/opencode.mjs';
-import { sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
+import { laterPlugins, sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { readings, unwrapped } from '../plugins/aidrian/lib/package-runner.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
@@ -513,6 +513,84 @@ test('a config or an entry it cannot read is unknown, never a default install', 
   rmSync(file);
   mkdirSync(path.join(project, 'opencode.jsonc'));
   assert.deepEqual(sessionGuardsOption({ env, root: project }).unread, [{ file: path.join(project, 'opencode.jsonc'), why: 'it is no regular file' }]);
+});
+
+// The plugin entries OpenCode's configuration orders after this plugin's (lib/hosts/opencode-setup.mjs laterPlugins).
+// Each such entry loads after this one, where a call's `tool` and `input` are still mutable once the guards answered
+// (docs/providers/opencode.md#limits). The reader names entries and never says one of them ran or changed a call.
+const later = (env, project) => laterPlugins({ env, root: project });
+
+test('the later plugins read names the entries ordered after this one inside one config file', (t) => {
+  const { config, project, env } = places(t);
+  const file = path.join(config, 'opencode.json');
+  writeFileSync(file, JSON.stringify({ plugins: ['early', GIT, 'late', { package: 'later-too', options: {} }] }));
+  assert.deepEqual(later(env, project), { later: ['late', 'later-too'], unread: [] }, 'only the entries after this one');
+  writeFileSync(file, JSON.stringify({ plugins: ['early', GIT] }));
+  assert.deepEqual(later(env, project), { later: [], unread: [] }, 'an entry before this one loads before it');
+  writeFileSync(file, JSON.stringify({ plugins: ['early', 'late'] }));
+  assert.deepEqual(later(env, project), { later: [], unread: [] }, 'no entry names this plugin, so none is ordered after it');
+  // The legacy singular key is read first, as OpenCode's own normalization concatenates it, so a `plugins` entry
+  // beside it loads after a `plugin` entry.
+  writeFileSync(file, JSON.stringify({ plugin: [GIT], plugins: ['late'] }));
+  assert.deepEqual(later(env, project), { later: ['late'], unread: [] }, 'plugin before plugins');
+  writeFileSync(file, JSON.stringify({ plugin: ['late'], plugins: [GIT] }));
+  assert.deepEqual(later(env, project), { later: [], unread: [] }, 'and not the other way round');
+  // A `-name` entry removes a plugin and loads none, so it is no entry that can change a call.
+  writeFileSync(file, JSON.stringify({ plugins: [GIT, '-oh-my-opencode', '', 7, null] }));
+  assert.deepEqual(later(env, project), { later: [], unread: [] }, 'a removal and an entry of no shape name no plugin');
+  for (const ask of [undefined, {}, { env: {}, root: 7 }, { env: { OPENCODE_CONFIG_DIR: 7, HOME: 7 } }]) {
+    assert.ok(Array.isArray(laterPlugins(ask)?.later), JSON.stringify(ask));
+  }
+});
+
+test('the later plugins read follows the order OpenCode applies its config files in', (t) => {
+  const { root, config, project, env } = places(t);
+  const global = path.join(config, 'opencode.json');
+  const parent = path.join(root, 'opencode.json');
+  const direct = path.join(project, 'opencode.json');
+  const nested = path.join(project, '.opencode/opencode.json');
+  const only = (file, text) => {
+    for (const each of [global, parent, direct, nested]) rmSync(each, { force: true });
+    writeFileSync(file, text);
+  };
+  const pair = (first, second) => {
+    only(first, JSON.stringify({ plugins: [GIT] }));
+    writeFileSync(second, JSON.stringify({ plugins: ['late'] }));
+    assert.deepEqual(later(env, project), { later: ['late'], unread: [] }, `${first} before ${second}`);
+    only(second, JSON.stringify({ plugins: [GIT] }));
+    writeFileSync(first, JSON.stringify({ plugins: ['early'] }));
+    assert.deepEqual(later(env, project), { later: [], unread: [] }, `${second} after ${first}`);
+  };
+  // The global config, then each folder from the topmost down to the project's, then the `.opencode` folders of the
+  // same walk: a nearer file applies later, and every `.opencode` file applies after every file beside it.
+  pair(global, direct);
+  pair(parent, direct);
+  pair(direct, nested);
+  // The whole order at once, with one entry in each file: the names come out in the order the entries load.
+  only(global, JSON.stringify({ plugins: [GIT] }));
+  for (const [file, name] of [[parent, 'parent'], [direct, 'direct'], [nested, 'nested']]) writeFileSync(file, JSON.stringify({ plugins: [name] }));
+  assert.deepEqual(later(env, project), { later: ['parent', 'direct', 'nested'], unread: [] });
+});
+
+test('a config file the later plugins read cannot read is refused by name, never read as no later plugin', (t) => {
+  const { config, project, env } = places(t);
+  const global = path.join(config, 'opencode.json');
+  const file = path.join(project, 'opencode.json');
+  writeFileSync(global, JSON.stringify({ plugins: [GIT] }));
+  writeFileSync(file, '{ "plugins": [');
+  assert.deepEqual(later(env, project), { later: [], unread: [{ file, why: 'it is no JSONC document' }] },
+    'a file that could have carried a later entry is named instead of counted as none');
+  // Names already found stand: the unread file says only that there may be more.
+  writeFileSync(path.join(project, '.opencode/opencode.json'), JSON.stringify({ plugins: ['late'] }));
+  assert.deepEqual(later(env, project), { later: ['late'], unread: [{ file, why: 'it is no JSONC document' }] });
+  rmSync(file);
+  assert.deepEqual(later(env, project), { later: ['late'], unread: [] }, 'and the refusal goes once the file does');
+  // More entries after this one than the reader lists is no answer either: it says so rather than cut the list short.
+  const many = Array.from({ length: 17 }, (each, at) => `plugin-${at}`);
+  writeFileSync(file, JSON.stringify({ plugins: [GIT, ...many] }));
+  const read = later(env, project);
+  assert.deepEqual(read.unread, [{ file, why: 'it lists more plugin entries after this one than this check reads, 16' }]);
+  assert.equal(read.later.length, 16, 'the names it did read');
 });
 
 // A payload as the bridge sends it for the OpenCode tool `tool`, before the adapter reads it.

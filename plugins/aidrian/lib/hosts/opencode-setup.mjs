@@ -114,7 +114,10 @@ function configOf(file) {
   return { config };
 }
 
-const pluginEntries = (config) => [config.plugins, config.plugin].flatMap((list) => (Array.isArray(list) ? list : []));
+// A config's plugin entries, in the order OpenCode loads them: its own normalization concatenates the legacy singular
+// key first and `plugins` after it, which only `laterPlugins` reads anything into; the other readers here ask set
+// questions of the entries, which no order answers differently.
+const pluginEntries = (config) => [config.plugin, config.plugins].flatMap((list) => (Array.isArray(list) ? list : []));
 
 // Whether the config file `file` lists this plugin. A file that is missing, no regular file, too large, or not JSONC counts as none.
 function listsThisPlugin(file) {
@@ -204,6 +207,87 @@ export function sessionGuardsOption({ env = process.env, root } = {}) {
   }
   const read = unread.length === 0 ? 'off' : 'unknown';
   return { sessionGuards: on ? 'on' : read, unread };
+}
+
+// The most plugin entries `laterPlugins` names. A list cut short is no answer, so a config past this cap is refused by
+// name, as a config past the others here is.
+const LATER_MAX = 16;
+
+// Every config file OpenCode applies for the project at `root`, in the order it applies them, which is the order the
+// plugin entries of those files load in: its global config, the file OPENCODE_CONFIG names, then each folder from the
+// topmost down to `root`, and after all of those the `.opencode` folder of each folder of that same walk, the nearest
+// last. `configFiles` walks the same files in the order the probe reads them, which answers whether any file holds
+// something and so needs no order; only this reader reads an order into them.
+// Read from OpenCode 2.6.7's binary as text, not from a run: `ConfigPluginSource.scan` flat-maps each document's
+// `plugins` in the order `Config.load` assembles the documents, which is the order above. Plugins of a folder,
+// `<folder>/plugin` and `<folder>/plugins`, are scanned before every entry a config file names, so one of those never
+// loads after this plugin; a managed config, `OPENCODE_CONFIG_CONTENT`, and an integration document are no file this
+// reader reads, and docs/providers/opencode.md#limits names them as what it does not see.
+function loadOrder(env, root) {
+  const folders = absolute(root) ? ancestors(root).toReversed() : [];
+  const files = (folder) => NAMES.map((name) => path.join(folder, name));
+  return [
+    ...files(globalFolder(env)),
+    ...(absolute(env.OPENCODE_CONFIG) ? [env.OPENCODE_CONFIG] : []),
+    ...folders.flatMap((folder) => files(folder)),
+    ...folders.flatMap((folder) => files(path.join(folder, '.opencode'))),
+  ];
+}
+
+// The plugin one entry loads, or null for an entry that loads none: a string is a package or a path, and one that
+// opens with `-` removes a plugin instead of loading one, which OpenCode reads in that form alone; the object form
+// carries the name under `package`.
+function pluginNamed(entry) {
+  const spec = typeof entry === 'string' ? entry : entry?.package;
+  if (typeof spec !== 'string' || spec.trim() === '') return null;
+  return typeof entry === 'string' && spec.startsWith('-') ? null : spec;
+}
+
+// The plugin entries OpenCode's config files order after this plugin's own, for the project at `root`, as
+// { later, unread }: `later` names each of them, in the order they load, and `unread` names each read this reader
+// could not make, { file, why }, as `mcpServers` does. An entry ordered after this one loads after it, where a call's
+// `tool` and `input` are both still mutable once this plugin's guards have answered, so the install that carries that
+// risk is named instead of left for a reader to work out.
+// It reads configuration alone, so it says which entries load later and nothing of whether one of them registered a
+// callback, ran, or changed a call, none of which is in a config file. An entry that names this plugin is none of
+// them, and the first such entry is where "after" starts: OpenCode loads one plugin per target, so a second entry
+// naming it adds nothing, and starting at the first keeps every entry between the two named rather than dropped. A
+// name already listed is listed once, since it loads once.
+// `unread` is sticky, as it is for `sessionGuardsOption`: a file nobody could read could have carried this plugin's
+// entry, or an entry after it, so a caller says a read failed instead of reporting that no plugin loads later. Never
+// throws: a failure of the walk itself is one more unread entry.
+export function laterPlugins({ env = process.env, root } = {}) {
+  const later = [];
+  const unread = [];
+  const fail = (file, why) => { if (unread.length < UNREAD_MAX) unread.push({ file, why }); };
+  try {
+    let found = false;
+    for (const file of loadOrder(env ?? {}, root)) {
+      const read = configOf(file);
+      if (read === null) continue;
+      if (read.why) {
+        fail(file, read.why);
+        continue;
+      }
+      for (const entry of pluginEntries(read.config)) {
+        const named = pluginNamed(entry);
+        if (named === null) continue;
+        if (namesThisPlugin(named)) {
+          found = true;
+          continue;
+        }
+        if (!found || later.includes(named)) continue;
+        if (later.length >= LATER_MAX) {
+          fail(file, `it lists more plugin entries after this one than this check reads, ${LATER_MAX}`);
+          return { later, unread };
+        }
+        later.push(named);
+      }
+    }
+  } catch {
+    fail(null, 'this reader failed');
+  }
+  return { later, unread };
 }
 
 // A reference to a variable, which a client expands in its own environment and this reader never resolves

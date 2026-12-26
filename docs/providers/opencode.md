@@ -263,12 +263,30 @@ Removal [shares the `edit` permission](#limits). The probe checks the offer only
 it neither authorizes nor requests removal.
 
 A project role is also reached by its original name on a **second** turn. On OpenCode 2.6.7 the probe's
-last trial dispatched the editor as `synthetic-editor`, then dispatched it again with the child session ID
+resume trial dispatched the editor as `synthetic-editor`, then dispatched it again with the child session ID
 from the first turn's background result. The host reopened the same child session, with the root session as
 its parent both times, and the exported prompt reached the model on the dispatch and on the resume.
 No packaged prefix or alias was involved. Each run requires that pair of records: a fresh second child,
 a resume without the child session ID, a prefixed role name or a resumed turn that arrives without the
 role's own prompt all fail. The records come from the host's tool calls, not from the export.
+
+**A project role a packaged role could answer for.** The same probe's last trial gives a project role the
+packaged `aidrian-code-reviewer` description word for word, exports it to project JSON, and installs that
+packaged role as a managed global Markdown file. One root then dispatched both names in turn. On OpenCode 2.6.7
+each dispatch opened its own child session under that root and reached the role it named: the project role's
+exported prompt arrived whole in its child and the packaged prompt in the other, and neither child carried the
+other's prompt. The probe names the role on each dispatch, so this records the host's resolution of a name
+while a rival definition covers the same task, not a model choosing between two descriptions.
+Its verifier throws when a dispatch reaches the rival role, reaches no exported role, carries both prompts,
+shares one child session, runs on the root itself, or names only one role, and the covering test mutates a
+correct record set each of those ways.
+
+**A role requiring a real packaged skill.** That trial declares `skills: [aidrian:knowledge]`, with no fixture
+of that name and the plugin installed from a Git snapshot, so `knowledge` is the packaged skill itself.
+On 2.6.7 the root loaded it and received the real skill body, while the unattended project role requiring it
+received the same `permission.rejected` as a role declaring none: a real requirement changes nothing a role
+may load by itself. When the root's load returns no body, the verifier names the unreachable skill by its ID.
+Attended approval, and whether a role with such a requirement behaves differently once approved, stay unverified.
 
 ### Convention scout on a fixed snapshot
 

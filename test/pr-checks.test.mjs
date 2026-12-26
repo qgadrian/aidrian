@@ -342,6 +342,33 @@ test('a head that moved while the checks were read is a refusal of its own, told
   assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 403: rate limit)', 'the failed read is named, not a moving branch');
 });
 
+// The head is read before the rows, so the rows never reach a verdict while that read failed. Crossing every failure
+// with the rows of each verdict holds that order for all three, not for the ready one alone: a head read moved after
+// the rows would still refuse a ready verdict, by the second read, and report a failing or a pending one for a head
+// nothing established.
+test('no row set reports a verdict while the head read failed, whatever it would have said', async (t) => {
+  const lines = capture(t);
+  const failures = [
+    [new Error('gh: HTTP 401: Bad credentials'), 'gh: HTTP 401: Bad credentials'],
+    ['', 'gh gave no 40-character commit SHA'],
+    [null, 'gh gave no 40-character commit SHA'],
+  ];
+  for (const [would, rows] of [['ready', [row('e2e', 'SUCCESS')]], ['failing', [row('e2e', 'FAILURE')]], ['pending', [row('e2e', 'PENDING')]]]) {
+    for (const [head, why] of failures) {
+      const forge = forgeHead(rows, { head });
+      // --wait too: no amount of polling turns a head nothing established into one.
+      const code = await runChecks(['7', '--wait', '--interval-sec', '1'], policy(), forge, () => [], { sleep: async () => {}, now: () => 0 });
+      assert.equal(code, 3, `${would}: ${why}`);
+      assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
+      assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid'], `the ${would} rows are never read`);
+    }
+  }
+  // With a head that reads, the second read still runs only for a ready verdict: a pending verdict ends no merge either.
+  const pending = forgeHead([row('e2e', 'PENDING')]);
+  assert.equal(await runChecks(['7'], policy(), pending), 2);
+  assert.deepEqual(pending.calls.map((call) => call[0]), ['number,headRefOid', 'checks']);
+});
+
 test('--head is checked for its shape at the argument, before any forge call, and pins the verdict to that head', async (t) => {
   const lines = capture(t);
   for (const given of ['', 'abc', `${HEAD}x`, 'g'.repeat(40), '-R']) {

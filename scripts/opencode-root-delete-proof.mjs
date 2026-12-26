@@ -15,6 +15,9 @@ import { checkParents } from './opencode-proof.mjs';
 
 const end = 'hook-session-end.mjs';
 const stop = 'hook-stop.mjs';
+// How long the archive stage waits after the host published the archive, for a SessionEnd that must never come. The
+// hook spawns within milliseconds of a delete, as the delete stage shows, so this is far past where one would appear.
+const SETTLE_MS = 1000;
 
 async function until(check, label) {
   for (let i = 0; i < 500; i++) {
@@ -25,6 +28,13 @@ async function until(check, label) {
   throw new Error(`Timed out: ${label}`);
 }
 
+// The names and bytes of the recorded issue reads of the session `id`, read as a listing that must succeed: a folder
+// that cannot be listed throws here instead of comparing equal to an empty one.
+const readsOf = (env, id) => {
+  const folder = path.join(markFolder(env), READS_FOLDER, id);
+  return readdirSync(folder).map(name => [name, readFileSync(path.join(folder, name))]);
+};
+
 export function seedReads(env, root, other) {
   assert.notEqual(root, other);
   const reads = path.join(markFolder(env), READS_FOLDER);
@@ -33,8 +43,7 @@ export function seedReads(env, root, other) {
     assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
     assert.equal(recordIssueReads(id, [{ key: 'TEST-1', text: { title: 'Synthetic issue' } }], { env }), 1);
   }
-  const control = path.join(reads, other);
-  const contents = () => readdirSync(control).map(name => [name, readFileSync(path.join(control, name))]);
+  const contents = () => readsOf(env, other);
   const before = contents();
   assert.equal(before.length, 1);
   const target = path.join(reads, root);
@@ -47,21 +56,74 @@ export function seedReads(env, root, other) {
   };
 }
 
+// What an archived root must leave, for the stage that archives the root before deleting it: a verifier of the hook
+// trace and of the host's read-back of the session. Archiving is not deletion, so the records of a session a person
+// can still open must stay, and a reader must be able to tell the two apart.
+//
+// The trace says that no SessionEnd ran only once it proves the hooks ran in this setup at all: that is the root's own
+// Stop row. Without it the trace cannot answer the question, so this refuses rather than read a missing SessionEnd row
+// as proof that none came. `session` is the host's answer to a read of the archived session, and must be that session,
+// marked archived; a read that failed, or one of another shape, is no evidence of a recoverable session either.
+export function archiveKept(env, root) {
+  const before = readsOf(env, root);
+  assert.equal(before.length, 1);
+  return (rows, session) => {
+    assert.ok(Array.isArray(rows), 'the hook trace could not be read');
+    assert.ok(rows.some(row => row.script === stop && row.step === 'run' && row.status === 0),
+      'no Stop row ran: the trace cannot say whether SessionEnd ran, so a missing row proves nothing');
+    assert.deepEqual(rows.filter(row => row.script === end), [], 'an archived root must run no SessionEnd');
+    assert.deepEqual(readsOf(env, root), before, 'an archived root keeps its recorded issue reads');
+    assert.ok(session !== null && typeof session === 'object' && !Array.isArray(session) && session.id === root,
+      'the archived root must still read back, so archived is told from deleted');
+    assert.ok(Number.isInteger(session.time?.archived) && session.time.archived > 0,
+      'the read of an archived root must carry the time it was archived');
+  };
+}
+
+// What a root's delete leaves of its children, for the stage that deletes a root a live child hangs under: the root's
+// own `session.deleted` comes first, while the child still exists, and the child's follows, so no child of a deleted
+// root outlives it. `page` is the host's listing of the root's children once the delete returned, and must be a
+// complete answer that names none: an empty `data` with no cursor is a listing that could not answer, not a proof of
+// no children, and `child` must be the host's refusal to read the child, `null` here, not a session.
+export function deleteCascade(root, child) {
+  assert.notEqual(root, child);
+  return (events, { page, child: read }) => {
+    assert.ok(Array.isArray(events), 'the event stream could not be read');
+    assert.deepEqual(events.filter(([type]) => type === 'session.deleted').map(([, id]) => id), [root, child],
+      'the root`s delete is published first, then its child`s');
+    assert.ok(Array.isArray(page?.data) && page.data.length === 0, 'the children of the deleted root must list as none');
+    assert.ok(page.cursor !== null && typeof page.cursor === 'object' && !Array.isArray(page.cursor),
+      'a listing with no cursor could not answer: it is no proof of no children');
+    assert.equal(read, null, 'the child of a deleted root must be gone too');
+  };
+}
+
 async function exercise(host, dir, env) {
   let output = '';
   for (const pipe of [host.stdout, host.stderr]) pipe.on('data', chunk => { output += chunk; });
   const url = await until(() => output.match(/http:\/\/127\.0\.0\.1:\d+(?=\s)/u)?.[0], 'private listener');
   const password = await until(() => output.match(/server password (\S+)\n/u)?.[1], 'private password');
-  async function api(route, method, body) {
+  const auth = { 'content-type': 'application/json', 'x-opencode-directory': dir,
+    authorization: 'Basic ' + Buffer.from(`opencode:${password}`).toString('base64') };
+  // `read` asks for the body as the host's answer, and null for a session it refuses to read, which is how a deleted
+  // session answers: 'data' for what the reply carries, 'all' for the whole envelope, cursor included, which a listing
+  // needs to say whether it answered at all. Without it a reply's body is cancelled, as a prompt's must be.
+  async function api(route, method, body, read = false) {
     const response = await fetch(`${url}/api/session${route}`, {
-      method, redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(body),
-      headers: { 'content-type': 'application/json', 'x-opencode-directory': dir,
-        authorization: 'Basic ' + Buffer.from(`opencode:${password}`).toString('base64') },
+      method, redirect: 'error', signal: AbortSignal.timeout(15000), body: JSON.stringify(body), headers: auth,
     });
+    if (read) {
+      assert.ok(response.ok || response.status === 404, `${method} ${route} failed: ${response.status}`);
+      const text = await response.text();
+      if (!response.ok) return null;
+      const payload = JSON.parse(text);
+      return read === 'all' ? payload : payload.data ?? null;
+    }
     assert.ok(response.ok, `${method} failed: ${response.status}`);
     if (route === '') return (await response.json()).data;
     await response.body?.cancel();
   }
+  const watcher = watch(url, auth);
   const root = await api('', 'POST', { title: 'Disposable root' });
   const other = await api('', 'POST', { title: 'Control root' });
   assert.ok(root.parentID == null && other.parentID == null);
@@ -71,9 +133,64 @@ async function exercise(host, dir, env) {
   await api(`/${root.id}/prompt`, 'POST', { text: 'Reply done.' });
   await until(() => trace().some(row => row.script === stop && row.status === 0), 'root Stop');
   const verify = seedReads(env, root.id, other.id);
+  // Archive first: the records of a session a person can still open must survive, and the delete below then proves
+  // that the same records go once it is gone, so the two are told apart in one run.
+  const kept = archiveKept(env, root.id);
+  await api(`/${root.id}`, 'PATCH', { archived: true });
+  await watcher.until(['session.archived', root.id], 'the archive event');
+  await delay(SETTLE_MS);
+  kept(trace(), await api(`/${root.id}`, 'GET', undefined, 'data'));
+  await api(`/${root.id}`, 'PATCH', { archived: false });
+  await watcher.until(['session.unarchived', root.id], 'the unarchive event');
+  assert.equal((await api(`/${root.id}`, 'GET', undefined, 'data'))?.time?.archived, undefined);
   await api(`/${root.id}`, 'DELETE');
   await until(() => trace().some(row => row.script === end), 'SessionEnd');
   verify(trace());
+  await cascade(api, watcher);
+}
+
+// A root deleted while a child hangs under it: what the host publishes, in which order, and what is left of the child.
+// The bridge meets the root's end while the child still exists, so this is the order its cleanup rests on.
+async function cascade(api, watcher) {
+  const root = await api('', 'POST', { title: 'Outlived root' });
+  const child = await api('', 'POST', { parentID: root.id, title: 'Surviving child' });
+  assert.equal(child.parentID, root.id);
+  const listed = await api(`?parentID=${root.id}&limit=1`, 'GET', undefined, 'data');
+  assert.deepEqual(listed?.map(session => session.id), [child.id], 'the child must list under the live root');
+  const check = deleteCascade(root.id, child.id);
+  const from = watcher.mark();
+  await api(`/${root.id}`, 'DELETE');
+  await watcher.until(['session.deleted', child.id], 'the child`s delete event');
+  check(watcher.since(from), { page: await api(`?parentID=${root.id}&limit=1`, 'GET', undefined, 'all'),
+    child: await api(`/${child.id}`, 'GET', undefined, 'data') });
+}
+
+// The host's event stream, as `[type, sessionID]` in the order it published them. The bridge reads `data.sessionID`,
+// and so does this, so a host that moved the id would fail here as it would there.
+function watch(url, headers) {
+  const events = [];
+  const stream = (async () => {
+    const response = await fetch(`${url}/api/event`, { headers, redirect: 'error' });
+    assert.ok(response.ok, `event stream failed: ${response.status}`);
+    let buffered = '';
+    for await (const chunk of response.body) {
+      buffered += new TextDecoder().decode(chunk, { stream: true });
+      const lines = buffered.split('\n');
+      buffered = lines.pop();
+      for (const line of lines) {
+        const data = line.match(/^data: (.*)$/u)?.[1];
+        if (data === undefined) continue;
+        const event = JSON.parse(data);
+        if (typeof event?.type === 'string') events.push([event.type, event.data?.sessionID ?? null]);
+      }
+    }
+  })();
+  stream.catch(() => {});
+  return {
+    mark: () => events.length,
+    since: from => events.slice(from),
+    until: ([type, id], label) => until(() => events.some(([t, i]) => t === type && i === id), label),
+  };
 }
 
 async function run() {
@@ -102,7 +219,8 @@ async function run() {
     host = await startHost(dir, env);
     await exercise(host, dir, env);
     assert.ok(prompted, 'Expected a scripted model request');
-    console.log('Root SessionEnd removed only the deleted session’s issue reads.');
+    console.log('Archiving a root ran no SessionEnd and kept its issue reads; its delete removed only its own.');
+    console.log('A deleted root published its own end before its child’s, and left neither the child nor a listing of one.');
   } finally {
     try {
       await stopHost(host);

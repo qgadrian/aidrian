@@ -1825,7 +1825,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
     SESSION_GUARDS.filter(row => !GUARDS.includes(row)).map(row => row.script).sort());
   // Each enabled script has a live observation for the scope described in its row.
   assert.deepEqual(rows.filter(row => row.verified === 'fixture only'), []);
-  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.6/u);
+  assert.match(rows.find(row => row.script === 'hook-session-end.mjs').verified, /^live on OpenCode 2\.6\.7/u);
   assert.match(rows.find(row => row.script === 'hook-markdown-wrap.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-tracker-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);
   assert.match(rows.find(row => row.script === 'hook-agent-post.mjs').verified, /^live on OpenCode 2\.6\.6/u);

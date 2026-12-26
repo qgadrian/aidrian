@@ -1867,7 +1867,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
 | `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. |
-| `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-root-delete-proof.mjs` deleted a completed root without children. Its issue reads disappeared and a second root's records stayed byte-for-byte identical. |
+| `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
 
 ### Live Bash probe
 
@@ -1998,7 +1998,15 @@ contained only its own output.
 
 `SessionEnd` runs `hook-session-end.mjs` for a session with no parent, on its `session.deleted` event, and on nothing
 else: `session.archived` runs no hook, and what an archived session leaves, such as its gate snapshot, goes with the
-snapshot's 30-day sweep. The event carries the session's id alone, and the session may no longer be readable, so the
+snapshot's 30-day sweep. Archiving is not deletion, and the host tells the two apart in the only two places the bridge
+reads: the event (`session.archived` and `session.unarchived`, never `session.deleted`) and a read of the session,
+which keeps answering for an archived session, with `time.archived` set, and answers a deleted one with a refusal.
+So an archived session is the recoverable one, and its records are kept for exactly that reason; nothing reports it as
+gone. On OpenCode 2.6.7, `node scripts/opencode-root-delete-proof.mjs` archived a root that had run its Stop, waited
+past where its delete's hook appeared, and found no `SessionEnd` row and its recorded issue reads untouched. The probe
+concludes that from a trace that holds the root's own Stop row: a trace with no row at all cannot say whether the hook
+ran, so the probe refuses there instead of reading a missing row as proof. Its unarchive cleared `time.archived`, and
+its delete then removed its reads alone. The event carries the session's id alone, and the session may no longer be readable, so the
 bridge does not fetch the deleted session: it runs the hook only for a session a finished walk ended at, its own or a child's, and
 that holds no parent link ([Session ids](#session-ids)), with the last folder such a walk gave as its folder and
 `cwd`, and the root's id as `session_id`. A start of that session that still runs ends first, within its own
@@ -2010,6 +2018,13 @@ carries no `reason` and no `transcript_path`, so the hook deletes the session's 
 OpenCode publishes a root's delete event before it removes the root's children. On OpenCode 2.6.4, a standalone
 server listed one child by `parentID` before deleting the root and none once the delete returned. The bridge
 therefore keeps descendant IDs even when the parent read fails or its folder is unavailable.
+No child outlives its root: on OpenCode 2.6.7, the root-delete probe listed one live child by `parentID`, deleted the
+root, and saw the root's own `session.deleted` published first and the child's after it, with the child unreadable and
+its listing empty once both came. A surviving child therefore sees nothing; what the bridge protects is the root's own
+records, which wait for the sweep whenever a child it knows is still live when the root's end arrives. The probe takes
+an empty listing as no children only from a complete answer, one that carries a cursor: a listing that could not answer
+is no proof of absence, as `endCall` treats a page of another shape, a page that names more, and a read that threw or
+never came, each as a reason to keep the root's records.
 A bridge test pauses the parent read after the child names its parent. Even with an empty child page,
 deleting the root then leaves its gate snapshot, gated mark and tracker record intact.
 When a previously unreadable middle session names its parent, the bridge transfers its known descendants
@@ -2953,7 +2968,8 @@ one consistent host version throughout each run.
 - `SessionEnd` runs for a root session's delete alone ([Session end](#session-end)): an archived session's records stay
   until the gate snapshot's 30-day sweep, and so do those of a root the bridge cannot tell is one, such as one it never
   read in this setup, one evicted at the 256 retained-root limit, or one deleted after OpenCode loaded the plugin anew,
-  and of a root whose folder is gone. No session row is written, since the hook reads no transcript here.
+  and of a root whose folder is gone. No session row is written, since the hook reads no transcript here. An archived
+  root stays readable and keeps its records on purpose: a person can open it again, so nothing of it is reported gone.
 - `node scripts/opencode-inflight-proof.mjs` deleted a root while a direct child shell was running on OpenCode
   2.6.4. The host cancelled the shell. The probe delayed deletion events until the child list was empty.
   The bridge retained the root's gate snapshot and tracker record for the sweep. A call that survives

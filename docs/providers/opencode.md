@@ -2588,10 +2588,12 @@ for them: a `session.deleted` subscription (including for start or Stop alone), 
 (compaction only), or a notice, such as the one that says no Node was found.
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
-The native checklist is static text that needs no folder and no session read, so the `compaction` callback adds it
-whatever the start did: a session whose read failed or whose folder is gone, and a child with no `--subagent` start of
-its own, carries the checklist without the start lines, as `hook-compact.mjs` prints it for an input it cannot even
-parse. A routed `PreCompact` owns that decision instead, including one to supply no text.
+The native checklist is static text that needs no folder and no session read, so the `compaction` callback registered
+for it adds it whatever the start did: a session whose read failed or whose folder is gone, and a child with no
+`--subagent` start of its own, carries the checklist without the start lines, as `hook-compact.mjs` prints it for an
+input it cannot even parse. A routed `PreCompact` owns that decision instead, including one to supply no text.
+A setup with no Node registers the notice-only callback for `compaction` instead, as above, which carries the notices
+and no checklist.
 
 Every hook that is no tool hook, the start, stop, compaction, and prompt hooks, runs with the root session's own folder,
 from its session read, as its folder and its payload's `cwd`, and a child's `--subagent` start with the child's own. A

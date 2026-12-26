@@ -44,7 +44,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before a `SendMessage` call | The [resume-cost rule](#resume-cost): a message that would resume a subagent of this session that handed back, idle past its prompt cache's life with a large context, is refused once, with a fresh dispatch as the cheaper way | Claude Code (by fixtures shaped on 2.1.341 transcripts; not run live) | once per agent in 10 minutes |
 | Before an Agent tool call | The project's [model and effort](config.md#models) for that agent, and a subagent's background dispatch moved to the [foreground](#background-check); then, for a stand-in judge's brief a project run's issue session dispatches, its [`judge_brief` row](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) | Claude Code | only that brief's dispatch, when the forge did not answer the read its row needs |
 | After a Markdown write | The [line-length check](#markdown-line-length) | Claude Code; OpenCode verified on `write`, with feedback appended to the call's result ([provider page](providers/opencode.md#hook-context-in-a-tool-result)) | feedback |
-| Before compaction | A checklist of what the summary must keep | Claude Code; Codex by its `pre_compact` event, [neither live nor by fixture](providers/codex.md#hooks); OpenCode (native summary context) | no |
+| Before compaction | A checklist of what the summary must keep | Claude Code; OpenCode (native summary context); not Codex, which [discards the hook's plain stdout](providers/codex.md#the-compaction-checklist-does-not-reach-codex) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
 | The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
@@ -239,11 +239,14 @@ The [merge hand-back check](#merge-hand-back-check) has no switch: it acts only 
 The main-checkout start lines follow the commit guard, so they are off with it.
 [config.md](config.md#telemetry) lists the other `telemetry` keys.
 The Agent hook changes only what config.json or `.aidrian.local.json` sets in `models.claude`.
-The compaction checklist steps aside whenever instructions are typed after `/compact`, which only a host whose compact
-command takes them can send: OpenCode's takes none, as `session.compact` on 2.6.7 is a bare command.
+The compaction checklist steps aside whenever instructions are typed after `/compact`, which only Claude Code sends:
+it is the one host whose compact command takes them and whose `PreCompact` payload carries them. OpenCode's
+`session.compact` on 2.6.7 is a bare command, and Codex's `PreCompactCommandInput` has no such field.
 OpenCode's native compaction callback supplies the same static text as summary context, whatever the session's start
 did, since the checklist needs no folder and no session read: a session the bridge cannot place, a child whose own
-folder is gone included, loses its start lines, never the summary's instructions.
+folder is gone included, loses its start lines, never the summary's instructions. That is the callback the bridge
+registers for the checklist; a setup with no Node registers a notice-only callback for compaction instead, which
+carries the notices alone.
 It receives no custom instructions and runs no blocking `PreCompact` script.
 
 ## Bash rules

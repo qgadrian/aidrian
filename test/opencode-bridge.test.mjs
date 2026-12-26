@@ -2905,6 +2905,54 @@ test('every brief a root issued before one idle reaches its Stop payload, bounde
   assert.deepEqual(last().dispatch_evidence.at(-1), { child: `ses_many${LAUNCH_CAP + 1}`, marker: `/tmp/${LAUNCH_CAP + 1}.json` });
 });
 
+// The live shape of the case the record exists for, as `scripts/opencode-brief-retirement-proof.mjs` recorded it on
+// OpenCode 2.6.7: a root dispatches a child, replaces that brief by resuming it, and runs the review loop in the turn
+// its children's results woke. Those results arrive as `synthetic` messages, so the turn the review step is read from
+// begins at one of them; reading a prompt alone as the boundary left this root with no turn, hence no review evidence
+// and no send-back, so the briefs it issued never reached it. A `user` message is still the Human's own.
+test('a root woken by its children`s results still has a readable review turn, so both briefs ride its send-back', async () => {
+  const identity = { repo: 'private/repo', head: 'b'.repeat(40), pr: 42 };
+  const assistant = (name, state, id = `msg_${name}`) => ({ id, type: 'assistant', finish: 'tool-calls',
+    content: [{ type: 'tool', name, state: { status: 'completed', ...state } }] });
+  const receipt = (id, child) => ({ id, type: 'synthetic', text: `<background-result kind="subagent" sessionID="${child}" state="completed">\nREPLY\n</background-result>` });
+  const briefs = ['/tmp/587-initial.json', '/tmp/587-replacement.json'];
+  const prompts = briefs.map((marker) => `Check it.\nHandoff file: ${marker}`);
+  const woken = { id: 'msg_second', ...receipt('msg_second', 'ses_child') };
+  const turn = [{ type: 'user', id: 'msg_user' },
+    assistant('subagent', { input: { agent: 'general', prompt: prompts[0] } }, 'msg_launch'),
+    receipt('msg_first', 'ses_child'),
+    assistant('subagent', { input: { agent: 'general', prompt: prompts[1], sessionID: 'ses_child' } }, 'msg_resume'),
+    woken,
+    assistant('skill', { input: { id: 'pr-review-loop' } }),
+    assistant('shell', { metadata: { status: 'completed', exit: 0, truncated: false }, input: { command: 'aidrian pr review 42' },
+      content: [{ type: 'text', text: JSON.stringify({ ...identity, status: 'dispatch',
+        dispatch: [{ ...identity, agent: 'critic', pass: 'local', brief: 'private brief' }] }) }] }),
+    { id: 'msg_done', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Review dispatched.' }] }];
+  const request = { kind: 'dispatch', pr: 42, head: identity.head };
+  assert.deepEqual(reviewDispatch(turn), { evidence: request, turn: woken.id });
+  // Child evidence keeps the stricter rule: a reply is attributed to a prompt, never to a result that woke the session.
+  assert.equal(childTurn(turn), null);
+  // The Human's own message between the steps ends that turn, as before.
+  const paused = turn.toSpliced(6, 0, { type: 'user', id: 'msg_pause' });
+  assert.equal(reviewDispatch(paused), null);
+  const location = { directory: SESSION_DIR };
+  const context = fakeContext({ sessions: { ses_root: { location, time: { created: 1 } },
+    ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' } }, messages: { ses_root: turn } });
+  const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+  await setup(context, { guards: GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  for (const prompt of prompts) {
+    const output = { sessionID: 'ses_child', status: 'running' };
+    const input = { agent: 'general', prompt, ...(prompt === prompts[1] ? { sessionID: 'ses_child' } : {}) };
+    await context.hooks['execute.after'](shellEvent({ tool: 'subagent', id: 'call_agent', input, result: { output, metadata: output } }));
+  }
+  await context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  const payload = sent(spawn.calls.at(-1));
+  assert.equal(payload.hook_event_name, 'Stop');
+  assert.deepEqual(payload.review_evidence, request);
+  assert.deepEqual(payload.dispatch_evidence, briefs.map((marker) => ({ child: 'ses_child', marker })));
+  assert.doesNotMatch(JSON.stringify(payload), /private brief|private\/repo|Check it/u);
+});
+
 test('the bridge keeps no more dispatches a root than the continuation record holds', () => {
   // The bridge never loads the marker store, so the two caps are declared apart: carrying more than the record can hold
   // would name a brief the record then drops, and the session would hear it again.

@@ -2892,7 +2892,12 @@ settled idle as `dispatch_evidence` ([provider page](providers/opencode.md#hooks
 child is one of them, since that is how a brief is replaced; what the child itself may write stays what its original
 launch named ([its markers](providers/opencode.md#hooks)). It removes none of them at an idle:
 the record, not that map, keeps a brief from being named twice, so one a send-back never reached is still named at the
-next idle. The map is kept whether or not the session guards are on, since the record is the root's own.
+next idle. The map is kept whether or not the session guards are on, since the record is the root's own. The sentence
+rides the review step's send-back, and that step is read from the root's latest turn, which on OpenCode may begin at the
+`synthetic` message carrying a child's result: a root that dispatched and then ran the review loop in the turn its
+children woke is exactly this case ([live](providers/opencode.md#hooks)).
+`node scripts/opencode-brief-retirement-proof.mjs` runs the path on the installed plugin and a real CLI, from the launch
+and the resume through `aidrian pr review` to the reason OpenCode delivered to the model.
 
 A parent's receipt of a child's report needs no record: the child's own stop names it. On OpenCode that stop reaches
 `hook-subagent-stop.mjs` with the root as `session_id` and the child as `agent_id`, but only where

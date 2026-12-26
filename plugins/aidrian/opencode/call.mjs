@@ -313,9 +313,18 @@ export async function idleContext(context, sessionID, ms = READ_MS) {
   }
 }
 
+// The message types that begin a turn for the Stop route's review step: OpenCode delivers a dispatched child's
+// background result as a `synthetic` message, which wakes the root and begins its next turn exactly as a prompt does,
+// and the bridge's own send-back is synthetic too. A root that dispatched a child and then ran the review loop
+// therefore has its receipts inside that turn, so reading `user` alone left every such root with no readable turn,
+// and so with no review evidence and no dispatch record — the one case the record exists for (#587 criterion 9,
+// live: docs/providers/opencode.md). A `user` message is still the Human's own, so one between the review loop's
+// steps ends that turn as before. Child evidence keeps the stricter rule: a reply is attributed to a prompt alone.
+const WOKEN = Object.freeze(['user', 'synthetic']);
+
 // A tool ID can repeat across resumes. Scope it to the assistant message that made the call.
 // Never cross a compaction boundary or attribute an older reply to a newer prompt.
-export function childTurn(messages, event) {
+export function childTurn(messages, event, kinds = ['user']) {
   if (!Array.isArray(messages)) return null;
   const index = messages.findLastIndex(m => m?.type === 'assistant');
   if (index < 0) return null;
@@ -327,7 +336,7 @@ export function childTurn(messages, event) {
     const parts = Array.isArray(assistant.content) ? assistant.content.filter(p => p?.type === 'tool' && p.id === event.id) : [];
     if (parts.length !== 1 || parts[0].name !== event.tool) return null;
   }
-  const start = messages.findLastIndex(m => m?.type === 'user');
+  const start = messages.findLastIndex(m => kinds.includes(m?.type));
   const boundary = messages[start];
   if (start < 0 || start >= index || !valid(boundary.id)) return null;
   for (const message of messages.slice(start + 1)) {
@@ -350,7 +359,7 @@ export function reviewDispatch(messages) {
       state.metadata?.exit !== 0 || state.metadata.truncated !== false || state.metadata.status !== 'completed' ||
       !Array.isArray(state.content) || state.content.length !== 1 || state.content[0]?.type !== 'text') return null;
   const evidence = reviewEvidence(state.input?.command, state.content[0].text);
-  const turn = evidence && childTurn(messages);
+  const turn = evidence && childTurn(messages, undefined, WOKEN);
   if (!turn) return null;
   const ids = new Set([end.id]);
   for (let i = messages.length - 2; i >= 0 && messages[i].type === 'assistant'; i--) {

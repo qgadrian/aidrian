@@ -131,9 +131,14 @@ export function changedFiles(root, base, git = runGit) {
 // load, one tests read: their users are searched for too.
 const NAMED_TEST = /(?:\.(?:test|spec)|_test)\.[cm]?[jt]sx?$/u;
 
-// Of the files a change selects, the ones Node's runner or Jest finds as a test by name or by a `__tests__` folder: `a.test.ts`,
-// `a-test.js`, `test-a.mjs`, `test.mjs`, `__tests__/a.js`. A limit counts these (closestTests); TEST_FILE says which are selected.
-const COUNTED_TEST = /(?:(?:^|[/._-])test|(?:^|[/.])spec|(?:^|\/)test-[^/]*|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx?$/u;
+// Of the files a change selects, the ones Node's runner or Jest finds as a test by name or by a `__tests__` folder, each
+// name only for the extensions the runner that finds it loads. Jest's names reach React: `a.test.tsx`, `a.spec.jsx`, a
+// bare `test.ts`, and anything under `__tests__`. Node's three remaining names, `a-test.js`, `a_test.ts`, `test-a.mjs`,
+// are its alone, and it loads no `.jsx` or `.tsx`, so a React file named that way is a helper and takes no test's place.
+// A limit counts these (countedTest, closestTests); TEST_FILE says which are selected.
+const JEST_NAMED_TEST = /(?:(?:^|[/.])(?:test|spec)|(?:^|\/)__tests__\/.*)\.[cm]?[jt]sx?$/u;
+const NODE_NAMED_TEST = /(?:[_-]test|(?:^|\/)test-[^/]*)\.[cm]?[jt]s$/u;
+const countedTest = (file) => JEST_NAMED_TEST.test(file) || NODE_NAMED_TEST.test(file);
 
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
@@ -242,7 +247,7 @@ export function rankedTests(root, files, git = runGit, { nodeOnly = false } = {}
 
 // The files of `ranks` (rankedTests) to run under `limit`, 0 for none: the closest first, then the ones of `keep`, then
 // by name. The ones the change edits, the `also` ones of `testing.changedAlso`, and the `keep` ones always run, past the
-// limit too. It counts only files named as a test (COUNTED_TEST): any other may be a helper with no test in it, or a
+// limit too. It counts only files named as a test (countedTest): any other may be a helper with no test in it, or a
 // test, so it always runs and takes no test's place.
 // `keep` is what the part of the change no push carries yet selects on its own (recentTests). A limit ranks a test the
 // branch pushed days ago level with one the next push adds, and sorted by name the older one then took the newer one's
@@ -258,7 +263,7 @@ export function closestTests(ranks, also, limit, keep = []) {
   const all = new Map([...ranks, ...also.map((file) => [file, 0])]);
   const kept = new Set(keep.filter((file) => all.has(file)));
   const order = (file) => (kept.has(file) ? 0 : 1);
-  const counted = [...all.keys()].filter((file) => COUNTED_TEST.test(file)).sort((a, b) => all.get(a) - all.get(b) || order(a) - order(b) || (a < b ? -1 : 1));
+  const counted = [...all.keys()].filter(countedTest).sort((a, b) => all.get(a) - all.get(b) || order(a) - order(b) || (a < b ? -1 : 1));
   const must = (file) => all.get(file) === 0 || kept.has(file);
   const left = new Set(limit ? counted.slice(limit).filter((file) => !must(file)) : []);
   return { tests: [...all.keys()].filter((file) => !left.has(file)).sort(), total: all.size, left: [...left].sort() };

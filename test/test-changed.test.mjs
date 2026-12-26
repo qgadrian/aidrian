@@ -609,10 +609,12 @@ test('a limit keeps the tests closest to the change, and always the ones it edit
   for (const limit of [0, 7, 50]) assert.deepEqual([kept(limit).tests.length, kept(limit).left], [7, []], `limit ${limit}`);
   const python = checkout(t, { 'app/models.py': '', 'tests/factories.py': 'from app.models import Order\n', 'tests/test_support.py': 'from app.models import User\n', 'tests/test_order.py': 'from factories import order\nfrom test_support import user\n' }).ranked(['app/models.py']);
   assert.deepEqual(closestTests(python, [], 1), { tests: ['tests/factories.py', 'tests/test_order.py', 'tests/test_support.py'], total: 3, left: [] }, 'a suite named otherwise has no limit');
-  const NAMES = ['__tests__/stock.js', 'test/a-test.mjs', 'test/a.spec.ts', 'test/a_test.js', 'test/test-a.mjs', 'test/test.mjs'];
-  assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 6, left: NAMES.slice(1) }, 'each name Node or Jest finds counts');
-  const helpers = ['test/a-spec.mjs', 'test/a_spec.mjs', 'test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/testing.js'];
-  assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other');
+  // Jest finds `.jsx` and `.tsx` by its own names, so those count; Node's three names and its bare `test` are the only
+  // ones it finds, and it loads no React file, so `cart-test.tsx` is a helper that must take no test's place.
+  const NAMES = ['__tests__/panel.tsx', '__tests__/stock.js', 'test/a-test.mjs', 'test/a.spec.ts', 'test/a_test.js', 'test/cart.test.tsx', 'test/panel.spec.jsx', 'test/test-a.mjs', 'test/test.mjs'];
+  assert.deepEqual(closestTests(new Map(NAMES.map((file) => [file, 2])), [], 1), { tests: [NAMES[0]], total: 9, left: NAMES.slice(1) }, 'each name Node or Jest finds counts, a React one of Jest\u2019s names too');
+  const helpers = ['test/a-spec.mjs', 'test/a_spec.mjs', 'test/cart-test.tsx', 'test/cart_test.jsx', 'test/contest.mjs', 'test/latest.js', 'test/setup.mjs', 'test/test-cart.tsx', 'test/testing.js'];
+  assert.deepEqual(closestTests(new Map(helpers.map((file) => [file, 2])), [], 1).tests, helpers, 'and no other, including a React file named by one of Node\u2019s names, which no runner finds');
   // `keep` orders and holds back; it never adds. A path the base left out of the change, such as a file one commit
   // edited and a later one restored, stays out however the comparison against the pushed copy ranked it.
   const outside = closestTests(ranks, [], 1, ['test/a.test.mjs', 'test/restored.test.mjs']);

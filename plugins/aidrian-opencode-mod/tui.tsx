@@ -183,21 +183,23 @@ export default Plugin.define({
           .map(g => ({ id: g.id, tokens: 0, cost: 0, discovered: true })),
       ].map(row => {
         const group = groups().find(g => g.id === row.id)
-        // A window that has already reset says nothing, so it goes. An old reading stays and carries
-        // its age: "nothing was ever read" and "this is what it was an hour ago" are not the same.
-        const limits = group?.limits.filter(item => item.resetsAt > now()) ?? []
-        const read = limits.length ? Math.max(...limits.map(item => item.at)) : undefined
+        // A window that has already reset says nothing, so it goes. The reading it came in still
+        // counts as an answer, and its age is the group's, so a source whose last window just reset
+        // says when it was read instead of claiming it was never read at all.
+        const answered = group?.limits ?? []
+        const limits = answered.filter(item => item.resetsAt > now())
+        const read = answered.length ? Math.max(...answered.map(item => item.at)) : undefined
         const stale = read !== undefined && now() - read >= 600000
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
-        const name = limits.length ? group?.name : provider?.name
+        const name = group ? group.name : provider?.name
         const options = providerOptions()
         const configured = row.id === "openai" && codexEnabled(options)
           || row.id === "anthropic" && options.shareLimits
           || row.id === "opencode-go" && options.goLimits !== false
-        const unavailable = loaded() && configured && !limits.length
+        const unavailable = loaded() && configured && !group
         const age = stale ? ageLabel(now() - read!) : undefined
         return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable, stale, age }
-      }).filter(group => group.usage || group.limits.length || group.unavailable))
+      }).filter(group => group.usage || group.limits.length || group.unavailable || group.age))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">

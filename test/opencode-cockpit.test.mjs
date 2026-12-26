@@ -287,7 +287,8 @@ test('one read per source survives unrelated settings; only the newest revision 
   t.mock.timers.tick(60000);
   view.update({ ...unrelated, revision: 1 });
   await settle(view, 0, 7);
-  assert.equal(view.views.length, 3);
+  // The manual refresh neither cleared the display nor accepted the superseded reading.
+  assert.equal(view.views.length, 2);
   assert.equal(view.views.at(-1), latest);
   assert.deepEqual(view.writes.map(w => [w.source, w.limits[0].percent]), [['openai', 42]]);
   t.mock.timers.tick(59999);
@@ -301,7 +302,7 @@ test('one read per source survives unrelated settings; only the newest revision 
   await settle(view, 2, 90);
   t.mock.timers.tick(240000);
   assert.deepEqual(view.counts(), [3, 3, 3]);
-  assert.equal(view.views.length, 3);
+  assert.equal(view.views.length, 2, 'the disposed mount drew nothing more, and no refresh blanked it');
   assert.equal(view.writes.length, 1);
   assert.deepEqual(view.discoveries, []);
 });
@@ -313,7 +314,10 @@ test('location, saved visibility and ordered IDs invalidate pending limits and c
   await settle(view, 0, 23);
   view.update({ alwaysShowProviders: ['anthropic', 'openai'] });
   assert.deepEqual(view.counts(), [2, 2, 2]);
-  assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
+  // A reordered provider list restarts the reads and answers for the same accounts, so the readings
+  // on display stay until this round replaces them.
+  assert.equal(view.views.at(-1).groups[0].limits[0].percent, 23);
+  assert.equal(view.views.at(-1).loaded, true);
   view.update({ directory: '/elsewhere', alwaysShowProviders: ['anthropic', 'openai'] });
   assert.ok(view.go[1].signal.aborted && view.codex[1].signal.aborted);
   await settle(view, 1, 99);
@@ -499,6 +503,15 @@ test('a new location, account or setting carries no reading over from the one be
   view.claude[0].resolve([{ kind: 'five_hour', percent: 31, at, resetsAt: at + 3600000 }]);
   await setImmediate();
   assert.equal(view.views.at(-1).groups.length, 1);
+  // Refresh cockpit restarts the reads and invalidates nothing, so a failed manual refresh after a
+  // good one leaves the sidebar as it was rather than emptying it.
+  view.update({ codex: false, revision: 1 });
+  assert.equal(view.views.at(-1).groups[0].limits[0].percent, 31, 'the refresh did not clear the display');
+  view.go[1].reject(new Error('unavailable'));
+  view.claude[1].resolve([]);
+  await setImmediate();
+  assert.equal(view.views.at(-1).groups[0].limits[0].at, at, 'and the failed refresh kept the reading');
+
   // Turning a source on asks a different question: the earlier reading is not an answer to it.
   view.update({ codex: true });
   assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
@@ -587,8 +600,8 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   assert.match(source, /sessionUsage\(sessions, props\.id, providerOptions\(\), prefs\(\)\.family\)/u);
   assert.match(source, /const providers = createMemo\(\(\) => usage\(\)\.map\(row => row\.id\)/u);
   assert.match(source, /groups\(\)\.find\(g => g\.id === row\.id\)/u);
-  assert.match(source, /const unavailable = loaded\(\) && configured && !limits\.length/u);
-  assert.match(source, /group\.usage \|\| group\.limits\.length \|\| group\.unavailable/u);
+  assert.match(source, /const unavailable = loaded\(\) && configured && !group/u);
+  assert.match(source, /group\.usage \|\| group\.limits\.length \|\| group\.unavailable \|\| group\.age/u);
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
 });

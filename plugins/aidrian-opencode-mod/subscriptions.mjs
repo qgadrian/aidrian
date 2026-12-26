@@ -250,14 +250,19 @@ export function limitRefresh(show, go, sources) {
     const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
     const binary = codex ? options.codexBinary : undefined;
-    const inputs = [local, revision, { ...location }, [...ids], options.goLimits !== false,
-      codex, binary, options.shareLimits === true];
+    // What a reading is about. A change here means the readings answer for a different thing, so
+    // they go. The explicit refresh and the provider list restart a refresh without invalidating
+    // anything: a manual refresh whose read then fails must not empty the sidebar.
+    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true];
+    const inputs = [identity, revision, [...ids]];
     if (isDeepStrictEqual(previous, inputs)) return;
+    const invalidated = !isDeepStrictEqual(previous?.[0], identity);
     previous = inputs;
     stop?.();
-    // A new location, account or setting answers for a different thing: nothing is carried over.
-    readings = [];
-    show([], false);
+    if (invalidated) {
+      readings = [];
+      show([], false);
+    }
     if (!local) return;
 
     const controller = new AbortController();

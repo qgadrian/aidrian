@@ -17,8 +17,8 @@ The [child-process budgets](test-processes.md#child-process-budget) cap cost and
 ## Keep the evidence of a run
 
 - Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the
-  failure's message and diff. `npm test -- <files> > <log> 2>&1; echo "exit $?"; tail -40 <log>` keeps both and shows
-  the [run summary](contributing.md#build-and-check).
+  failure's message and diff. This keeps both, shows the [run summary](contributing.md#build-and-check), and returns
+  the test's own status: `code=0; npm test -- <files> > <log> 2>&1 || code=$?; tail -40 <log>; (exit "$code")`.
 - Read the command's own exit status, not a pipeline's: without `pipefail`, a failed command piped through `tail` exits 0.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.

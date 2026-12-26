@@ -88,7 +88,9 @@ function fixture(agent) {
     route: { type: 'session', sessionID: 'ses_new' },
     sessions: [root('ses_old', agent), root('ses_new', 'aidrian-coordinator')],
   };
-  return [before, structuredClone(before), launched, { ...structuredClone(launched), route: { ...before.route } }];
+  const returned = () => ({ ...structuredClone(launched), route: { ...before.route } });
+  return [before, structuredClone(before), launched, returned(), returned(),
+    { project: 'inherit', personal: null }];
 }
 
 for (const agent of ['build', 'plan']) {
@@ -113,6 +115,17 @@ for (const agent of ['build', 'plan']) {
       rows => { rows[3].sessions[0].messages++; },
       rows => { rows[3].sessions[1].messages++; },
       rows => rows[3].sessions.pop(),
+      // Saving a default must leave the active session and its route exactly as they were.
+      rows => { rows[4].route.sessionID = 'ses_new'; },
+      rows => { rows[4].sessions[0].agent = 'aidrian-coordinator'; },
+      rows => { rows[4].sessions[0].model.variant = 'high'; },
+      rows => { rows[4].sessions[0].messages++; },
+      rows => { rows[4].sessions[1].messages++; },
+      rows => rows[4].sessions.push(rows[4].sessions[0]),
+      rows => rows[4].sessions.pop(),
+      rows => { rows[5].project = null; },
+      rows => { rows[5].project = 'openai-low'; },
+      rows => { rows[5].personal = 'inherit'; },
     ]) {
       const rows = fixture(agent);
       change(rows);

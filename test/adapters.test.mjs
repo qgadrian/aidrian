@@ -1068,8 +1068,15 @@ for (const host of HOSTS) {
           assert.match(refused.stderr, reason, call.tool_name);
         }
       }
+      // UpdatePullRequest without that status is a write under the new names: with the tracker on it asks for the
+      // workspace read first, on every host, and with it off the write rules say nothing.
+      for (const call of LINEAR_CALLS[host.id]('UpdatePullRequest')) {
+        const update = await run(call, { title: 'x' });
+        assert.equal(update.status, enabled ? 2 : 0, `${call.tool_name} with the tracker ${enabled ? 'on' : 'off'}`);
+        if (enabled) assert.match(update.stderr, /has not read the connected workspace/u, call.tool_name);
+      }
       for (const [tool, input] of [
-        ['UpdatePullRequest', { title: 'x' }], ['MergeIssueLabels', {}], ['MergeProjectLabels', {}], ['MergeInitiativeLabels', {}],
+        ['MergeIssueLabels', {}], ['MergeProjectLabels', {}], ['MergeInitiativeLabels', {}],
         ['ManagePullRequestAutopilot', { action: 'status' }], ['ManagePullRequestAutopilot', { action: 'disengage' }],
         ...['engage', 'updateScopes'].flatMap((action) => [['checks'], ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers']].map((scopes) => ['ManagePullRequestAutopilot', { action, scopes }])),
       ]) {

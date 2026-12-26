@@ -28,6 +28,13 @@ export function readTrackerValue(response, field, host = UNKNOWN_HOST) {
 
 const text = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
+// Whether `name` is the tool a pattern names. A host may respell a connector's tool names, lowercasing them or running
+// their words together, so an exact name matches with case and underscores ignored: `CreateIssue`, `createissue`, and
+// `create_issue` are one tool. A pattern that ends in `*` matches as it is written: `merge_*` without its underscore
+// would match a tool that merges labels, and `Create*` does not stretch to a name whose words a host ran together.
+const plainName = (name) => name.replaceAll('_', '').toLowerCase();
+const namesCall = (pattern, name) => (pattern.endsWith('*') ? nameMatches(pattern, name) : plainName(pattern) === plainName(name));
+
 // Why the call of `tool` with `input` may not run, as { match, reason } the way agent-gates.mjs gateDenial gives it, or
 // null when it may. `record` is the session's read of the workspace, { value, unreadable, tool, at }, or null when it has
 // none. Only a tool in `tracker.writeTools` is judged, and only while `tracker.enabled` is true. A record counts only for
@@ -39,7 +46,7 @@ const text = (value) => (typeof value === 'string' && value.trim() !== '' ? valu
 export function judgeTrackerWrite({ tracker, names }, tool, input, record, { skipMissingRecord = false, rawTool, host = UNKNOWN_HOST } = {}) {
   if (tracker?.enabled !== true || typeof tool !== 'string') return null;
   const called = rawTool ? [tool, rawTool] : [tool];
-  if (!tracker.writeTools.some((pattern) => called.some((name) => nameMatches(pattern, name)))) return null;
+  if (!tracker.writeTools.some((pattern) => called.some((name) => namesCall(pattern, name)))) return null;
   const workspace = tracker.workspaceInput ? inputWorkspaceRefusal(tracker, input, names.human) : workspaceRefusal(tracker, tool, record, names.human, skipMissingRecord, host);
   return workspace ?? teamRefusal(tracker, input, names.human) ?? projectRefusal(tracker.project, input, names.human);
 }
@@ -107,6 +114,10 @@ export const NO_READ_LANDED = 'this session was refused for no read of the conne
 // The first word of a tool name that only reads. It keeps the tools every session reads with out of the note below; a
 // write tool named this way, such as get_or_create_item, is the limit, which docs/config.md#tracker states.
 const READ_NAME = /^(?:get|list|search|read|find|fetch|query|view|show|describe|whoami)(?![a-z])/u;
+// Whether `short`, a tool's name after its server, starts with one of those words, spelled snake_case or PascalCase: a
+// connection that names its tools `ListIssues` reads with the same words. The verb must still end the first word, so
+// `GetPullRequestDiff` reads and `Getaway` does not.
+const readName = (short) => READ_NAME.test(short.charAt(0).toLowerCase() + short.slice(1));
 // The same for the roles the run rule holds (STRICT_ROLES): no `query`, which may run any statement, and no name that
 // holds a write verb (WRITE_WORDS) past its read verb, as get_or_create_item, list_and_update, or getOrCreate.
 const STRICT_READ_NAME = /^(?:get|list|search|read|find|fetch|view|show|describe|whoami)(?![a-z])/u;
@@ -126,9 +137,9 @@ const strictReadName = (short) => STRICT_READ_NAME.test(short) && !nameWords(sho
 export function unlistedTool({ readTools, writeTools, readVerbs = [] }, tool, rawTool) {
   const server = serverPrefix(tool);
   const called = rawTool ? [tool, rawTool] : [tool];
-  if (server === null || called.some((name) => readTools.includes(name) || writeTools.some((pattern) => nameMatches(pattern, name)))) return false;
+  if (server === null || called.some((name) => readTools.some((read) => namesCall(read, name)) || writeTools.some((pattern) => namesCall(pattern, name)))) return false;
   const short = tool.slice(server.length);
-  if (READ_NAME.test(short) || readVerbs.some((pattern) => nameMatches(pattern, short))) return false;
+  if (readName(short) || readVerbs.some((pattern) => namesCall(pattern, short))) return false;
   return [...readTools, ...writeTools].some((name) => keyServer(name.replace(/\*$/u, '')) === server);
 }
 
@@ -137,6 +148,17 @@ const withoutTrailingSlash = (value) => (value.endsWith('/') ? value.slice(0, -1
 // What a refused issue key tells the agent to do when the write is on something else (`tracker.idHint`, from the adapter).
 const ID_HINT = "pass the item's UUID when it is not an issue";
 
+// The value an input field names when a tool passes it as an object rather than a string, such as `team: { key }`,
+// `team: { id }`, `project: { id }`, or `issue: { id }`: the string itself, or the `key` or `id` the object holds.
+// `undefined` says the field names nothing this guard can read, which listRefusal refuses: an object that names no team
+// or project cannot be told from one that names another's. A key field answers `undefined` too, where an unreadable
+// value has always passed, since that check refuses only a key it reads as another team's (`tracker.idHint`).
+function namedValue(value) {
+  if (typeof value === 'string') return value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return text(value.key) ?? text(value.id) ?? undefined;
+}
+
 function teamRefusal({ team, idHint = ID_HINT }, input, human) {
   if (!team) return null;
   for (const field of team.createFields) {
@@ -144,8 +166,8 @@ function teamRefusal({ team, idHint = ID_HINT }, input, human) {
     if (refusal) return refusal;
   }
   for (const field of team.keyFields) {
-    const value = input?.[field];
-    const prefix = typeof value === 'string' ? ISSUE_KEY.exec(value)?.[1] : undefined;
+    const value = namedValue(input?.[field]);
+    const prefix = value === undefined ? undefined : ISSUE_KEY.exec(value)?.[1];
     if (prefix !== undefined && !sameKey(prefix, team.key)) {
       return refused(`${field} is ${JSON.stringify(value)}, whose prefix is not tracker.team.key ${JSON.stringify(team.key)}`, `Write to an issue of that team, ${idHint}, or tell ${human} this write belongs elsewhere, and do not edit the key`);
     }
@@ -160,12 +182,15 @@ function projectRefusal(project, input, human) {
 const sameKey = (one, other) => one.toLowerCase() === other.toLowerCase();
 
 // The refusal of a value, or the first entry of an array, that is not listed, not a UUID, and not `teamKey` when given.
-// An absent field, null, or an empty array names no value to check, so no wrong team or project can be set.
+// An absent field, null, or an empty array names no value to check, so no wrong team or project can be set. An entry
+// this guard cannot read a value from (namedValue) is refused: a present field it cannot read is not a field it may pass.
 function listRefusal({ field, value, allowed, key, human, teamKey }) {
   if (value === undefined || value === null) return null;
-  const accepted = (entry) => allowed.includes(entry)
-    || (typeof entry === 'string' && (UUID.test(entry) || (teamKey !== undefined && sameKey(entry, teamKey))));
-  const wrong = (Array.isArray(value) ? value : [value]).filter((entry) => !accepted(entry));
+  const accepted = (named) => named !== undefined
+    && (allowed.includes(named) || UUID.test(named) || (teamKey !== undefined && sameKey(named, teamKey)));
+  const wrong = (Array.isArray(value) ? value : [value])
+    .filter((entry) => !accepted(namedValue(entry)))
+    .map((entry) => namedValue(entry) ?? entry);
   if (wrong.length === 0) return null;
   const listed = allowed.map((each) => JSON.stringify(each)).join(', ');
   const use = teamKey === undefined ? 'a listed value' : `a listed value or the team key ${JSON.stringify(teamKey)}`;
@@ -221,7 +246,7 @@ export function trackerOfTool(tool, tracker, trackers = TRACKERS, mcpServers = {
 
 // Whether `short`, a tool's name after its server, is a read by its name to a role the run rule holds: a read verb with
 // no write verb after it (strictReadName), the adapter's own read tool, or one of its `readVerbs`.
-const readByName = (adapter, short) => strictReadName(short) || short === adapter?.readTool || (adapter?.readVerbs ?? []).some((pattern) => nameMatches(pattern, short));
+const readByName = (adapter, short) => strictReadName(short) || (adapter?.readTool !== undefined && namesCall(adapter.readTool, short)) || (adapter?.readVerbs ?? []).some((pattern) => namesCall(pattern, short));
 
 // Whether the MCP tool `tool` says by its name that it only reads (strictReadName), whatever its server: what a hook lets
 // a held session call when it cannot finish judging the call (scripts/hook-tracker-pre.mjs).
@@ -238,12 +263,6 @@ const listedServer = (server, mcpServers, others) => Object.keys(mcpServers ?? {
 // Whether `server`, a tool's `mcp__<server>__` prefix, is one `others` (projectRun.nonTrackerServers) declares reaches no
 // tracker, as a host spells its name.
 const declaredServer = (server, others) => others.some((name) => knownServers({ servers: {} }, [name]).some((spelled) => `mcp__${spelled}__` === server));
-
-// Whether `short`, a tool's name after its server, is the one a merge verb or a ready call names. A host may respell a
-// connector's tool names, so an exact name matches with case and underscores ignored. A pattern that ends in `*` matches
-// as it is written: `merge_*` without its underscore would match a tool that merges labels.
-const plainName = (name) => name.replaceAll('_', '').toLowerCase();
-const namesCall = (pattern, short) => (pattern.endsWith('*') ? nameMatches(pattern, short) : plainName(pattern) === plainName(short));
 
 // Whether the input's `field` is a list of one or more values, each in `only`. A list the guard cannot read is not.
 const listsOnly = ({ field, only }, given) => Array.isArray(given[field]) && given[field].length > 0 && given[field].every((value) => only.includes(value));
@@ -276,7 +295,7 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
   const ready = readyCallOf(readyAnywhere ? trackers : adapter ? [adapter] : [], short, input) !== undefined;
   const patterns = [...writeTools, ...(adapter ? writeToolsOf(adapter, [server.slice('mcp__'.length, -2)]) : [])];
   const unscreened = strict && adapter === null && server !== null && !strictReadName(short) && (blind || listedServer(server, mcpServers, otherServers) || (unlisted && !declaredServer(server, otherServers)));
-  const write = patterns.some((pattern) => called.some((name) => nameMatches(pattern, name))) || (strict && adapter !== null && !readByName(adapter, short)) || unscreened;
+  const write = patterns.some((pattern) => called.some((name) => namesCall(pattern, name))) || (strict && adapter !== null && !readByName(adapter, short)) || unscreened;
   return merge || ready || write ? { adapter, short, merge, ready, write, unscreened } : null;
 }
 

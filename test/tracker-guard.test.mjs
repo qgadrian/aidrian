@@ -9,7 +9,7 @@ import test from 'node:test';
 import { hookCall } from './hook-call.mjs';
 
 import { nameMatches } from '../plugins/aidrian/lib/agent-gates.mjs';
-import { TRACKERS } from '../plugins/aidrian/lib/trackers/index.mjs';
+import { expandTracker, TRACKERS } from '../plugins/aidrian/lib/trackers/index.mjs';
 import { fold } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { bodyHash, judgeTrackerWrite, readsByName, readTrackerValue, runCallKind, runWriteRefusal, trackerOfEndpoint, trackerOfTool, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 
@@ -1324,6 +1324,11 @@ test('the run rule judges a merge, a ready call, or a write, so the hook judges 
   assert.equal(runCallKind({ tool: 42, trackers: [runTracker] }), null);
 });
 
+// The merge verbs and ready calls that `writeVerbs` leaves out, by tracker: the merge and ready rules refuse them, and
+// nothing else judges them. As a write, `UpdatePullRequest` would be refused a title edit too, for want of a workspace read
+// that a connection with these names does not offer.
+const RULE_ONLY = { linear: ['MergePullRequest', 'EnablePullRequestAutoMerge', 'UpdatePullRequest'] };
+
 test('the shipped tracker declares the run tools, statuses, merge verbs, and ready calls the run rule reads', () => {
   for (const each of TRACKERS) {
     if (each.run === undefined) continue;
@@ -1331,8 +1336,56 @@ test('the shipped tracker declares the run tools, statuses, merge verbs, and rea
     for (const field of ['key', 'status', 'label', 'started', 'done']) assert.equal(typeof each.run.issue[field], 'string', field);
     for (const field of ['key', 'body']) assert.equal(typeof each.run.comment[field], 'string', field);
     assert.ok(!(each.run.issue.fields ?? []).includes('description'), 'an issue\'s session patches its body, never replaces it');
-    assert.ok((each.mergeVerbs ?? []).every((verb) => each.writeVerbs.some((write) => nameMatches(write, verb.replace(/\*$/u, 'x')))), `${each.id}: a merge verb is a write too`);
-    for (const call of each.readyCalls ?? []) assert.ok(each.writeVerbs.some((verb) => nameMatches(verb, call.tool)), call.tool);
+    const named = [...(each.mergeVerbs ?? []), ...(each.readyCalls ?? []).map((call) => call.tool)];
+    const unwatched = named.filter((verb) => !each.writeVerbs.some((write) => nameMatches(write, verb.replace(/\*$/u, 'x'))));
+    assert.deepEqual(unwatched, RULE_ONLY[each.id] ?? [], `${each.id}: every other merge verb and ready call is a write too`);
+  }
+});
+
+// Linear's server names its tools in snake_case on some connections and in PascalCase on others.
+const linearJudge = (writer, tool, input = {}, server = 'linear') => runWriteRefusal({ writer, tool: `mcp__${server}__${tool}`, input })?.reason ?? null;
+const PULL = { pullRequest: { id: UUID } };
+const linearChild = { role: 'child', run: 'launch', issue: 'ENG-1' };
+const MARKED = [linearChild, driver, { role: 'unattended' }, { role: 'held', why: 'x' }];
+
+test('Linear\'s code merges are refused to every session under both name styles, and by name to every marked one on any server', () => {
+  for (const [tool, input] of [['merge_diff', { urlOrId: '12' }], ['MergePullRequest', PULL], ['EnablePullRequestAutoMerge', { ...PULL, mergeMethod: 'SQUASH' }]]) {
+    assert.match(linearJudge(null, tool, input) ?? '', new RegExp(`${tool} merges code through the tracker, past the merge guard\\. Merge with \`gh pr merge <number>\``, 'u'), `attended: ${tool}`);
+    assert.equal(linearJudge(null, tool, input, 'elsewhere'), null, `attended, on a server no tracker is known on: ${tool}`);
+    for (const writer of MARKED) {
+      assert.match(linearJudge(writer, tool, input) ?? '', /merges code through the tracker.*only through the pr-auto-merge skill/u, `${writer.role}: ${tool}`);
+      assert.match(linearJudge(writer, tool, input, 'elsewhere') ?? '', /is named like a tool that merges, and a session no Human attends never calls one, on any server/u, `${writer.role}, elsewhere: ${tool}`);
+    }
+  }
+});
+
+test('Linear\'s ready call is refused to every session under both name styles, and its other uses are not', () => {
+  for (const [tool, item] of [['update_diff', { urlOrId: '12' }], ['UpdatePullRequest', PULL]]) {
+    const ready = { ...item, statusAction: 'markReadyForReview' };
+    for (const writer of [null, ...MARKED]) {
+      assert.match(linearJudge(writer, tool, ready) ?? '', new RegExp(`${tool} marks a pull request ready through the tracker, past the ready hold\\. Mark it ready with \`gh pr ready <number>\``, 'u'), `${writer?.role ?? 'attended'}: ${tool}`);
+      if (writer) assert.match(linearJudge(writer, tool, ready, 'elsewhere') ?? '', /never makes that call, on any server/u, `${writer.role}, elsewhere: ${tool}`);
+    }
+    assert.equal(linearJudge(null, tool, ready, 'elsewhere'), null, `attended, on a server no tracker is known on: ${tool}`);
+    for (const other of [{ title: 'x' }, ...['close', 'reopen', 'convertToDraft'].map((statusAction) => ({ statusAction }))]) {
+      for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, tool, { ...item, ...other }), null, `${tool} ${JSON.stringify(other)}`);
+    }
+  }
+});
+
+test('Linear\'s label merges and its review are no code merge and no ready call', () => {
+  for (const short of ['MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels', 'SubmitPullRequestReview']) {
+    for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, short), null, short);
+    assert.match(linearJudge(linearChild, short) ?? '', /is not a write the run's tools make/u, `${short}: an issue's session keeps its own refusal`);
+  }
+});
+
+test('naming Linear\'s PascalCase merges and ready call leaves the write rules and the unlisted note as they were', () => {
+  const linear = TRACKERS.find((each) => each.id === 'linear');
+  const tracker = expandTracker({ enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'ENG' } }, linear);
+  for (const short of [...RULE_ONLY.linear, 'MergeIssueLabels', 'CreateIssue', 'UpdateIssue']) {
+    assert.equal(judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null), null, `${short}: no workspace read is asked for`);
+    assert.equal(unlistedTool(tracker, `mcp__linear__${short}`), true, `${short}: still noted when it runs`);
   }
 });
 

@@ -373,6 +373,21 @@ test('every session is refused a tracker\'s merge and ready calls, attended incl
   assert.match((await hook(fx, OTHER, 'mcp__linear__update_diff', { urlOrId: '12', statusAction: 'markReadyForReview' })).stderr, /Mark it ready with `gh pr ready <number>`/u);
   assert.match((await hook(fx, CHILD, 'mcp__linear__update_diff', { urlOrId: '12', statusAction: 'markReadyForReview' })).stderr, /past the ready hold/u);
   assert.equal((await hook(fx, OTHER, 'mcp__linear__update_diff', { urlOrId: '12', title: 'x' })).status, 0, 'an attended diff edit that marks nothing ready');
+  // The same calls as Linear's server names them in PascalCase.
+  const pull = { pullRequest: { id: '11111111-2222-4333-8444-555555555555' } };
+  for (const [session, route] of [[OTHER, /merges code through the tracker, past the merge guard\. Merge with `gh pr merge <number>`/u], [CHILD, /merges code through the tracker.*pr-auto-merge skill/u], [DRIVER, /merges code through the tracker.*pr-auto-merge skill/u]]) {
+    for (const tool of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
+      const refused = await hook(fx, session, `mcp__linear__${tool}`, pull);
+      assert.equal(refused.status, 2, tool);
+      assert.match(refused.stderr, route, tool);
+    }
+    const ready = await hook(fx, session, 'mcp__linear__UpdatePullRequest', { ...pull, statusAction: 'markReadyForReview' });
+    assert.equal(ready.status, 2);
+    assert.match(ready.stderr, /past the ready hold\. Mark it ready with `gh pr ready <number>`/u);
+  }
+  for (const [tool, input] of [['UpdatePullRequest', { ...pull, title: 'x' }], ['UpdatePullRequest', { ...pull, statusAction: 'convertToDraft' }], ['MergeIssueLabels', {}]]) {
+    assert.equal((await hook(fx, OTHER, `mcp__linear__${tool}`, input)).status, 0, `attended: ${tool} ${JSON.stringify(input)}`);
+  }
 });
 
 test('a session whose marks cannot be read is held, and refused every tracker write', { skip: process.getuid?.() === 0 }, async (t) => {

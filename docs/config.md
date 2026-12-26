@@ -2605,14 +2605,22 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
 - `readTools` and `writeTools` on the known server names: `mcp__linear__` and `mcp__linear-server__` on any host,
   `mcp__plugin_linear_linear__` and `mcp__claude_ai_Linear__` on Claude Code, and `mcp__codex_apps_linear__` on Codex.
   Each also comes in every host's spelling: Codex replaces a hyphen in a server's name, so `linear-server` also gives `mcp__linear_server__`.
-- `get_workspace` as the read tool on each, and the write patterns `save*`, `create*`, `delete*`, `post*`, `update*`,
+- `get_workspace` and `GetCurrentUser` as the read tools on each, and the write patterns `save*`, `create*`, `delete*`, `post*`, `update*`,
   `share*`, `unshare*`, `submit*`, `retire*`, `restore*`, `prepare*`, `merge_*`, and `resolve_diff_thread`, with
   `Save*`, `Create*`, `Delete*`, `Post*`, `Update*`, `Share*`, `Unshare*`, `Submit*`, `Retire*`, `Restore*`, and
   `Prepare*` for a connection that names the same tools in PascalCase. Every verb carries no underscore, so one pattern
   covers `save_issue` and the `saveissue` a Codex app connector sends, and `resolve_diff_thread`, a whole name, matches
   every spelling already. `merge_*` is the one that keeps its underscore and gets no PascalCase pattern, so a label
-  merge stays out of the write patterns.
-- `url` as `workspace.field`, `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
+  merge stays out of the write patterns. The verbs a live connection's own schemas added, in both spellings, are
+  `add*`, `bulk*`, `edit*`, `pin*`, `prompt*`, `remove*`, `rerun*`, `resolve*`, `retry*`, `run*`, `set*`, `stop*`, and
+  `upsert*`: they add or remove a team's members, fan one change across issues, edit a comment, pin a document, set a
+  reminder, steer or stop a coding session, start a review, a check, or an automation, and write or create a draft.
+- The reads it names whole, so no first word has to carry them: `extract_images`, `AggregateProjects`,
+  `CheckTriageResponsibility`, and the four `Suggest` tools, which answer a field's autocomplete options.
+  `authenticate` and `RetrieveEntities` ask for no lesson without counting as reads.
+- `url` and `user.organization.url` as `workspace.field`, the places those two reads hold the workspace in: `get_workspace`
+  answers it in its own `url`, and `GetCurrentUser` under the current user's organization, which the call must select.
+  `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
   [refused to every session](#project-run) on a host that [runs the guard](hooks.md#where-the-tracker-guard-is-verified),
@@ -2630,8 +2638,10 @@ A pattern that ends in `*` matches as it is written: `Create*` covers `CreateIss
 `create_issue`, so a verb a host may respell needs a pattern per spelling. A write the patterns above match is judged for
 the connected workspace, team, and project whichever spelling it arrives in; one under a verb no pattern names still passes
 unchecked outside a project run, and leaves a `tracker-unlisted:<tool>` lesson that names it.
-A new-style connection shows no `get_workspace`, so until its own read is in `readTools` every write on it meets rule 1 below
-and is refused with the read to call: refused, not passed.
+A connection that names its tools in PascalCase shows no `get_workspace` in any spelling: its workspace read is
+`GetCurrentUser`, which the adapter also names, so rule 1 below asks for a read such a connection has. That read answers
+the workspace only under `user.organization.url`, and only when the call selects the user's organization, so a call that
+selects none reports nothing and clears nothing: refused, not passed.
 `MergePullRequest` and `EnablePullRequestAutoMerge` stay out of the write patterns: the merge rule refuses them to every
 session, ahead of the workspace rule and whatever `tracker.enabled` says. `MergeIssueLabels` and its kind merge labels, not
 code, and are neither, so they leave a lesson.
@@ -2695,8 +2705,8 @@ a name under a file, is an absent config and no failed read.
 | `tracker.provider` | | The [tracker adapter](providers/adding-a-host.md#adding-a-tracker) that fills in what the file leaves out, such as `linear`. |
 | `tracker.servers` | `[]` | With `provider`: more server names, beside the ones the adapter knows, such as `acme-linear`. An error beside a file's `writeTools`, which replaces the list it adds to. |
 | `tracker.workspace.expect` | | The workspace a write must belong to, as `readTools` report it. |
-| `tracker.workspace.field` | the adapter's | The field of the read's response that holds that value. |
-| `tracker.readTools` | the adapter's, or `[]` | The MCP tools that read the connected workspace, as exact tool names, with no `*`; one on each server in `writeTools`. Each covers its tool in every spelling, and the record a read lands follows the same match. |
+| `tracker.workspace.field` | the adapter's | Where a read's response holds that value: a field name, a path `a.b.c` into nested objects, or a non-empty list of those, tried in order, for a tracker whose reads hold it in different places. |
+| `tracker.readTools` | the adapter's, or `[]` | The MCP tools that read the connected workspace, as exact tool names, with no `*`; at least one on each server in `writeTools`. Each covers its tool in every spelling, and the record a read lands follows the same match. A connection may offer only one of several, so a read of any of them on the write's server clears the rule. |
 | `tracker.writeTools` | the adapter's, or `[]` | The MCP tools that write to the tracker, as [tool patterns](#agents) that start with `mcp__`. |
 | `tracker.team.key` | | The team's issue key prefix, such as `NOTES` in `NOTES-12`, with no hyphen or whitespace. |
 | `tracker.team.values` | with `provider`, the team's key | The team names a write may set; at least one. |
@@ -2770,7 +2780,9 @@ Before a call that matches `writeTools`, the second hook checks these rules in o
    A session that can hold no record skips this rule and keeps the others: one with no id that can name a file,
    or whose record folder cannot be written. In such a session, a record from the write's server is still judged,
    and one from another server is skipped with the rule.
-2. That read must have returned a value in `workspace.field`. If not, the agent asks the Human to fix the connection or the key.
+2. That read must have returned a value at one of the paths in `workspace.field`. If not, the reason names the read and that path, and tells
+   the agent to call the read again so it reports it, which is the fix for a read that chooses the fields it answers with, before asking the
+   Human to fix the connection or the key.
 3. That value must be `workspace.expect`. If not, the reason names both, and tells the agent to ask the Human whether the key is wrong
    or the wrong workspace is connected, and not to edit the key.
 4. With `team` set, each field in `createFields` must name a listed team, and each field in `keyFields` must hold an issue of that team.

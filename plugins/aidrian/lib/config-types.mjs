@@ -55,6 +55,9 @@ export const TYPES = {
     'a list of { "paths": [globs], "tests": [test files] }, each list with at least one entry, and each test file a path from the top of the checkout with no ".." and no "-" at its start',
   ],
   someTexts: [(value) => isTexts(value) && value.length > 0, 'a non-empty list of non-empty strings'],
+  // Where a read's response holds a value (lib/tracker-guard.mjs readTrackerValue): a field name, a path `a.b.c` into
+  // nested objects, or the paths to try in order, for a tracker whose reads hold it in different places.
+  fieldPaths: [(value) => isText(value) || (isTexts(value) && value.length > 0), 'a field name, "a.b.c" for a field of a nested object, or a non-empty list of those'],
   // Repositories as `owner/name`, each in GitHub's characters, or `sha256:` and 64 lower-case hex digits, the hash of one's
   // lower-cased `host/owner/name` (review/from-projects.mjs projectHash), such as `github.autoMerge.fromProjects` lists them.
   repoNames: [

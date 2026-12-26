@@ -12,7 +12,12 @@ export default {
     // OpenCode's optional session guards check identified direct calls. No extra server name is verified for Linear.
     opencode: [],
   },
-  readTool: 'get_workspace',
+  // A connection offers one of these, not both, and a read of either clears the workspace rule. `get_workspace` is what
+  // the connections recorded in test/fixtures/hosts/ offer, answering `{ id, name, url }`. A connection that names its
+  // tools in PascalCase offers no tool of that name in any spelling: its 151 tools report the workspace only through
+  // `GetCurrentUser`, which answers `{ user: { organization: { url } } }`, and only when the call selects `organization`.
+  // Its own default fields name no workspace, so a bare call reports none and clears nothing (#1276).
+  readTools: ['get_workspace', 'GetCurrentUser'],
   // `prepare_*` counts: those tools are the step before file bytes reach the workspace. `mark_notification` stays out,
   // since it changes only one person's inbox. A connection that names its tools in PascalCase spells the same verbs
   // `CreateIssue`; a Codex app connector lowercases those names and runs their words together, as `createissue`. A
@@ -23,11 +28,20 @@ export default {
   // every spelling already. `UpdatePullRequest` is a write under `Update*`; the ready rule judges its `statusAction`
   // first, whatever `enabled` says. A write under a verb no pattern here names leaves an unlisted-tool lesson, which is
   // how a verb these lists have not caught up with is found.
+  // The last two rows' verbs come from a live connection's own input schemas (#1276): `Edit` edits a comment or an
+  // automation; `Bulk` fans one change across issues or teams; `Add` and `Remove` move a team's members; `Pin` pins or
+  // unpins; `Set` sets a reminder; `Upsert` creates or updates a draft; `Stop` stops a coding session and `Prompt`
+  // steers one; `Rerun`, `Retry`, and `Run` start a review, a check, or an automation. `Resolve*` is the PascalCase
+  // twin of `resolve_diff_thread`, which stays as the whole name a snake_case connection sends.
   writeVerbs: [
     'save*', 'create*', 'delete*', 'post*', 'update*', 'share*', 'unshare*', 'submit*', 'retire*', 'restore*', 'prepare*', 'merge_*', 'resolve_diff_thread',
     'Save*', 'Create*', 'Delete*', 'Post*', 'Update*', 'Share*', 'Unshare*', 'Submit*', 'Retire*', 'Restore*', 'Prepare*',
+    'add*', 'bulk*', 'edit*', 'pin*', 'prompt*', 'remove*', 'rerun*', 'resolve*', 'retry*', 'run*', 'set*', 'stop*', 'upsert*',
+    'Add*', 'Bulk*', 'Edit*', 'Pin*', 'Prompt*', 'Remove*', 'Rerun*', 'Resolve*', 'Retry*', 'Run*', 'Set*', 'Stop*', 'Upsert*',
   ],
-  workspaceField: 'url',
+  // Where each of those reads holds the workspace, in order: `get_workspace` in its own `url`, `GetCurrentUser` under the
+  // current user's organization. A path reaches only where it points, so neither read can be cleared by the other's field.
+  workspaceField: ['url', 'user.organization.url'],
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
   // A PascalCase connection passes these as objects, `team: { key }` or `{ id }`, `project: { id }`, and
   // `issue: { id }`; the guard judges every value such an object names, its `key` and its `id` both, since it cannot
@@ -78,8 +92,14 @@ export default {
   ],
   // Tools that only read, under a name the guard's first-word check does not know. Each matches in any case, so
   // `extract_images` covers `ExtractImages` too. A tool here a project run's sessions may call, so a tool that is no
-  // verified read belongs in `unnotedVerbs` instead.
-  readVerbs: ['extract_images'],
+  // verified read belongs in `unnotedVerbs` instead. Each is a whole name, not a pattern: a verb that reads today is no
+  // promise about a tool the same verb names later.
+  // The `Suggest*` four answer a field's autocomplete options, by `field`, `query`, `limit`, `skip`, and a scope they only
+  // read; `AggregateProjects` answers a count, and `CheckTriageResponsibility` who holds a team's triage (#1276).
+  readVerbs: [
+    'extract_images', 'AggregateProjects', 'CheckTriageResponsibility',
+    'SuggestDocumentProperties', 'SuggestIconProperties', 'SuggestIssueProperties', 'SuggestProjectProperties',
+  ],
   // Tools that ask for no unlisted-tool lesson without counting as a read: `authenticate` connects the server, so it
   // writes nothing to the workspace and reads none either, and nothing but its name says `RetrieveEntities` only reads,
   // which no call has confirmed. Every rule that enforces one still counts both a write, and a run's sessions are

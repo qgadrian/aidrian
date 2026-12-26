@@ -52,7 +52,7 @@ test('each spelling has its own read, since a read clears only a write on its se
   assert.ok(config.tracker.readTools.includes('mcp__linear_server__get_workspace'));
   assert.ok(config.tracker.readTools.includes('mcp__linear-server__get_workspace'));
   const write = 'mcp__linear_server__save_issue';
-  assert.match(judgeTrackerWrite(config, write, {}, null).reason, /Call mcp__linear_server__get_workspace, then write again/u);
+  assert.match(judgeTrackerWrite(config, write, {}, null).reason, /Call mcp__linear_server__get_workspace or mcp__linear_server__GetCurrentUser so it reports url or user\.organization\.url, then write again/u);
 });
 
 test('the Codex adapter spells a server the way Codex does', () => {
@@ -111,7 +111,7 @@ test('a written-out key in the raw form still guards, with its read clearing its
 test('a refusal names the read as the Codex model sees that tool', (t) => {
   const dir = project(t, { tracker: SHORT });
   const { stderr } = hook('hook-tracker-pre.mjs', dir, pre(RAW_WRITE));
-  assert.match(stderr, /Call mcp__codex_apps__linear_get_workspace, then write again/u);
+  assert.match(stderr, /Call mcp__codex_apps__linear_get_workspace or mcp__codex_apps__linear_GetCurrentUser so it reports url or user\.organization\.url, then write again/u);
   assert.doesNotMatch(stderr, /mcp__codex_apps_linear__get_workspace/u, 'a name the model never saw');
   assert.equal(codex.nativeToolName('mcp__codex_apps_linear__get_workspace'), 'mcp__codex_apps__linear_get_workspace');
   assert.equal(codex.nativeToolName('mcp__linear_server__get_workspace'), 'mcp__linear_server__get_workspace');

@@ -33,7 +33,7 @@ test('the short key loads with the adapter filling in tools and fields, on every
   const { tracker } = config;
   assert.equal(tracker.enabled, true);
   assert.equal(tracker.provider, 'linear');
-  assert.deepEqual(tracker.workspace, { expect: 'https://linear.app/acme', field: 'url' });
+  assert.deepEqual(tracker.workspace, { expect: 'https://linear.app/acme', field: ['url', 'user.organization.url'] });
   assert.deepEqual(tracker.team, { key: 'NOTES', values: ['Notes'], createFields: ['team', 'addTeams', 'setTeams', 'leadTeam'], keyFields: ['id', 'issueId', 'issue'] });
   assert.equal(tracker.project, null);
   for (const server of ['linear', 'linear-server', 'plugin_linear_linear', 'claude_ai_Linear', 'codex_apps_linear']) {
@@ -49,7 +49,7 @@ test('the guard judges a short key as it judges a key written out', (t) => {
   const settings = { tracker: config.tracker, names: { human: 'the Human' } };
   const write = 'mcp__codex_apps_linear__save_issue';
   const record = { value: 'https://linear.app/acme', tool: 'mcp__codex_apps_linear__get_workspace' };
-  assert.match(judgeTrackerWrite(settings, write, { team: 'Notes' }, null).reason, /Call mcp__codex_apps_linear__get_workspace, then write again/u);
+  assert.match(judgeTrackerWrite(settings, write, { team: 'Notes' }, null).reason, /Call mcp__codex_apps_linear__get_workspace or mcp__codex_apps_linear__GetCurrentUser so it reports url or user\.organization\.url, then write again/u);
   assert.equal(judgeTrackerWrite(settings, write, { team: 'Notes' }, record), null);
   assert.match(judgeTrackerWrite(settings, write, { team: 'Other' }, record).reason, /team is "Other"/u);
   assert.match(judgeTrackerWrite(settings, write, { id: 'OTHER-1' }, record).reason, /whose prefix is not tracker\.team\.key/u);
@@ -205,7 +205,7 @@ test('a flat read beside a working one keeps the guard on for every host', (t) =
   assert.equal(config.tracker.enabled, true);
   assert.equal(config.tracker.readTools.length, 2);
   const settings = { tracker: config.tracker, names: { human: 'the Human' } };
-  assert.match(judgeTrackerWrite(settings, 'mcp__linear__save_issue', {}, null).reason, /Call mcp__linear__get_workspace, then write again/u, 'a Claude Code write is still refused');
+  assert.match(judgeTrackerWrite(settings, 'mcp__linear__save_issue', {}, null).reason, /Call mcp__linear__get_workspace so it reports url, then write again/u, 'a Claude Code write is still refused');
   assert.equal(judgeTrackerWrite(settings, 'mcp__linear__save_issue', {}, { value: WS.expect, tool: 'mcp__linear__get_workspace' }), null);
   assert.ok(judgeTrackerWrite(settings, 'mcp__codex_apps_linear__save_issue', {}, null, { rawTool: 'mcp__codex_apps__linear__save_issue' }));
 });
@@ -235,7 +235,7 @@ test('a workspaceInput that is no text is an error, and the key keeps its read a
     const { errors, config } = load(t, { enabled: true, provider: 'linear', workspace: { expect: WS.expect }, workspaceInput });
     assert.match(errors.join('\n'), /"tracker\.workspaceInput" must be a non-empty string/u, JSON.stringify(workspaceInput));
     assert.equal(config.tracker.enabled, true);
-    assert.equal(config.tracker.workspace.field, 'url');
+    assert.deepEqual(config.tracker.workspace.field, ['url', 'user.organization.url']);
     assert.ok(config.tracker.readTools.length > 0);
     assert.equal(config.tracker.workspaceInput, undefined);
     const settings = { tracker: config.tracker, names: { human: 'the Human' } };

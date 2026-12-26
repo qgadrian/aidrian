@@ -182,7 +182,7 @@ test('what setup writes for Linear passes validation, with and without a project
     assert.deepEqual(errors, []);
     assert.equal(config.tracker.enabled, true);
     assert.equal(config.tracker.workspace.expect, answers.expect);
-    assert.equal(config.tracker.workspace.field, 'url');
+    assert.deepEqual(config.tracker.workspace.field, ['url', 'user.organization.url']);
     assert.equal(config.tracker.team.key, answers.key);
     assert.deepEqual(config.tracker.team.values, [answers.name]);
     assert.deepEqual(config.tracker.project?.values, tracker.project?.values);
@@ -201,7 +201,9 @@ test('setup writes only what a person knows, and the adapter gives every known L
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, tracker: brief }));
   const { readTools, writeTools } = loadConfig({ root: dir, paths: { config: '.aidrian/config.json' } }).config.tracker;
-  assert.deepEqual([...readTools].sort(), LINEAR_SERVERS.map((server) => `${server}get_workspace`).sort());
+  // Every known server gets each of the adapter's workspace reads: a connection offers one of them, and which one is not
+  // known until a session calls it.
+  assert.deepEqual([...readTools].sort(), LINEAR_SERVERS.flatMap((server) => [`${server}get_workspace`, `${server}GetCurrentUser`]).sort());
   const patterns = (server) => writeTools.filter((pattern) => pattern.startsWith(server)).map((pattern) => pattern.slice(server.length));
   const [first, ...others] = LINEAR_SERVERS.map(patterns);
   assert.ok(first.length > 0);

@@ -14,7 +14,9 @@ export const trackerById = (id, trackers = TRACKERS) => trackers.find((each) => 
 // Every server name an adapter knows, on any host, in its own order, plus a project's own, as each host may spell it.
 export const knownServers = (adapter, extra = []) => [...new Set([...Object.values(adapter.servers).flat(), ...extra].flatMap((server) => serverSpellings(server)))];
 
-export const readToolsOf = (adapter, servers) => (adapter.readTool ? servers.map((server) => `mcp__${server}__${adapter.readTool}`) : []);
+// Every workspace read of an adapter on every server it is known by: a connection may offer only one of them, so each is
+// listed, and a read of any clears the workspace rule on its server.
+export const readToolsOf = (adapter, servers) => servers.flatMap((server) => (adapter.readTools ?? []).map((read) => `mcp__${server}__${read}`));
 export const writeToolsOf = (adapter, servers) => servers.flatMap((server) => adapter.writeVerbs.map((verb) => `mcp__${server}__${verb}`));
 
 // `value`, the file's `tracker` key, with what `adapter` knows filled in where the file says nothing. A list or field the

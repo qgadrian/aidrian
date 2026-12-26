@@ -36,11 +36,11 @@ also run whole tracker projects with no one watching? Two choices, in this order
   and the proposal names each kept key. Leave out `git.mainCheckout`: Q5 writes the guard, last.
 - `github.requiredChecks`: put the names of the CI checks the project's workflows run on a pull request in place of `"test"`.
   With none found, leave the key out, and the report says auto-merge stays off until it names one.
-- `github.conditionalChecks`: put the checks a path filter may turn off in place of the `replace-me` placeholder,
+- `github.conditionalChecks`: put the checks a path filter may turn off in place of the angle-bracket placeholder,
   such as a job that runs only on a change to its own paths. With none, leave the placeholder as it is: no check may
-  skip then, and one that does fails the pull request as an unexpected skip. Never replace it with the empty list,
-  which lets any check the required entries do not name skip and still read ready. Leave the key out only where
-  `github.requiredChecks` is left out too, and say so in the report either way.
+  skip then, since no check name can contain it, and one that skips fails the pull request as an unexpected skip.
+  Never replace it with the empty list, which lets any check the required entries do not name skip and still read
+  ready. Leave the key out only where `github.requiredChecks` is left out too, and say so in the report either way.
 - `full-autonomy`, `full-autonomy-solo`, and `autopilot`: put the project's web screens in place of the placeholder target in `review.visual.targets`,
   one target per group of screens, each with its files' globs and the routes that show them. Where the file path says the
   route, give `routeFrom` (a `re:` pattern and a route template) in place of listed routes, so a new screen needs no

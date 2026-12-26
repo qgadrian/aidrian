@@ -32,6 +32,19 @@ function requiredTestNames() {
 // A job's name with ${{ matrix.<key> }} replaced from `values`.
 const expand = (name, values) => name.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/gu, (_, key) => String(values[key]));
 
+// Every check name this repository's workflows report on a pull request: each job's name over every combination of its
+// matrix, from both workflows that run on one. These are the names `aidrian pr checks` judges, required or not: the
+// aggregator waits for the static checks, so they are reported without being named in github.requiredChecks.
+async function reportedCheckNames() {
+  const { parse } = await import('yaml');
+  const files = ['.github/workflows/ci.yml', '.github/workflows/pr-title.yml'];
+  return files.flatMap((file) => Object.values(parse(readFileSync(path.join(ROOT, file), 'utf8')).jobs).flatMap((job) => {
+    const matrix = job.strategy?.matrix ?? {};
+    const sets = Object.keys(matrix).reduce((all, key) => all.flatMap((set) => matrix[key].map((value) => ({ ...set, [key]: value }))), [{}]);
+    return sets.map((values) => expand(job.name, values));
+  }));
+}
+
 // Every result GitHub gives a needed job.
 const RESULTS = ['success', 'failure', 'cancelled', 'skipped'];
 
@@ -145,6 +158,23 @@ test('every Tests shard of the matrix is a check .aidrian/config.json requires b
   const names = matrix.node.flatMap((node) => matrix.shard.map((shard) => expand(jobs.test.name, { node, shard })));
   // A shard added to either axis is a check nothing waits for until it is named here: that drift is the point of naming them.
   assert.deepEqual(names.sort(), requiredTestNames().sort(), 'name every shard in github.requiredChecks, as the forge reports it');
+});
+
+// A non-empty github.conditionalChecks that no context matches is the closed position, no check may skip, and it holds
+// because `includes` never matches it (pr-checks.mjs:66). Nothing in the config declares that, so this repository's own
+// entries are asserted against the names its workflows report rather than trusted: an entry a check name contains would
+// let that one check skip while the project check stays silent, since its line fires on an empty list, not on a
+// permissive one. The angle-bracket shape is what makes a match impossible, and a job name cannot grow into it, since
+// GitHub reports the name the workflow's own text gives (docs/config.md, github.conditionalChecks).
+test('no check name this repository reports can contain a conditionalChecks sentinel', async () => {
+  const names = await reportedCheckNames();
+  assert.ok(names.length > 0, 'the workflows name the checks the forge reports');
+  for (const name of names) assert.doesNotMatch(name, /[<>]/u, `${name} carries an angle bracket, so a sentinel could match it`);
+  const { conditionalChecks = [] } = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/config.json'), 'utf8')).github;
+  for (const entry of conditionalChecks) {
+    const matched = names.filter((name) => name.includes(entry));
+    assert.deepEqual(matched, [], `github.conditionalChecks ${JSON.stringify(entry)} lets ${matched.join(', ')} skip`);
+  }
 });
 
 test('the test shards are 1..N, and N is the total in the job name and in --test-shard', async () => {

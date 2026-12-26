@@ -58,6 +58,20 @@ test('no recipe turns on a machine switch, which only the main checkout\'s local
   for (const name of names) for (const dotted of switches) assert.equal(has(recipe(name), dotted), false, `${name} sets ${dotted}`);
 });
 
+// A recipe cannot know a consumer's conditional checks, and an empty github.conditionalChecks is not the safe unknown:
+// it lets any check the required entries do not name skip and still read ready, which in a recipe that merges with
+// nobody watching is the wrong advice. So each recipe that names required checks ships a placeholder no real check name
+// can contain, until setup replaces it (docs/config-recipes.md, step 3).
+test('a recipe that names required checks never leaves github.conditionalChecks empty', () => {
+  for (const name of names) {
+    const { requiredChecks = [], conditionalChecks = [] } = recipe(name).github ?? {};
+    assert.equal(conditionalChecks.length > 0, requiredChecks.length > 0, `${name} names ${requiredChecks.length} required checks and ${conditionalChecks.length} conditional ones`);
+    // A placeholder that matched a real context would let that one check skip: every entry holds a space, which a
+    // check name may hold, inside a phrase no forge would report.
+    for (const entry of conditionalChecks) assert.match(entry, /^replace-me: /u, `${name} ships ${JSON.stringify(entry)}`);
+  }
+});
+
 test('no recipe opens a project run\'s sandbox further', () => {
   for (const name of names) for (const key of SANDBOX_OPT_INS) assert.equal(has(recipe(name), `projectRun.${key}`), false, `${name} sets projectRun.${key}`);
 });

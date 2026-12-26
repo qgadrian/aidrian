@@ -90,14 +90,22 @@ function checkoutWarnings(project, config) {
   if (project.localUnattendedWaiver === 'on' && !config.github.unattendedWaiver.allow) warnings.push('unattended waiver is on locally but the team does not allow it');
   if (project.localFullAutonomy === 'on' && !config.autonomy.full.allow) warnings.push('full autonomy is on locally but the team does not allow it');
   warnings.push(...policyFilesWarnings(config));
+  // What the two check lists permit is a warning once the team allows a merge nobody reads the skipped names of, and a
+  // note otherwise (unnamedSkipLine, checkNotes).
+  const skip = unnamedSkipLine(config);
+  if (skip?.fix) warnings.push(skip.line);
   return warnings;
 }
 
-// The notes the check prints after its warnings: the knowledge tags' own, and this machine's consent to merging with
-// nobody watching, where a person reading their own machine sees it at all (config-local.mjs autoMergeConsent). That
-// one is a note and never a warning: a machine that opted in on purpose is not misconfigured, and only the silence was
-// the problem. The warning beside it is the different case of an opt-in under a team that does not allow it.
-const checkNotes = (project, tags) => [...tags.notes, autoMergeConsent(project)].filter((note) => note !== null);
+// The notes the check prints after its warnings: the knowledge tags' own, this machine's consent to merging with
+// nobody watching, where a person reading their own machine sees it at all (config-local.mjs autoMergeConsent), and
+// what the two check lists permit while nothing merges unattended (unnamedSkipLine). The consent is a note and never a
+// warning: a machine that opted in on purpose is not misconfigured, and only the silence was the problem. The warning
+// beside it is the different case of an opt-in under a team that does not allow it.
+const checkNotes = (project, config, tags) => {
+  const skip = unnamedSkipLine(config);
+  return [...tags.notes, autoMergeConsent(project), skip && !skip.fix ? skip.line : null].filter((note) => note !== null);
+};
 
 // The warning while `github.autoMerge.includePolicyFiles` is on in this checkout's config: a session may then change the
 // policy that reviews and merges its own pull request. The gate reads the key from GitHub, so this only names the risk.
@@ -107,6 +115,24 @@ function policyFilesWarnings({ github: { autoMerge } }) {
     ? 'once both the default branch and the base commit it'
     : 'but it counts for nothing while github.autoMerge.includeGuardedPaths is off';
   return [`github.autoMerge.includePolicyFiles is on, ${counts}: a session may change and auto-merge a policy file such as config.json, the policy that reviews and merges its pull requests, and the next pull request runs under that change`];
+}
+
+// What a project's two check lists permit, or null: while `github.conditionalChecks` is empty, every name may skip
+// (pr-checks.mjs maySkip), so a check no `github.requiredChecks` entry names can report SKIPPED or NEUTRAL and the head
+// still reads ready. The line states that from the configuration in front of it: it reads no workflow file and no check
+// a forge reported, so it never says whether the entries cover the checks that run, which no read of past heads could
+// establish anyway, only that a context went unnamed. A project that configures no required checks at all is the
+// empty-list case the project run's auto-merge check refuses with its own line (project-preflight.mjs
+// autoMergeProblem), so this leaves it alone rather than reporting it twice.
+// What differs between a warning and a note is who reads the verdict, not the fact: `aidrian pr checks` prints every
+// skipped name, so with auto-merge off a person reads them before merging and this is information; once the team
+// allows auto-merge nobody reads them and the verdict alone decides, so it is something to fix. An empty
+// `conditionalChecks` is the default, which nobody opts into, so the consent note's register does not reach it.
+function unnamedSkipLine({ github: { requiredChecks, conditionalChecks, autoMerge } }) {
+  if (!requiredChecks.length || conditionalChecks.length) return null;
+  const entries = `${requiredChecks.length} ${requiredChecks.length === 1 ? 'entry' : 'entries'}`;
+  const line = `github.conditionalChecks is empty while github.requiredChecks has ${entries}, so any check those entries do not name may report SKIPPED or NEUTRAL and a head with it still reads ready; name the checks a path filter may turn off in github.conditionalChecks, and every other skip is an unexpected skip that fails`;
+  return { line, fix: autoMerge.allow === true };
 }
 
 export const commands = {
@@ -147,7 +173,7 @@ export const commands = {
       // Only with no errors too: a `review.visual` with an error reads as unset, and its error already says what to fix.
       const screens = errors.length ? [] : [...unseenScreenWarnings(project, config, () => trackedFiles(project)), ...allWidthsWarnings(config)];
       const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unreadHostWarnings(project, config), ...unguardedWarnings({ root: project.root }), ...screens];
-      const shown = [...[...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`), ...checkNotes(project, tags).map((note) => `note: ${note}`)];
+      const shown = [...[...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`), ...checkNotes(project, config, tags).map((note) => `note: ${note}`)];
       if (shown.length) console.error(shown.join('\n'));
       if (errors.length) {
         console.error(errors.join('\n'));

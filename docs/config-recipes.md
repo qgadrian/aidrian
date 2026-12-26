@@ -24,16 +24,23 @@ How to apply one:
    No recipe sets one in `config.json`, and none opens a project run's sandbox further: a team adds
    `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding` itself, after reading its risk.
 3. Replace `"test"` in `github.requiredChecks` with the names of the project's CI checks. Auto-merge stays off without one.
-   In a recipe that merges alone, replace the placeholder screen target too, `src/app/**` at `/`, with the project's
+   In a recipe that merges alone, replace the placeholder in `github.conditionalChecks` with the checks a path filter
+   may turn off, and the placeholder screen target too, `src/app/**` at `/`, with the project's
    web screen files and routes. With no web screen, leave out `review.visual`, and with no screen at all, both keys:
    [Screens checked on every device](#screens-checked-on-every-device).
+   A recipe cannot know which of a project's checks may skip, so it names a placeholder no check name can contain
+   rather than the empty list: until it is replaced, no check may skip, and one that does fails the pull request with
+   `unexpected skip`, which names itself at setup time. The empty list is the permissive default, and in a recipe that
+   merges with nobody watching it would let a check the required entries do not name skip and still read ready.
+   With no check that ever skips, leave the placeholder as it is.
 4. Set [`requires.aidrian`](config.md#plugin-version) to the plugin release the project runs, since an older plugin
    rejects keys it does not know.
 
 A recipe sets only the keys it changes; [config.md](config.md#keys) holds every key and its default.
 The ones that merge alone, full autonomy, its solo form, and autopilot, also turn on a screen check: `review.visual`
 captures for the visual reviewers and `review.productFeedback` before the ready mark, around a placeholder target
-that setup replaces, as it replaces `"test"`. What each part needs to run, and what it does without it, is in the section below.
+that setup replaces, as it replaces `"test"` and the `github.conditionalChecks` placeholder.
+What each part needs to run, and what it does without it, is in the section below.
 Hands-on leaves that check out, since the Human tries the screens, and can add it:
 [Screens checked on every device](#screens-checked-on-every-device).
 It sets nothing about the host's own permissions: how often Claude Code or Codex asks before a tool runs is the host's
@@ -55,6 +62,7 @@ keys more.
   "solo": true,
   "github": {
     "requiredChecks": ["test"],
+    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "auto",
@@ -135,6 +143,7 @@ bodies, and the lesson inbox.
   "version": 1,
   "github": {
     "requiredChecks": ["test"],
+    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "auto",
@@ -206,6 +215,7 @@ few points that keep them from drifting: a product call and a review that needs 
   "version": 1,
   "github": {
     "requiredChecks": ["test"],
+    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "ask",

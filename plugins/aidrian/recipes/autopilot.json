@@ -2,6 +2,7 @@
   "version": 1,
   "github": {
     "requiredChecks": ["test"],
+    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "ask",

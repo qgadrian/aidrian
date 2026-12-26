@@ -195,6 +195,30 @@ test('check passes on a config without tracker, and names the key of each tracke
   assert.doesNotMatch((await check({ github: { autoMerge: { includeGuardedPaths: true } } })).stderr, /includePolicyFiles/u, 'off, no warning');
 });
 
+test('check says what the two check lists permit while github.conditionalChecks is empty, as a warning once the team allows auto-merge', async (t) => {
+  const dir = exampleRepo(t);
+  const check = async (github) => {
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...(github && { github }) }));
+    return run(['check'], dir);
+  };
+  const skip = (prefix, entries) => new RegExp(`^${prefix}: github\\.conditionalChecks is empty while github\\.requiredChecks has ${entries}, so any check those entries do not name may report SKIPPED or NEUTRAL and a head with it still reads ready; name the checks a path filter may turn off in github\\.conditionalChecks, and every other skip is an unexpected skip that fails$`, 'mu');
+  // With auto-merge allowed nothing reads the skipped names before the merge, so the line is something to fix.
+  const merging = await check({ requiredChecks: ['Check', 'Tests'], autoMerge: { allow: true } });
+  assert.deepEqual([merging.status, skip('warning', '2 entries').test(merging.stderr)], [0, true], merging.stderr);
+  const line = merging.stderr.split('\n').find((each) => each.includes('conditionalChecks'));
+  assert.doesNotMatch(line, /cover|complete|sufficient/u, 'it says what the lists permit, never that the entries cover what runs');
+  // With auto-merge off a person reads the skipped names `aidrian pr checks` prints, so the same fact is information.
+  assert.match((await check({ requiredChecks: ['Check'] })).stderr, skip('note', '1 entry'));
+  assert.match((await check({ requiredChecks: ['Check'], autoMerge: { allow: false } })).stderr, skip('note', '1 entry'));
+  assert.doesNotMatch((await check({ requiredChecks: ['Check'], conditionalChecks: ['docs'], autoMerge: { allow: true } })).stderr, /conditionalChecks/u, 'one entry closes the skip');
+  // A project that configures no requiredChecks at all is the empty-list case the project run's auto-merge check
+  // already refuses by itself, so this says nothing about it, and nor does an empty list written out.
+  for (const github of [null, { autoMerge: { allow: true } }, { requiredChecks: [], autoMerge: { allow: true } }]) {
+    const quiet = await check(github);
+    assert.deepEqual([quiet.status, quiet.stderr], [0, ''], JSON.stringify(github));
+  }
+});
+
 test('check flags each write tool no read can clear, and only while the read rule applies', async (t) => {
   const dir = exampleRepo(t);
   const check = async (tracker) => {
@@ -607,7 +631,8 @@ test('check warns when auto-merge is allowed, review.visual is unset, and git tr
     writeFileSync(path.join(dir, file), text);
     execFileSync('git', ['-C', dir, 'add', file]);
   };
-  const config = (extra) => writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], autoMerge: { allow: true } }, ...extra }));
+  // conditionalChecks keeps the unnamed-skip note off these screen cases, which assert the screen warning alone.
+  const config = (extra) => writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], conditionalChecks: ['docs'], autoMerge: { allow: true } }, ...extra }));
   const warning = (count, first) => `warning: github.autoMerge.allow is true and review.visual is unset, so auto-merge can ship screen changes no capture checked (${count}, such as "${first}"): set review.visual.targets to the routes and files of the project's screens\n`;
   const check = async () => {
     const { status, stderr } = await run(['check'], dir);
@@ -630,7 +655,7 @@ test('check warns when auto-merge is allowed, review.visual is unset, and git tr
 
   config({ review: { visual: { platform: 'web', targets: [{ files: ['src/app/**'], routes: ['/'] }], viewports: [390, 1024, 1440] } } });
   assert.equal(await check(), '', 'silent with review.visual set');
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], autoMerge: { allow: false } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], conditionalChecks: ['docs'], autoMerge: { allow: false } } }));
   assert.equal(await check(), '', 'silent with auto-merge not allowed');
 });
 
@@ -664,7 +689,7 @@ test('check warns when review.productFeedback.allWidths is set and review.visual
 
 test('the screen warning escapes control characters in the file it names, so a file name cannot forge a line', async (t) => {
   const dir = exampleRepo(t);
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], autoMerge: { allow: true } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], conditionalChecks: ['docs'], autoMerge: { allow: true } } }));
   // A line break that would start a forged diagnostic, an ESC and a one-byte CSI that would drive the terminal, and a
   // Unicode line separator.
   const name = 'page\nerror: forged \u001b[31mred\u009b0m\u2028.tsx';
@@ -680,7 +705,7 @@ test('the screen warning escapes control characters in the file it names, so a f
 
 test('the screen warning leaves out a native-only React Native app, whose screens no web capture reaches', async (t) => {
   const dir = exampleRepo(t);
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], autoMerge: { allow: true } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], conditionalChecks: ['docs'], autoMerge: { allow: true } } }));
   mkdirSync(path.join(dir, 'src/screens'), { recursive: true });
   writeFileSync(path.join(dir, 'src/screens/Home.tsx'), '');
   execFileSync('git', ['-C', dir, 'add', 'src/screens/Home.tsx']);
@@ -703,7 +728,7 @@ test('the screen warning leaves out a native-only React Native app, whose screen
 
 test('each screen file asks its nearest package.json whether it is native, so a web workspace under a native root warns', async (t) => {
   const dir = exampleRepo(t);
-  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], autoMerge: { allow: true } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, github: { requiredChecks: ['test'], conditionalChecks: ['docs'], autoMerge: { allow: true } } }));
   const write = (file, text = '') => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     writeFileSync(path.join(dir, file), text);

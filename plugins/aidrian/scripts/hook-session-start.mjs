@@ -47,9 +47,10 @@ import { saveGateSnapshot } from '../lib/gate-snapshot.mjs';
 import { gitFolders } from '../lib/git.mjs';
 import { isMain, print, runHook } from '../lib/hook-io.mjs';
 import { attributionHint } from '../lib/attribution.mjs';
+import { isDirectory } from '../lib/fs.mjs';
 import { continueRoutes, detectHost } from '../lib/hosts/index.mjs';
 import { indexedPaths, indexRows, loadKnowledge } from '../lib/knowledge.mjs';
-import { inboxPath, nudge } from '../lib/lesson-inbox.mjs';
+import { nudge, stateInbox } from '../lib/lesson-inbox.mjs';
 import { inheritedOverrideLine, unpushedMainLine } from '../lib/main-commits.mjs';
 import { findProject, projectCheckouts, stateDir } from '../lib/project.mjs';
 import { ATTEMPT_ENV } from '../lib/project-registries.mjs';
@@ -78,10 +79,18 @@ const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 export async function handle(input) {
-  const tokenLine = process.argv.includes('--subagent') ? null : shareShellVars(input);
-  const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
-  if (!project) return;
   const subagent = process.argv.includes('--subagent');
+  const tokenLine = subagent ? null : shareShellVars(input);
+  const where = startFolder(input);
+  // Nothing names a folder that exists, so no project, knowledge, specialist, skill, or model can be established from
+  // one. Printing needs no folder, so the session still hears why it got none of its start lines.
+  if (where.gone) {
+    deliver(subagent, 'Working directory: this session\'s own folder no longer exists, so no project folder could be found from it and none of the usual start lines ' +
+      'could be produced: its knowledge, specialists, skills, and models are unknown, not absent. Say so before working, and start again from a folder that exists.');
+    return;
+  }
+  const project = findProject(where.dir);
+  if (!project) return;
   // The gates first: an error loading the knowledge below must not leave the session without its snapshot.
   if (!subagent) {
     const started = loadConfig(project).config;
@@ -98,10 +107,16 @@ export async function handle(input) {
   const command = binCommand('aidrian-knowledge');
 
   const docs = indexRows(buckets).length;
-  let line = `Project knowledge: ${buckets.length} bucket${buckets.length === 1 ? '' : 's'}, ${docs} doc${docs === 1 ? '' : 's'}.`;
+  // A count taken after a failed read is what could be read, not what the project indexes: with a problem in the folder,
+  // "0 buckets, 0 docs" reads as a project that indexed nothing, which is the layer below the answer, not the answer.
+  const partial = errors.length ? ' read' : '';
+  let line = `Project knowledge: ${buckets.length} bucket${buckets.length === 1 ? '' : 's'}, ${docs} doc${docs === 1 ? '' : 's'}${partial}.`;
   if (always.length) line += ` Read now: ${always.join(', ')}.`;
   line += ` For more, run \`${command} route <tag>\` for your tags or \`${command} search <words>\` for a topic.`;
-  if (errors.length) line += ` The project folder has ${errors.length} problems; run \`${binCommand('aidrian')} check\`.`;
+  if (errors.length) {
+    line += ` The project folder has ${errors.length} problem${errors.length === 1 ? '' : 's'}, so this count is only what could be read, not what the project indexes; ` +
+      `say so before working, and run \`${binCommand('aidrian')} check\` for each problem.`;
+  }
   const ai = config.names.ai ?? detectHost({ input }).ai;
   const human = JSON.stringify(config.names.human);
   const names = `Names: call the human ${human} and yourself ${JSON.stringify(ai)}, in replies and questions alike; never "I", "me", "my", "you", or "your".`;
@@ -111,7 +126,7 @@ export async function handle(input) {
   const manualMerge = host.capabilities.mergeGuard === false
     ? 'Never merge a pull request on this host, even if a local merge skill is installed. Report the reviewed head for manual merge.'
     : null;
-  const lines = [line, names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config), manualMerge].filter(Boolean).join('\n');
+  const lines = [line, filesLine(project, where), names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config), manualMerge].filter(Boolean).join('\n');
 
   if (subagent) {
     const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) ? FOREGROUND_LINE : null;
@@ -123,6 +138,42 @@ export async function handle(input) {
 }
 
 if (isMain(import.meta.url)) await runHook(handle);
+
+// Where this session started, for findProject: { dir } for a folder that is there, { dir, missing: true } when the host
+// named a folder that is gone, so the project found above it is not this session's own, and { gone: true } when nothing
+// names a folder that exists, because this process's own folder was removed.
+export function startFolder(input) {
+  const named = typeof input.cwd === 'string' ? input.cwd : null;
+  try {
+    const dir = named === null ? process.cwd() : path.resolve(named);
+    return { dir, missing: !isDirectory(dir) };
+  } catch {
+    return { gone: true };
+  }
+}
+
+// One line to the session, wrapped as a SubagentStart payload for a subagent, as the hook's own output is.
+function deliver(subagent, text) {
+  print(subagent ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: text } }) : text);
+}
+
+// The line about the root files whose settings are not in force, or null: each file `project.unreadable` names, the
+// pointer to the project folder and this machine's own file, which is there but could not be read or names no usable
+// folder (lib/project.mjs openProject), and the folder the host named that is gone.
+// A read that failed must never pass the layer below it off as the answer: without this line the knowledge above comes
+// from the default folder as if the project had chosen it, the names and models come from the committed config as if no
+// machine file existed, and a folder that is gone reports the project of the folder above it as this session's own.
+function filesLine(project, where) {
+  const parts = [];
+  if (project.unreadable.length) {
+    const many = project.unreadable.length > 1;
+    parts.push(`${project.unreadable.join(', ')} ${many ? 'are' : 'is'} there but could not be read, so the settings ${many ? 'they hold are' : 'it holds are'} not in force: ` +
+      `the knowledge above comes from the default ${project.dir}/ folder and the committed config, which this project may not have chosen`);
+  }
+  if (where.missing) parts.push(`the folder this session was started in no longer exists, so the project above is the nearest one that does, not this session's own`);
+  if (!parts.length) return null;
+  return `Project files: ${parts.join('; ')}. Say so before working, and run \`${binCommand('aidrian')} check\`.`;
+}
 
 // Where a subagent's logs go, as the orchestration skill's briefs say it, for one whose brief does not: two agents that
 // wrote to one log once reported each other's test count.
@@ -149,11 +200,21 @@ async function mainSessionOutput(input, project, { lines, config, buckets }) {
     if (typeof terminal === 'string') out.push(terminal);
     const floor = versionFloorProblem(config);
     if (floor) out.push(`Plugin too old: ${floor}. Its hooks and commands may reject this project's config until then.`);
-    const lessons = nudge(inboxPath(project, config), { command: binCommand('aidrian'), config });
-    if (lessons) out.push(lessons);
+    // One resolve for both readers below: a state folder that cannot be resolved is named here, not left to throw, which
+    // once cost every line after it, so an unusable state folder printed no lesson or audit line at all and said nothing.
+    let state = null;
+    try {
+      state = stateDir(project, { config });
+    } catch (error) {
+      out.push(stateProblemLine(error));
+    }
+    if (state !== null) {
+      const lessons = nudge(stateInbox(state), { command: binCommand('aidrian'), config });
+      if (lessons) out.push(lessons);
+    }
     const decisions = decisionsLine(project.root, buckets, config);
     if (decisions) out.push(decisions);
-    const audits = auditLine(project, config);
+    const audits = state === null ? '' : auditNudge(path.join(state, 'audits'), binCommand('aidrian'));
     if (audits) out.push(audits);
     if (config.tracker.enabled === true) {
       // Loaded only with the guard on, so a project without it pays nothing here.
@@ -230,13 +291,13 @@ function decisionsLine(root, buckets, config) {
     `Tell ${config.names.human} once, then go on with the task. \`${binCommand('aidrian')} decisions list\` shows decision statuses. Only a person starts review.`;
 }
 
-// The audit inbox line, or '': like auditNudge itself, a state folder it cannot find costs the line, never the session.
-function auditLine(project, config) {
-  try {
-    return auditNudge(path.join(stateDir(project, { config }), 'audits'), binCommand('aidrian'));
-  } catch {
-    return '';
-  }
+// What a session hears when its state folder cannot be resolved: the lesson inbox, the plans, the handoffs, and the
+// persona audits all live there, so a silent miss reads as an empty inbox and an audit-free project.
+function stateProblemLine(error) {
+  const command = binCommand('aidrian');
+  const why = typeof error?.message === 'string' && error.message ? ` (${error.message.split('\n')[0]})` : '';
+  return `State folder: this project's state folder cannot be resolved${why}, so the lesson inbox and the persona audits were not read. ` +
+    `Empty is not what this says: say so before working, and run \`${command} state\` and \`${command} check\`.`;
 }
 
 // A subagent, while config.json `attribution.commit` asks for its effort: the `Agent-Effort:` trailer its commits carry,

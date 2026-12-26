@@ -68,9 +68,21 @@ makes git take it from gh's own credential helper alone, for the forge's host on
 token over, which the start's proof check reads. It prints nothing for either, but a line saying why the token was not
 handed over.
 
+Before any of that, when nothing names a folder that exists, because the session's own folder was removed under it, the
+hook prints one `Working directory:` line and stops: no project folder can be found from a folder that is gone, so its
+knowledge, specialists, skills, and models are unknown, not absent. Printing needs no folder, so the session still hears
+why it got none of its start lines.
+
 At the start of every session and subagent, the hook prints:
 
-- one line naming the `always` knowledge docs and the commands that find the rest;
+- one line naming the `always` knowledge docs and the commands that find the rest. A count taken past a failed read is
+  what could be read, not what the project indexes, so with a problem in the folder the line reads `0 buckets, 0 docs
+  read` and says the count is partial: "0 buckets" on its own reads as a project that indexed nothing;
+- one `Project files:` line when a root file is there but its settings are not in force, because `.aidrian.json` or
+  `.aidrian.local.json` could not be read or names no usable folder, or when the folder the host named is gone. Each of
+  those would otherwise pass the layer below off as the answer: the knowledge would come from the default `.aidrian/`
+  folder as if the project had chosen it, the names and models from the committed config as if no machine file existed,
+  and the project of the folder above a removed one would stand as this session's own. Nothing unreadable prints nothing;
 - one line with the [names](config.md#names) for the human and the AI;
 - one `Voice:` line: say so, with the reason, when a request or premise looks wrong, then follow the human's call;
   ask the human questions they can answer without the session's context, one decision each, recommendation first;
@@ -138,6 +150,10 @@ At the start of every session and subagent, the hook prints:
 
   It reads the two startup files and no process. A file it cannot read counts as holding no block;
 - in the main session only, one more line while the [lesson inbox](lessons.md#session-start) holds open lessons;
+- in the main session only, one `State folder:` line when that folder cannot be resolved: the lesson inbox and the
+  persona audits live there, so neither was read, and empty is not what that says. It is one resolve for both, so a
+  state folder that cannot be resolved no longer costs every line after it, which once left a session with no lesson or
+  audit line and no word about why;
 - in the main session only, one `Decisions to review: N (oldest X days)` line while the indexed docs hold unconfirmed
   [decision markers](project-folder.md#decision-markers), unless [`decisions.unreviewed.remind`](config.md#decisions) is `"off"`.
   A doc it cannot read counts for nothing here, and never stops the hook. The line continues:

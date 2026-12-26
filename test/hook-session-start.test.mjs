@@ -12,7 +12,7 @@ import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { GIT_TIMEOUT_MS } from '../plugins/aidrian/lib/git.mjs';
 import { DEFINITION_CAP, readDefinition, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { agentCheckouts } from '../plugins/aidrian/scripts/hook-session-start.mjs';
+import { agentCheckouts, startFolder } from '../plugins/aidrian/scripts/hook-session-start.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -592,8 +592,10 @@ test('a project with a broken folder still gets the line, plus how many problems
   const { status, stdout } = await hook({ input: JSON.stringify({ cwd: project }) });
   assert.equal(status, 0);
   const [line, ...rest] = stdout.split('\n');
-  assert.match(line, /^Project knowledge: 0 buckets, 0 docs\. For more, run /);
-  assert.ok(line.endsWith(` for a topic. The project folder has 2 problems; run \`${BY_PATH('aidrian')} check\`.`), line);
+  // "read" and the clause after it: a count taken past a failed read is what was read, never what the project indexes.
+  assert.match(line, /^Project knowledge: 0 buckets, 0 docs read\. For more, run /);
+  assert.ok(line.endsWith(' for a topic. The project folder has 2 problems, so this count is only what could be read, not what the project indexes; ' +
+    `say so before working, and run \`${BY_PATH('aidrian')} check\` for each problem.`), line);
   assert.equal(checkAssignment(rest.join('\n')), MAIN('Codex'));
 });
 
@@ -764,7 +766,7 @@ test('each command named by its path is one literal shell word, whatever charact
   const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
   for (const words of [
     `run \`${named('aidrian-knowledge')} route <tag>\` for your tags or \`${named('aidrian-knowledge')} search <words>\``,
-    `run \`${named('aidrian')} check\`.`,
+    `run \`${named('aidrian')} check\` for each problem.`,
     `run this session's as ${named('aidrian')}.`,
     `wait with \`${named('aidrian')} wait <task id>\``,
   ]) assert.ok(context.includes(words), `${words}\n${context}`);
@@ -927,4 +929,75 @@ test('in handoff mode auto the main session hears it never asks whether to hand 
   assert.ok((await start({ mode: 'auto', continue: 'clear' })).includes(AUTO), 'whatever the route');
   for (const handoff of [{ mode: 'ask' }, { mode: 'off' }, null]) assert.doesNotMatch(await start(handoff), /^Handoff:/mu, JSON.stringify(handoff));
   assert.doesNotMatch(await start({ mode: 'auto' }, ['--subagent']), /Handoff:/u, 'a subagent hands nothing off');
+});
+
+// A read that fails never passes the layer below it off as the answer: the four cases below each printed the fallback,
+// or nothing at all, and were indistinguishable from a project that had nothing to report.
+
+test('an unreadable knowledge folder says the count is only what could be read, and a healthy project does not', async (t) => {
+  const project = decisionsProject(t, { 'a.md': 'Rule.\n' });
+  const folder = path.join(project, '.aidrian/knowledge');
+  const healthy = (await hook({ input: JSON.stringify({ cwd: project }) })).stdout.split('\n')[0];
+  assert.match(healthy, /^Project knowledge: 1 bucket, 1 doc\. /, 'a count it read whole states itself');
+  assert.doesNotMatch(healthy, /only what could be read|problem/u);
+
+  // Restored here, not in an after hook, which runs after the fixture's own folder is removed.
+  chmodSync(folder, 0o000);
+  try {
+    const [line] = (await hook({ input: JSON.stringify({ cwd: project }) })).stdout.split('\n');
+    assert.match(line, /^Project knowledge: 0 buckets, 0 docs read\./u, 'the count is marked as what was read');
+    assert.match(line, /has 1 problem, so this count is only what could be read, not what the project indexes/u);
+    assert.match((await hook({ input: JSON.stringify({ cwd: project }), args: ['--subagent'] })).stdout, /0 docs read/u, 'a subagent hears it too');
+  } finally {
+    chmodSync(folder, 0o755);
+  }
+});
+
+test('an unreadable .aidrian.json names the fallback folder rather than passing it off as the project\'s choice', async (t) => {
+  const project = decisionsProject(t, { 'a.md': 'Rule.\n' });
+  const input = JSON.stringify({ cwd: project });
+  assert.doesNotMatch((await hook({ input })).stdout, /^Project files:/mu, 'nothing unreadable, nothing said');
+
+  writeFileSync(path.join(project, '.aidrian.json'), '{ "dir": ');
+  const lines = (await hook({ input })).stdout.split('\n');
+  assert.match(lines[1], /^Project files: \.aidrian\.json is there but could not be read, so the settings it holds are not in force: /u);
+  assert.match(lines[1], /comes from the default \.aidrian\/ folder and the committed config, which this project may not have chosen/u);
+  assert.match((await hook({ input, args: ['--subagent'] })).stdout, /Project files: \.aidrian\.json/u, 'the names and models it would set reach a subagent too');
+});
+
+test('a state folder that cannot be resolved is named, and the lines after it still print', async (t) => {
+  const project = decisionsProject(t, { 'a.md': unreviewed('one', 'unconfirmed', daysAgo(3)) });
+  const input = JSON.stringify({ cwd: project });
+  const healthy = (await hook({ input })).stdout;
+  assert.doesNotMatch(healthy, /^State folder:/mu, 'a usable folder says nothing');
+  assert.match(healthy, REMINDER, 'the line this test watches for prints with a usable folder');
+
+  // XDG_STATE_HOME that is not an absolute path puts the state root in the real home folder, which the test runner's
+  // guard refuses (lib/project.mjs stateRoot): the resolve throws, as an unusable state folder makes it throw.
+  const { status, stdout } = await hook({ input, XDG_STATE_HOME: '' });
+  assert.equal(status, 0, 'the hook never breaks a session');
+  const lines = stdout.split('\n');
+  const named = lines.findIndex((line) => line.startsWith('State folder:'));
+  assert.ok(named > 0, stdout);
+  assert.match(lines[named], /cannot be resolved .*, so the lesson inbox and the persona audits were not read\. Empty is not what this says/u);
+  assert.ok(lines.slice(named + 1).some((line) => REMINDER.test(line)), stdout);
+});
+
+test('a working directory that is gone is named, and never reported as the project of the folder above it', async (t) => {
+  const project = decisionsProject(t, { 'a.md': 'Rule.\n' });
+  const gone = path.join(project, 'docs', 'removed');
+  assert.deepEqual(startFolder({ cwd: project }), { dir: project, missing: false });
+  assert.deepEqual(startFolder({ cwd: gone }), { dir: gone, missing: true });
+
+  const lines = (await hook({ input: JSON.stringify({ cwd: gone }) })).stdout.split('\n');
+  assert.match(lines[1], /^Project files: the folder this session was started in no longer exists, so the project above is the nearest one that does, not this session's own\./u);
+  assert.doesNotMatch((await hook({ input: JSON.stringify({ cwd: project }) })).stdout, /no longer exists/u, 'a folder that is there says nothing');
+
+  const own = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-start-gone-')));
+  // process-proof: only a real process can have its own folder removed under it, the case that printed nothing at all; this process cannot chdir into a removed folder.
+  const { status, stdout, stderr } = spawnSync('sh', ['-c', 'cd "$1" && rmdir "$1" && exec "$2" "$3"', 'sh', own, process.execPath, HOOK],
+    { input: '{}', encoding: 'utf8', env: { ...process.env, PATH: WITHOUT_BIN, XDG_STATE_HOME: XDG } });
+  assert.deepEqual([status, stderr], [0, ''], stdout);
+  assert.match(stdout, /^Working directory: this session's own folder no longer exists, so no project folder could be found from it/u);
+  assert.match(stdout, /its knowledge, specialists, skills, and models are unknown, not absent/u);
 });

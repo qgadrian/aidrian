@@ -1190,7 +1190,9 @@ drops only the `Context` gauge, as the plain meter already drops its bar.
 Turn the breakdown on with `"contextDetail": true` alongside `binary`, or with **Detailed context
 breakdown** in **Aidrian: Configure cockpit**, which overrides that default in either direction.
 The rows come from OpenCode's experimental context-usage reading, taken for the session a view shows
-after each measured reply; a server that lacks or refuses it leaves the plain gauge alone. While it
+after each measured reply; a server that lacks or refuses it leaves the plain gauge alone. That
+reading counts every stored turn and applies no revert boundary, so a staged revert withdraws the
+rows: the gauge steps back to the reply before the boundary and the rows cannot follow it. While it
 is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with the same rows and
 then lists every bucket on its own, largest first, with its tokens and share, such as
 `Compaction summary 67.3K · 60%`. A bucket no release of this plugin names is listed by its own id.

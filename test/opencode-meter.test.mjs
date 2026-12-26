@@ -44,6 +44,9 @@ test('context uses the reply model, all token categories and prompt-only cache h
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);
   assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: null });
   assert.equal(tokenLabel(usage), '1K / 10K tokens · 9K free');
+  // A full or overrun window is the reading to show, so the line says `0 free` instead of dropping it.
+  assert.equal(tokenLabel({ tokens: 10_000, capacity: 10_000 }), '10K / 10K tokens · 0 free');
+  assert.equal(tokenLabel({ tokens: 12_000, capacity: 10_000 }), '12K / 10K tokens · 0 free');
   assert.equal(contextUsage([reply], []).percent, undefined);
   const cold = { ...reply, tokens: { ...reply.tokens, cache: { read: 0, write: 0 } } };
   assert.equal(contextUsage([cold], []).cached, undefined);

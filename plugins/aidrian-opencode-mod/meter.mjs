@@ -187,6 +187,7 @@ export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
   const which = capMatch?.input ? `${compact.format(capMatch.input)} input ` : '';
   const cap = capacity && capMatch ? ` · matches OpenCode's ${which}cap` : '';
-  const free = capacity > tokens ? ` · ${compact.format(capacity - tokens)} free` : '';
+  // A full or overrun window is the reading to show, not to drop, so it says `0 free`.
+  const free = capacity ? ` · ${compact.format(Math.max(0, capacity - tokens))} free` : '';
   return `${compact.format(tokens)}${total} tokens${free}${cap}`;
 }

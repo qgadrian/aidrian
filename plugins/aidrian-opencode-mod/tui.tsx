@@ -89,18 +89,27 @@ export default Plugin.define({
       const [reading, setReading] = createSignal<Parameters<typeof contextBreakdown>[0]>()
       // Only the server can say what fills the context, so the breakdown is read once a reply has
       // been measured and again whenever that measurement moves. A server without the experimental
-      // reading, or one that refuses it, leaves the plain Context rows in place.
+      // reading, or one that refuses it, leaves the plain Context rows in place. The reading counts
+      // every stored turn and applies no revert boundary, so a staged revert withdraws it: the
+      // gauge steps back to the reply before the boundary and the rows cannot follow.
+      const measured = createMemo(() => usage()?.tokens)
+      const staged = createMemo(() => Boolean(session()?.revert))
+      const wanted = createMemo(() => prefs().contextDetail)
       let request = 0
       createEffect(() => {
         const read = context.client.experimental?.session?.contextUsage
-        const measured = usage()?.tokens
+        const at = measured()
+        const reverted = staged()
+        const on = wanted()
         const id = props.id
         revision()
-        if (!prefs().contextDetail || measured === undefined || !read) {
+        // Each run abandons the answer owed to the one before it, so a reply that lands after the
+        // breakdown was switched off, or after a revert, cannot put it back.
+        const pending = ++request
+        if (!on || at === undefined || reverted || !read) {
           setReading(undefined)
           return
         }
-        const pending = ++request
         void read({ sessionID: id, topItems: "1" })
           .then((info: Parameters<typeof contextBreakdown>[0]) => {
             if (pending === request) setReading(() => info)

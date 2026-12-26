@@ -18,6 +18,8 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
+import { DISPATCH_CAP } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { LAUNCH_CAP } from '../plugins/aidrian/opencode/briefs.mjs';
 import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -2816,12 +2818,14 @@ test('a root idle carries the brief it issued, and the child receipt needs the c
   await dispatch(plain.context, 'private prose\nHandoff file: /tmp/587-one.json');
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
   assert.equal(plain.last().hook_event_name, 'Stop');
-  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-one.json' });
+  assert.deepEqual(plain.last().dispatch_evidence, [{ child: 'ses_child', marker: '/tmp/587-one.json' }]);
   assert.equal(JSON.stringify(plain.last()).includes('private prose'), false, 'the prompt itself never travels');
-  // A later brief for the same root replaces the one before it, and a prompt with no marker records none.
+  // A later brief is named beside the one before it, not in its place: the record, not this map, drops a repeat, and a
+  // session that dispatched twice has to retire the work the newer brief superseded.
   await dispatch(plain.context, 'Handoff file: /tmp/587-two.json');
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
-  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-two.json' });
+  assert.deepEqual(plain.last().dispatch_evidence,
+    [{ child: 'ses_child', marker: '/tmp/587-one.json' }, { child: 'ses_child', marker: '/tmp/587-two.json' }]);
   // A child's own idle runs its start lines and no stop route in a default install, so no receipt reaches a hook there.
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
   assert.deepEqual(plain.spawn.calls.map((call) => sent(call).hook_event_name),
@@ -2832,6 +2836,44 @@ test('a root idle carries the brief it issued, and the child receipt needs the c
   assert.equal(opted.last().hook_event_name, 'SubagentStop');
   assert.deepEqual([opted.last().session_id, opted.last().agent_id], ['ses_root', 'ses_child']);
   assert.equal(Object.hasOwn(opted.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
+});
+
+// The bridge held one dispatch a root, so two dispatches before a single idle reached the Stop hook as the later brief
+// alone and the earlier one was never recorded at all. Retiring the work a newer brief superseded is exactly the case
+// where more than one brief exists, so the payload names every dispatch the root made since the last one, oldest first.
+test('every brief a root issued before one idle reaches its Stop payload, bounded by the record', async () => {
+  const location = { directory: SESSION_DIR };
+  const context = fakeContext({ sessions: { ses_root: { location, time: { created: 1 } } } });
+  const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+  await setup(context, { guards: GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const last = () => sent(spawn.calls.at(-1));
+  const dispatch = (child, prompt) => {
+    const output = { sessionID: child, status: 'running' };
+    return context.hooks['execute.after'](shellEvent({ tool: 'subagent', id: `call_${child}`,
+      input: { agent: 'general', prompt }, result: { output, metadata: output } }));
+  };
+  const idle = () => context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  await dispatch('ses_one', 'first brief\nHandoff file: /tmp/one.json');
+  await dispatch('ses_two', 'second brief\nHandoff file: /tmp/two.json');
+  await idle();
+  assert.deepEqual(last().dispatch_evidence,
+    [{ child: 'ses_one', marker: '/tmp/one.json' }, { child: 'ses_two', marker: '/tmp/two.json' }]);
+  assert.equal(JSON.stringify(last()).includes('brief'), false, 'no prompt of either brief travels');
+  // The same dispatch made twice is one entry, at its last mention, so a repeat cannot fill the list.
+  await dispatch('ses_one', 'Handoff file: /tmp/one.json');
+  await idle();
+  assert.deepEqual(last().dispatch_evidence.map((each) => each.child), ['ses_two', 'ses_one']);
+  // The list is bounded by what the record can hold, so a root that never idles costs a bounded amount.
+  for (let at = 0; at < LAUNCH_CAP + 2; at += 1) await dispatch(`ses_many${at}`, `Handoff file: /tmp/${at}.json`);
+  await idle();
+  assert.equal(last().dispatch_evidence.length, LAUNCH_CAP);
+  assert.deepEqual(last().dispatch_evidence.at(-1), { child: `ses_many${LAUNCH_CAP + 1}`, marker: `/tmp/${LAUNCH_CAP + 1}.json` });
+});
+
+test('the bridge keeps no more dispatches a root than the continuation record holds', () => {
+  // The bridge never loads the marker store, so the two caps are declared apart: carrying more than the record can hold
+  // would name a brief the record then drops, and the session would hear it again.
+  assert.equal(LAUNCH_CAP, DISPATCH_CAP);
 });
 
 test('only the original dispatch supplies markers to its verified child after resume', async () => {

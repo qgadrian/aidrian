@@ -20,7 +20,10 @@
 //
 // The object carries one other record of the same shape, for the other thing a session forgets: the dispatches it
 // issued. A dispatch is `{ child, marker }`, the child session and the absolute path of the handoff file the brief told
-// it to write, and `dispatch-<session>.json` in the same store holds the ones the session was told about. Its whole job
+// it to write, and `dispatch-<session>.json` in the same store holds the ones the session was told about. A session
+// issues several, so the payload names several and the record keeps several: two dispatches may fall before a single
+// idle, and the later one does not retire the earlier one's work, so a send-back that named the later alone would ask
+// the parent to retire the wrong set and leave the earlier child running unread. Its whole job
 // is to name a brief the session can no longer see: compaction drops the dispatch out of the transcript, a restart
 // empties the host's own launch map, and the Stop payload carries no dispatch of its own, so a parent that compacted
 // knows that it dispatched and not what it issued. The record is read and written by exactly the same rules as the
@@ -99,13 +102,30 @@ export function recordObligation(store, session, evidence, { now = Date.now() } 
   }
 }
 
-// The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. The fields are the Stop payload's
-// `dispatch_evidence`, which the host adapter fills from a dispatch the session itself made.
-// Its two fields are checked by the store's own shape, so a dispatch this names is one the store can hold.
+// The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. Its two fields are checked by the
+// store's own shape, so a dispatch this names is one the store can hold.
 export function dispatchOf(evidence) {
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return null;
   const { child, marker } = evidence;
   return isSent({ child, marker }) ? { child, marker } : null;
+}
+
+// The dispatches `evidence` names, oldest mention first, and an empty list when it names none. The field is the Stop
+// payload's `dispatch_evidence`, which the host adapter fills from the dispatches the session itself made: the object
+// alone where it made one, and the list of them where it made several before this idle, which is the case a parent has
+// to retire superseded work in. A member the store could not hold drops out alone rather than voiding the ones beside
+// it, a dispatch mentioned twice collapses to its last mention, and at most DISPATCH_CAP survive, the newest, since the
+// record holds no more than that and naming a brief it then drops would have the session hear that brief again.
+export function dispatchesOf(evidence) {
+  const byMention = new Map();
+  for (const each of Array.isArray(evidence) ? evidence : [evidence]) {
+    const dispatch = dispatchOf(each);
+    if (!dispatch) continue;
+    const key = `${dispatch.child}\u0000${dispatch.marker}`;
+    byMention.delete(key);
+    byMention.set(key, dispatch);
+  }
+  return [...byMention.values()].slice(-DISPATCH_CAP);
 }
 
 const sameSent = (a, b) => a.child === b.child && a.marker === b.marker;
@@ -113,40 +133,47 @@ const sameSent = (a, b) => a.child === b.child && a.marker === b.marker;
 // The dispatches the record holds for `session`.
 const sentBy = (store, session, now) => readDispatchNote(store, session, { now })?.sent ?? [];
 
-// The dispatch `evidence` names when `session` has not been told about it yet, as `{ child, marker }`, and null when it
-// has, or when the evidence names none. Reads only: a dispatch is recorded by recordDispatch, once a check names it.
-export function pendingDispatch(store, session, evidence, { now = Date.now() } = {}) {
-  const dispatch = dispatchOf(evidence);
-  if (!dispatch) return null;
-  return sentBy(store, session, now).some((each) => sameSent(each, dispatch)) ? null : dispatch;
+// The dispatches `evidence` names that `session` has not been told about yet, oldest mention first, and an empty list
+// when it has been told of every one, or the evidence names none. The host supplies the dispatches it still holds on
+// every idle, so the ones already recorded drop out here and the rest are named together. Reads only: a dispatch is
+// recorded by recordDispatches, once a check names it.
+export function pendingDispatches(store, session, evidence, { now = Date.now() } = {}) {
+  const dispatches = dispatchesOf(evidence);
+  if (!dispatches.length) return [];
+  const sent = sentBy(store, session, now);
+  return dispatches.filter((each) => !sent.some((was) => sameSent(was, each)));
 }
 
-// The dispatches `session` was already told about that `dispatch` does not supersede: those of another child session,
-// one for each, as the session was last told of it. The order is the record's, which is append-ordered, at each child's
-// last entry, so the brief named longest ago comes first. A send-back that names a new dispatch names these beside it,
-// so a parent that compacted can tell which of its briefs the newest one superseded and retire that work rather than
-// leaving it running. Reads only, and an empty list wherever the record is empty, refused, unreadable or another
-// session's: an earlier dispatch is only ever named in a send-back a new one already earned.
-export function earlierDispatches(store, session, dispatch, { now = Date.now() } = {}) {
-  if (!dispatch) return [];
+// The dispatches `session` was already told about that none of `dispatches` supersedes: those of a child session none
+// of them names, one for each, as the session was last told of it. The order is the record's, which is append-ordered,
+// at each child's last entry, so the brief named longest ago comes first. A send-back that names a new dispatch names
+// these beside it, so a parent that compacted can tell which of its briefs the newer ones superseded and retire that
+// work rather than leaving it running. Reads only, and an empty list wherever the record is empty, refused, unreadable
+// or another session's: an earlier dispatch is only ever named in a send-back a new one already earned.
+export function earlierDispatches(store, session, dispatches, { now = Date.now() } = {}) {
+  if (!Array.isArray(dispatches) || !dispatches.length) return [];
+  const children = new Set(dispatches.map((each) => each?.child));
   const byChild = new Map();
   for (const each of sentBy(store, session, now)) {
-    if (each.child === dispatch.child) continue;
+    if (children.has(each.child)) continue;
     byChild.delete(each.child);
     byChild.set(each.child, each);
   }
   return [...byChild.values()];
 }
 
-// Records `dispatch` as one `session` has now been told about, so no later idle names it again. Returns the file, or
-// null when it records nothing: no dispatch, one already recorded, a refused store, or a write the disk refuses, which
-// leaves the dispatch pending rather than costing the turn its send-back.
-export function recordDispatch(store, session, dispatch, { now = Date.now() } = {}) {
-  if (!dispatchOf(dispatch)) return null;
+// Records `dispatches` as the ones `session` has now been told about, so no later idle names them again. One write
+// holds them all, so a disk that refuses it leaves every one of them pending together. Returns the file, or null when
+// it records nothing: no dispatch, every one already recorded, a refused store, or a write the disk refuses, which
+// leaves them pending rather than costing the turn its send-back.
+export function recordDispatches(store, session, dispatches, { now = Date.now() } = {}) {
+  const named = dispatchesOf(dispatches);
+  if (!named.length) return null;
   const sent = sentBy(store, session, now);
-  if (sent.some((each) => sameSent(each, dispatch))) return null;
+  const added = named.filter((each) => !sent.some((was) => sameSent(was, each)));
+  if (!added.length) return null;
   try {
-    return noteDispatch(store, session, [...sent, dispatch], { now });
+    return noteDispatch(store, session, [...sent, ...added], { now });
   } catch {
     return null;
   }

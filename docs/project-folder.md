@@ -112,14 +112,33 @@ It writes nothing at all when a symlink would take a write outside the project, 
   and the check passes; the key is ignored, and the rest of the file applies: [Plugin version](config.md#plugin-version).
 - `.gitignore`: git ignores `.aidrian.local.json`, and the worktrees and state folders when they are inside the repository.
 
-On success it also prints the state folder, and the size of the `always` docs against their [budget](config.md#knowledge-budgets):
+On success it also prints the state folder, the size of the `always` docs against their
+[budget](config.md#knowledge-budgets), and the readiness line below:
 
 ```console
 $ aidrian check
 ok: .aidrian (2 buckets, 8 docs)
 state: /home/you/.local/state/aidrian/projects/notes-1a2b3c4d
 budget: 2479 of 16384 always-doc bytes (engineering 2479, product 0)
+readiness: specialists claude 31, codex 31, opencode 31; skills 40; model pins 0 of 0
 ```
+
+### Readiness
+
+A session needs four things before it starts work: the project's knowledge, the specialists it may call, the skills it
+may load, and the models the project gives them. The first three lines above report the knowledge; `readiness:` reports
+the other three, from the plugin copy that runs: the specialists in each host's generated catalog, the skills both hosts
+read as they are, and how many of the [`models`](config.md#models) pins that copy can confirm.
+
+Anything the check cannot establish is an error, not a zero, so a session names it rather than proceeds past it:
+
+- A catalog folder it cannot read prints `unread` on the line, and an error saying the copy cannot say which specialists
+  a session may call, or which skills it may load, with the model pins it leaves unconfirmed.
+- A pin for an agent that host's catalog in this copy does not ship is an error. config.json validates an agent name
+  against one host's folder, so a name another host's folder lacks passes that check, and that host would otherwise drop
+  the pin from every dispatch without a word.
+
+The [start lines](hooks.md#start-lines) name the same problems in the main session, and print nothing when there are none.
 
 In a Claude Code session, `aidrian` is on the PATH while the plugin is enabled. It needs Node 22 or later.
 Elsewhere, run it from the plugin folder the host installed: [Claude Code](providers/claude-code.md#running-aidrian),

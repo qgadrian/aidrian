@@ -7,7 +7,9 @@
 // the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
 // `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
 // the main session only, assignment and chat format lines, on a host that declares them, the values the Agent hook would add
-// to its Agent calls (lib/agent-models.mjs agentCallLine), a handoff line while config.json `session.handoff.mode` is
+// to its Agent calls (lib/agent-models.mjs agentCallLine), a line naming what this plugin copy cannot establish before
+// work starts, its specialists, its skills, or a model the project pins for one (lib/readiness.mjs readinessNotice),
+// a handoff line while config.json `session.handoff.mode` is
 // "auto" (handoffLine), at most one `Handoff terminal:` line while this machine runs the background handoff route
 // (lib/shell-init.mjs terminalLine): first, when a shell startup file holds a block of the shell function that lets the
 // terminal follow a handoff that differs from the current one; else, for an attended session that function did not
@@ -53,6 +55,7 @@ import { findProject, projectCheckouts, stateDir } from '../lib/project.mjs';
 import { ATTEMPT_ENV } from '../lib/project-registries.mjs';
 import { confinedShellVars, confinedTokenVars } from '../lib/project-start.mjs';
 import { recordTokenFile, writeHandoff } from '../lib/project-token.mjs';
+import { catalogDirs, readiness, readinessProblems } from '../lib/readiness.mjs';
 import { noteOrigin } from '../lib/session-origins.mjs';
 import { terminalLine } from '../lib/shell-init.mjs';
 import { longCommandLine } from '../lib/wait-advice.mjs';
@@ -138,6 +141,8 @@ async function mainSessionOutput(input, project, { lines, config, buckets }) {
     const host = detectHost({ input });
     const calls = agentCallLine(host, { env: process.env, models: config.models, again: STARTS_AGAIN.has(input.source) });
     if (calls) out.push(calls);
+    const ready = readinessNotice(config.models);
+    if (ready) out.push(ready);
     const handoff = handoffLine(config);
     if (handoff) out.push(handoff);
     const terminal = terminalLine({ host, background: project.localHandoffBackground, handoff: config.session.handoff, env: process.env, human: JSON.stringify(config.names.human) });
@@ -182,6 +187,17 @@ async function clearDelivery(input, project, config) {
   } catch {
     return null;
   }
+}
+
+// What this plugin copy cannot establish before work starts, as one line, or null when it can establish all of it: the
+// specialists a session may call, the skills it may load, and the models the project pins for them (lib/readiness.mjs).
+// The knowledge line above already reports the fourth, the project's knowledge, and names its problems.
+// Only a problem prints, so a healthy project pays nothing: `aidrian check` reports the counts whenever it is asked.
+export function readinessNotice(models, dirs = catalogDirs()) {
+  const problems = readinessProblems(readiness(models, dirs));
+  if (!problems.length) return null;
+  return `Readiness: report this before work starts, and never proceed past it as if it were settled: ${problems.join('; ')}. ` +
+    `\`${binCommand('aidrian')} check\` reports the specialists, skills, and model pins this copy has.`;
 }
 
 // In "auto" mode the Human has already decided: the session judges when a handoff is worth it and hands off by itself.

@@ -109,6 +109,13 @@ At the start of every session and subagent, the hook prints:
   that differ from the agents' own files, so the session passes them on the call: the host's auto mode refuses a call a
   hook changed after its review ([Models and effort](providers/claude-code.md#models-and-effort)). With no such value a
   fresh start prints nothing, and a session that compacted, was resumed, or is a fork hears to drop the earlier ones;
+- in the main session only, one `Readiness:` line when this plugin copy cannot establish, before work starts, the
+  specialists a session may call or the skills it may load, because the folder that holds them cannot be read, or when
+  [`models`](config.md#models) pins a model for an agent that host's catalog in this copy does not ship, which that host
+  would otherwise drop from every dispatch without a word. The line says to report it and never proceed past it as if it
+  were settled, and names `aidrian check`, which reports the counts whenever it is asked
+  ([Readiness](project-folder.md#readiness)). A copy that can establish all of it prints nothing, so a healthy project
+  pays no tokens for the report; the knowledge line above already reports the project's knowledge and counts its problems;
 - in the main session only, while [`session.handoff.mode`](handoff.md#the-reminder) is `"auto"`, one `Handoff:` line:
   the session never asks the Human whether to hand off or keep going; it judges by itself and runs the
   `session-handoff` skill when a handoff is worth it. `"ask"` and `"off"` print nothing;

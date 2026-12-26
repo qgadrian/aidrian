@@ -13,6 +13,7 @@ import { isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
 import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
 import { findProject, noProjectMessage, projectAt, stateDir, worktreesDir } from './project.mjs';
+import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
 import { unseenScreenWarnings } from './screen-check.mjs';
@@ -113,6 +114,10 @@ export const commands = {
       errors.push(...bannedFileProblems(project.root));
       const floor = versionFloorProblem(config);
       if (floor) errors.push(floor);
+      // The specialists, skills, and model pins a session has before it starts work: a catalog this copy cannot read,
+      // or a pin its host does not ship, is an error, since a session must name it rather than proceed past it.
+      const ready = readiness(config.models);
+      errors.push(...readinessProblems(ready));
       for (const { line, gitignore, state } of unignored(project, config)) {
         const move = state && config.state.dir ? `in ${project.paths.config} set "state": { "dir": null } to move the state folder out of the repository, or while it stays ` : '';
         errors.push(`${line} is not git-ignored: ${move}add the line "${line}" to ${gitignore}, or run aidrian init`);
@@ -135,7 +140,7 @@ export const commands = {
         const docs = indexRows(own).length;
         return `${source.label} (${own.length} bucket${own.length === 1 ? '' : 's'}, ${docs} doc${docs === 1 ? '' : 's'})`;
       });
-      console.log(`ok: ${counts.join(', ')}\nstate: ${stateDir(project, { config })}\nbudget: ${budgets.summary}`);
+      console.log(`ok: ${counts.join(', ')}\nstate: ${stateDir(project, { config })}\nbudget: ${budgets.summary}\n${readinessLine(ready)}`);
       return 0;
     },
   },

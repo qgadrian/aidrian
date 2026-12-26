@@ -8,6 +8,14 @@ OpenCode 1.x is not supported. The install command is also in the [README](../..
 
 ## Check readiness before dispatch
 
+What a session has before work starts comes from two places. The plugin copy's own readiness, the specialists it ships,
+the skills it ships, and the model pins it can confirm, comes from `aidrian check`
+([Readiness](../project-folder.md#readiness)) and, for anything it cannot establish, from the session start hook's
+`Readiness:` [start line](../hooks.md#start-lines). Because this host keeps no transcripts for the plugin and lists no
+continuation routes, that start line is the only before-work evidence here: nothing else records what a session was told
+before it acted. What the running service offers in a directory, which roles and skills it actually lists, comes from the
+script below.
+
 From a built harness checkout with the local OpenCode V2 service running:
 
 ```sh
@@ -29,6 +37,12 @@ passed profile inspection. For `missing`, check the exact ID and installation in
 For `conflict` or `ineligible`, compare the active definition, mode, visibility and permissions.
 A `visible` skill is listed, not necessarily permitted. `unknown` is not absence: check the service,
 directory and root ID and rerun. An empty inventory gets one retry.
+
+A native Build root is checked apart from the optional coordinator: `test/opencode-readiness.test.mjs` passes a root
+that carries no profile metadata at all, so only its agent says what it is. It reports `{ "mode": "build" }`, names no
+role as confirmed or outside a profile, replays no coordinator choice, and leaves the agent and skill evidence of the
+same run standing. A project that never opts into orchestration therefore gets the same specialist and skill readiness
+as one that does.
 
 Build and native inheritance make no named-profile claim. For a named coordinator, `confirmed`
 means a local replay selected a model for a fresh direct call assuming orchestration is enabled.

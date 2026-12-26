@@ -509,7 +509,7 @@ test('an empty cache read keeps the reading it cannot replace, with the time it 
   assert.deepEqual(view.writes, []);
 });
 
-test('a new location, account or setting carries no reading over from the one before', async t => {
+test('a new location, limit setting or enabled source carries no reading over from the one before', async t => {
   const deadlines = mockDeadlines(t);
   const view = mountedLimits(t);
   view.update({ codex: false });

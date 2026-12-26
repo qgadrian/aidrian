@@ -105,8 +105,9 @@ export function ageLabel(ms) {
 
 // A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed
 // out or had nothing to say leaves its last reading on display, where its age tells the reader how
-// old it is. `limitRefresh` clears them for a new location, account or limit setting, and drops the
-// reading of a source that left the eligible list, since nothing follows that provider any more.
+// old it is. `limitRefresh` clears them for a new location, limit setting or enabled source, and
+// drops the reading of a source that left the eligible list, since nothing follows it any more.
+// Nothing here knows which account answered, so a reading can outlive a change of signed-in account.
 export function mergeGroups(previous, next) {
   const kept = previous.filter(group => !next.some(fresh => fresh.id === group.id));
   return [...next, ...kept];

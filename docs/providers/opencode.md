@@ -1270,7 +1270,7 @@ and the next poll alone. Leaving the launch directory or closing the section sto
 The refresh ends when all sources respond or after 15 seconds, whichever comes first.
 The sidebar takes the readings received in time and keeps each earlier reading no source replaced,
 dated as below, so a refresh that brings nothing leaves the display as it was. A change of location,
-limit setting or enabled source clears them instead, because those answer for something else, and a
+limit setting or enabled source clears them instead, since those answer for something else, and a
 provider that leaves the read list, as by unpinning it or by turning off **Include child usage** for
 a provider only a child used, loses its own reading, since nothing follows it any more. Reordering
 the list and **Refresh cockpit** keep every reading, so a manual refresh whose read fails leaves what
@@ -1306,12 +1306,13 @@ current one. The age is given in the coarsest unit that states it: minutes, then
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
 is the only thing that says the source ever answered.
 A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
-timed out keeps its last reading instead of blanking the row. A new location, account or limit
-setting clears every reading, and a provider that leaves the read list loses its own, as
+timed out keeps its last reading instead of blanking the row. A new location, limit setting or
+enabled source clears every reading, and a provider that leaves the read list loses its own, as
 [above](#context-meter-and-provider-usage); reordering that list and **Refresh cockpit** clear none.
-`No account limit reading` therefore means an enabled source has never answered this
-mount, not that one answer was late; a source whose last window has since reset keeps its age line
-instead, since it did answer. A retained reading is the last one this mount took and carries no
+`No account limit reading` therefore means an enabled source holds no reading for the configuration
+on screen, rather than that one answer was late: it has not answered since the last clear, which is
+also how its row reads while the first read after a clear is still in flight. A source whose last
+window has since reset keeps its age line instead, since it did answer. A retained reading is the last one this mount took and carries no
 account identity, so it can predate a change of signed-in account: the next answer replaces it, and
 **Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
 differ from the selected model.

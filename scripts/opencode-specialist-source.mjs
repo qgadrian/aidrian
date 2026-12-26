@@ -2,48 +2,14 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { capabilitiesOf, declaredSkills, permissionsFor, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
 
-const actions = new Map([
-  ['Read', 'read'], ['Glob', 'glob'], ['Grep', 'grep'], ['Skill', 'skill'],
-  ['AskUserQuestion', 'question'], ['WebFetch', 'webfetch'], ['WebSearch', 'websearch'],
-  ['Edit', 'edit'], ['Write', 'edit'], ['Bash', 'shell'], ['Agent', 'subagent'],
-]);
-
-function tools(value) {
-  const list = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
-  if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && /^[\w-]+$/.test(item))) {
-    throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
-  }
-  return list;
-}
-
-function restrictions(meta, warnings, skills) {
-  const excluded = tools(meta.disallowedTools === undefined ? [] : meta.disallowedTools);
-  if (meta.tools === undefined) warnings.push('inherited tools narrowed to local discovery');
-  const requested = tools(meta.tools === undefined ? ['Read', 'Glob', 'Grep'] : meta.tools);
-  const selected = new Set(requested.filter(tool => !excluded.includes(tool)));
-  const writable = selected.has('Write') && selected.has('Edit');
-  const permitted = new Set();
-  for (const tool of selected) {
-    const action = actions.get(tool);
-    if (!action || (!writable && ['edit', 'shell', 'subagent'].includes(action))) {
-      warnings.push(`not mapped: ${tool} (dependent checks unresolved)`);
-      continue;
-    }
-    permitted.add(action);
-  }
-  const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
-  for (const action of permitted) permissions.push({ action, resource: '*', effect: 'ask' });
-  if (excluded.includes('Skill')) {
-    if (skills.size) warnings.push('Skill excluded; declared skills unresolved');
-  } else if (!permitted.has('skill')) {
-    for (const resource of skills) permissions.push({ action: 'skill', resource, effect: 'ask' });
-  }
-  return permissions;
-}
+// The mapping itself lives in the plugin (lib/hosts/opencode-agent-files.mjs), so `aidrian agents sync` and this
+// reviewer's export cannot disagree about what one definition means. This file keeps its YAML reader and its refusals.
+export { capabilitiesOf as capabilities };
 
 export function sources(project) {
   const root = realpathSync(project);
@@ -54,19 +20,6 @@ export function sources(project) {
     if (!lstatSync(directory).isDirectory()) throw new Error('Expected an unlinked directory');
   }
   return { project: root, directory, files: new Set(readdirSync(directory)) };
-}
-
-function declaredSkills(skills, id, warnings) {
-  if (!Array.isArray(skills) || !skills.every(skill => typeof skill === 'string' && /^[\w:-]+$/.test(skill))) {
-    throw new Error(`${id}: expected a list of skill IDs`);
-  }
-  const mapped = new Set();
-  for (const skill of skills) {
-    const resource = projectSkillId(skill);
-    if (resource) mapped.add(resource);
-    else warnings.push(`unresolved skill: ${skill}`);
-  }
-  return mapped;
 }
 
 export function unlinkedText(file, id) {
@@ -111,27 +64,12 @@ export function specialist({ directory, files }, id) {
   const ignored = Object.keys(meta).filter(key => !known.includes(key));
   const warnings = ignored
     .map(key => /^[\w-]+$/.test(key) ? `ignored: ${key}` : 'ignored source field');
-  const mapped = declaredSkills(skills, id, warnings);
-  const permissions = restrictions(meta, warnings, mapped);
-  const instructions = ['Report unavailable skills and unsupported checks as unresolved.'];
-  if (skills.length) {
-    warnings.push('no skill preload');
-    if (mapped.size && permissions.some(rule => rule.action === 'skill')) {
-      instructions.push(`Load these skills by ID before starting: ${[...mapped].join(', ')}.`);
-    }
-    instructions.push(`Source skills (not preloaded): ${skills.join(', ')}.`);
-  }
-  const system = `${instructions.join('\n')}\n\n${body}`;
+  const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
+  warnings.push(...unresolved);
+  const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped });
+  warnings.push(...restricted);
+  const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
+  warnings.push(...preload);
   const definition = { ...openCodeFields({ file, meta: { description } }, { permissions }), system };
   return { definition, warnings, ignored, file, text, meta, skills, mapped: [...mapped] };
-}
-
-export function capabilities(meta) {
-  const requested = tools(meta.tools);
-  const excluded = tools(meta.disallowedTools ?? []);
-  const selected = requested.filter(name => !excluded.includes(name));
-  const granted = new Set(selected.map(name => actions.get(name)));
-  // OpenCode's edit rule also covers whole-file writes and patches.
-  if (!selected.includes('Edit') || !selected.includes('Write')) granted.delete('edit');
-  return { requested, excluded, granted };
 }

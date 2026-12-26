@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { editProfiles, previewSelection, saveProfile } from '../plugins/aidrian-opencode-mod/profile-editor.mjs';
-import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
+import { selection, templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 
 const models = [{ providerID: 'openai', id: 'gpt-6.3-astra', variants: [{ id: 'low' }, { id: 'high' }] }];
@@ -93,8 +93,28 @@ test('create, rename and delete update only the corresponding defaults', async (
   assert.equal(state.personal, 'new-name');
   await run(state, 'new-name', 'delete', true);
   assert.equal(state.personal, undefined);
-  assert.deepEqual(state.selections, { a: 'inherit', b: 'openai' });
+  assert.deepEqual(state.selections, { b: 'openai' });
+  assert.equal(selection(state, 'a'), 'inherit');
   assert.deepEqual(state.profiles, {});
+});
+
+test('deleting a profile returns its projects to the personal default and leaves the others alone', async () => {
+  const state = { profiles: { trial: base, keeper: base }, personal: 'keeper', selections: { a: 'trial', b: 'keeper' } };
+  const asked = [];
+  const ask = answer => {
+    const keys = ['trial', 'delete'];
+    return editProfiles({ select: () => keys.shift(), confirm: value => { asked.push(value.message); return answer; } },
+      state, fn => fn(state), models, () => undefined, () => models);
+  };
+  await ask('yes');
+  assert.deepEqual(state.selections, { a: 'trial', b: 'keeper' });
+  assert.deepEqual(Object.keys(state.profiles), ['trial', 'keeper']);
+  assert.match(asked[0], /personal default, keeper/);
+  await ask(true);
+  assert.deepEqual(state.selections, { b: 'keeper' });
+  assert.equal(selection(state, 'a'), 'keeper');
+  assert.equal(state.personal, 'keeper');
+  assert.deepEqual(state.profiles, { keeper: base });
 });
 
 test('invalid choices and stale writes leave stored profiles intact', () => {

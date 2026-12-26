@@ -643,8 +643,11 @@ and to native inheritance only when there is none.
 Saving or clearing a project default requires the same verified project throughout.
 If the terminal or selected session leaves the launch directory, return there and
 reopen Model profiles. The home screen needs no open session.
-Deleting a profile clears a matching personal default and switches matching project
-selections to native inheritance. Existing sessions keep their original assignments.
+Deleting a profile clears a matching personal default and a matching project selection, so each
+returns to the layer the profile replaced, as clearing a default does: a project selection to the
+personal default, and to native inheritance only when there is none. Its confirmation names where
+those projects land, and only an explicit confirmation deletes. Existing sessions keep their
+original assignments.
 
 With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
 session launched with a named profile or had one applied, in that session and its children. The

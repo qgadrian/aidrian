@@ -175,6 +175,8 @@ What the Codex source says, at `rust-v0.166.0`:
   The model sees one underscore in the same place, such as `mcp__codex_apps__linear_get_workspace`, and a refusal names that form.
   The Codex adapter takes either, and gives the standard `mcp__codex_apps_linear__get_workspace`, so each connector counts as its own server.
   `raw_tool_name` keeps what Codex sent, and a project's pattern may name either.
+  Codex lowercases the connector's tool names, so Linear's `MergePullRequest` arrives as `mergepullrequest`, while a server
+  configured directly keeps its own case: `codex-rs/utils/plugins/src/mcp_connector.rs`.
 - Every character outside `[A-Za-z0-9_]` in a tool's name becomes `_`, so the server `linear-server` reaches a hook as `mcp__linear_server__<tool>`:
   `codex-rs/codex-mcp/src/mcp/mod.rs`.
 - A hook runs only when its entry holds a `trusted_hash` and `enabled` is not false: `codex-rs/hooks/src/engine/discovery.rs`.

@@ -239,6 +239,12 @@ const listedServer = (server, mcpServers, others) => Object.keys(mcpServers ?? {
 // tracker, as a host spells its name.
 const declaredServer = (server, others) => others.some((name) => knownServers({ servers: {} }, [name]).some((spelled) => `mcp__${spelled}__` === server));
 
+// Whether `short`, a tool's name after its server, is the one a merge verb or a ready call names. A host may respell a
+// connector's tool names, so an exact name matches with case and underscores ignored. A pattern that ends in `*` matches
+// as it is written: `merge_*` without its underscore would match a tool that merges labels.
+const plainName = (name) => name.replaceAll('_', '').toLowerCase();
+const namesCall = (pattern, short) => (pattern.endsWith('*') ? nameMatches(pattern, short) : plainName(pattern) === plainName(short));
+
 // What the run rule judges of the call of `tool` with `input`: { adapter, short, merge, ready, write, unscreened }, or
 // null for a call it lets run whoever calls. `merge` is a tool whose name an adapter's `mergeVerbs` match, on its
 // tracker's server (`tracker`), or on any server (`anywhere`); `ready` a call the adapter's `readyCalls` name, or, with
@@ -254,10 +260,10 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
   const adapter = trackerOfTool(tool, tracker, trackers, mcpServers);
   const server = serverPrefix(tool);
   const short = server === null ? tool : tool.slice(server.length);
-  const mergeNamed = trackers.some((each) => (each.mergeVerbs ?? []).some((verb) => nameMatches(verb, short)));
+  const mergeNamed = trackers.some((each) => (each.mergeVerbs ?? []).some((verb) => namesCall(verb, short)));
   const merge = mergeNamed ? (adapter ? 'tracker' : 'anywhere') : null;
   const given = input && typeof input === 'object' ? input : {};
-  const readyOf = (each) => (each.readyCalls ?? []).some((call) => call.tool === short && call.values.includes(given[call.field]));
+  const readyOf = (each) => (each.readyCalls ?? []).some((call) => namesCall(call.tool, short) && call.values.includes(given[call.field]));
   const ready = (readyAnywhere ? trackers : adapter ? [adapter] : []).some(readyOf);
   const patterns = [...writeTools, ...(adapter ? writeToolsOf(adapter, [server.slice('mcp__'.length, -2)]) : [])];
   const unscreened = strict && adapter === null && server !== null && !strictReadName(short) && (blind || listedServer(server, mcpServers, otherServers) || (unlisted && !declaredServer(server, otherServers)));

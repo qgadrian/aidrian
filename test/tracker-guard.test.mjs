@@ -1327,7 +1327,7 @@ test('the run rule judges a merge, a ready call, or a write, so the hook judges 
 // The merge verbs and ready calls that `writeVerbs` leaves out, by tracker: the merge and ready rules refuse them, and
 // nothing else judges them. As a write, `UpdatePullRequest` would be refused a title edit too, for want of a workspace read
 // that a connection with these names does not offer.
-const RULE_ONLY = { linear: ['MergePullRequest', 'EnablePullRequestAutoMerge', 'UpdatePullRequest'] };
+const RULE_ONLY = { linear: ['MergePullRequest', 'EnablePullRequestAutoMerge', 'UpdatePullRequest', 'ManagePullRequestAutopilot'] };
 
 test('the shipped tracker declares the run tools, statuses, merge verbs, and ready calls the run rule reads', () => {
   for (const each of TRACKERS) {
@@ -1370,6 +1370,36 @@ test('Linear\'s ready call is refused to every session under both name styles, a
     for (const other of [{ title: 'x' }, ...['close', 'reopen', 'convertToDraft'].map((statusAction) => ({ statusAction }))]) {
       for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, tool, { ...item, ...other }), null, `${tool} ${JSON.stringify(other)}`);
     }
+  }
+});
+
+test('Linear\'s Autopilot is a ready call when it is turned on or its tasks change, and not when it is read or turned off', () => {
+  for (const tool of ['ManagePullRequestAutopilot', 'managepullrequestautopilot']) {
+    for (const input of [{ ...PULL, action: 'engage' }, { ...PULL, action: 'updateScopes', scopes: ['checks', 'markReady'] }]) {
+      for (const writer of [null, ...MARKED]) assert.match(linearJudge(writer, tool, input) ?? '', /past the ready hold/u, `${writer?.role ?? 'attended'}: ${tool} ${input.action}`);
+    }
+    for (const action of ['status', 'disengage']) {
+      for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, tool, { ...PULL, action }), null, `${tool} ${action}`);
+    }
+  }
+});
+
+test('a merge or ready name with no star matches with case and underscores ignored, and a pattern that ends in one as it is written', () => {
+  const ready = { ...PULL, statusAction: 'markReadyForReview' };
+  for (const writer of [null, ...MARKED]) {
+    for (const tool of ['mergepullrequest', 'enablepullrequestautomerge', 'enable_pull_request_auto_merge']) assert.match(linearJudge(writer, tool, PULL) ?? '', /merges code through the tracker/u, tool);
+    for (const tool of ['updatepullrequest', 'update_pull_request', 'updatediff']) assert.match(linearJudge(writer, tool, ready) ?? '', /past the ready hold/u, tool);
+  }
+  for (const writer of [null, { role: 'unattended' }]) {
+    // `merge_*` with its underscore dropped would match every one of these, on any server for the unattended session.
+    for (const tool of ['mergeissuelabels', 'mergeprojectlabels', 'mergeinitiativelabels', 'MergeIssueLabels', 'mergepullrequests', 'updatepullrequestreviewfinding', 'submitpullrequestreview']) {
+      for (const server of ['linear', 'codex_apps_linear', 'elsewhere']) assert.equal(linearJudge(writer, tool, ready, server), null, `${server} ${tool}`);
+    }
+    // A tool of another server that shares a ready call's name, such as GitHub's, has no `statusAction`.
+    assert.equal(linearJudge(writer, 'update_pull_request', { pullNumber: 7, title: 'x', state: 'open', draft: false }, 'github'), null);
+  }
+  for (const [tool, input] of [['mergepullrequest', {}], ['updatepullrequest', ready], ['managepullrequestautopilot', { action: 'engage' }]]) {
+    assert.equal(linearJudge(null, tool, input, 'elsewhere'), null, `attended, on a server no tracker is known on: ${tool}`);
   }
 });
 

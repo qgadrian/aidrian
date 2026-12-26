@@ -25,6 +25,7 @@ import { confineCheck } from '../plugins/aidrian/lib/project-confine.mjs';
 import { CLAIM_VAR, DEFAULT_KEYCHAIN_SERVICE, forgeToken, gitCredentialVars, handoffProblem, keychainToken, TOKEN_FILES, tokenFiles, tokenVars } from '../plugins/aidrian/lib/project-token.mjs';
 import { setupDocUrl } from '../plugins/aidrian/lib/project-setup-doc.mjs';
 import { markPending } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { DRIVER, FIXTURE_TOKEN, runFixture, STARTED } from './project-start-fixture.mjs';
 
 const SESSION_START = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-session-start.mjs');
@@ -541,7 +542,7 @@ test('the session environment file is made owner-only before anything is written
 });
 
 
-test('a hook that cannot write the token`s handoff record hands no marker, so the proof keeps waiting', { skip: process.getuid?.() === 0 }, (t) => {
+test('a hook that cannot write the token`s handoff record hands no marker, so the proof keeps waiting', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user` }, (t) => {
   const fx = runFixture(t);
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
   const claim = claimOf(fx);

@@ -18,6 +18,7 @@ import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { activeRuns, appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { ownAttemptFolder, projectRunActive } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { factReads, tally } from './git-call-log.mjs';
 import { DRIVER, OTHER, runFixture } from './project-start-fixture.mjs';
 
@@ -69,7 +70,7 @@ test('while a project run is under way, no subagent writes the main checkout\'s 
 });
 
 test('a folder of runs that cannot be listed reads as a run whose driver cannot be told', (t) => {
-  if (process.getuid?.() === 0) return t.skip('root lists any folder');
+  if (process.getuid?.() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root lists any folder`);
   const fx = plainProject(t);
   mkdirSync(runsFolder(fx.state), { recursive: true });
   chmodSync(runsFolder(fx.state), 0o000);

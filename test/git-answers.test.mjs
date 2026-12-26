@@ -15,8 +15,9 @@ import { resetGitStall, runGit, stubGitSpawn } from '../plugins/aidrian/lib/git.
 import { recordBlock } from '../plugins/aidrian/lib/hook-deny.mjs';
 import { noteDenial } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
-const POSIX = { skip: process.platform === 'win32' };
+const POSIX = { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
 // process-proof: the one place this file starts git, past everything lib/git.mjs keeps
 const real = (args, cwd, env = process.env) => spawnSync('git', args, { cwd, env, encoding: 'utf8' });
 const shown = ({ status, stdout, stderr }) => ({ status, stdout, stderr });
@@ -663,7 +664,7 @@ test('in a layout git reads in a way of its own, no answer outlives a change', P
       const made = folder(t, INIT);
       made.run([() => made.write('a.txt', 'a\n'), ['add', '.'], ['commit', '-q', '-m', 'one']]);
       const { make, at, asks, change, after, root = true } = layout({ ...made, meta: (file) => path.join(made.dir, '.git', file) });
-      if (!root && process.getuid() === 0) return t.skip('root enters every folder');
+      if (!root && process.getuid() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root enters every folder`);
       make();
       const before = ask(asks, at, { env: made.env }).answer;
       ask(asks, at, { env: made.env });

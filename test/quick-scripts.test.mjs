@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { SKIP_OFF, SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+
 const KNOWN = path.join(import.meta.dirname, '../scripts/known-scripts');
-const OFF = { skip: process.platform !== 'darwin' || process.env.AIDRIAN_TEST_SCRIPTS === 'real' };
+const OFF = { skip: process.env.AIDRIAN_TEST_SCRIPTS === 'real' ? `${SKIP_OFF}AIDRIAN_TEST_SCRIPTS=real`
+  : process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` };
 
 // Each test file is a process of its own, so the mask of the shell that runs it changes no mode here.
 process.umask(0o022);

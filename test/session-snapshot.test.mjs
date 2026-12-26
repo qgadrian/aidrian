@@ -13,6 +13,7 @@ import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { auditsSection, lessonsSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { cliCall } from './cli-call.mjs';
 import { commandCall } from './command-call.mjs';
@@ -29,6 +30,7 @@ const CPU_USED = path.join(ROOT, 'test/fixtures/cpu-used.mjs');
 const LIB = path.join(ROOT, 'plugins/aidrian/lib');
 const FIXTURES = path.join(ROOT, 'test/fixtures/transcripts');
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 const ID = 'snap-1';
 const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links'];
 // What a terminal must never receive: C0 but the line feed, DEL, and C1.
@@ -339,7 +341,7 @@ test('a session id that fails SESSION_ID writes nothing, and names handoff and p
   assert.deepEqual(readdirSync(env.temp), []);
 });
 
-test('a state folder inside the checkout gives no session folder, and no handoff, lessons, or audits section', { skip: !POSIX }, (t) => {
+test('a state folder inside the checkout gives no session folder, and no handoff, lessons, or audits section', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t, { config: { state: { dir: '.state' } } });
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -363,7 +365,7 @@ test('under mode off the level is quiet and the numbers stay', (t) => {
   assert.ok(handoff.ratio >= 2 && handoff.breakEven > 0, 'at the threshold');
 });
 
-test('a named pipe at the marker path or as the transcript leaves handoff null, in errors, without waiting', { skip: !POSIX }, (t) => {
+test('a named pipe at the marker path or as the transcript leaves handoff null, in errors, without waiting', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -380,7 +382,7 @@ test('a named pipe at the marker path or as the transcript leaves handoff null, 
   assert.ok(viaPipe.ms < 10_000 && viaMarker.ms < 10_000);
 });
 
-test('stopMarkerPath is the one marker path; the hook keeps no id pattern and renames over a symlink', { skip: !POSIX }, (t) => {
+test('stopMarkerPath is the one marker path; the hook keeps no id pattern and renames over a symlink', { skip: WITHOUT_POSIX }, (t) => {
   // In the hooks' counts folder of the state root, which only this user writes, never the shared temporary folder.
   assert.equal(stopMarkerPath('abc-1', { env: { XDG_STATE_HOME: '/state' } }), path.join('/state', 'aidrian', 'hook-counts', 'aidrian-session-length-abc-1'));
   for (const id of ['../x', 'a b', '', null, 'x'.repeat(129)]) assert.equal(stopMarkerPath(id), null);
@@ -432,7 +434,7 @@ test('lessons, decisions, and audits count what their readers give; a marker out
   }
 });
 
-test('a state folder below a folder every user may write gives no lessons or audits section', { skip: !POSIX }, async (t) => {
+test('a state folder below a folder every user may write gives no lessons or audits section', { skip: WITHOUT_POSIX }, async (t) => {
   const env = setup(t);
   const add = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n' });
   assert.equal(add.status, 0, add.stderr);
@@ -529,7 +531,7 @@ test('the merged-heads read names origin`s repository to gh, and starts no call 
   assert.deepEqual([none.run(['--session', ID]).json.errors, ghCalls(none.log)], [[], []], 'no origin');
 });
 
-test('the merged-heads cache is read under the Reads rule: a named pipe, a file past 1 MiB, or a symlink there is no cache', { skip: !POSIX }, (t) => {
+test('the merged-heads cache is read under the Reads rule: a named pipe, a file past 1 MiB, or a symlink there is no cache', { skip: WITHOUT_POSIX }, (t) => {
   for (const kind of ['pipe', 'large', 'symlink']) {
     const env = withWorktree(t);
     env.run(['--session', 'warm-up']);
@@ -586,7 +588,7 @@ test('a gh that ignores SIGTERM is killed at the deadline', (t) => {
   assert.ok(json.errors.includes('worktrees'), 'a read that failed with no cache is a failure');
 });
 
-test('a git that hangs only on the worktree list is stopped at git`s limit, and the unknown checkouts keep the state folder unread', { skip: !POSIX }, (t) => {
+test('a git that hangs only on the worktree list is stopped at git`s limit, and the unknown checkouts keep the state folder unread', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -605,7 +607,7 @@ test('a git that hangs only on the worktree list is stopped at git`s limit, and 
   assert.equal(existsSync(path.join(env.projectState(), 'sessions')), false, 'no session folder is made');
 });
 
-test('the state folder read is killed at git`s limit, even by a git that ignores SIGTERM', { skip: !POSIX }, (t) => {
+test('the state folder read is killed at git`s limit, even by a git that ignores SIGTERM', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t, { origin: 'https://github.com/acme/notes.git' });
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = path.join(env.base, 'stubborn');
@@ -617,7 +619,7 @@ test('the state folder read is killed at git`s limit, even by a git that ignores
   assert.ok(ms < 10_000, `${ms} ms`);
 });
 
-test('an origin read that fails keeps the owned count and names worktrees in errors; no origin is no failure', { skip: !POSIX }, (t) => {
+test('an origin read that fails keeps the owned count and names worktrees in errors; no origin is no failure', { skip: WITHOUT_POSIX }, (t) => {
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   // A read killed at git's limit, even by a git that ignores SIGTERM, and one that exits with an error of its own.
   for (const [kind, act] of [['timeout', "trap '' TERM; exec sleep 20"], ['exit', 'echo broken >&2; exit 1']]) {
@@ -700,7 +702,7 @@ test('displayText removes every hidden character and cuts by code point', () => 
   assert.equal(displayText('x'.repeat(2000), DISPLAY_CAPS.path).length, 1024);
 });
 
-test('a folder name holding control, bidi, zero-width, and tag characters reaches neither --json nor --line', { skip: !POSIX }, (t) => {
+test('a folder name holding control, bidi, zero-width, and tag characters reaches neither --json nor --line', { skip: WITHOUT_POSIX }, (t) => {
   const name = 'p\u001b]52;c;eA==\u0007\u001b[2J\u202e\u200f\u200b\ufeff\u{E0041}q';
   const env = setup(t, { name });
   const transcript = path.join(env.base, 'tr\u007fan\u009bscript.jsonl');
@@ -753,7 +755,7 @@ test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at t
   assert.equal(ghCalls(env.log).length, calls, 'the warm snapshot started no gh call');
 });
 
-test('with a git that never answers, the snapshot still exits 0 in time', { skip: !POSIX }, (t) => {
+test('with a git that never answers, the snapshot still exits 0 in time', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const bin = path.join(env.base, 'hang');
   mkdirSync(bin);
@@ -882,7 +884,7 @@ test('processes that start together on an expired cache start one refresh betwee
   assert.ok(answers.every((each) => each.stale === false || each.value[0] === 'old'), 'the others give the stored value, stale');
 });
 
-test('a state folder in any checkout of the repository gets no session folder: a nested project`s, or one in another worktree', { skip: !POSIX }, (t) => {
+test('a state folder in any checkout of the repository gets no session folder: a nested project`s, or one in another worktree', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -959,7 +961,7 @@ test('the merged-heads cache is bound to origin`s repository: once origin moves,
   assert.deepEqual(ghCalls(env.log).at(-1).slice(-2), ['--repo', 'github.com/acme/other']);
 });
 
-test('project discovery is killed at git`s limit, even by a git that ignores SIGTERM', { skip: !POSIX }, (t) => {
+test('project discovery is killed at git`s limit, even by a git that ignores SIGTERM', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = path.join(env.base, 'stubborn');
@@ -972,7 +974,7 @@ test('project discovery is killed at git`s limit, even by a git that ignores SIG
   assert.ok(json.errors.every((name) => SECTIONS.includes(name)));
 });
 
-test('a state folder every user may write gives no lessons or audits section, as it gives no session folder', { skip: !POSIX }, (t) => {
+test('a state folder every user may write gives no lessons or audits section, as it gives no session folder', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const state = env.projectState();
   mkdirSync(path.join(state, 'lessons'), { recursive: true });
@@ -990,7 +992,7 @@ test('a state folder every user may write gives no lessons or audits section, as
   assert.equal(existsSync(path.join(state, 'sessions', ID)), false);
 });
 
-test('a named pipe at the lesson inbox or the audits triage file fails that section alone, without waiting', { skip: !POSIX }, (t) => {
+test('a named pipe at the lesson inbox or the audits triage file fails that section alone, without waiting', { skip: WITHOUT_POSIX }, (t) => {
   for (const [file, name] of [['lessons/inbox.jsonl', 'lessons'], ['audits/triage.json', 'audits']]) {
     const env = setup(t);
     const at = path.join(env.projectState(), file);
@@ -1037,7 +1039,7 @@ const prNode = (number, fields = {}) => ({
 const PR_ROW = { forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Change 7', url: 'https://github.com/acme/notes/pull/7', isDraft: false, state: 'open',
   mergeable: true, reviewDecision: 'approved', unresolvedThreads: 0, checks: { passed: 2, failed: 0, pending: 0, skipped: 0 }, inherited: false };
 
-test('prs: a pushed and a created row of one pull request give one entry and 1 PR; three touched rows of one branch send one ref', { skip: !POSIX }, (t) => {
+test('prs: a pushed and a created row of one pull request give one entry and 1 PR; three touched rows of one branch send one ref', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[0]);
@@ -1065,7 +1067,7 @@ test('prs: a pushed and a created row of one pull request give one entry and 1 P
   assert.deepEqual(readdirSync(env.folder).filter((name) => name.endsWith('.tmp')), [], 'written by a temporary file and a rename');
 });
 
-test('prs on answers recorded from GitHub: one repository that does not resolve leaves the other rows and no error', { skip: !POSIX }, (t) => {
+test('prs on answers recorded from GitHub: one repository that does not resolve leaves the other rows and no error', { skip: WITHOUT_POSIX }, (t) => {
   const recorded = JSON.parse(readFileSync(path.join(ROOT, 'test/fixtures/forges/github/changes-state.json'), 'utf8'));
   const env = withLedger(t);
   env.ledger(recorded.refs.map(({ path: repo, number, branch }, index) => ledgerRow(env.dir, { kind: number === null ? 'pushed' : 'touched', path: repo, number, branch }, 50 - index)));
@@ -1083,7 +1085,7 @@ test('prs on answers recorded from GitHub: one repository that does not resolve 
   assert.match(reopened.run(['--session', ID, '--line']).stdout, /^PRs ✓\d ✗\d ⏳\d · a#15035, b#66655\n$/u, 'cli/cli sorts before nodejs/node');
 });
 
-test('prs: rows on gitlab.com or a made-up host show as unsupported, with no gh call, after the snapshot`s own checks', { skip: !POSIX }, (t) => {
+test('prs: rows on gitlab.com or a made-up host show as unsupported, with no gh call, after the snapshot`s own checks', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([
     ledgerRow(env.dir, { host: 'gitlab.com', number: 3 }, 1),
@@ -1099,7 +1101,7 @@ test('prs: rows on gitlab.com or a made-up host show as unsupported, with no gh 
   assert.equal(env.run(['--session', ID, '--line']).stdout, 'PRs ✓0 ✗0 ⏳0 · #3, +1\n');
 });
 
-test('prs: a forge title and check state holding control, bidi, zero-width, and tag characters reach neither --json nor --line', { skip: !POSIX }, (t) => {
+test('prs: a forge title and check state holding control, bidi, zero-width, and tag characters reach neither --json nor --line', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   const hostile = '\u001b]52;c;eA==\u0007\u001b[2J\u202e\u200f\u200b\u2060\ufeff\u{E0041}\u0085\u2028';
@@ -1115,7 +1117,7 @@ test('prs: a forge title and check state holding control, bidi, zero-width, and 
   }
 });
 
-test('prs: a cached row`s key the docs do not name, at the top or inside checks, never reaches --json', { skip: !POSIX }, (t) => {
+test('prs: a cached row`s key the docs do not name, at the top or inside checks, never reaches --json', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7) } } });
@@ -1131,7 +1133,7 @@ test('prs: a cached row`s key the docs do not name, at the top or inside checks,
   assert.ok(!stdout.includes('smuggled') && !/[\u202e\u009b]/u.test(stdout), 'neither key nor its text shows');
 });
 
-test('prs: a warm cache shows its rows only for refs the ledger still selects, stale when one has no answer, and 25 entries at most', { skip: !POSIX }, (t) => {
+test('prs: a warm cache shows its rows only for refs the ledger still selects, stale when one has no answer, and 25 entries at most', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   const numbered = [1, 2, 3, 4, 5].map((number) => ledgerRow(env.dir, { kind: 'created', number }, number));
   env.ledger(numbered);
@@ -1148,7 +1150,7 @@ test('prs: a warm cache shows its rows only for refs the ledger still selects, s
   assert.deepEqual(json.errors, []);
 });
 
-test('prs: a cache that answers none of the refs the ledger selects fails the section, inside the window and past a deadline', { skip: !POSIX }, (t) => {
+test('prs: a cache that answers none of the refs the ledger selects fails the section, inside the window and past a deadline', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 1 })]);
   env.answer({ data: { r0: { pullRequest: prNode(1) } } });
@@ -1163,7 +1165,7 @@ test('prs: a cache that answers none of the refs the ledger selects fails the se
   assert.deepEqual([late.prs, late.errors], [null, ['prs']], 'a refresh past the deadline');
 });
 
-test('prs: a cached url other than the one the adapter builds for the row shows as null', { skip: !POSIX }, (t) => {
+test('prs: a cached url other than the one the adapter builds for the row shows as null', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { url: 'https://github.com/Acme/Notes/pull/7', repository: { name: 'Notes', owner: { login: 'Acme' } } }) } } });
@@ -1181,7 +1183,7 @@ test('prs: a cached url other than the one the adapter builds for the row shows 
   assert.equal(env.calls().length, 1, 'each read the cache');
 });
 
-test('prs: results cache 60s; past the deadline the cached rows are stale, and with no cache the section fails; no row gives []', { skip: !POSIX }, (t) => {
+test('prs: results cache 60s; past the deadline the cached rows are stale, and with no cache the section fails; no row gives []', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7) } } });
@@ -1216,7 +1218,7 @@ test('prs: results cache 60s; past the deadline the cached rows are stale, and w
   assert.deepEqual([broken.prs, broken.errors], [[], []], 'an answer that does not parse keeps the cached value, stale');
 });
 
-test('prs: a named pipe at prs.jsonl fails the section, one at prs-cache.json is no cache, each without waiting', { skip: !POSIX }, (t) => {
+test('prs: a named pipe at prs.jsonl fails the section, one at prs-cache.json is no cache, each without waiting', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   spawnSync('mkfifo', [path.join(env.folder, 'prs.jsonl')]);
   const piped = env.run(['--session', ID]);
@@ -1233,7 +1235,7 @@ test('prs: a named pipe at prs.jsonl fails the section, one at prs-cache.json is
   assert.equal(lstatSync(cache).isFile(), true, 'replaced by the session`s own file');
 });
 
-test('prs: a symlinked prs.jsonl and a symlinked session folder receive no write', { skip: !POSIX }, (t) => {
+test('prs: a symlinked prs.jsonl and a symlinked session folder receive no write', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   const target = path.join(env.base, 'elsewhere.jsonl');
   writeFileSync(target, `${JSON.stringify(ledgerRow(env.dir, { kind: 'created', number: 7 }))}\n`, { mode: 0o600 });
@@ -1255,7 +1257,7 @@ test('prs: a symlinked prs.jsonl and a symlinked session folder receive no write
 // repository alone (lib/forges/github.mjs closesOf), so these nodes name one.
 const OWN_REPO = { name: 'notes', owner: { login: 'acme' } };
 
-test('tickets: a session on main that touched a pull request whose body says Fixes ABC-12 shows ABC-12, from the one forge call', { skip: !POSIX }, (t) => {
+test('tickets: a session on main that touched a pull request whose body says Fixes ABC-12 shows ABC-12, from the one forge call', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'touched', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { authorAssociation: 'MEMBER', bodyText: 'Fixes ABC-12', closingIssuesReferences: { nodes: [] } }) } } });
@@ -1275,7 +1277,7 @@ test('tickets: a session on main that touched a pull request whose body says Fix
   assert.deepEqual([again.tickets, again.ticket, again.errors, env.calls().length], [[], null, [], 1], 'no prefix: no key; inside the minute: the cache, and no second call');
 });
 
-test('tickets: pull requests for two issues show both, the newest pull request`s first', { skip: !POSIX }, (t) => {
+test('tickets: pull requests for two issues show both, the newest pull request`s first', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 }, 1), ledgerRow(env.dir, { kind: 'created', number: 8 }, 2)]);
   env.answer({ data: { r0: { pullRequest: prNode(8, { authorAssociation: 'MEMBER', bodyText: 'Closes ABC-15' }) }, r1: { pullRequest: prNode(7, { title: 'ABC-12: close the login gaps' }) } } });
@@ -1286,7 +1288,7 @@ test('tickets: pull requests for two issues show both, the newest pull request`s
   assert.deepEqual([json.errors, env.calls().length], [[], 1]);
 });
 
-test('tickets: past the deadline the branch`s key still shows, prs alone is in errors, and no second forge call starts', { skip: !POSIX }, (t) => {
+test('tickets: past the deadline the branch`s key still shows, prs alone is in errors, and no second forge call starts', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t, { branch: 'fix/42-login' });
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { title: 'ABC-12' }) } } });
@@ -1302,7 +1304,7 @@ test('tickets: past the deadline the branch`s key still shows, prs alone is in e
   assert.equal(env.spawns(), 2, 'the late snapshot started one forge call, and the tickets section none');
 });
 
-test('tickets: a closing reference of the forge gives #N; a key no prefix matches, and a #N in a title, give none', { skip: !POSIX }, (t) => {
+test('tickets: a closing reference of the forge gives #N; a key no prefix matches, and a #N in a title, give none', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t, { origin: 'https://github.com/acme/notes.git' });
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 }, 1), ledgerRow(env.dir, { kind: 'created', number: 8 }, 2)]);
   env.answer({ data: {
@@ -1314,7 +1316,7 @@ test('tickets: a closing reference of the forge gives #N; a key no prefix matche
   assert.equal(env.calls().filter(({ args }) => args.includes('graphql')).length, 1);
 });
 
-test('tickets: a pull request of another repository whose closing reference is #5 gives no key; one of origin`s repository gives its #12', { skip: !POSIX }, (t) => {
+test('tickets: a pull request of another repository whose closing reference is #5 gives no key; one of origin`s repository gives its #12', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t, { origin: 'https://github.com/acme/notes.git' });
   const other = { name: 'repo', owner: { login: 'other' } };
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 8 }, 1), ledgerRow(env.dir, { kind: 'touched', number: 7, path: 'other/repo' }, 2)]);
@@ -1346,7 +1348,7 @@ function inProcess(env, options) {
   }
 }
 
-test('tickets: the prs and tickets sections share one read of the change requests, one cache read a snapshot', { skip: !POSIX }, (t) => {
+test('tickets: the prs and tickets sections share one read of the change requests, one cache read a snapshot', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { title: 'ABC-12' }) } } });
@@ -1360,7 +1362,7 @@ test('tickets: the prs and tickets sections share one read of the change request
   assert.equal(env.calls().filter(({ args }) => args.includes('graphql')).length, 1);
 });
 
-test('tickets: a cached closes entry of another shape shows no key', { skip: !POSIX }, (t) => {
+test('tickets: a cached closes entry of another shape shows no key', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { authorAssociation: 'MEMBER', bodyText: 'Fixes ABC-12' }) } } });
@@ -1383,7 +1385,7 @@ function parentState(t, name) {
   return env;
 }
 
-test('a state.dir of ".." in a repository folder named lessons reads no inbox at the repository root', { skip: !POSIX }, async (t) => {
+test('a state.dir of ".." in a repository folder named lessons reads no inbox at the repository root', { skip: WITHOUT_POSIX }, async (t) => {
   const env = parentState(t, 'lessons');
   const add = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n' });
   assert.equal(add.status, 0, add.stderr);
@@ -1394,7 +1396,7 @@ test('a state.dir of ".." in a repository folder named lessons reads no inbox at
   assert.deepEqual(json.errors, ['lessons']);
 });
 
-test('a state.dir of ".." in a repository folder named audits reads no report in the work tree', { skip: !POSIX }, (t) => {
+test('a state.dir of ".." in a repository folder named audits reads no report in the work tree', { skip: WITHOUT_POSIX }, (t) => {
   const env = parentState(t, 'audits');
   writeFileSync(path.join(env.dir, 'front-desk-2026-06-01.md'), '## Findings\n\n### F1. polish: x\n');
   const { json, status } = env.run();
@@ -1403,7 +1405,7 @@ test('a state.dir of ".." in a repository folder named audits reads no report in
   assert.deepEqual(json.errors, ['audits']);
 });
 
-test('a state.dir of ".." in a repository folder named sessions makes no session folder in the work tree', { skip: !POSIX }, (t) => {
+test('a state.dir of ".." in a repository folder named sessions makes no session folder in the work tree', { skip: WITHOUT_POSIX }, (t) => {
   const env = parentState(t, 'sessions');
   // A 0700 checkout passes the sessions folder's own rule, so only the checkout check keeps the session folder out.
   chmodSync(env.dir, 0o700);
@@ -1414,7 +1416,7 @@ test('a state.dir of ".." in a repository folder named sessions makes no session
   assert.deepEqual(json.errors, ['prs', 'worktrees', 'links']);
 });
 
-test('lessons and audits read the state folder the context resolved, though its symlink is repointed after', { skip: !POSIX }, async (t) => {
+test('lessons and audits read the state folder the context resolved, though its symlink is repointed after', { skip: WITHOUT_POSIX }, async (t) => {
   const env = setup(t);
   const link = path.join(env.base, 'state-link');
   const [first, second] = ['first', 'second'].map((name) => path.join(env.base, name));

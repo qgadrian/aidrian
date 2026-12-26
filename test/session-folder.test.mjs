@@ -9,9 +9,11 @@ import test from 'node:test';
 import { stateRoot } from '../plugins/aidrian/lib/project.mjs';
 import { appendSessionFile, APPENDED_FILES, boundFolder, existingSessionFolder, heldFolder, readSessionFile, readSessionTail, reservationName, reserveSessionFile, SESSION_FILES, SESSION_RESERVATION, SESSION_TEMPORARY, sessionFolder, sessionFolderNames, sweepSessions, temporaryName, writeSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { cachedSessionUsage } from '../plugins/aidrian/lib/session-usage-cache.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX folder modes`;
 const NONE = { checkouts: [] };
 
 // A primary group no folder in these tests has, so a group-writable folder is in a shared group whatever the machine.
@@ -86,7 +88,7 @@ test('a sessions folder that is a symlink gets no write and no sweep', () => {
   assert.deepEqual(readdirSync(old), ['usage.json']);
 });
 
-test('a state folder every user may write gets no folder, no write, and no sweep', { skip: !POSIX }, () => {
+test('a state folder every user may write gets no folder, no write, and no sweep', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const old = oldFolder(sessions, 'old', 31);
   chmodSync(state, 0o777);
@@ -100,7 +102,7 @@ test('a state folder every user may write gets no folder, no write, and no sweep
   assert.deepEqual(readdirSync(fresh), []);
 });
 
-test('a state folder below one its group or other users may write gets no session folder, unless that one is sticky', { skip: !POSIX }, () => {
+test('a state folder below one its group or other users may write gets no session folder, unless that one is sticky', { skip: WITHOUT_POSIX }, () => {
   const open = path.join(scratch(), 'open');
   mkdirSync(open);
   const state = path.join(open, 'state');
@@ -151,7 +153,7 @@ function groupChain() {
   return { root, state };
 }
 
-test('a 0775 state folder and the one above it, in a user private group, get a session folder and its writes', { skip: !POSIX }, () => {
+test('a 0775 state folder and the one above it, in a user private group, get a session folder and its writes', { skip: WITHOUT_POSIX }, () => {
   const { root, state } = groupChain();
   const ids = { uid: process.getuid(), gid: process.getuid() };
   inGroup(root, ids.uid, () => {
@@ -163,7 +165,7 @@ test('a 0775 state folder and the one above it, in a user private group, get a s
   });
 });
 
-test('the same 0775 chain in a shared group gets no session folder, and nothing is made', { skip: !POSIX }, () => {
+test('the same 0775 chain in a shared group gets no session folder, and nothing is made', { skip: WITHOUT_POSIX }, () => {
   const { root, state } = groupChain();
   const uid = process.getuid();
   // The user's primary group, whose id is not the uid, so other users are in it.
@@ -179,7 +181,7 @@ test('the same 0775 chain in a shared group gets no session folder, and nothing 
   assert.equal(existsSync(path.dirname(missing)), false);
 });
 
-test('a group-writable state folder never yields a session folder that boundFolder refuses', { skip: !POSIX }, () => {
+test('a group-writable state folder never yields a session folder that boundFolder refuses', { skip: WITHOUT_POSIX }, () => {
   const { root, state } = groupChain();
   // The state folder alone: the check before a session folder is made then reads no group-writable folder above it.
   chmodSync(path.dirname(state), 0o700);
@@ -191,7 +193,7 @@ test('a group-writable state folder never yields a session folder that boundFold
   });
 });
 
-test('a folder that is a symlink fails heldFolder, even to a folder that passes it', { skip: !POSIX }, () => {
+test('a folder that is a symlink fails heldFolder, even to a folder that passes it', { skip: WITHOUT_POSIX }, () => {
   const root = scratch();
   const target = path.join(root, 'target');
   mkdirSync(target, { mode: 0o700 });
@@ -201,7 +203,7 @@ test('a folder that is a symlink fails heldFolder, even to a folder that passes 
   assert.equal(heldFolder(path.join(root, 'link')), false);
 });
 
-test('a session or sessions folder any other user may read or write gives no folder', { skip: !POSIX }, () => {
+test('a session or sessions folder any other user may read or write gives no folder', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const folder = sessionFolder(state, 'abc', NONE);
   for (const mode of [0o777, 0o770, 0o755]) {
@@ -232,7 +234,7 @@ test('creating a folder sweeps session folders untouched for 30 days, deleting o
   assert.deepEqual(readdirSync(touched).sort(), ['prs.jsonl', 'usage.json']);
 });
 
-test('the sweep leaves an old session folder any other user may write in place, files included', { skip: !POSIX }, () => {
+test('the sweep leaves an old session folder any other user may write in place, files included', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const loose = oldFolder(sessions, 'loose', 31);
   chmodSync(loose, 0o777);
@@ -295,7 +297,7 @@ test('a state folder inside a checkout that is not there yet gets no folder, and
   assert.equal(existsSync(state), false);
 });
 
-test('a session file is not written into a folder another user may read, or through a symlinked folder', { skip: !POSIX }, () => {
+test('a session file is not written into a folder another user may read, or through a symlinked folder', { skip: WITHOUT_POSIX }, () => {
   const root = scratch();
   const open = path.join(root, 'open');
   mkdirSync(open, { mode: 0o755 });
@@ -311,7 +313,7 @@ test('a session file is not written into a folder another user may read, or thro
   assert.equal(writeSessionFile(path.join(root, 'missing'), 'usage.json', '{}'), null);
 });
 
-test('once a folder above a session folder is swapped for a symlink, its files are neither written, appended, reserved, read, nor swept there', { skip: !POSIX }, () => {
+test('once a folder above a session folder is swapped for a symlink, its files are neither written, appended, reserved, read, nor swept there', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const folder = sessionFolder(state, 'abc', NONE);
   assert.ok(writeSessionFile(folder, 'usage.json', 'mine\n'));
@@ -388,7 +390,7 @@ test('a reservation from an earlier window, as a killed process leaves, blocks n
   assert.deepEqual(readdirSync(folder), [reservationName(name, Math.floor((now - WINDOW) / WINDOW))], 'nobody but its creator removes it');
 });
 
-test('a symlink at the reservation is never followed or removed', { skip: !POSIX }, () => {
+test('a symlink at the reservation is never followed or removed', { skip: WITHOUT_POSIX }, () => {
   const root = scratch();
   const folder = sessionFolder(path.join(root, 'state'), 'abc', NONE);
   const name = 'merged-heads-cache.json';
@@ -402,7 +404,7 @@ test('a symlink at the reservation is never followed or removed', { skip: !POSIX
   assert.equal(readFileSync(target, 'utf8'), 'keep');
 });
 
-test('the sweep deletes a reservation only when it is a regular file', { skip: !POSIX }, () => {
+test('the sweep deletes a reservation only when it is a regular file', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const old = oldFolder(sessions, 'old', 31, []);
   const linked = path.join(old, reservationName('usage.json', 1));
@@ -414,7 +416,7 @@ test('the sweep deletes a reservation only when it is a regular file', { skip: !
   assert.equal(lstatSync(linked).isSymbolicLink(), true);
 });
 
-test('appendSessionFile appends the ledger and the check-run record in place, within its cap, and nothing else', { skip: !POSIX }, () => {
+test('appendSessionFile appends the ledger and the check-run record in place, within its cap, and nothing else', { skip: WITHOUT_POSIX }, () => {
   const { state } = stateWithSessions();
   const folder = sessionFolder(state, 'appender', NONE);
   assert.deepEqual(APPENDED_FILES, ['prs.jsonl', 'links.jsonl', 'checks.jsonl']);
@@ -432,7 +434,7 @@ test('appendSessionFile appends the ledger and the check-run record in place, wi
   assert.equal(existsSync(path.join(folder, 'usage.json')), false);
 });
 
-test('appendSessionFile writes nothing in a symlinked or group-readable folder', { skip: !POSIX }, () => {
+test('appendSessionFile writes nothing in a symlinked or group-readable folder', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const target = path.join(scratch(), 'target');
   mkdirSync(target, { mode: 0o700 });
@@ -447,7 +449,7 @@ test('appendSessionFile writes nothing in a symlinked or group-readable folder',
   assert.equal(sessionFolder(state, 'fine', NONE) !== null, true);
 });
 
-test('readSessionTail reads the ledger no-follow: missing is empty, any size is its tail, and a link or a shared file is refused', { skip: !POSIX }, () => {
+test('readSessionTail reads the ledger no-follow: missing is empty, any size is its tail, and a link or a shared file is refused', { skip: WITHOUT_POSIX }, () => {
   const { state } = stateWithSessions();
   const folder = sessionFolder(state, 'reader', NONE);
   const file = path.join(folder, 'prs.jsonl');
@@ -472,7 +474,7 @@ test('readSessionTail reads the ledger no-follow: missing is empty, any size is 
   assert.equal(tail(), null, 'no regular file');
 });
 
-test('existingSessionFolder finds a folder without creating or sweeping one', { skip: !POSIX }, () => {
+test('existingSessionFolder finds a folder without creating or sweeping one', { skip: WITHOUT_POSIX }, () => {
   const { state, sessions } = stateWithSessions();
   const old = oldFolder(sessions, 'old-1', 40);
   assert.deepEqual(existingSessionFolder(state, 'gone-1', NONE), { folder: null, refused: false }, 'a missing folder');
@@ -497,7 +499,7 @@ test('existingSessionFolder finds a folder without creating or sweeping one', { 
   assert.equal(existsSync(old), true, 'still not swept');
 });
 
-test('existingSessionFolder and sessionFolderNames refuse a symlinked sessions folder and a state folder inside a checkout', { skip: !POSIX }, () => {
+test('existingSessionFolder and sessionFolderNames refuse a symlinked sessions folder and a state folder inside a checkout', { skip: WITHOUT_POSIX }, () => {
   const base = scratch();
   const real = path.join(base, 'real-sessions');
   mkdirSync(path.join(real, 'one-1'), { recursive: true, mode: 0o700 });
@@ -520,7 +522,7 @@ test('existingSessionFolder and sessionFolderNames refuse a symlinked sessions f
   assert.deepEqual(sessionFolderNames(fresh.state, NONE), ['file-1'], 'names that pass SESSION_ID alone');
 });
 
-test('links.jsonl is a session file appended in place: written, appended, and swept, and a name off the lists is still refused', { skip: !POSIX }, () => {
+test('links.jsonl is a session file appended in place: written, appended, and swept, and a name off the lists is still refused', { skip: WITHOUT_POSIX }, () => {
   assert.ok(SESSION_FILES.includes('links.jsonl') && APPENDED_FILES.includes('links.jsonl'));
   const { state, sessions } = stateWithSessions();
   const folder = sessionFolder(state, 'links-1', NONE);

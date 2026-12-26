@@ -13,6 +13,7 @@ import test from 'node:test';
 
 import { CLEAR_STEP, CLEAR_WAIT, deliverCleared, takeCleared } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { arm, MARKER_CAP, openStore, promote, readArmed } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const HOUR = 60 * 60 * 1000;
 
@@ -52,7 +53,7 @@ test('a clock set back while it waits does not stretch the wait past CLEAR_WAIT 
 });
 
 test('a store folder that cannot be listed refuses, and never reads as a store with no continuation', async (t) => {
-  if (process.getuid?.() === 0) return t.skip('root lists every folder');
+  if (process.getuid?.() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root lists every folder`);
   const { store, marker } = setup(t);
   arm(store, marker);
   promote(store, 'old', { hostPid: process.pid });

@@ -18,6 +18,7 @@ import { foldCase, globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { isolate } from '../plugins/aidrian/lib/review/env.mjs';
 import { dropPending, markDriver, markPending, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 
 // The hooks this file runs record their blocks in the state folder; keep those rows out of the real one.
@@ -426,7 +427,7 @@ test('a PowerShell glob reaches a link below it through any letter case of its f
   const dir = project(t);
   const upper = path.join(path.dirname(dir), 'WEBAPP');
   if (!existsSync(upper)) {
-    t.skip('this disk keeps letter cases apart, so WEBAPP is another folder');
+    t.skip(`${SKIP_REQUIRES}a disk that folds letter case, so WEBAPP is another folder`);
     return;
   }
   mkdirSync(path.join(dir, 'node_modules/p1'), { recursive: true });

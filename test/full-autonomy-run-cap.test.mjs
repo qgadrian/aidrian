@@ -11,11 +11,12 @@ import test from 'node:test';
 
 import { MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { runFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { begin, gate, openRun, PR } from './full-autonomy-run-fixture.mjs';
 import { capped, filing, finding } from './round-cap-filed-fixture.mjs';
 
 test('a confined issue session merges past the round cap on a filed finding, until the machine turns full autonomy off', (t) => {
-  if (process.getuid?.() === 0) return t.skip('root reads a folder whatever its mode');
+  if (process.getuid?.() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
   const fx = openRun(t, { branch: 'feat/eng-1-export', files: ['src/export.js'] });
   const { entry, issue: filed, comment } = filing({ repo: 'acme/widgets', pr: PR, ids: ['R2-1'] });
   fx.forge.trails[PR].comments.push(comment);

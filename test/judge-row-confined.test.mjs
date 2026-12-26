@@ -20,6 +20,7 @@ import { FORGE_DEADLINE_MS, readJudgeMark, writeJudgeRow } from '../plugins/aidr
 import { validateSnapshot } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { WORK_FOLDERS } from '../plugins/aidrian/lib/unattended-write.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 import { card, HEAD, repo } from './merge-trust-fixture.mjs';
 import { acceptAll, COMMENT, fileResiduals, JUDGE, received, tableAccepted } from './residual-filed-fixture.mjs';
@@ -34,7 +35,7 @@ const DRIVER = 'abcd1234-0000-4000-8000-00000000d001';
 const ON = () => ({ on: true, why: 'the test turns it on' });
 const RESIDUAL = { flags: [], agent: 'aidrian:product-manager', judge: JUDGE, accept: acceptAll };
 const SECURE = { flags: ['--security'], agent: 'aidrian:security-engineer', judge: SECURITY_JUDGE, accept: acceptable, issue: SECURITY_ISSUE };
-const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads and writes a file whatever its mode'), true);
+const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip(`${SKIP_REQUIRES}a non-root user, since root reads and writes a file whatever its mode`), true);
 
 // Before each git call in an attempt's clone, the plugin reads the clone's own config with git (attempt-clone.mjs
 // cloneConfigProblem). No test here changes one, so git answers each such read once, within the file's child-process budget.

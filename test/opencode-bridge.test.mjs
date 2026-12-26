@@ -46,11 +46,13 @@ import { createEmbeddedPlugin } from '../plugins/aidrian/opencode/embedded.mjs';
 
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { hookCall } from './hook-call.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(REPO, 'plugins/aidrian');
 const HOOK = path.join(PLUGIN, 'scripts/hook-bash-post.mjs');
+const WITHOUT_POSIX = process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform`;
 const BIN = path.join(PLUGIN, 'bin');
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-opencode-bridge-')));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -1998,7 +2000,7 @@ function fakeGh(bin) {
   chmodSync(path.join(bin, 'gh'), 0o755);
 }
 
-test('end to end: a removed folder skips its call, and a completed gh pr create files pull request 12 under the root session', { skip: process.platform === 'win32' }, async () => {
+test('end to end: a removed folder skips its call, and a completed gh pr create files pull request 12 under the root session', { skip: WITHOUT_POSIX }, async () => {
   const project = checkout('e2e', { origin: 'git@github.com:acme/widgets.git' });
   const gone = path.join(ROOT, 'e2e-removed');
   mkdirSync(gone);
@@ -2086,7 +2088,7 @@ async function fakeBlocking(context) {
   return { ...made, fire: (event) => context.hooks['execute.before'](event) };
 }
 
-test('a blocking route skips no call for a reason its input controls: each is sent as the plain call is, from the session`s folder', { skip: process.platform === 'win32' }, async () => {
+test('a blocking route skips no call for a reason its input controls: each is sent as the plain call is, from the session`s folder', { skip: WITHOUT_POSIX }, async () => {
   const repo = GUARDED;
   const gone = path.join(repo, 'src', 'gone');
   mkdirSync(gone);
@@ -2121,7 +2123,7 @@ test('a blocking route skips no call for a reason its input controls: each is se
   assert.deepEqual(sent(failing.calls[0]), { ...plain, agent_id: 'ses_main' });
 });
 
-test('a guarded shell call carries when its root session was created, a child`s call too, and one whose root is not read carries none', { skip: process.platform === 'win32' }, async () => {
+test('a guarded shell call carries when its root session was created, a child`s call too, and one whose root is not read carries none', { skip: WITHOUT_POSIX }, async () => {
   const location = { directory: GUARDED };
   const sessions = { ses_main: { location, time: { created: 1_700_000_000_000 } }, ses_kid: { location, time: { created: 1_700_000_100_000 }, parentID: 'ses_main', agent: 'general' } };
   const mark = async (fields, all = sessions) => {
@@ -2135,7 +2137,7 @@ test('a guarded shell call carries when its root session was created, a child`s 
   assert.equal(await mark({}, { ses_main: { location } }), undefined);
 });
 
-test('the merge guard refuses gh pr merge on what a blocking route sends, from each folder a payload names, the call rejects with its stderr, and the trace keeps none of it', { skip: process.platform === 'win32' }, async () => {
+test('the merge guard refuses gh pr merge on what a blocking route sends, from each folder a payload names, the call rejects with its stderr, and the trace keeps none of it', { skip: WITHOUT_POSIX }, async () => {
   const repo = GUARDED;
   const trace = path.join(ROOT, 'trace-blocking.jsonl');
   const context = fakeContext({ sessions: { ses_main: { location: { directory: repo } } } });
@@ -2155,7 +2157,7 @@ test('the merge guard refuses gh pr merge on what a blocking route sends, from e
   assert.deepEqual(traceLines(trace).filter((line) => line.step !== 'setup').map(({ step, script, status }) => [step, script, status]), Array(2).fill([['run', 'hook-bash.mjs', 2], ['refuse', undefined, 'hook']]).flat());
 });
 
-test('a relative workdir that climbs from a worktree into the main checkout gets a commit refused there', { skip: process.platform === 'win32' }, async () => {
+test('a relative workdir that climbs from a worktree into the main checkout gets a commit refused there', { skip: WITHOUT_POSIX }, async () => {
   const repo = GUARDED;
   const worktree = path.join(repo, 'wt/task');
   const context = fakeContext({ sessions: { ses_main: { location: { directory: worktree } } } });
@@ -3053,7 +3055,7 @@ test('opt-in SubagentStop routes a verified child idle, with correction state pe
   }
 });
 
-test('concurrent roots without a client keep Stop samples, reminders and send-backs separate', { skip: process.platform === 'win32' }, async (t) => {
+test('concurrent roots without a client keep Stop samples, reminders and send-backs separate', { skip: WITHOUT_POSIX }, async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const directory = guardedCheckout('isolated-stop');
   writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
@@ -3147,7 +3149,7 @@ test('stop_hook_active: false on a turn`s first idle, true after a send-back the
   assert.deepEqual(traceLines(unreadTrace).map(({ at, ...rest }) => rest), [{ step: 'setup', status: 3 }, { step: 'skip', script: 'hook-stop.mjs', status: 'subagent' }]);
 });
 
-test('an idle whose last message announces work sends the session back with the announce check`s reason, and the idle after it sends nothing', { skip: process.platform === 'win32' }, async () => {
+test('an idle whose last message announces work sends the session back with the announce check`s reason, and the idle after it sends nothing', { skip: WITHOUT_POSIX }, async () => {
   const stalled = 'The decisions are settled.\n\nNext, OpenCode writes the plan file. Starting now unless the Human says otherwise.';
   const context = fakeContext({ sessions: { ses_main: { location: { directory: GUARDED } } }, messages: { ses_main: [{ type: 'assistant', content: [{ type: 'text', text: stalled }] }] } });
   const results = [];
@@ -3230,7 +3232,7 @@ test('embedded entry limits the reader to root usage and keeps the ordinary entr
   assert.equal(stops[4].context_sample.tokens, 12000);
 });
 
-test('root idle without a client re-arms the real token reminder after compaction', { skip: process.platform === 'win32' }, async () => {
+test('root idle without a client re-arms the real token reminder after compaction', { skip: WITHOUT_POSIX }, async () => {
   const directory = guardedCheckout('sample-stop');
   writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
   const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
@@ -3253,7 +3255,7 @@ test('root idle without a client re-arms the real token reminder after compactio
   assert.equal(context.synthetics.length, 2);
 });
 
-test('root idle sends only usage lines to the real Stop reminder and skips the send-back idle', { skip: process.platform === 'win32' }, async () => {
+test('root idle sends only usage lines to the real Stop reminder and skips the send-back idle', { skip: WITHOUT_POSIX }, async () => {
   const directory = guardedCheckout('usage-stop');
   writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
   const context = fakeContext({ sessions: { ses_usage: { location: { directory } } } });

@@ -13,6 +13,7 @@ import { belowTopProblem } from '../plugins/aidrian/lib/project-start.mjs';
 import { initRun, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markPending } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { usageLines } from '../plugins/aidrian/lib/usage.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 import { recordIssue } from './project-start-fixture.mjs';
 
@@ -789,7 +790,7 @@ test('decisions list survives a broken index and a doc it cannot read, and says 
   assert.match(broken.problems[0].problem, /20-broken\.json/u);
 });
 
-test('decisions list says so when a doc cannot be read', { skip: process.getuid?.() === 0 ? 'root reads every file' : false }, async (t) => {
+test('decisions list says so when a doc cannot be read', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root reads every file` }, async (t) => {
   const dir = decisionDocs(t, { 'a.md': `Rule.\n${decided()}\n`, 'locked.md': 'secret\n' });
   const locked = path.join(dir, 'docs/locked.md');
   chmodSync(locked, 0o000);

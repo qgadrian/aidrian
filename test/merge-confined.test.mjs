@@ -11,6 +11,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { heldElsewhere } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markFolder, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { DELIVERS, HEAD, cliForge, configOf, forged, repo } from './merge-trust-fixture.mjs';
 import { DRIVER, ISSUES } from './project-start-fixture.mjs';
 
@@ -76,7 +77,7 @@ function confinedSession(t) {
   const context = () => runClosingContext(session, { home });
   return { ...r, session, home, folder, work, state, build, mark, denied, gate, held, context };
 }
-const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip('root reads a folder whatever its mode'), true);
+const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`), true);
 
 
 

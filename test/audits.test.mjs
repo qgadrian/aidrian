@@ -9,6 +9,7 @@ import test from 'node:test';
 
 import { parseReport } from '../plugins/aidrian/lib/audit-import.mjs';
 import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, trackerReportTitle, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -390,7 +391,7 @@ test('the start line is empty without audits, and never throws on a broken folde
   assert.equal(auditNudge(dir), 'Audit inbox: 1 untriaged finding in 1 report. `aidrian audits list` shows report status.', 'an invalid sidecar counts its prose');
 });
 
-test('a triage record in a folder that cannot be searched throws, and never reads as no record', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
+test('a triage record in a folder that cannot be searched throws, and never reads as no record', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-audits-'));
   t.after(() => {
     chmodSync(dir, 0o700);

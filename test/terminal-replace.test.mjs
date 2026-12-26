@@ -23,6 +23,7 @@ import { liftAttended, markUnattended } from '../plugins/aidrian/lib/unattended-
 import { TEST_HOME } from './fixtures/test-home.mjs';
 import { shellInit } from '../plugins/aidrian/lib/shell-init.mjs';
 import { END_DELAY, endAfterTurn, endHost, NAME_BYTES, NEXT_WINDOW, readFollows, terminalFolder, typedSince, writeNext } from '../plugins/aidrian/lib/terminal-replace.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
@@ -39,6 +40,9 @@ const ATTACHED = psAll(['1 0 launchd', '4242 900 -zsh', '5000 4242 claude', '600
 const ZSH = spawnSync('zsh', ['-f', '-c', 'exit 0']).status === 0;
 const BASH = spawnSync('bash', ['--norc', '--noprofile', '-c', 'exit 0']).status === 0;
 const SHELL_ARGS = { zsh: ['-f', '-c'], bash: ['--norc', '--noprofile', '-c'] };
+const WITHOUT_POSIX = process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform`;
+const WITHOUT_ZSH = !ZSH && `${SKIP_REQUIRES}zsh`;
+const WITHOUT_BASH = !BASH && `${SKIP_REQUIRES}bash`;
 
 function folder(t, prefix) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -152,7 +156,7 @@ test('the helper signals the host process only while it is still the one the she
   assert.deepEqual(await withTimeout(exited, 5000), { code: null, signal: 'SIGTERM' });
 });
 
-test('the Stop hook ends the session its gate asked to end, after the turn, and leaves the shell its record', { skip: process.platform === 'win32' }, async (t) => {
+test('the Stop hook ends the session its gate asked to end, after the turn, and leaves the shell its record', { skip: WITHOUT_POSIX }, async (t) => {
   const dir = folder(t, 'aidrian-stop-');
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
@@ -179,7 +183,7 @@ test('the Stop hook ends the session its gate asked to end, after the turn, and 
   assert.equal(takeEnding(store, SESSION), null, 'the request is taken');
 });
 
-test('a stop that ends the session skips the session-length reminder, though the session is long enough for one', { skip: process.platform === 'win32' }, async (t) => {
+test('a stop that ends the session skips the session-length reminder, though the session is long enough for one', { skip: WITHOUT_POSIX }, async (t) => {
   const dir = folder(t, 'aidrian-stop-long-');
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { mode: 'ask' } } }));
@@ -244,13 +248,13 @@ function inShell(t, { shell = 'zsh', next = null, chain = {}, script = 'claude -
 
 const later = () => Math.floor(Date.now() / 1000) + 60;
 
-test('the shell function runs the program with the shell\'s pid, keeps its exit code, and opens nothing with no record', { skip: !ZSH }, (t) => {
+test('the shell function runs the program with the shell\'s pid, keeps its exit code, and opens nothing with no record', { skip: WITHOUT_ZSH }, (t) => {
   const { result, shell, calls } = inShell(t);
   assert.match(result.stdout, /rc=143$/mu);
   assert.deepEqual(calls, [`${shell} --resume x`]);
 });
 
-test('the shell function opens the session a fresh record names, deletes the record, and follows the next hop too', { skip: !ZSH }, (t) => {
+test('the shell function opens the session a fresh record names, deletes the record, and follows the next hop too', { skip: WITHOUT_ZSH }, (t) => {
   const once = inShell(t, { next: `abcd1234 ${later()}` });
   assert.deepEqual(once.calls, [`${once.shell} --resume x`, `${once.shell} attach abcd1234`]);
   assert.match(once.result.stdout, /rc=5$/mu, 'the exit code of the last program it ran');
@@ -260,7 +264,7 @@ test('the shell function opens the session a fresh record names, deletes the rec
   assert.deepEqual(twice.calls.slice(1), [`${twice.shell} attach first-id`, `${twice.shell} attach second-id`]);
 });
 
-test('the shell function runs nothing but a plain id from a fresh record of its own', { skip: !ZSH }, (t) => {
+test('the shell function runs nothing but a plain id from a fresh record of its own', { skip: WITHOUT_ZSH }, (t) => {
   for (const next of [`ab;true ${later()}`, `$(id) ${later()}`, `abcd1234 ${Math.floor(Date.now() / 1000) - 5}`, 'abcd1234 soon', 'abc 9999999999', `-rf ${later()}`]) {
     const { result, shell, calls, record } = inShell(t, { next });
     assert.deepEqual(calls, [`${shell} --resume x`], next);
@@ -303,7 +307,7 @@ test('aidrian shell-init refuses --wrap without --install, and writes nothing', 
   assert.deepEqual(readdirSync(home), [], 'no startup file written');
 });
 
-test('in bash the shell function follows a fresh record and keeps the exit code without one', { skip: !BASH }, (t) => {
+test('in bash the shell function follows a fresh record and keeps the exit code without one', { skip: WITHOUT_BASH }, (t) => {
   const none = inShell(t, { shell: 'bash' });
   assert.deepEqual(none.calls, [`${none.shell} --resume x`]);
   assert.match(none.result.stdout, /rc=143$/mu);
@@ -588,7 +592,7 @@ test('a shell record that opened a session by a name says which shell shows it, 
   assert.deepEqual(readFollows(BG_SESSION, { env, now, named: () => true }), { shell: 4242, id: BG_SESSION }, 'NAME_BYTES bytes');
 });
 
-test('the shell function records the session it opens by a plain id, typed or from a record, while that program runs', { skip: !ZSH }, (t) => {
+test('the shell function records the session it opens by a plain id, typed or from a record, while that program runs', { skip: WITHOUT_ZSH }, (t) => {
   for (const shell of ['zsh', ...(BASH ? ['bash'] : [])]) {
     const typed = inShell(t, { shell, script: 'claude attach abcd1234; echo rc=$?' });
     assert.deepEqual(typed.calls, [`${typed.shell} attach abcd1234`], `${shell}: typed`);
@@ -624,7 +628,7 @@ test('the shell function records the session it opens by a plain id, typed or fr
   }
 });
 
-test('the shell function records a session it opens by a name, as the hex of its bytes, under set -eu too', { skip: !ZSH }, (t) => {
+test('the shell function records a session it opens by a name, as the hex of its bytes, under set -eu too', { skip: WITHOUT_ZSH }, (t) => {
   const hex = (text) => `~${Buffer.from(text, 'utf8').toString('hex')}`;
   for (const shell of ['zsh', ...(BASH ? ['bash'] : [])]) {
     // NAME_BYTES bytes in half as many characters: the cap counts bytes.
@@ -785,7 +789,7 @@ test('Claude Code\'s adapter says a name opens a session only when it is its who
   assert.equal(typeof claudeCode.capabilities.handoffContinue.replaceTerminal.nameMatcher, 'function', 'the adapter declares it');
 });
 
-test('the Stop hook of a background session the terminal follows stops that session itself, and leaves the shell its record', { skip: process.platform === 'win32' }, async (t) => {
+test('the Stop hook of a background session the terminal follows stops that session itself, and leaves the shell its record', { skip: WITHOUT_POSIX }, async (t) => {
   const dir = folder(t, 'aidrian-stop-bg-');
   spawnSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
   mkdirSync(path.join(dir, '.aidrian'));
@@ -811,7 +815,7 @@ test('the Stop hook of a background session the terminal follows stops that sess
   assert.equal(readFileSync(log, 'utf8'), 'stop abcd1234\n');
 });
 
-test('the Stop hook of a background session no terminal follows stops that session, and writes no shell record', { skip: process.platform === 'win32' }, async (t) => {
+test('the Stop hook of a background session no terminal follows stops that session, and writes no shell record', { skip: WITHOUT_POSIX }, async (t) => {
   const dir = folder(t, 'aidrian-stop-alone-');
   spawnSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
   mkdirSync(path.join(dir, '.aidrian'));
@@ -836,7 +840,7 @@ test('the Stop hook of a background session no terminal follows stops that sessi
   assert.equal(readFileSync(log, 'utf8'), 'stop abcd1234\n');
 });
 
-test('a stop the hand-back check sends back ends nothing and keeps the request; the stop after it ends the session', { skip: process.platform === 'win32' }, async (t) => {
+test('a stop the hand-back check sends back ends nothing and keeps the request; the stop after it ends the session', { skip: WITHOUT_POSIX }, async (t) => {
   const dir = folder(t, 'aidrian-stop-back-');
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: 'Adrian', ai: 'HAL9K' } }));

@@ -15,6 +15,7 @@ import * as githubCalls from '../plugins/aidrian/lib/rules/github/session-calls.
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { appendLedger, LEDGER_MAX_BYTES, ledgerRows, MAX_FOLDERS, MAX_ROWS, OUTPUT_TAIL, outputTail, remoteRepos } from '../plugins/aidrian/lib/session-prs.mjs';
 import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -25,6 +26,7 @@ const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-bash-post-'))
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 const STATE = path.join(ROOT, 'state');
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 
 // Git and the hook see only this environment: Claude Code's marker, and no git variable of the running checkout.
 const ENV = { PATH: process.env.PATH, HOME: ROOT, XDG_STATE_HOME: STATE, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', CLAUDECODE: '1' };
@@ -317,7 +319,7 @@ test('a state folder inside another checkout of the repository, such as a linked
   assert.equal(existsSync(path.join(tree, '.state')), false, 'nothing is written in the other worktree');
 });
 
-test('the session folder is 0700 and prs.jsonl 0600, appended line by line', { skip: !POSIX }, async () => {
+test('the session folder is 0700 and prs.jsonl 0600, appended line by line', { skip: WITHOUT_POSIX }, async () => {
   const session = nextSession();
   await runHook(payload('gh pr view feat/a', { session }));
   await runHook(payload('gh pr view feat/b', { session }));
@@ -343,7 +345,7 @@ function outsideFile(name) {
   return file;
 }
 
-test('a hard link at prs.jsonl receives no write: one link is required', { skip: !POSIX }, async () => {
+test('a hard link at prs.jsonl receives no write: one link is required', { skip: WITHOUT_POSIX }, async () => {
   const outside = outsideFile('outside-hard.txt');
   const session = nextSession();
   const folder = await ownFolder(session);
@@ -353,7 +355,7 @@ test('a hard link at prs.jsonl receives no write: one link is required', { skip:
   assert.equal(readFileSync(outside, 'utf8'), 'kept\n');
 });
 
-test('a symlink at prs.jsonl receives no write: the ledger opens no-follow', { skip: !POSIX }, async () => {
+test('a symlink at prs.jsonl receives no write: the ledger opens no-follow', { skip: WITHOUT_POSIX }, async () => {
   const outside = outsideFile('outside-symlink.txt');
   const session = nextSession();
   const folder = await ownFolder(session);
@@ -364,7 +366,7 @@ test('a symlink at prs.jsonl receives no write: the ledger opens no-follow', { s
   assert.equal(statSync(outside).nlink, 1);
 });
 
-test('a ledger another user may read receives no write: it must be 0600', { skip: !POSIX }, async () => {
+test('a ledger another user may read receives no write: it must be 0600', { skip: WITHOUT_POSIX }, async () => {
   const session = nextSession();
   const folder = await ownFolder(session);
   const file = path.join(folder, 'prs.jsonl');
@@ -374,7 +376,7 @@ test('a ledger another user may read receives no write: it must be 0600', { skip
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
-test('a symlinked session folder receives no write', { skip: !POSIX }, async () => {
+test('a symlinked session folder receives no write', { skip: WITHOUT_POSIX }, async () => {
   const folder = await ownFolder(nextSession());
   const moved = nextSession();
   const target = path.join(ROOT, 'elsewhere');
@@ -385,7 +387,7 @@ test('a symlinked session folder receives no write', { skip: !POSIX }, async () 
   assert.ok(lstatSync(path.join(path.dirname(folder), moved)).isSymbolicLink());
 });
 
-test('a ledger at its cap is compacted, so the newest row shows and the file stays within the cap', { skip: !POSIX }, async () => {
+test('a ledger at its cap is compacted, so the newest row shows and the file stays within the cap', { skip: WITHOUT_POSIX }, async () => {
   const session = nextSession();
   const file = path.join(await ownFolder(session), 'prs.jsonl');
   appendFileSync(file, `${' '.repeat(LEDGER_MAX_BYTES - statSync(file).size - 10)}\n`);
@@ -395,7 +397,7 @@ test('a ledger at its cap is compacted, so the newest row shows and the file sta
   assert.deepEqual(readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).branch), ['first', 'feat/newest']);
 });
 
-test('the same call made again within a minute adds no row', { skip: !POSIX }, async () => {
+test('the same call made again within a minute adds no row', { skip: WITHOUT_POSIX }, async () => {
   const session = nextSession();
   const file = path.join(await ownFolder(session), 'prs.jsonl');
   await runHook(payload('gh pr view feat', { session }));
@@ -404,14 +406,14 @@ test('the same call made again within a minute adds no row', { skip: !POSIX }, a
   assert.equal(statSync(file).size, size);
 });
 
-test('a repeat within a minute is written when another kind of row for its branch came between', { skip: !POSIX }, () => {
+test('a repeat within a minute is written when another kind of row for its branch came between', { skip: WITHOUT_POSIX }, () => {
   const folder = sessionFolder(path.join(ROOT, 'unit-state'), 'unit-repeat', { checkouts: [] });
   const make = (kind, second) => ({ at: `2026-11-18T10:00:0${second}.000Z`, agentId: null, kind, forge: 'github', host: 'github.com', path: 'acme/widgets', number: null, branch: 'feat', cwd: ROOT });
   assert.deepEqual([make('touched', 0), make('pushed', 1), make('touched', 2), make('touched', 3)].map((each) => appendLedger(folder, [each])), [true, true, true, false]);
   assert.deepEqual(readFileSync(path.join(folder, 'prs.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).kind), ['touched', 'pushed', 'touched']);
 });
 
-test('creating a session folder sweeps the folders untouched for 30 days', { skip: !POSIX }, async () => {
+test('creating a session folder sweeps the folders untouched for 30 days', { skip: WITHOUT_POSIX }, async () => {
   const old = nextSession();
   const folder = await ownFolder(old);
   const then = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
@@ -626,7 +628,7 @@ test('a line of thousands of gh calls is read in linear time', () => {
   assert.ok(took < 2000, `${took} ms of processor time`);
 });
 
-test('the ledger takes no row for a folder that is not on disk, and keeps its newest rows past the cap', { skip: !POSIX }, () => {
+test('the ledger takes no row for a folder that is not on disk, and keeps its newest rows past the cap', { skip: WITHOUT_POSIX }, () => {
   const state = path.join(ROOT, 'unit-state');
   const folder = sessionFolder(state, 'unit-ledger', { checkouts: [] });
   const file = path.join(folder, 'prs.jsonl');
@@ -652,7 +654,7 @@ test('the ledger takes no row for a folder that is not on disk, and keeps its ne
   assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
-test('a ledger two racing appends pushed past the cap is compacted on the next write, not left unwritable', { skip: !POSIX }, () => {
+test('a ledger two racing appends pushed past the cap is compacted on the next write, not left unwritable', { skip: WITHOUT_POSIX }, () => {
   const folder = sessionFolder(path.join(ROOT, 'unit-state'), 'unit-over-cap', { checkouts: [] });
   const file = path.join(folder, 'prs.jsonl');
   const make = (branch) => ({ at: 'T', agentId: null, kind: 'pushed', forge: 'github', host: 'github.com', path: 'acme/widgets', number: null, branch, cwd: ROOT });
@@ -741,7 +743,7 @@ async function linkRowsByProject(command, cwd, { stdout = '', session = nextSess
 }
 const linkRows = async (command, cwd, options) => Object.values(await linkRowsByProject(command, cwd, options)).flat();
 
-test('aidrian worktree new records one links row under the payload`s session: its branch, git`s path, and origin', { skip: !POSIX }, async () => {
+test('aidrian worktree new records one links row under the payload`s session: its branch, git`s path, and origin', { skip: WITHOUT_POSIX }, async () => {
   const { dir, tree, listed } = worktreeRepo('feat/wt');
   const [only, ...more] = await linkRows('aidrian worktree new feat/wt', dir, { stdout: `${createdLine('feat/wt', tree)}\n` });
   assert.deepEqual(more, []);
@@ -751,14 +753,14 @@ test('aidrian worktree new records one links row under the payload`s session: it
   assert.deepEqual((await linkRows('aidrian worktree new feat/no-origin', none.dir, { stdout: createdLine('feat/no-origin', none.tree) })).map(({ host, path: repo }) => [host, repo]), [[null, null]]);
 });
 
-test('a shell-filled branch, an option, --plan, or a branch git lists no worktree for records no links row', { skip: !POSIX }, async () => {
+test('a shell-filled branch, an option, --plan, or a branch git lists no worktree for records no links row', { skip: WITHOUT_POSIX }, async () => {
   const { dir, tree } = worktreeRepo('feat/quiet');
   for (const command of ['aidrian worktree new "$B"', 'aidrian worktree new -x', 'aidrian worktree new feat/quiet --plan', 'aidrian worktree new feat/never']) {
     assert.deepEqual(await linkRows(command, dir, { stdout: `${createdLine('feat/quiet', tree)}\n${createdLine('feat/never', tree)}\n` }), [], command);
   }
 });
 
-test('a worktree the call did not create records no links row: no result, a refusal, a skipped call, or another path', { skip: !POSIX }, async () => {
+test('a worktree the call did not create records no links row: no result, a refusal, a skipped call, or another path', { skip: WITHOUT_POSIX }, async () => {
   const { dir, tree } = worktreeRepo('feat/existing');
   const cases = [
     ['aidrian worktree new feat/existing', ''],
@@ -787,7 +789,7 @@ test('a worktree the call did not create records no links row: no result, a refu
   assert.equal((await linkRows('aidrian worktree new feat/existing', dir, { stdout: `output before\n${createdLine('feat/existing', tree)}\n` })).length, 1, 'the created result, among other lines');
 });
 
-test('a created result is recorded when other commands share its line: one after it, or a second creation', { skip: !POSIX }, async () => {
+test('a created result is recorded when other commands share its line: one after it, or a second creation', { skip: WITHOUT_POSIX }, async () => {
   const { dir, tree, listed } = worktreeRepo('feat/first');
   const second = path.join(ROOT, `wt-${worktreeRepos}-second`);
   assert.equal(spawnSync('git', ['worktree', 'add', '-q', '-b', 'feat/second', second], { cwd: dir, env: ENV }).status, 0);
@@ -801,7 +803,7 @@ test('a created result is recorded when other commands share its line: one after
   assert.deepEqual(await linkRows(`aidrian worktree new feat/first; echo '${createdLine('feat/first', tree)}'`, dir, { stdout: `${createdLine('feat/first', tree)}\n` }), []);
 });
 
-test('two calls on one line in two projects: each row lands in its own project`s session folder', { skip: !POSIX }, async () => {
+test('two calls on one line in two projects: each row lands in its own project`s session folder', { skip: WITHOUT_POSIX }, async () => {
   const here = worktreeRepo('feat/here-call');
   const there = worktreeRepo('feat/there-call', { origin: 'git@github.com:acme/there.git' });
   const command = `aidrian worktree new feat/here-call && env -C ${there.dir} aidrian worktree new feat/there-call && npm test`;
@@ -812,7 +814,7 @@ test('two calls on one line in two projects: each row lands in its own project`s
   assert.deepEqual(byProject[idOf(there.dir)].map(({ branch, cwd, path: repo }) => [branch, cwd, repo]), [['feat/there-call', there.listed, 'acme/there']]);
 });
 
-test('a worktree made after a cd is filed in the project of that folder, with its own checkout`s path', { skip: !POSIX }, async () => {
+test('a worktree made after a cd is filed in the project of that folder, with its own checkout`s path', { skip: WITHOUT_POSIX }, async () => {
   const here = worktreeRepo('feat/here');
   const there = worktreeRepo('feat/there', { origin: 'git@github.com:acme/there.git' });
   const byProject = await linkRowsByProject(`cd ${there.dir} && aidrian worktree new feat/there`, here.dir, { stdout: `${createdLine('feat/there', there.tree)}\n` });
@@ -825,7 +827,7 @@ test('a worktree made after a cd is filed in the project of that folder, with it
   assert.deepEqual(await linkRows(`cd ${there.dir} && aidrian worktree new feat/same`, same.dir, { stdout: `${createdLine('feat/same', same.tree)}\n` }), [], 'the payload`s project is not looked up');
 });
 
-test('in a checkout under a symlinked folder, the row`s cwd is the path git worktree list prints', { skip: !POSIX }, async () => {
+test('in a checkout under a symlinked folder, the row`s cwd is the path git worktree list prints', { skip: WITHOUT_POSIX }, async () => {
   const real = path.join(ROOT, 'real-parent');
   mkdirSync(real);
   const linked = path.join(ROOT, 'linked-parent');
@@ -835,14 +837,14 @@ test('in a checkout under a symlinked folder, the row`s cwd is the path git work
   assert.equal(row.cwd, listed);
 });
 
-test('a rewritten origin is recorded as the snapshot`s remotes read it, with no insteadOf applied', { skip: !POSIX }, async () => {
+test('a rewritten origin is recorded as the snapshot`s remotes read it, with no insteadOf applied', { skip: WITHOUT_POSIX }, async () => {
   const { dir, tree } = worktreeRepo('feat/short', { origin: 'gh:acme/widgets', config: [['url.git@github.com:.insteadOf', 'gh:']] });
   const [row] = await linkRows('aidrian worktree new feat/short', dir, { stdout: createdLine('feat/short', tree) });
   assert.deepEqual([row.host, row.path], [remoteRepos(dir)[0].host, remoteRepos(dir)[0].path]);
   assert.deepEqual([row.host, row.path], ['gh', 'acme/widgets']);
 });
 
-test('a git that stalls, on the links` own list or on the session folder`s checkout list, costs the links` 1 s budget at most', { skip: !POSIX }, () => {
+test('a git that stalls, on the links` own list or on the session folder`s checkout list, costs the links` 1 s budget at most', { skip: WITHOUT_POSIX }, () => {
   const { dir, tree } = worktreeRepo('feat/slow');
   const realGit = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: ENV }).stdout.trim();
   // `git -C <main> worktree list` is the links' list; a plain `git worktree list` is the session folder's checkout list,
@@ -866,7 +868,7 @@ test('a git that stalls, on the links` own list or on the session folder`s check
   }
 });
 
-test('project discovery`s tracked-file check of a local switch runs inside the links` budget, and the ledger row is written', { skip: !POSIX }, () => {
+test('project discovery`s tracked-file check of a local switch runs inside the links` budget, and the ledger row is written', { skip: WITHOUT_POSIX }, () => {
   const here = worktreeRepo('feat/home');
   // The worktree is made in another project, whose main checkout's local file sets a value only an untracked file keeps,
   // so finding that project asks git whether it tracks the file.
@@ -896,7 +898,7 @@ test('project discovery`s tracked-file check of a local switch runs inside the l
   assert.ok(over < 1500, `the stalled tracked-file check cost ${over} ms over the ${baseline} ms baseline, past the links budget`);
 });
 
-test('the ledger row of a call is written before its links are looked at, and apart from them', { skip: !POSIX }, async () => {
+test('the ledger row of a call is written before its links are looked at, and apart from them', { skip: WITHOUT_POSIX }, async () => {
   const { dir } = worktreeRepo('feat/both');
   const session = nextSession();
   // A pull request and a worktree on one line: the pull request prints first, so the worktree's result has no known
@@ -906,7 +908,7 @@ test('the ledger row of a call is written before its links are looked at, and ap
   assert.deepEqual(ledger.map(({ kind, number }) => [kind, number]), [['touched', 12]]);
 });
 
-test('origin is read in the checkout the command ran in, so a worktree-specific origin is recorded', { skip: !POSIX }, async () => {
+test('origin is read in the checkout the command ran in, so a worktree-specific origin is recorded', { skip: WITHOUT_POSIX }, async () => {
   // Origin set only in the linked checkout's own config: the main checkout has none.
   const { dir } = worktreeRepo('feat/linked-origin', { origin: null, config: [['extensions.worktreeConfig', 'true']] });
   const linked = path.join(ROOT, `wt-${worktreeRepos}-own`);

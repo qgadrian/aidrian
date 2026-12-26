@@ -18,6 +18,7 @@ import { runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { DELIVERS, HEAD, cliForge, forged, trailOf } from './merge-trust-fixture.mjs';
 import { DRIVER, runFixture } from './project-start-fixture.mjs';
 
@@ -148,7 +149,7 @@ function merge(fx, { session, work }) {
 // session asks before its pull request, with `decide()` its `aidrian decisions resolve`; `notes` the lines the merge gate
 // adds to its answer.
 export function playRun(t, { branch, files, asks = () => {}, notes = [] }) {
-  if (process.getuid?.() === 0) return t.skip('root reads a folder whatever its mode');
+  if (process.getuid?.() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
   const fx = openRun(t, { branch, files });
   const { drive } = fx;
   assert.deepEqual(drive('next', 'launch'), [`next ${KEY} ${branch}`, WAITS]);

@@ -15,6 +15,7 @@ import test from 'node:test';
 import { chainOf, checkBrief } from '../plugins/aidrian/lib/handoff-brief.mjs';
 import { CLEAR_STEP, CLEAR_WAIT, continueBrief } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { arm, openStore, promote, readArmed, readFrom, readHop } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const SCRIPTS = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts');
@@ -276,7 +277,7 @@ test('a project below the repository root with a relative state.dir, which resol
   assert.equal(start(setting).stdout, plain(setting));
 });
 
-test('a store that cannot be read changes nothing, and the start says so instead of starting fresh', { skip: process.getuid?.() === 0 && 'root reads any folder' }, (t) => {
+test('a store that cannot be read changes nothing, and the start says so instead of starting fresh', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root reads any folder` }, (t) => {
   const setting = setup(t);
   armMarker(setting);
   const before = plain(setting);

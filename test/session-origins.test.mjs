@@ -15,8 +15,10 @@ import { pathToFileURL } from 'node:url';
 import { reserveFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { noteOrigin, originFolder, readOrigins } from '../plugins/aidrian/lib/session-origins.mjs';
 import { LOCK_WINDOW_MS } from '../plugins/aidrian/lib/session-rows.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes and links`;
 const DAY = 24 * 60 * 60 * 1000;
 
 // A state root of its own, and two state folders outside any checkout.
@@ -29,7 +31,7 @@ function setup(t) {
   return { base, env, states, folder, record: (session) => path.join(folder, `${session}.json`) };
 }
 
-test('a named pipe, a link, or a record others may read at the record reads as none, at once', { skip: !POSIX }, (t) => {
+test('a named pipe, a link, or a record others may read at the record reads as none, at once', { skip: WITHOUT_POSIX }, (t) => {
   const { base, env, states, folder, record } = setup(t);
   assert.ok(noteOrigin('kept-1', states[0], { env, checkouts: [] }));
   assert.deepEqual(readOrigins('kept-1', { env }), [states[0]]);
@@ -45,7 +47,7 @@ test('a named pipe, a link, or a record others may read at the record reads as n
   assert.ok(existsSync(folder));
 });
 
-test('a link planted at the old temporary name, or an origins folder that is a link, receives no write', { skip: !POSIX }, (t) => {
+test('a link planted at the old temporary name, or an origins folder that is a link, receives no write', { skip: WITHOUT_POSIX }, (t) => {
   const { base, env, states, folder, record } = setup(t);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const victim = path.join(base, 'victim.txt');
@@ -63,7 +65,7 @@ test('a link planted at the old temporary name, or an origins folder that is a l
   assert.deepEqual(readdirSync(elsewhere), [], 'nothing written through the linked folder');
 });
 
-test('two SessionStart hooks of one session updating together keep both folders', { skip: !POSIX }, async (t) => {
+test('two SessionStart hooks of one session updating together keep both folders', { skip: WITHOUT_POSIX }, async (t) => {
   const { base, env, states, folder, record } = setup(t);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const now = Date.now();
@@ -84,7 +86,7 @@ test('two SessionStart hooks of one session updating together keep both folders'
   assert.deepEqual(readOrigins('race-1', { env }), [states[0], states[1]]);
 });
 
-test('a resumed session`s record is written again, so pruning keeps it', { skip: !POSIX }, (t) => {
+test('a resumed session`s record is written again, so pruning keeps it', { skip: WITHOUT_POSIX }, (t) => {
   const { env, states, record } = setup(t);
   assert.ok(noteOrigin('resumed-1', states[0], { env, checkouts: [] }));
   const old = new Date(Date.now() - 40 * DAY);
@@ -95,7 +97,7 @@ test('a resumed session`s record is written again, so pruning keeps it', { skip:
   assert.deepEqual(readOrigins('resumed-1', { env }), [states[0]]);
 });
 
-test('a state folder the session folder writer refuses, inside a checkout of its repository, is not recorded', { skip: !POSIX }, (t) => {
+test('a state folder the session folder writer refuses, inside a checkout of its repository, is not recorded', { skip: WITHOUT_POSIX }, (t) => {
   const { base, env, states } = setup(t);
   const checkout = path.join(base, 'repo');
   mkdirSync(checkout);

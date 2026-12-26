@@ -9,6 +9,7 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { unpushedMainLine } from '../plugins/aidrian/lib/main-commits.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 // `aidrian pre-commit`, run against temporary repositories. Each one is made with `git init` under mkdtemp and driven
 // with `git -C`. Only the GIT_DIR tests set GIT_DIR, to a temporary repository's own git folder; no test sets
@@ -521,7 +522,8 @@ test("this repository's hooks, by absolute core.hooksPath, refuse a GIT_DIR comm
 });
 
 test("make hooks sets core.hooksPath to the main checkout's absolute .githooks, run there or in a worktree", (t) => {
-  if (spawnSync('make', ['--version']).status !== 0) return t.skip('make is not installed');
+  // process-proof: only the installed make says whether this machine can run the recipe this case checks.
+  if (spawnSync('make', ['--version']).status !== 0) return t.skip(`${SKIP_REQUIRES}make`);
   const { dir, git } = repo(t);
   const { tree } = worktree(dir, git);
   const env = { ...process.env };

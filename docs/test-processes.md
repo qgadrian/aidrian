@@ -48,12 +48,19 @@ reason carries its class's tag, `off:`, `unavailable:`, or `requires:`, which `s
 An untagged reason counts as another reason and its words stay out of the summary, by the rule on messages in that file.
 So does a **boolean** skip, such as `{ skip: process.platform !== 'darwin' }`: it carries no reason to read, so the
 summary gives it no class and invents no words for it, and counts it by its file among the other reasons. Write the
-prerequisite as a tagged string instead, as `test/opencode-attended-proof.test.mjs` does, which node still reads as no
-skip when the platform matches, and the summary names it:
+prerequisite as a tagged string instead, which node still reads as no skip when the platform matches, and the summary
+names it:
 
 ```js
 test('timeout stops the private PTY group including a descendant', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, t => {
 ```
+
+`test/skip-tags.test.mjs` holds every gate of this suite to that: it reads the test sources for a `skip:` option and a
+`t.skip(...)` call, fails on one whose reason carries no class, and checks that the words the sources write come out of
+`formatSummary` under their own class. A file whose cases share one gate writes it once, as `WITHOUT_POSIX` or
+`without(shell)`, and a gate that holds both a choice of the run and a prerequisite of the machine, such as
+`AIDRIAN_TEST_GIT=real` beside Windows, gives each its own tag. The check reads a gate from the line it starts on, so a
+gate split across lines, or written with a literal `'requires: '` rather than the exported tag, reads as untagged.
 
 A run that skipped nothing prints no such line, so the line only ever reports an absence the run really has: a run whose
 host cases all skipped never reads as host coverage.

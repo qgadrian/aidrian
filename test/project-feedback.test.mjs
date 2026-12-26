@@ -13,6 +13,7 @@ import test from 'node:test';
 import { HANDED_MOST, handedStands, itemState, recordPath } from '../plugins/aidrian/lib/feedback-record.mjs';
 import { FEEDBACK_DROP, FEEDBACK_RECEIPT } from '../plugins/aidrian/lib/feedback-handover.mjs';
 import { ingestFeedback } from '../plugins/aidrian/lib/project-feedback.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { assertFullDrop, feedbackDrop } from './project-drop-fixture.mjs';
 import { recordIssue, runFixture } from './project-start-fixture.mjs';
 
@@ -314,7 +315,7 @@ test('a folder at the hand-over\'s path is refused, with its receipt, and the dr
   assert.ok(waited.out.some((line) => line.startsWith('result ENG-1 failed -> ')), waited.out.join('\n'));
 });
 
-test('a drop folder the gate cannot write is refused once per attempt, before any forge read, and never ends a wait again', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
+test('a drop folder the gate cannot write is refused once per attempt, before any forge read, and never ends a wait again', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
   const fx = started(t);
   fx.hand({ items: [pm('A gap', 'choice')] });
   const before = fx.forge.calls.length;

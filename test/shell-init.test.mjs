@@ -15,10 +15,13 @@ import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { SHELL_NAMES } from '../plugins/aidrian/lib/rules/shell-init-install.mjs';
 import { BEGIN, commands, END, functionLines, install, rcBlock, WRAP_REFUSED, wrapProblem, wrapsOf } from '../plugins/aidrian/lib/shell-init.mjs';
 import { cliCall } from './cli-call.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const START = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-session-start.mjs');
 const HAS = (shell) => spawnSync(shell, ['-c', 'exit 0']).status === 0;
+// process-proof: only the shell itself says whether this machine has it, so a case that skips names the shell it needs.
+const without = (shell) => !HAS(shell) && `${SKIP_REQUIRES}${shell}`;
 const SHELL_ARGS = { zsh: ['-f', '-c'], bash: ['--norc', '--noprofile', '-c'] };
 const SYSTEM_PATH = '/usr/bin:/bin';
 
@@ -135,7 +138,7 @@ function inShell(t, shell, script, { block = rcBlock(shell), file = null, progra
 }
 
 for (const shell of ['zsh', 'bash']) {
-  test(`in ${shell}, the installed block runs no plugin code and looks nothing up on PATH`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, the installed block runs no plugin code and looks nothing up on PATH`, { skip: without(shell) }, (t) => {
     const { result, calls } = inShell(t, shell, '. RC\ntype claude');
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(calls, [], 'sourcing the block runs neither aidrian nor claude');
@@ -143,7 +146,7 @@ for (const shell of ['zsh', 'bash']) {
     assert.doesNotMatch(rcBlock(shell), /^[^#]*\baidrian shell-init\b(?! *:)/mu, 'no line but a comment or a message runs aidrian');
   });
 
-  test(`in ${shell}, an alias that adds a flag reaches the function, and one to another path is named on stderr`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, an alias that adds a flag reaches the function, and one to another path is named on stderr`, { skip: without(shell) }, (t) => {
     const flag = inShell(t, shell, "alias claude='claude --dangerously-skip-permissions'\n. RC\neval 'claude --resume x'\necho done");
     assert.equal(flag.result.status, 0, flag.result.stderr);
     assert.equal(flag.result.stderr, '', 'an alias that starts with claude says nothing');
@@ -159,7 +162,7 @@ for (const shell of ['zsh', 'bash']) {
     assert.equal(plain.result.stderr, '', 'an alias that is just claude, which bash prints quoted, says nothing');
   });
 
-  test(`in ${shell}, the function reaches the record under set -e and set -u, and refuses an expiry too far ahead`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, the function reaches the record under set -e and set -u, and refuses an expiry too far ahead`, { skip: without(shell) }, (t) => {
     const record = (expires) => `mkdir -p "$XDG_STATE_HOME/aidrian/handoff-terminals"; echo "abcd1234 ${expires}" > "$XDG_STATE_HOME/aidrian/handoff-terminals/$$"`;
     const soon = Math.floor(Date.now() / 1000) + 30;
     const strict = inShell(t, shell, `. RC\nset -eu\nunset XDG_STATE_HOME\nmkdir -p "$HOME/.local/state/aidrian/handoff-terminals"; echo "abcd1234 ${soon}" > "$HOME/.local/state/aidrian/handoff-terminals/$$"\nclaude --resume x`);
@@ -171,7 +174,7 @@ for (const shell of ['zsh', 'bash']) {
   });
 }
 
-test('under set -e, a program that exits non-zero still lets the function read the record', { skip: !HAS('bash') }, (t) => {
+test('under set -e, a program that exits non-zero still lets the function read the record', { skip: without('bash') }, (t) => {
   const root = folder(t, 'aidrian-errexit-');
   const bin = path.join(root, 'bin');
   mkdirSync(bin);
@@ -334,7 +337,7 @@ test('a wrapped function is the host\'s own with its name and first run changed,
 for (const shell of ['zsh', 'bash']) {
   const notWrapped = 'aidrian shell-init: a shell function cc already exists, so the launcher cc was not wrapped\n';
 
-  test(`in ${shell}, a shell function of a wrapped name defined before the block stays, and the block says it did not wrap it`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, a shell function of a wrapped name defined before the block stays, and the block says it did not wrap it`, { skip: without(shell) }, (t) => {
     const block = `function cc { echo mine; }\n${rcBlock(shell, HOSTS, ['cc'])}`;
     const ran = inShell(t, shell, '. RC\ncc --resume x', { block, programs: ['cc', 'claude'] });
     assert.equal(ran.result.status, 0, ran.result.stderr);
@@ -343,7 +346,7 @@ for (const shell of ['zsh', 'bash']) {
     assert.deepEqual(ran.calls, [], 'no program of that name ran');
   });
 
-  test(`in ${shell}, reading the startup file twice redefines the block's own wrapper and says nothing`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, reading the startup file twice redefines the block's own wrapper and says nothing`, { skip: without(shell) }, (t) => {
     const ran = inShell(t, shell, '. RC\n. RC\ncc --resume x', { block: rcBlock(shell, HOSTS, ['cc']), programs: ['cc', 'claude'] });
     assert.equal(ran.result.status, 0, ran.result.stderr);
     assert.equal(ran.result.stderr, '', 'no line on the second read');
@@ -352,7 +355,7 @@ for (const shell of ['zsh', 'bash']) {
   });
 }
 
-test('in zsh, a hook function a terminal\'s setup registers before the block keeps running when the block names it', { skip: !HAS('zsh') }, (t) => {
+test('in zsh, a hook function a terminal\'s setup registers before the block keeps running when the block names it', { skip: without('zsh') }, (t) => {
   const name = 'update_terminal_cwd';
   const block = `function ${name} { echo hook-ran; }\nprecmd_functions+=(${name})\n${rcBlock('zsh', HOSTS, [name])}`;
   const ran = inShell(t, 'zsh', '. RC\nfor hook in $precmd_functions; do $hook; done', { block, programs: [name, 'claude'] });
@@ -421,7 +424,7 @@ function shellWords(t, shell) {
 }
 
 for (const shell of ['zsh', 'bash']) {
-  test(`wrapProblem refuses every reserved word and builtin ${shell} lists`, { skip: !HAS(shell) }, (t) => {
+  test(`wrapProblem refuses every reserved word and builtin ${shell} lists`, { skip: without(shell) }, (t) => {
     const words = shellWords(t, shell);
     assert.ok(words.length > 40, `${shell} listed its words: ${words.length}`);
     assert.deepEqual(words.filter((word) => wrapProblem(word) === null), [], `each word ${shell} lists is refused`);
@@ -439,7 +442,7 @@ test('wrapsOf reads the line of wrapped launchers this command writes, and calls
 });
 
 for (const shell of ['zsh', 'bash']) {
-  test(`in ${shell}, --install --wrap cc writes a cc function that passes the shell's pid and opens the session a record names`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, --install --wrap cc writes a cc function that passes the shell's pid and opens the session a record names`, { skip: without(shell) }, (t) => {
     const home = folder(t, 'aidrian-home-');
     const result = shellInit(home, shell, '--install', '--wrap', 'cc');
     assert.equal(result.status, 0, result.stderr);
@@ -456,7 +459,7 @@ for (const shell of ['zsh', 'bash']) {
     assert.deepEqual(ran.calls, [`cc ${pid} --resume x`, `claude ${pid} attach abcd1234`]);
   });
 
-  test(`in ${shell}, an alias of a wrapped name that starts with it or with claude says nothing, and one to another path is named`, { skip: !HAS(shell) }, (t) => {
+  test(`in ${shell}, an alias of a wrapped name that starts with it or with claude says nothing, and one to another path is named`, { skip: without(shell) }, (t) => {
     const options = { block: rcBlock(shell, HOSTS, ['cc']), programs: ['cc', 'claude'] };
     for (const alias of ["alias cc='claude --flag'", "alias cc='cc --flag'", 'alias cc=cc']) {
       const quiet = inShell(t, shell, `${alias}\n. RC\necho done`, options);

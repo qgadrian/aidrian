@@ -15,12 +15,14 @@ import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { originRepository } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
 import { snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { commandCall } from './command-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'plugins/aidrian/lib/cli.mjs');
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 const ID = 'kid-1';
 const PARENT = 'mom-1';
 const GIT_CONFIG_NONE = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
@@ -111,7 +113,7 @@ const node = (number, fields = {}) => ({
 const answerFor = (numbers, states = {}) => ({ data: Object.fromEntries(numbers.map((number, index) => [`r${index}`, { pullRequest: node(number, { state: states[number] ?? 'OPEN' }) }])) });
 const sentNumbers = (vars) => Object.keys(vars).filter((key) => /^p\d+$/u.test(key)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).map((key) => vars[key]);
 
-test('the parent`s created and pushed refs follow the session`s own, open ones shown with inherited true', { skip: !POSIX }, () => {
+test('the parent`s created and pushed refs follow the session`s own, open ones shown with inherited true', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   env.ledger(ID, [1, 2, 3].map((number) => row({ number }, 30 + number)));
   env.ledger(PARENT, [
@@ -132,7 +134,7 @@ test('the parent`s created and pushed refs follow the session`s own, open ones s
   assert.deepEqual(JSON.parse(program.stdout).prs, json.prs);
 });
 
-test('a parent`s touched rows, and its rows on a repository the remotes do not name, are neither sent nor shown', { skip: !POSIX }, () => {
+test('a parent`s touched rows, and its rows on a repository the remotes do not name, are neither sent nor shown', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   env.ledger(ID, [row({ kind: 'touched', number: 1, path: 'outsider/x' }, 40)]);
   env.ledger(PARENT, [
@@ -147,7 +149,7 @@ test('a parent`s touched rows, and its rows on a repository the remotes do not n
   assert.deepEqual(json.tickets, [], 'a parent`s touched branch gives no ticket');
 });
 
-test('25 own refs leave the parent`s file unread; 20 own and 10 of the parent send the 20 and its 5 newest', { skip: !POSIX }, () => {
+test('25 own refs leave the parent`s file unread; 20 own and 10 of the parent send the 20 and its 5 newest', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   env.ledger(ID, Array.from({ length: 25 }, (_, index) => row({ number: index + 1 }, index)));
   env.folder(PARENT);
@@ -166,7 +168,7 @@ test('25 own refs leave the parent`s file unread; 20 own and 10 of the parent se
   assert.deepEqual(sent, [...Array.from({ length: 20 }, (_, index) => 20 - index), 110, 109, 108, 107, 106]);
 });
 
-test('a parent`s pushed row on gitlab.com, in a project whose remote names it, counts and shows unsupported and inherited', { skip: !POSIX }, () => {
+test('a parent`s pushed row on gitlab.com, in a project whose remote names it, counts and shows unsupported and inherited', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { upstream: 'https://gitlab.com/acme/notes.git' } });
   assert.equal(existsSync(path.join(env.base, 'bin', 'git')), false);
   env.ledger(ID, []);
@@ -178,7 +180,7 @@ test('a parent`s pushed row on gitlab.com, in a project whose remote names it, c
   assert.deepEqual(env.ghCalls(), []);
 });
 
-test('remotes that git cannot read hand nothing down, and fail no section', { skip: !POSIX }, () => {
+test('remotes that git cannot read hand nothing down, and fail no section', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ failRemotes: true });
   env.ledger(ID, [row({ number: 1 }, 40)]);
   env.ledger(PARENT, [row({ number: 2 }, 1), row({ kind: 'pushed', branch: 'fix/5-parent' }, 2)]);
@@ -190,7 +192,7 @@ test('remotes that git cannot read hand nothing down, and fail no section', { sk
   assert.deepEqual([json.prs.map(({ number }) => number), json.tickets, json.errors], [[1], [], []]);
 });
 
-test('a row dated next year is dropped, own or inherited: not sent, not shown, and no ticket; 30 seconds ahead is kept', { skip: !POSIX }, () => {
+test('a row dated next year is dropped, own or inherited: not sent, not shown, and no ticket; 30 seconds ahead is kept', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   const nextYear = new Date(Date.now() + 365 * 86_400_000).toISOString();
   env.ledger(ID, [row({ kind: 'pushed', branch: 'fix/1-future', at: nextYear })]);
@@ -204,7 +206,7 @@ test('a row dated next year is dropped, own or inherited: not sent, not shown, a
   assert.deepEqual([json.prs.map(({ number }) => number), json.tickets], [[3], []]);
 });
 
-test('the tickets come from the current branch, then the session`s pushed rows, then the parent`s as cut', { skip: !POSIX }, () => {
+test('the tickets come from the current branch, then the session`s pushed rows, then the parent`s as cut', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: ORIGIN });
   env.ledger(ID, [row({ kind: 'pushed', branch: 'fix/42-login' }, 1)]);
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#42', source: 'ledger' }]);
@@ -221,7 +223,7 @@ test('the tickets come from the current branch, then the session`s pushed rows, 
   assert.deepEqual(keyed.run(['--session', ID]).tickets, [{ key: '#9', source: 'branch' }, { key: '#42', source: 'ledger' }]);
 });
 
-test('an own key and a parent`s key both show, the own first; the tickets read origin from the remotes` one config read', { skip: !POSIX }, () => {
+test('an own key and a parent`s key both show, the own first; the tickets read origin from the remotes` one config read', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: ORIGIN, recordGit: true });
   env.ledger(ID, [row({ kind: 'pushed', branch: 'fix/42-own' }, 1), row({ kind: 'touched', branch: 'fix/43-own', path: 'other/repo' }, 3)]);
   env.ledger(PARENT, [row({ kind: 'pushed', branch: 'fix/5-parent' }, 2)]);
@@ -233,7 +235,7 @@ test('an own key and a parent`s key both show, the own first; the tickets read o
   assert.equal(own.filter((args) => args.startsWith('config --get-regexp')).length, 1, 'the remotes and the tickets` origin, one read');
 });
 
-test('a rewritten origin: the tickets compare with origin as the links writer recorded it, so a worktree row`s #12 shows', { skip: !POSIX }, () => {
+test('a rewritten origin: the tickets compare with origin as the links writer recorded it, so a worktree row`s #12 shows', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { origin: 'gh:acme/notes' } });
   git(env.dir, 'config', 'url.https://github.com/.insteadOf', 'gh:');
   const listed = withWorktree(env, 'feat/12-x');
@@ -244,7 +246,7 @@ test('a rewritten origin: the tickets compare with origin as the links writer re
   assert.deepEqual([json.tickets, json.errors], [[{ key: '#12', source: 'ledger' }], []]);
 });
 
-test('a fetch mirror rewriting origin keeps a pushed row`s #7 and a same-repository pull request`s closing #5', { skip: !POSIX }, () => {
+test('a fetch mirror rewriting origin keeps a pushed row`s #7 and a same-repository pull request`s closing #5', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: ORIGIN });
   git(env.dir, 'config', 'url.https://mirror.example.com/github/.insteadOf', 'https://github.com/');
   env.ledger(ID, [row({ kind: 'pushed', number: 3, branch: 'fix/7-y' }, 1)]);
@@ -254,7 +256,7 @@ test('a fetch mirror rewriting origin keeps a pushed row`s #7 and a same-reposit
   assert.deepEqual([json.tickets, json.errors], [[{ key: '#7', source: 'ledger' }, { key: '#5', source: 'pr' }], []]);
 });
 
-test('no row value reaches a process`s argv, environment, or folder; the forge gets the selected refs on stdin, as GraphQL variables', { skip: !POSIX }, () => {
+test('no row value reaches a process`s argv, environment, or folder; the forge gets the selected refs on stdin, as GraphQL variables', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ recordGit: true });
   const madeUp = path.join(env.base, 'made', 'up');
   const branch = 'fix/7--upload-pack=evil';
@@ -296,7 +298,7 @@ function inProcess(env, options) {
   }
 }
 
-test('one snapshot lists the store once, reads each ledger once, and lists the sessions folder only for a short floor', { skip: !POSIX }, () => {
+test('one snapshot lists the store once, reads each ledger once, and lists the sessions folder only for a short floor', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, `${JSON.stringify({ type: 'user', message: { content: 'hi' } })}\n`);
@@ -339,7 +341,7 @@ function withWorktree(env, branch) {
 const linkRow = (fields, minute = 0) => ({ at: new Date(Date.UTC(2026, 10, 18, 8, minute)).toISOString(), kind: 'worktree', host: 'github.com', path: 'acme/notes', branch: 'feat/x', cwd: ROOT, ...fields });
 const links = (env, id, rows) => writeFileSync(path.join(env.folder(id), 'links.jsonl'), rows.map((each) => `${JSON.stringify(each)}\n`).join(''), { mode: 0o600 });
 
-test('links shows the session`s worktree as git lists it, own, then the parent`s inherited; the list is read once', { skip: !POSIX }, () => {
+test('links shows the session`s worktree as git lists it, own, then the parent`s inherited; the list is read once', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ recordGit: true });
   const listed = withWorktree(env, 'feat/own');
   links(env, ID, [linkRow({ branch: 'feat/own', cwd: listed }, 1)]);
@@ -362,7 +364,7 @@ test('links shows the session`s worktree as git lists it, own, then the parent`s
   assert.equal(env.run(['--session', 'fresh-1']).errors.includes('links'), false);
 });
 
-test('links is null with links in errors when the session`s links cannot be read, or the worktree list fails', { skip: !POSIX }, () => {
+test('links is null with links in errors when the session`s links cannot be read, or the worktree list fails', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   const started = Date.now();
   env.folder(ID);
@@ -384,7 +386,7 @@ test('links is null with links in errors when the session`s links cannot be read
   assert.deepEqual([json.links, json.errors.includes('links')], [null, true]);
 });
 
-test('a links row names no process folder or argument, and a cwd that is a named pipe or an unreadable folder changes nothing', { skip: !POSIX }, () => {
+test('a links row names no process folder or argument, and a cwd that is a named pipe or an unreadable folder changes nothing', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ recordGit: true });
   const pipe = path.join(env.base, 'pipe');
   spawnSync('mkfifo', [pipe]);
@@ -408,7 +410,7 @@ test('a links row names no process folder or argument, and a cwd that is a named
   }
 });
 
-test('a links branch and path holding ESC, U+202E, and U+200B come out without them, cut at 100 and 1024 code points', { skip: !POSIX }, () => {
+test('a links branch and path holding ESC, U+202E, and U+200B come out without them, cut at 100 and 1024 code points', { skip: WITHOUT_POSIX }, () => {
   const env = setup();
   const listed = withWorktree(env, 'feat/plain');
   // A row edited by hand to name the listed path is the reader's only way to a hostile path; the branch keeps its own checks.
@@ -419,7 +421,7 @@ test('a links branch and path holding ESC, U+202E, and U+200B come out without t
   for (const hidden of ['\u001b', '‮', '​']) assert.ok(!JSON.stringify(json.links).includes(hidden));
 });
 
-test('the git and gh doubles never see the runner`s own variables, such as a forge token', { skip: !POSIX }, (t) => {
+test('the git and gh doubles never see the runner`s own variables, such as a forge token', { skip: WITHOUT_POSIX }, (t) => {
   const sentinel = 'runner-secret-6f1d2c';
   const saved = process.env.GH_TOKEN;
   process.env.GH_TOKEN = sentinel;
@@ -436,7 +438,7 @@ test('the git and gh doubles never see the runner`s own variables, such as a for
   assert.ok(calls.every((call) => !JSON.stringify(call).includes(sentinel)), 'no logged call holds the runner`s token');
 });
 
-test('a malformed ledger row gives no ticket, the session`s own or an earlier session`s', { skip: !POSIX }, () => {
+test('a malformed ledger row gives no ticket, the session`s own or an earlier session`s', { skip: WITHOUT_POSIX }, () => {
   // Each bad row names a key no good row does, so a key of one would show.
   const env = setup({ remotes: ORIGIN });
   const bad = [
@@ -453,13 +455,13 @@ test('a malformed ledger row gives no ticket, the session`s own or an earlier se
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#2', source: 'ledger' }], 'the parent`s well-formed row alone');
 });
 
-test('a branch pushed again more than a minute later is the newest for the tickets', { skip: !POSIX }, () => {
+test('a branch pushed again more than a minute later is the newest for the tickets', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: ORIGIN });
   env.ledger(ID, [row({ kind: 'pushed', branch: 'fix/1-first' }, 1), row({ kind: 'pushed', branch: 'fix/2-second' }, 5), row({ kind: 'pushed', branch: 'fix/1-first' }, 10)]);
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#1', source: 'ledger' }, { key: '#2', source: 'ledger' }]);
 });
 
-test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: !POSIX }, () => {
+test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { origin: 'gh:acme/notes' } });
   git(env.dir, 'config', 'url.https://github.com/.insteadOf', 'gh:');
   const listed = withWorktree(env, 'feat/rewritten');

@@ -16,6 +16,7 @@ import { check as readyCheck } from '../plugins/aidrian/lib/rules/github/ready-h
 import { configPathIn, projectAt, stateRoot, strictConfigPathIn } from '../plugins/aidrian/lib/project.mjs';
 import { personalWords } from '../plugins/aidrian/lib/names.mjs';
 import { check } from '../plugins/aidrian/lib/rules/product-feedback-answer.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const AIDRIAN = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const HEAD = 'a'.repeat(40);
@@ -507,7 +508,7 @@ test('in an issue session, status never reads clear from the clone\'s refs: GitH
   assert.equal(hold(() => null), null);
 });
 
-test('post takes the record\'s lock under product-feedback/ before any forge call that reads or posts the comment', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs folder modes that bind this user' }, (t) => {
+test('post takes the record\'s lock under product-feedback/ before any forge call that reads or posts the comment', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
   const r = repo(t);
   recorded(t, r, [finding('F1', 'The save button hides')]);
   const body = bodyAt(r, 'Plain words.');

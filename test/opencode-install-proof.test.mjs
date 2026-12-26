@@ -11,6 +11,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { reminder } from '../scripts/opencode-prompt-proof.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { command, expectation, handoffCall, handoffReminder, installLauncher, knowledgeCall, observeHook, packageVersion, phaseResults,
   postVerdict, restartNotes, revisionPhases, verifyKnowledge, verifyMode, verifyReset, verifyResumed, verifyRevision, verifyRoots, verifyUpgrade, withInstallCleanup,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
@@ -455,7 +456,7 @@ test('the installed post-hook verdict binds the root shell call to both represen
   }
 });
 
-test('candidate launcher binds both pre-hook calls and the allowed post-hook to their inputs', { skip: process.platform === 'win32' }, t => {
+test('candidate launcher binds both pre-hook calls and the allowed post-hook to their inputs', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'candidate-launcher-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const launcher = installLauncher(dir, true);
@@ -500,7 +501,7 @@ test('the in-process observer preserves stdin and checks the independently known
   assert.equal(readFileSync(path.join(dir, 'verdict'), 'utf8'), 'verified\nenvelope\ninvalid\n');
 });
 
-test('the launcher PID is the running hook that the bridge kills on timeout', { skip: process.platform === 'win32' }, async t => {
+test('the launcher PID is the running hook that the bridge kills on timeout', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, async t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'hook-lifetime-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = path.join(dir, 'hook-bash-post.mjs');

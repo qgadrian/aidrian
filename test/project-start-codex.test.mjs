@@ -37,6 +37,7 @@ import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.m
 import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { appendToRun, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
@@ -887,7 +888,7 @@ test('an attempt clone reads its machine switches and decisions from the run\'s 
 test('a clone denied the main checkout reads the auto-merge switch its start recorded, only as its own session', (t) => {
   // A mode the test sets denies nothing to root, which reads every folder.
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   const fx = codexRun(t);
@@ -945,7 +946,7 @@ test('a clone denied the main checkout reads the auto-merge switch its start rec
 // that is not "on", "off", or "unset", reads that switch off.
 test('a clone denied the main checkout reads the machine switches and feedback opt-out its start recorded, only as its own session', (t) => {
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   const fx = codexRun(t);
@@ -1074,7 +1075,7 @@ test('a clone denied the main checkout reads the machine switches and feedback o
 // the driver rewrites the file after the halt: a person's resume, or the driver's recheck of another halt, lifts none.
 test('a clone denied the main checkout reads every switch off once the driver halts the run over a machine file it cannot refresh', (t) => {
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
@@ -1159,7 +1160,7 @@ test('a clone denied the main checkout reads every switch off once the driver ha
 // stopMachineReaders).
 test('a machine file write that overlaps a halt over a file the driver cannot refresh is revoked by that halt', (t) => {
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
@@ -1264,7 +1265,7 @@ async function otherCommand(t, state, op) {
 // the write and revokes it with the write's own version.
 test('a machine file write and another command\'s refresh or machine halt never interleave', async (t) => {
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   const fx = codexRun(t, { projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });

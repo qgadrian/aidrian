@@ -31,10 +31,11 @@ test('startup guidance reaches the same model request as the prompt and respects
 });
 import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { refusedKind } from '../plugins/aidrian/lib/review/publish.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const DIR = path.join(import.meta.dirname, 'fixtures/hosts/opencode');
 
-test('probe setup isolates the checkout and pending review from inherited Git paths', { skip: process.platform === 'win32' }, (t) => {
+test('probe setup isolates the checkout and pending review from inherited Git paths', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'probe-isolation-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'checkout');

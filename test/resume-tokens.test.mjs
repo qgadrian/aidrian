@@ -14,6 +14,7 @@ import {
 } from '../plugins/aidrian/lib/resume-tokens.mjs';
 import { handoffCost, handoffStatus, planApprovedContext, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { CONTINUATION_LEAD, resumeRead } from '../plugins/aidrian/lib/transcript.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -122,7 +123,7 @@ test('the config value wins, then the median of 5 or more samples of the last 30
 
 const POSIX = process.platform !== 'win32';
 
-test('a samples file that is a link, or a state folder other users may write, gives the default B', { skip: !POSIX }, (t) => {
+test('a samples file that is a link, or a state folder other users may write, gives the default B', { skip: !POSIX && `${SKIP_REQUIRES}POSIX file modes and symlinks` }, (t) => {
   const five = many(5, 90_000);
   const real = stateWith(t, five);
   assert.equal(resumeTokens({}, real, NOW).source, 'measured', 'the file as the hook writes it');

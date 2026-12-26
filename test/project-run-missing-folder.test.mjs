@@ -17,6 +17,7 @@ import { baseReader, continueStoreWriteDenial, projectRunWriteDenial } from '../
 import { runWriter } from '../plugins/aidrian/lib/project-report.mjs';
 import { driverHold, droveRun, drivesRun, missingRunFolder, trackerReleased } from '../plugins/aidrian/lib/run-driver.mjs';
 import { markDriver, markFolder, markUnattended, readDriverMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 import { DRIVER, OTHER, runFixture } from './project-start-fixture.mjs';
 
@@ -232,7 +233,7 @@ test('release-mark routes a driver mark to its own state folder, and end of a re
   assert.equal(readDriverMark(DRIVER, { env: fx.env, home: fx.home }).released, undefined, 'its driver\'s mark is untouched');
 });
 
-test('release-mark releases the copy of the driver mark it checked, and never a copy in a later mark folder', { skip: process.getuid?.() === 0 && 'root writes a folder of mode 0500' }, (t) => {
+test('release-mark releases the copy of the driver mark it checked, and never a copy in a later mark folder', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root writes a folder of mode 0500` }, (t) => {
   const fx = runFixture(t, { config: { tracker: { provider: 'linear' } } });
   // The environment's mark folder is read first; the user's own, under the home folder, second.
   const first = path.join(fx.root, 'xdg');

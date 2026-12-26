@@ -12,15 +12,17 @@ import { pathToFileURL } from 'node:url';
 
 import { reserveSessionFile, sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { appendRows, LOCK_WAIT_MS, LOCK_WINDOW_MS, readRows } from '../plugins/aidrian/lib/session-rows.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-session-rows-')));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes and links`;
 let sessions = 0;
 const folderOf = () => sessionFolder(path.join(ROOT, 'state'), `rows-${(sessions += 1)}`, { checkouts: [] });
 const KB = 1024;
 
-test('readRows gives the rows of the file`s last maxBytes alone, oldest first, and [] for no file', { skip: !POSIX }, () => {
+test('readRows gives the rows of the file`s last maxBytes alone, oldest first, and [] for no file', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   assert.deepEqual(readRows(folder, 'prs.jsonl', { maxBytes: 64 * KB }), []);
   const rows = Array.from({ length: 2000 }, (_, index) => ({ index, pad: 'x'.repeat(80) }));
@@ -37,7 +39,7 @@ test('readRows gives the rows of the file`s last maxBytes alone, oldest first, a
 
 const lines = (folder, name = 'links.jsonl') => readFileSync(path.join(folder, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
 
-test('appendRows appends every row with no select, and once with a select that leaves out what a line holds', { skip: !POSIX }, () => {
+test('appendRows appends every row with no select, and once with a select that leaves out what a line holds', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   const row = { at: '2026-11-18T10:00:00.000Z', kind: 'worktree', branch: 'feat/x' };
   assert.equal(appendRows(folder, 'links.jsonl', [row], { maxBytes: 64 * KB }), true);
@@ -50,7 +52,7 @@ test('appendRows appends every row with no select, and once with a select that l
   assert.equal(appendRows(folder, 'notes.jsonl', [row], { maxBytes: 64 * KB }), false, 'a name the folder does not append');
 });
 
-test('a file at its cap, or left past it, is rewritten with its newest rows that fit in half, then the new ones', { skip: !POSIX }, () => {
+test('a file at its cap, or left past it, is rewritten with its newest rows that fit in half, then the new ones', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   const cap = 4 * KB;
   const row = (index) => ({ index, pad: 'x'.repeat(60) });
@@ -68,7 +70,7 @@ test('a file at its cap, or left past it, is rewritten with its newest rows that
   assert.deepEqual(readdirSync(folder).filter((name) => name.endsWith('.tmp') || name.endsWith('.lock')), [], 'no temporary file or reservation is left');
 });
 
-test('one batch larger than the cap leaves the file within it, with the batch`s newest rows', { skip: !POSIX }, () => {
+test('one batch larger than the cap leaves the file within it, with the batch`s newest rows', { skip: WITHOUT_POSIX }, () => {
   const cap = 4 * KB;
   const batch = Array.from({ length: 100 }, (_, index) => ({ index, pad: 'x'.repeat(60) }));
   for (const before of [[], [{ index: -1, pad: 'old' }]]) {
@@ -83,7 +85,7 @@ test('one batch larger than the cap leaves the file within it, with the batch`s 
   }
 });
 
-test('a write after a line cut short keeps its own row, and the earlier whole rows', { skip: !POSIX }, () => {
+test('a write after a line cut short keeps its own row, and the earlier whole rows', { skip: WITHOUT_POSIX }, () => {
   for (const name of ['links.jsonl', 'prs.jsonl']) {
     const folder = folderOf();
     writeFileSync(path.join(folder, name), '{"a":1}\n{"partial":', { mode: 0o600 });
@@ -102,7 +104,7 @@ function waitFor(file, ms) {
   return existsSync(file);
 }
 
-test('a second writer that appends while the first compacts loses no row: the two writes take turns', { skip: !POSIX }, async () => {
+test('a second writer that appends while the first compacts loses no row: the two writes take turns', { skip: WITHOUT_POSIX }, async () => {
   const folder = folderOf();
   const cap = 4 * KB;
   const name = 'links.jsonl';
@@ -134,7 +136,7 @@ test('a second writer that appends while the first compacts loses no row: the tw
 
 // A documented limit (docs/hooks.md#session-ledger): a writer that cannot take the reservations within LOCK_WAIT_MS,
 // as while a killed writer's are left, writes nothing, and its row is lost; once they go, writes go on.
-test('a writer that finds the reservations held past its wait writes nothing; once they go, it writes', { skip: !POSIX }, () => {
+test('a writer that finds the reservations held past its wait writes nothing; once they go, it writes', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   const now = Date.now();
   const held = [reserveSessionFile(folder, 'links.jsonl', { windowMs: LOCK_WINDOW_MS, now }), reserveSessionFile(folder, 'links.jsonl', { windowMs: LOCK_WINDOW_MS, now: now + LOCK_WINDOW_MS })];
@@ -149,7 +151,7 @@ test('a writer that finds the reservations held past its wait writes nothing; on
   assert.deepEqual(readRows(folder, 'links.jsonl', { maxBytes: 64 * KB }), [{ kept: true }]);
 });
 
-test('a hard link, a symlink, and a named pipe at the file receive no write', { skip: !POSIX }, () => {
+test('a hard link, a symlink, and a named pipe at the file receive no write', { skip: WITHOUT_POSIX }, () => {
   const row = { at: '2026-11-18T10:00:00.000Z' };
   const linked = folderOf();
   const outside = path.join(ROOT, 'outside.jsonl');
@@ -168,7 +170,7 @@ test('a hard link, a symlink, and a named pipe at the file receive no write', { 
   assert.ok(Date.now() - started < 2000);
 });
 
-test('readRows refuses a named pipe and a symlink, without waiting', { skip: !POSIX }, () => {
+test('readRows refuses a named pipe and a symlink, without waiting', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   spawnSync('mkfifo', [path.join(folder, 'prs.jsonl')]);
   const started = Date.now();

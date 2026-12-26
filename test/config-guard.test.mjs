@@ -18,6 +18,7 @@ import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { configFiles, findProject, LOCAL_FILE as LOCAL_NAME, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
 import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { originFolder, readOrigins } from '../plugins/aidrian/lib/session-origins.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -1381,7 +1382,7 @@ test('a subagent\'s glob that passes an existing link to a config file or the lo
 
 test('a subagent\'s glob that passes a link in a folder it may pass but not list is refused, and so is a wildcard there; a plain miss runs', async (t) => {
   if (process.platform === 'win32' || process.getuid?.() === 0) {
-    t.skip('folder modes do not keep this user from listing a folder');
+    t.skip(`${SKIP_REQUIRES}folder modes that bind this user`);
     return;
   }
   const { dir } = project(t);
@@ -1837,7 +1838,7 @@ test('a subagent in another project meets the session folders of a state.dir its
   assert.match(result.stderr, /the session folders/u);
 });
 
-test('a state.dir of ".." in a checkout named sessions leaves the checkout writable: no session folder lies there', { skip: process.platform === 'win32' }, async (t) => {
+test('a state.dir of ".." in a checkout named sessions leaves the checkout writable: no session folder lies there', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX folder modes` }, async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-parent-state-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const dir = path.join(base, 'sessions');
@@ -1886,7 +1887,7 @@ test('an ungated session`s subagent in another project may not write the session
   assert.match(forged.stderr, /the session origins/u);
 });
 
-test('the sessions folder of a state.dir the session folder writer refuses, below a repository or in a sibling worktree, stays writable', { skip: process.platform === 'win32' }, async (t) => {
+test('the sessions folder of a state.dir the session folder writer refuses, below a repository or in a sibling worktree, stays writable', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX folder modes` }, async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-refused-store-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, 'repo');
@@ -1923,7 +1924,7 @@ test('the default sessions folders are scanned once a call, with the guards` dea
   assert.ok(entries <= 1, `${entries} folders read past the deadline`);
 });
 
-test('a gated subagent`s Read in the project its session started in runs one git, to find the project, and no other', { skip: process.platform === 'win32' }, async (t) => {
+test('a gated subagent`s Read in the project its session started in runs one git, to find the project, and no other', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, async (t) => {
   const { dir } = project(t, GATED);
   gitIn(dir, 'init', '-q', '-b', 'main');
   const session = 'git-count-1';
@@ -1950,7 +1951,7 @@ test('a gated subagent`s Read in the project its session started in runs one git
   assert.equal((await calls('Grep', { pattern: 'x', path: dir })).length, 1);
 });
 
-test('a session that starts with a state folder its repository holds records no origin, so the folder stays writable from elsewhere', { skip: process.platform === 'win32' }, async (t) => {
+test('a session that starts with a state folder its repository holds records no origin, so the folder stays writable from elsewhere', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX folder modes` }, async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-refused-origin-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, 'repo');
@@ -1971,7 +1972,7 @@ test('a session that starts with a state folder its repository holds records no 
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('the session-folder guard`s checkout read stops at what is left of the guards` budget', { skip: process.platform === 'win32' }, async (t) => {
+test('the session-folder guard`s checkout read stops at what is left of the guards` budget', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, async (t) => {
   const { dir } = project(t, { version: 1 });
   gitIn(dir, 'init', '-q', '-b', 'main');
   const bin = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stall-git-')));

@@ -15,6 +15,7 @@ import { BUDGET_CAUSES } from '../plugins/aidrian/lib/deadline.mjs';
 import { deliverySignal, denialSignal, forgetDenials, noteDenial, recordSignal, REPEATED_DENIALS, roundLimitSignal } from '../plugins/aidrian/lib/lesson-signals.mjs';
 import { projectAt, projectId, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -170,7 +171,7 @@ test('the session-end hook deletes the session`s block counts and no other sessi
   assert.deepEqual(left(), ['aidrian-denials-ending-2/git-amend']);
 });
 
-test('forgetDenials deletes a session`s block counts without listing the temporary folder', { skip: process.platform === 'win32' }, (t) => {
+test('forgetDenials deletes a session`s block counts without listing the temporary folder', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, (t) => {
   const { dir, temp } = project(t);
   const block = () => noteDenial({ session_id: 'ending', cwd: dir }, 'git-amend', { dir: temp });
   for (let i = 1; i < REPEATED_DENIALS; i += 1) assert.equal(block(), null);

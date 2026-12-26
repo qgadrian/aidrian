@@ -10,8 +10,10 @@ import { deflateSync } from 'node:zlib';
 
 import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
 import { PASS, settings } from '../scripts/quick-repository.mjs';
+import { SKIP_OFF, SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
-const OFF = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
+const OFF = { skip: process.env.AIDRIAN_TEST_GIT === 'real' ? `${SKIP_OFF}AIDRIAN_TEST_GIT=real`
+  : process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
 // A variable the quick calls do not know, so git itself runs.
 const REAL = { GIT_OPTIONAL_LOCKS: '1' };
 

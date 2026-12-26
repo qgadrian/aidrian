@@ -10,6 +10,7 @@ import test from 'node:test';
 import { temporaryName, writeSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { sessionUsage } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedSessionUsage, readUsageCache } from '../plugins/aidrian/lib/session-usage-cache.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const OPUS = 'claude-opus-5-5';
 
@@ -182,7 +183,8 @@ test('a named pipe or a 17 MB file at usage.json is discarded at once', { timeou
   writeFileSync(cacheFile, good + ' '.repeat(17 * 1000 * 1000));
   assert.equal(readUsageCache(cacheFile), null);
   assert.deepEqual(cachedSessionUsage({ transcript, cacheFile }), whole(transcript));
-  if (spawnSync('mkfifo', [path.join(path.dirname(cacheFile), 'pipe')]).status !== 0) return t.skip('no mkfifo');
+  // process-proof: only mkfifo makes the named pipe this case renames into the cache file's place.
+  if (spawnSync('mkfifo', [path.join(path.dirname(cacheFile), 'pipe')]).status !== 0) return t.skip(`${SKIP_REQUIRES}mkfifo`);
   renameSync(path.join(path.dirname(cacheFile), 'pipe'), cacheFile);
   assert.equal(readUsageCache(cacheFile), null);
   assert.deepEqual(cachedSessionUsage({ transcript, cacheFile }), whole(transcript));
@@ -192,7 +194,8 @@ test('a transcript that is missing or a named pipe gives null at once', { timeou
   const { dir, cacheFile } = fixture();
   assert.equal(cachedSessionUsage({ transcript: path.join(dir, 'missing.jsonl'), cacheFile }), null);
   const pipe = path.join(dir, 'pipe.jsonl');
-  if (spawnSync('mkfifo', [pipe]).status !== 0) return t.skip('no mkfifo');
+  // process-proof: only mkfifo makes the named pipe this case reads in a transcript's place.
+  if (spawnSync('mkfifo', [pipe]).status !== 0) return t.skip(`${SKIP_REQUIRES}mkfifo`);
   assert.equal(cachedSessionUsage({ transcript: pipe, cacheFile }), null);
   assert.deepEqual(readdirSync(dir).sort(), ['pipe.jsonl']);
 });

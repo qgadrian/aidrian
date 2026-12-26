@@ -270,7 +270,7 @@ function checkTrackerGroup(name, value, file, errors) {
 
 // The plugin's agent names, from the agent files it ships beside this folder.
 let agentNames;
-export function pluginAgents() {
+function pluginAgents() {
   agentNames ??= readdirSync(path.join(import.meta.dirname, '../agents'))
     .filter((file) => file.endsWith('.md'))
     .map((file) => file.slice(0, -'.md'.length))

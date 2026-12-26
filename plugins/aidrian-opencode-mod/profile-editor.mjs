@@ -53,10 +53,12 @@ export function saveProfile(state, { original, before, name, draft }, models) {
     if (draft) state.personal = name;
     else delete state.personal;
   }
+  // A deleted profile returns each selection to the layer it replaced, as clearing a default does:
+  // a project selection to the personal default, and to native inheritance only when there is none.
   for (const [id, selected] of Object.entries(state.selections ?? {})) {
     if (selected !== original) continue;
     if (draft) state.selections[id] = name;
-    else state.selections[id] = 'inherit';
+    else delete state.selections[id];
   }
 }
 
@@ -85,8 +87,10 @@ export async function editProfiles(dialog, state, update, models, chooseModel, r
     if (action === 'delete') {
       const before = copy(lookup(state, source));
       const ok = await dialog.confirm({ title: `Delete ${source}?`,
-        message: 'Projects using this profile will return to native inheritance. Existing sessions keep their assignments.' });
-      if (ok) await update(s => saveProfile(s, { original: source, before }, models));
+        message: `Projects using this profile will return to ${state.personal && state.personal !== source
+          ? `the personal default, ${state.personal}` : 'native inheritance'}. Existing sessions keep their assignments.` });
+      // Only an explicit confirmation deletes, as every other consent on this surface requires.
+      if (ok === true) await update(s => saveProfile(s, { original: source, before }, models));
       return;
     }
     if (action === 'edit') original = source;

@@ -456,11 +456,17 @@ test('the only routine refusal is the no-read one a listed read clears', () => {
 
 test('an unlisted tool is on a server the lists name, in neither list, with no name that says it reads', () => {
   const unlisted = (tool, settings = tracker) => unlistedTool(settings, tool);
-  for (const tool of ['mcp__x__archive_issue', 'mcp__x__mark_notification', 'mcp__x__getter', 'mcp__x__listen', 'mcp__x__set_list', 'mcp__x__Get_issue']) {
+  for (const tool of [
+    'mcp__x__archive_issue', 'mcp__x__mark_notification', 'mcp__x__getter', 'mcp__x__listen', 'mcp__x__set_list', 'mcp__x__Getter', 'mcp__x__ArchiveIssue',
+    // `mcp__x__save_*` matches as it is written, so a respelling of its tools is noted until a whole name lists it.
+    'mcp__x__SaveIssue', 'mcp__x__saveissue',
+  ]) {
     assert.equal(unlisted(tool), true, tool);
   }
   for (const tool of [
     READ, WRITE, 'mcp__x__delete_issue',
+    // A connection that names the same tools in PascalCase, and a host that runs a name's words together.
+    'mcp__x__Get_issue', 'mcp__x__GetIssue', 'mcp__x__ListIssues', 'mcp__x__getworkspace', 'mcp__x__DeleteIssue', 'mcp__x__deleteissue',
     'mcp__x__get_issue', 'mcp__x__getIssue', 'mcp__x__get-issue', 'mcp__x__list_issues', 'mcp__x__search', 'mcp__x__read_file', 'mcp__x__find_user',
     'mcp__x__fetch_page', 'mcp__x__query_items', 'mcp__x__view_item', 'mcp__x__show_item', 'mcp__x__describe_item', 'mcp__x__whoami',
     'mcp__other__archive_issue', 'mcp__xy__archive_issue', 'mcp__solo', 'Bash', '', undefined, 42, ['mcp__x__archive_issue'],
@@ -1327,7 +1333,7 @@ test('the run rule judges a merge, a ready call, or a write, so the hook judges 
 // The merge verbs and ready calls that `writeVerbs` leaves out, by tracker: the merge and ready rules refuse them, and
 // nothing else judges them. As a write, `UpdatePullRequest` would be refused a title edit too, for want of a workspace read
 // that a connection with these names does not offer.
-const RULE_ONLY = { linear: ['MergePullRequest', 'EnablePullRequestAutoMerge', 'UpdatePullRequest', 'ManagePullRequestAutopilot'] };
+const RULE_ONLY = { linear: ['MergePullRequest', 'EnablePullRequestAutoMerge', 'ManagePullRequestAutopilot'] };
 
 test('the shipped tracker declares the run tools, statuses, merge verbs, and ready calls the run rule reads', () => {
   for (const each of TRACKERS) {
@@ -1441,13 +1447,65 @@ test('Linear\'s label merges and its review are no code merge and no ready call'
   }
 });
 
-test('naming Linear\'s PascalCase merges and ready call leaves the write rules and the unlisted note as they were', () => {
-  const linear = TRACKERS.find((each) => each.id === 'linear');
-  const tracker = expandTracker({ enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'ENG' } }, linear);
-  for (const short of [...RULE_ONLY.linear, 'MergeIssueLabels', 'CreateIssue', 'UpdateIssue']) {
-    assert.equal(judgeTrackerWrite({ tracker, names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null), null, `${short}: no workspace read is asked for`);
-    assert.equal(unlistedTool(tracker, `mcp__linear__${short}`), true, `${short}: still noted when it runs`);
+// The Linear key as a project writes it, expanded by the adapter, and the judgement of one call on it.
+const LINEAR_WORKSPACE = 'https://linear.app/acme';
+const linearTracker = (key = {}) => expandTracker({ enabled: true, provider: 'linear', workspace: { expect: LINEAR_WORKSPACE }, team: { key: 'ENG' }, ...key }, TRACKERS.find((each) => each.id === 'linear'));
+const linearRead = { value: LINEAR_WORKSPACE, unreadable: false, tool: 'mcp__linear__get_workspace', at: '2026-12-26T10:00:00.000Z' };
+const linearWrite = (short, input, read = linearRead, key = {}) => judgeTrackerWrite({ tracker: linearTracker(key), names: { human: 'the Human' } }, `mcp__linear__${short}`, input, read)?.reason ?? null;
+
+test('Linear\'s PascalCase writes are judged for the connected workspace, and refused until this session read it', () => {
+  for (const short of ['CreateIssue', 'UpdateIssue', 'PostComment', 'DeleteIssue', 'DeleteComment', 'UpdatePullRequest', 'SaveReviewCriterion']) {
+    const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null);
+    assert.match(refusal?.reason ?? '', /has not read the connected workspace\. Call mcp__linear__get_workspace, then write again/u, `${short}: no read recorded`);
+    assert.equal(refusal?.routine, true, `${short}: the read is the routine first step`);
+    assert.equal(linearWrite(short, PULL), null, `${short}: a matching read clears it`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short}: judged, so no lesson`);
   }
+  // A read of another workspace, and one that returned nothing, each refuse: an unreadable input never passes.
+  assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: 'https://linear.app/other' }) ?? '', /the connected workspace is "https:\/\/linear\.app\/other"/u);
+  assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: null, unreadable: true }) ?? '', /the read returned no url/u);
+});
+
+test('Linear\'s PascalCase writes are judged for the team and project their object inputs name', () => {
+  const project = { project: { values: ['Notes launch'] } };
+  assert.equal(linearWrite('CreateIssue', { team: { key: 'ENG' } }), null, 'the listed team by its key');
+  assert.equal(linearWrite('CreateIssue', { team: { key: 'eng' } }), null, 'the listed team, spelled otherwise');
+  assert.match(linearWrite('CreateIssue', { team: { key: 'OPS' } }) ?? '', /team is "OPS", and tracker\.team\.values allows "ENG"/u);
+  assert.match(linearWrite('CreateIssue', { team: { key: 'OPS' }, title: 'x' }) ?? '', /do not edit the key/u, 'the refusal keeps its next step');
+  // An object that names no team cannot be told from one naming another team, so it is refused.
+  for (const team of [{}, { name: 'Ops' }, { key: '' }, { id: 42 }]) {
+    assert.match(linearWrite('CreateIssue', { team }) ?? '', /tracker\.team\.values allows "ENG"/u, `team ${JSON.stringify(team)}`);
+  }
+  // A UUID names no team: the limit tracker.idHint states, under the object shape as under the bare string.
+  assert.equal(linearWrite('CreateIssue', { team: { id: UUID } }), null, 'a team by UUID');
+  assert.equal(linearWrite('CreateIssue', { project: { id: UUID } }, linearRead, project), null, 'a project by UUID');
+  assert.match(linearWrite('CreateIssue', { project: { id: 'Other launch' } }, linearRead, project) ?? '', /project is "Other launch", and tracker\.project\.values allows "Notes launch"/u);
+  // An issue field names its item, so a key of another team is refused there too.
+  assert.match(linearWrite('UpdateIssue', { issue: { id: 'OPS-7' } }) ?? '', /issue is "OPS-7", whose prefix is not tracker\.team\.key "ENG"/u);
+  assert.equal(linearWrite('UpdateIssue', { issue: { id: 'ENG-7' } }), null, 'an issue of the listed team');
+  assert.equal(linearWrite('UpdateIssue', { issue: { id: UUID } }), null, 'an issue by UUID');
+});
+
+test('Linear\'s merge verbs stay out of the write rules, and a name no list knows is still noted', () => {
+  // A merge and an auto-merge are refused to every session by the merge rule, not by the workspace rule, and
+  // MergeIssueLabels merges labels: a name the lists have not caught up with keeps leaving its lesson.
+  for (const short of ['MergePullRequest', 'EnablePullRequestAutoMerge', 'MergeIssueLabels']) {
+    assert.equal(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null), null, `${short}: no workspace read is asked for`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), true, `${short}: still noted when it runs`);
+  }
+});
+
+test('Linear\'s read-only tools and authenticate file no unlisted-tool lesson under either name style', () => {
+  const tracker = linearTracker();
+  const reads = ['ListIssues', 'ListPullRequests', 'GetPullRequestDiff', 'GetPullRequestFile', 'SearchEntities', 'RetrieveEntities', 'DescribeEntityTypes', 'ViewImage', 'ExtractImages', 'QueryIssueActivity', 'authenticate'];
+  for (const short of [...reads, 'list_issues', 'get_workspace', 'extract_images']) {
+    assert.equal(unlistedTool(tracker, `mcp__linear__${short}`), false, short);
+  }
+  // A read verb that another word only starts is no read: the limit docs/config.md#tracker states.
+  for (const short of ['Getaway', 'ListingCreate', 'AggregateProjects']) assert.equal(unlistedTool(tracker, `mcp__linear__${short}`), true, short);
+  // The run rule is untouched: a PascalCase read is still refused to an issue's session, which fails closed.
+  assert.equal(readsByName('mcp__linear__ListIssues'), false, 'the strict read names are unchanged');
+  assert.match(linearJudge(linearChild, 'ListIssues') ?? '', /is not a write the run's tools make/u);
 });
 
 test('the shipped tracker\'s read-only tools a first word does not name pass for an issue\'s session', () => {

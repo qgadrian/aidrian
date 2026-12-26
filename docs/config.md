@@ -2586,7 +2586,9 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   `mcp__plugin_linear_linear__` and `mcp__claude_ai_Linear__` on Claude Code, and `mcp__codex_apps_linear__` on Codex.
   Each also comes in every host's spelling: Codex replaces a hyphen in a server's name, so `linear-server` also gives `mcp__linear_server__`.
 - `get_workspace` as the read tool on each, and the write patterns `save_*`, `create_*`, `delete_*`, `share_*`, `unshare_*`,
-  `update_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`.
+  `update_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`, with `Create*`,
+  `Update*`, `Delete*`, `Post*`, and `Save*` for a connection that names the same tools in PascalCase, and the whole names
+  `CreateIssue`, `UpdateIssue`, `PostComment`, `DeleteIssue`, and `UpdatePullRequest`.
 - `url` as `workspace.field`, `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
@@ -2597,8 +2599,17 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   A name here with no `*` matches with case and underscores ignored.
 
 Some Linear connections name their tools in PascalCase, such as `CreateIssue`, which Codex's app connector sends in lowercase, as `createissue`.
-Of those names the adapter knows only the merge and ready calls above, in either form: every other such write matches no pattern
-in `writeTools`, so outside a project run it passes unchecked.
+Every name in `readTools`, `writeTools`, and `readVerbs` with no `*` matches with case and underscores ignored too, so one entry
+covers all three spellings of its tool. A pattern that ends in `*` matches as it is written: `save_*` covers `save_issue`,
+and `Create*` covers `CreateIssue`, but neither covers a name whose words a host ran together. So a PascalCase write the
+patterns above match is judged for the connected workspace, team, and project exactly as its snake_case counterpart is,
+on a Codex app connector only where a whole name lists it; one that no entry matches still passes unchecked outside a project run,
+and leaves a `tracker-unlisted:<tool>` lesson that names it.
+A new-style connection shows no `get_workspace`, so until its own read is in `readTools` every write on it meets rule 1 below
+and is refused with the read to call: refused, not passed.
+`MergePullRequest` and `EnablePullRequestAutoMerge` stay out of the write patterns: the merge rule refuses them to every
+session, ahead of the workspace rule and whatever `tracker.enabled` says. `MergeIssueLabels` and its kind merge labels, not
+code, and are neither, so they leave a lesson.
 The guard judges the tool calls of a session: what Linear's own agents and automations do is outside it.
 
 `mcp__<server>__<tool>` is the [standard format](working-agreement.md#rules-for-every-change) for naming an MCP tool in permissions and config.
@@ -2754,10 +2765,16 @@ The values compare like this:
   since a UUID names no team or project by itself. The other rules still run.
   A project's identifier or slug is no UUID, so it passes only when listed.
 - **Arrays**: in a `createFields` field or `project.field`, each entry is judged, and the first wrong one is named. An empty array names no value to check.
+- **Objects**: a tool that names its team, project, or issue as an object, as `team: { "key": "ENG" }`, `team: { "id": "<uuid>" }`,
+  `project: { "id": "<uuid>" }`, or `issue: { "id": "ENG-7" }`, is read for the `key` the object holds, else its `id`,
+  and that value is judged by the rules above. In a `createFields` field or `project.field`, an object that holds neither
+  as text refuses: a field the guard cannot read is not a field it may pass, since such an object cannot be told from one
+  naming another team. The reason names the object.
 - **Null**: an absent field or `null` names no value to check, so the rule passes.
 - **Other values**: in a `createFields` field or `project.field`, a number, an empty string, or any other value not listed refuses.
-- **`keyFields`**: they apply to every tool in `writeTools`, and read a single string of the form `<KEY>-<n>`.
-  A number, an array, or a string of any other shape skips the team check. A tool whose field of that name holds
+- **`keyFields`**: they apply to every tool in `writeTools`, and read a single string of the form `<KEY>-<n>`, or an object's
+  `key` or `id` of that form. A number, an array, or a string of any other shape skips the team check, and so does an object
+  that names neither as text: that check refuses only a key it reads as another team's. A tool whose field of that name holds
   something like an issue key but is no issue is refused too, and the reason tells the agent to pass the item's UUID.
 
 Only the fields this key names are read, so a project lists every field it wants checked:
@@ -2770,10 +2787,16 @@ After a call of a tool on a server either list names, when neither list names th
 the first hook files an [automatic lesson](lessons.md#automatic-lessons), `tracker-unlisted:<tool>`, in the project's inbox.
 It never refuses the call. The lesson asks for the tool in `writeTools` when it writes.
 A tool that only reads is told apart by its name's first word:
-`get`, `list`, `search`, `read`, `find`, `fetch`, `query`, `view`, `show`, `describe`, or `whoami`.
+`get`, `list`, `search`, `read`, `find`, `fetch`, `query`, `view`, `show`, `describe`, or `whoami`,
+spelled in either case, so `ListIssues` reads as `list_issues` does. The word must end the first word of the name:
+`GetPullRequestDiff` reads and `getaway` does not.
 That has two limits. A write tool named that way, such as `get_or_create_item`, is not noted
-(the [project run rule](#project-run) reads names stricter).
-A read tool named otherwise is noted, and rejecting its lesson ends that, since the same tool never reopens it.
+(the [project run rule](#project-run) reads names stricter, and by a lower-case first word only).
+A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images`,
+`RetrieveEntities`, and `authenticate`, which connects the server and writes nothing.
+A host that runs a name's words together, as Codex's app connector does, leaves `listissues` with no first word to read,
+so such a read is noted until `readVerbs` or a list names it whole.
+Rejecting a lesson ends it, since the same tool never reopens it.
 A tool on a server neither list names is not noted, so a connection under another server name stays out of sight.
 
 A refused reason holds the workspace or input value it refused.

@@ -169,6 +169,32 @@ OS isolation or remote concurrency. Each generator or check has a five-minute de
 has no deadline, including Git hooks and transport. Trusted scripts and hooks can start other processes
 and affect ignored files. Keep this path out of unattended workflows.
 
+#### Register project roles
+
+`aidrian agents sync --opencode` is the supported path: it writes a generated `.opencode/agents/<id>.md` per
+`.claude/agents/<id>.md` source, so a project's own agents dispatch here the way they already do on Claude Code,
+with no JSON pasted in by hand. `aidrian agents preview` reports each source's state and everything it loses on
+the way, `--dry-run` writes nothing, and `--check` exits nonzero on drift. The command, its refusals, and what it
+never overwrites are in [A project's own agents](../project-folder.md#a-projects-own-agents). It runs from an
+installed plugin, with no `npm ci`: it reads the frontmatter with Node built-ins alone
+([Agents](../agent-sources.md)). The exporter below stays the review and comparison tool.
+
+What the host does with such a file was read on 2026-12-26 from the scan patterns of the config-agent plugin
+(`opencode.config.agent`) of the installed OpenCode 2.6.7 binary, not from a live dispatch, and nothing in that
+change re-proved the dispatch itself; `scripts/opencode-agent-defaults-proof.mjs` is what showed the host dispatches
+a role from this folder, on 2.6.6 and 2.6.7:
+
+- it loads `{agent,agents}/**/*.md` as a subagent and `{mode,modes}/*.md` as a primary mode, from the config folder,
+  so both spellings of the agents folder are real and a definition in a subfolder of one is loaded too;
+- a role's ID is its path stem with the `agent`, `agents`, `mode` or `modes` prefix stripped, unless the frontmatter
+  sets a string `name`, which wins — which is why a file whose `name` claims another stem makes discovery ambiguous
+  for every role, and why the sync stops the whole run on one instead of guessing;
+- a frontmatter field outside the host's own set is logged and ignored, which is why the generated file's ownership
+  marker is a comment line rather than a field.
+
+Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
+nothing here, so an ID both define stops that ID alone and names the file.
+
 #### Export project roles
 
 From a checkout with `npm ci` complete, print selected `.claude/agents/<name>.md` files
@@ -188,6 +214,12 @@ the `main` session, `aidrian`, `coordinator`, `orchestrator`, `constructor` and 
 Use a trusted, stable project root. Both directories below it must be real directories, and
 each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
 Duplicate IDs or any failed selection leave stdout empty.
+
+The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
+plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
+things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
+registration reads frontmatter with Node built-ins — so a definition form outside the fixtures their equivalence test
+shares may be accepted by one and refused by the other.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.

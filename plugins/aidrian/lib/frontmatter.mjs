@@ -51,7 +51,12 @@ export function decodeScalar(raw) {
 }
 
 // The text of the frontmatter block of `text`, or null without one. The block ends at the first column-0 `---` line.
-const blockOf = (text) => /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] ?? null;
+const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const blockOf = (text) => BLOCK.exec(text)?.[1] ?? null;
+
+// What `text` holds below its frontmatter block, trimmed: an agent definition's instructions. The whole text, trimmed,
+// when there is no block, since nothing then separates the fields from the body.
+export const frontmatterBody = (text) => String(text).replace(BLOCK, '').trim();
 
 // The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
 // reads; every other key is recorded in `ignored` and its value is never read, which is what lets a definition carrying

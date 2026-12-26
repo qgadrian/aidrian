@@ -2,7 +2,9 @@
 
 Each plugin agent is written once, for every host, and `npm run build` generates what each host loads.
 This page is for editing the plugin's own agents.
-A project keeps its own agents in its own folders, such as `.claude/agents/`, and none of this applies to them.
+A project keeps its own agents in `.claude/agents/`, whichever host it dispatches them on, and none of this applies to
+them: `aidrian agents sync --opencode` generates a project's OpenCode roles from that folder
+([A project's own agents](project-folder.md#a-projects-own-agents)).
 
 | Path | What it holds | Edit it |
 | --- | --- | --- |
@@ -15,6 +17,7 @@ A project keeps its own agents in its own folders, such as `.claude/agents/`, an
 | `plugins/aidrian/opencode/agents.generated.json` | OpenCode registration fields from the generated Markdown | no, generated |
 
 OpenCode's catalog stays outside `.opencode/agents/`. The plugin does not register it while guards and handoff await verification.
+That folder is a project's own: `aidrian agents sync --opencode` generates a project's roles into it, and never the plugin's.
 The build parses each generated agent's YAML once and checks the resulting JSON for drift.
 The registration helper reads the prompt from Markdown and the fields from JSON without a YAML dependency.
 It skips agents visible in the editor or supplied as explicit exclusions and appends generated permissions

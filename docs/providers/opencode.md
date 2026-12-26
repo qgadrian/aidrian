@@ -24,7 +24,9 @@ node scripts/opencode-readiness.mjs /absolute/project --agent aidrian-explorer -
 
 Repeat either flag for the exact IDs needed. A packaged skill such as `aidrian:knowledge` maps to
 its OpenCode ID `knowledge`. Add `--session ses_ID` for a specific root in that same directory.
-The script reads only selected inventory types and the optional root through `opencode api`.
+The script reads the selected inventory types and the optional root through `opencode api`;
+a selected skill reads the agent inventory as well, because the roles its steps reach for are
+named in that list or nowhere.
 It uses the managed local service discovered from the caller's home and XDG directories.
 OpenCode authenticates through the discovered endpoint. An explicit `--server` connection
 is outside this check, so the script leaves `OPENCODE_PASSWORD` and `OPENCODE_SERVER_PASSWORD`
@@ -37,6 +39,30 @@ passed profile inspection. For `missing`, check the exact ID and installation in
 For `conflict` or `ineligible`, compare the active definition, mode, visibility and permissions.
 A `visible` skill is listed, not necessarily permitted. `unknown` is not absence: check the service,
 directory and root ID and rerun. An empty inventory gets one retry.
+
+**Required roles, and what this host does not offer.** For each selected skill the plugin ships, `roles` names the
+packaged roles that skill's own delivered body names — the replacement body where one ships, so a skill whose steps this
+host replaces is read as the host receives it — and says `present`, `missing` or `unknown` for each, against the agent
+list of that same directory. A role the list holds disabled or hidden is `missing`, and an agent list that could not be
+read leaves every role `unknown`, since an unread inventory is no absent role. A role's name is taken from that body
+against the packaged catalog, so a name the body shares with a skill, such as `planning-agent`, is read as the role of
+that name too; the question `roles` answers is whether the role exists, before a step reaches for it. A skill this
+plugin does not ship, such as a project's own, has no body to read here and gets no entry at all. A project that
+overrides a packaged skill still gets the packaged body's roles: the project's own copy is not read.
+
+`unsupported` is the explicit report. It names each capability this host does not offer, read from the adapter's own
+declarations (`capability transcripts`, `capability merge guard`, `capability handoff continuation`,
+`capability background sessions`, `capability confined project start`), then each required role of a selected skill the
+directory's agent list does not offer, as `role aidrian-code-reviewer`. Every line names what is unsupported and nothing
+more: what a session would have been able to do with it is not a readiness fact, and a line that guessed at one would be
+read as a plan. A role reaches the list only from a list that was read.
+
+The third thing a report can be explicit about, a role whose own definition names something this host does not offer, is
+reported where that definition is converted and not here: the [project specialist export](#project-specialists) names
+each on stderr as it writes the role — a tool with no OpenCode action (`not mapped: Task`), an unresolved skill ID, a
+`permissionMode` with no equivalent, inherited tools narrowed to local discovery, and that no skill is preloaded.
+So the three live in two places: a capability and an absent required role in this check, a definition's own in the
+export that reads it.
 
 A native Build root is checked apart from the optional coordinator: `test/opencode-readiness.test.mjs` passes a root
 that carries no profile metadata at all, so only its agent says what it is. It reports `{ "mode": "build" }`, names no
@@ -3837,17 +3863,38 @@ project's copy reads the project's references. Were the two files alike the read
 asserts before making it.
 
 **A step that must ask.** The installed run calls the host's own `question` tool once. It is offered in the tool list
-with no one attending, and the result is recorded rather than assumed: the question is cancelled with a
-`tool.execution` error whose message tells the session to continue without an answer and make reasonable assumptions.
-The step is not held and nothing reaches a person, so a skill step whose purpose is a human decision is handed a
-prompt to proceed without one — the outcome such a step has to plan for on an unattended run here. The proof pins the
-message exactly, since a release that held the step instead, or dropped the instruction, would be a different
-behaviour for every skill step that must ask. This differs from the `permission.rejected` an unattended project role
-receives, which is another path and is checked elsewhere.
-The probe does not follow skill instructions or test model selection. Two of the four things a workflow is checked for
-remain unevidenced by it: a skill's *required* role is not verified to exist before its steps name it, because this
-run registers no plugin agent at all — its `subagent` list holds only the host's own `explore` and `general` — and a
-replaced description is still not observed as rendered.
+with no one attending, and the result is recorded rather than assumed: the step is not held and nothing reaches a
+person, so a skill step whose purpose is a human decision gets an answer from no one — the outcome such a step has to
+plan for on an unattended run here. What the model reads of it is the installed plugin's own replacement
+([`sayUnanswered`](#limits)), not OpenCode's cancellation: the run pins the delivered bytes exactly and
+fails if the host's licence to proceed — "cannot ask the user questions", "Continue without an answer", "make
+reasonable assumptions" — survives anywhere in them. This run is the only place that replacement is read back from a
+real host; until this was corrected the expectation still held OpenCode's own text, so the live run failed on 2.6.7
+while every in-process case passed, which is what an expectation fed to itself cannot catch. This differs from the
+`permission.rejected` an unattended project role receives, which is another path and is checked elsewhere.
+The probe does not follow skill instructions or test model selection.
+
+**A skill's required role.** The installed run now registers the packaged roles the documented way, as managed global
+Markdown under its own disposable config directory (`setup` in `plugins/aidrian/scripts/opencode-agent-setup.mjs`),
+before the first request. Every role of the catalog is installed except `aidrian-e2e-runner`, which is left out on
+purpose. For each loaded skill whose delivered body names a packaged role, the request that carries that body back —
+the turn in which that skill's own steps reach for the role — must offer every role it names in its `subagent` tool,
+by the exact host ID. That turn is where the property is consumed, so that is where it is read; the catalog the roles
+were written into is not asked. Three controls keep the read honest: the host's own `general` and `explore` must be
+readable from the same tool, `aidrian-e2e-runner` must be absent from it although one loaded skill
+(`issue-verify-ac`) names it, and a request with no `subagent` tool fails as unreadable rather than passing as an
+absence. A skill whose turn never came leaves its roles unobserved, and the run fails rather than reporting them
+verified. The earlier version of this run registered no plugin agent at all — its `subagent` list held only the host's
+own `explore` and `general` — which is why this clause had no evidence before.
+
+On OpenCode 2.6.7 the run printed `25 of those skills name a role: 18 roles offered by name in the turn that reaches
+for one, aidrian-e2e-runner named but absent.` Of the 39 skills loaded, 25 name at least one packaged role and 14 name
+none; the roles they name are 18 of the catalog's 31, each offered in every turn that reached for it.
+
+What the probe still does not establish about a role: it reads the offer, not a dispatch. That a dispatch reaches the
+role it names is checked separately, on the live path of
+[a project role a packaged role could answer for](#project-specialists), and the model is never left to choose a
+role here. A replaced description is still not observed as rendered.
 
 #### Workflow probes
 

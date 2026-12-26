@@ -1,7 +1,9 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readiness } from '../scripts/opencode-readiness.mjs';
+import { readiness, unsupportedCapabilities } from '../scripts/opencode-readiness.mjs';
+import { deliveredBody, requiredRoles } from '../scripts/opencode-required-roles.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { coordinator, nativeConsent, nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 
@@ -121,4 +123,68 @@ test('only a matching root can prove named choices, including the native fingerp
   for (const changes of [{ parentID: 'other' }, { fork: {} }, { revert: {} }, { id: 'other' }, { location: { directory: '/other' } }]) {
     assert.deepEqual(await check(changes), { mode: 'unknown' });
   }
+});
+
+// Criterion 3's explicit report. Each line names a capability this host does not offer, read from the adapter's own
+// declarations, so a host that gains one stops reporting it without this file being touched.
+test('each unsupported capability is named from the declaration that makes it unsupported', () => {
+  const live = unsupportedCapabilities();
+  for (const line of ['capability transcripts', 'capability merge guard', 'capability handoff continuation',
+    'capability background sessions', 'capability confined project start']) {
+    assert.ok(live.includes(line), line);
+  }
+  // Each line answers to one declaration and to no other: granting it drops that line and leaves the rest standing.
+  const granted = [[{ transcripts: true }, 'capability transcripts'], [{ mergeGuard: true }, 'capability merge guard'],
+    [{ handoffContinue: { routes: ['fresh'] } }, 'capability handoff continuation'],
+    [{ backgroundSessions: {} }, 'capability background sessions'],
+    [{ projectStart: { confineProof: true } }, 'capability confined project start']];
+  for (const [change, line] of granted) {
+    const lines = unsupportedCapabilities({ ...opencode.capabilities, ...change });
+    assert.ok(!lines.includes(line), line);
+    assert.deepEqual(lines, live.filter(other => other !== line));
+  }
+  // Nothing about what a capability would have made possible: the lines name capabilities and roles only.
+  for (const line of live) assert.match(line, /^capability [a-z ]+$/u);
+});
+
+const roleAgent = (id, extra = {}) => ({ id, mode: 'subagent', hidden: false, permissions: [], system: 'private', ...extra });
+
+test('a selected skill reports the roles its own body names, against this directory\'s agent list', async () => {
+  const required = requiredRoles(deliveredBody('pr-review-loop'), catalog);
+  assert.deepEqual(required, ['aidrian-orchestrator']);
+  const present = roleAgent('aidrian-orchestrator');
+  const list = data => async ([, op]) => op === 'agent.list'
+    ? { location, data } : { location, data: [{ id: 'pr-review-loop' }] };
+  const select = [directory, '--skill', 'aidrian:pr-review-loop'];
+  // Offered by name in this directory: present, and nothing unsupported but the host's own capabilities.
+  const ready = await readiness(select, list([present]));
+  assert.deepEqual(ready.roles, { 'pr-review-loop': { 'aidrian-orchestrator': 'present' } });
+  assert.deepEqual(ready.unsupported, unsupportedCapabilities());
+  assert.deepEqual(ready.agents, {});
+  // Absent from it, although the skill itself is visible: named before the step that would reach for it.
+  for (const data of [[roleAgent('aidrian-explorer')], [roleAgent('aidrian-orchestrator', { disabled: true })],
+    [roleAgent('aidrian-orchestrator', { hidden: true })]]) {
+    const report = await readiness(select, list(data));
+    assert.equal(report.skills['pr-review-loop'], 'visible');
+    assert.deepEqual(report.roles, { 'pr-review-loop': { 'aidrian-orchestrator': 'missing' } });
+    assert.deepEqual(report.unsupported.at(-1), 'role aidrian-orchestrator');
+  }
+  // An unreadable agent list proves no absence, so no role reaches the unsupported report from it.
+  const unread = await readiness(select, async ([, op]) => {
+    if (op === 'agent.list') throw Error('private');
+    return { location, data: [{ id: 'pr-review-loop' }] };
+  });
+  assert.deepEqual(unread.roles, { 'pr-review-loop': { 'aidrian-orchestrator': 'unknown' } });
+  assert.deepEqual(unread.unsupported, unsupportedCapabilities());
+  for (const report of [ready, unread]) assert.doesNotMatch(JSON.stringify(report), /private|fixture/u);
+});
+
+test('a skill this plugin does not ship has no body here, and no required roles are invented for it', async () => {
+  assert.equal(deliveredBody('local-guide'), null);
+  const report = await readiness([directory, '--skill', 'local-guide', '--skill', 'aidrian:knowledge'],
+    async ([, op]) => op === 'agent.list' ? { location, data: [roleAgent('aidrian-explorer')] }
+      : { location, data: [{ id: 'local-guide' }, { id: 'knowledge' }] });
+  assert.deepEqual(Object.keys(report.roles), ['knowledge']);
+  assert.deepEqual(report.roles.knowledge, { 'aidrian-explorer': 'present', 'aidrian-harness-librarian': 'missing' });
+  assert.deepEqual(report.unsupported.at(-1), 'role aidrian-harness-librarian');
 });

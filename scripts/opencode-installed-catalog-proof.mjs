@@ -4,8 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { attended, checkNotice, limited, offeredSkills, opening, unavailableSkills } from '../test/opencode-skill-catalog-fixture.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
+import { UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
 import { cliVersion } from './opencode-proof-version.mjs';
+import { offeredRoles, requiredRoles } from './opencode-required-roles.mjs';
 
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
@@ -41,6 +45,45 @@ export function catalog(copy) {
     return { id, description, shared, content: content.trimEnd(), base: path.join(copy, 'skills', id) };
   });
   return [...offered, ...unavailableSkills.map(id => ({ id }))];
+}
+
+// One role every installed run leaves out on purpose. Without an absence in the same list, an offered role proves
+// nothing about reading the list: a check that only ever sees names it installed cannot tell them from a list that
+// names everything. The host's own two agents are the other control, read from the same place.
+export const absentRole = 'aidrian-e2e-runner';
+export const hostRoles = ['general', 'explore'];
+
+// The roles each offered skill's delivered body names, and the roles to install for them: the whole packaged catalog
+// except the one left absent. A skill naming no role is not listed, so `named` is the set of workflows this can answer
+// the required-role clause for at all.
+export function skillRoles(entries) {
+  const catalog = readCatalog();
+  const named = new Map();
+  for (const entry of entries) {
+    if (!entry.content) continue;
+    const roles = requiredRoles(entry.content, catalog);
+    if (roles.length) named.set(entry.id, roles);
+  }
+  const all = [...new Set([...named.values()].flat())];
+  assert.ok(all.includes(absentRole), `${absentRole} is named by no offered skill; the absence would go unobserved`);
+  assert.ok(named.size > 1 && all.length > 1, 'no offered skill names a packaged role');
+  return { named, install: Object.keys(catalog).filter(id => id !== absentRole).sort() };
+}
+
+// Checked in the turn a skill's own steps would reach for the role: the request that carries that skill's body back is
+// the one whose tool list has to offer the role by name. A missing role is not an empty list here - the host's own two
+// agents must be readable from the same tool, and the role left uninstalled must be absent from it - so a list this
+// cannot read, or one that names everything, fails instead of passing as either answer.
+export function verifyRoles(tools, id, roles) {
+  const wanted = [...new Set([...roles, absentRole, ...hostRoles])];
+  const offered = offeredRoles(tools, wanted);
+  assert.ok(offered, `${id}: no subagent tool in this request, so no offered role can be read`);
+  for (const host of hostRoles) assert.ok(offered.includes(host), `${id}: the host's own ${host} is unreadable here`);
+  assert.ok(!offered.includes(absentRole), `${id}: ${absentRole} is offered although it was never installed`);
+  const expected = roles.filter(role => role !== absentRole);
+  assert.deepEqual(offered.filter(role => !hostRoles.includes(role)), expected,
+    `${id}: the roles its steps name are not the roles the host offers`);
+  return expected;
 }
 
 export function guidance(body, entries) {
@@ -97,12 +140,18 @@ export function verifyReference(result, source) {
 // instruction - either is a different behaviour for every skill step that must ask.
 export const askRequest = { questions: [{ question: 'Approve the route that needs the Human?', header: 'Route approval',
   options: [{ label: 'Approve', description: 'route it now' }, { label: 'Hold', description: 'leave it pending' }] }] };
-export const cancelledAsk = { error: { type: 'tool.execution',
-  message: 'This non-interactive run cannot ask the user questions, so the question was cancelled. ' +
-    'Continue without an answer; make reasonable assumptions and state them.' }, content: [] };
+// What the model receives is not what OpenCode cancelled the question with: the installed plugin replaces that message
+// on this one call (`sayUnanswered`, #1247), and this run is the only place the replacement is read from the delivered
+// bytes of a real host. Until this expectation was corrected it still held OpenCode's own text, so the live run failed
+// where the in-process cases passed - a cancelled question's expectation fed to itself cannot tell them apart.
+export const cancelledAsk = { error: { type: 'tool.execution', message: UNANSWERED_QUESTION }, content: [] };
+// OpenCode's own words, which the replacement exists to remove. Read from the host's cancellation in `CANCELLED_QUESTION`
+// and its licence to proceed; neither may survive into what the model read.
+export const licence = /cannot ask the user questions|Continue without an answer|make reasonable assumptions/u;
 
 export function verifyAsk(result) {
   assert.deepEqual(JSON.parse(result), cancelledAsk);
+  assert.doesNotMatch(result, licence, 'the host\'s own licence to proceed reached the model');
 }
 
 function prepare({ dir, file, run }, override) {
@@ -152,6 +201,17 @@ function prepare({ dir, file, run }, override) {
   if (override) assert.notEqual(projectReference, packaged(knowledge, reference));
   // Only the installed run asks: one measurement of the host's answer is enough, and an override changes no part of it.
   const asks = !override;
+  // The same run answers the required-role clause, because a skill's step reaching for a role is a turn of this run and
+  // of no other. The roles come installed the documented way, as managed global Markdown under this disposable home's
+  // own config directory, before the first request; the override run replaces every body it loads with a control
+  // string that names no role, so it checks none.
+  const { named, install } = override ? { named: new Map() } : skillRoles(entries);
+  if (!override) {
+    const root = path.join(file('config'), 'opencode');
+    mkdirSync(root, { recursive: true });
+    assert.deepEqual(setup(root, 'install', install, true).filter(item => item.action !== 'install'), []);
+  }
+  const seen = new Map();
   const snapshot = () => [run('git', 'status', '--porcelain', '-uall', '--', '.', ':!cache/', ':!data/', ':!state/',
     ':!.bun-*.node', ':!.bun-*.dylib'), read(path.join(writer.base, 'SKILL.md')), read(path.join(copy, 'skills/skill-writer', checklist))];
   const before = snapshot();
@@ -162,8 +222,13 @@ function prepare({ dir, file, run }, override) {
       assert.equal(results.length, step);
       const ref = step - calls.length - 1;
       if (!step) guidance(body, entries);
-      else if (step <= calls.length) loaded(results.at(-1).content, calls[step - 1]);
-      else if (ref < refs.length) verifyReference(results.at(-1).content, refs[ref][2]);
+      else if (step <= calls.length) {
+        const entry = calls[step - 1];
+        loaded(results.at(-1).content, entry);
+        // This request is the turn after that skill's body arrived, so it is where its steps reach for a role.
+        const roles = named.get(entry.id);
+        if (roles) seen.set(entry.id, verifyRoles(body.tools, entry.id, roles));
+      } else if (ref < refs.length) verifyReference(results.at(-1).content, refs[ref][2]);
       else verifyAsk(results.at(-1).content);
       if (step < calls.length) return ['skill', { id: calls[step].id }];
       const next = refs[step - calls.length];
@@ -173,8 +238,15 @@ function prepare({ dir, file, run }, override) {
     },
     verify() {
       assert.deepEqual(snapshot(), before);
+      // Every workflow that names a role must have been checked in its own turn: a skill whose load failed, or whose
+      // turn never came, leaves its roles unobserved, and an unobserved role is not a verified one.
+      assert.deepEqual([...seen.keys()].sort(), [...named.keys()].sort());
       console.log(override ? `${calls.length - unavailableSkills.length} project overrides, the project's own reference and ${unavailableSkills.length} missing IDs verified.` :
         `${calls.length} installed skills, knowledge reference, maintenance checklist and one cancelled must-ask step verified.`);
+      if (!override) {
+        const roles = new Set([...seen.values()].flat());
+        console.log(`${seen.size} of those skills name a role: ${roles.size} roles offered by name in the turn that reaches for one, ${absentRole} named but absent.`);
+      }
     },
   };
 }

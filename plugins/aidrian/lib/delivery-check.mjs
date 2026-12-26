@@ -57,15 +57,15 @@ export function checkDelivery(input, project, places = {}) {
   const claims = claimedPaths(input.last_assistant_message).filter((claim) => !markedPaths.has(resolveClaim(cwd, claim)));
   const since = handoffSince(input);
   if (!claims.length) return { claims, missing: [], unwritten, rejected, since };
-  // A claim that exists nowhere but resolves, from the hook's folder or a root a claim is read from (deliveryRoots), to
-  // a handoff the session may not write is no file the agent owes: it sends nothing back.
-  const bases = refused.length ? [cwd, ...deliveryRoots(project, cwd)] : [];
-  const refusedClaim = (claim) => bases.some((base) => refused.includes(resolveClaim(base, claim)));
   const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) });
-  // A marked dispatch file not named for this agent is neither missing nor a claim while it does not exist: an agent
-  // with no file tool or shell cannot write it, and the hook cannot tell whose file it is, so it never does. One that
-  // exists is a claim like any other. Accepted: an agent that claims such a file and did not write it is let end.
-  const kept = uncovered({ cwd }, missing.filter((claim) => !refusedClaim(claim)), unnamed);
+  // A claim that exists nowhere but resolves, from the hook's folder or a root a claim is read from (deliveryRoots), to
+  // a handoff the session may not write, or to a marked dispatch file not named for this agent, is neither missing nor a
+  // claim. An agent with no file tool or shell cannot write the second, and the hook cannot tell whose file it is, so it
+  // never does. One that exists is a claim like any other. Accepted: an agent that claims such a file and did not write
+  // it is let end.
+  const notOwed = [...refused, ...unnamed];
+  const bases = missing.length && notOwed.length ? [cwd, ...deliveryRoots(project, cwd)] : [];
+  const kept = missing.filter((claim) => !bases.some((base) => notOwed.includes(resolveClaim(base, claim))));
   return { claims: claims.filter((claim) => !missing.includes(claim) || kept.includes(claim)), missing: kept, unwritten, rejected, since };
 }
 
@@ -271,6 +271,8 @@ export function handoffRecord(report) {
 
 // The .md and .json paths a message presents as delivered, once each, at most CLAIMED_PATHS. A path on any other line
 // is a mention, such as "docs/old.md does not exist", and is never checked; nor is a path shortened with `...` or `…`.
+// Accepted: a path with a space is read from its last space on, so one in a state folder with a space is not matched
+// to the marker that names it.
 export function claimedPaths(message) {
   if (typeof message !== 'string') return [];
   const lines = message.split('\n').filter((line) => DELIVERY_LINE.test(line));

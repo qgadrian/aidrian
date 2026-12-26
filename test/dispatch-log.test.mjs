@@ -582,12 +582,12 @@ test('a marked handoff file not named for the agent is never written, nor sent b
   const dispatch = path.join(state(), 'dispatch');
   const at = (name) => path.join(dispatch, name);
   mkdirSync(dispatch, { recursive: true });
-  const stop = (id, names, report, request) => {
+  const stop = (id, names, report, request, cwd = dir) => {
     const transcript = path.join(base, `agent-${id}.jsonl`);
     const brief = names.map((name) => `Handoff file: ${at(name)}`).join('\n');
     writeFileSync(transcript, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: brief } }));
     return hook('hook-subagent-stop.mjs', {
-      cwd: dir, agent_id: id, agent_type: 'aidrian:product-manager', stop_hook_active: false, last_assistant_message: `Ruling.\nHandoff: ${report}`,
+      cwd, agent_id: id, agent_type: 'aidrian:product-manager', stop_hook_active: false, last_assistant_message: `Ruling.\nHandoff: ${report}`,
       ...(request ? { handoff_request: { markers: names.map(at), started_at: 1 } } : { agent_transcript_path: transcript }),
     });
   };
@@ -607,6 +607,12 @@ test('a marked handoff file not named for the agent is never written, nor sent b
       absent(name);
     }
   }
+
+  // From a subfolder, a path relative to the project's root names the marked file too.
+  mkdirSync(path.join(dir, 'packages/app'), { recursive: true });
+  const nested = await stop('nested', [names[0]], path.relative(dir, at(names[0])), false, path.join(dir, 'packages/app'));
+  assert.deepEqual([nested.status, nested.stderr], [0, '']);
+  assert.deepEqual(row(), chat);
 
   // One that exists is delivered, and kept byte for byte.
   writeFileSync(at(names[0]), '{"by":"the agent"}');

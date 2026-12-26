@@ -31,7 +31,7 @@ test('check prints ok in the example consumer, from a subfolder, and with --proj
   for (const [args, cwd, how] of cases) {
     const { status, stdout, stderr } = how === 'process' ? runProcess(args, cwd) : await run(args, cwd);
     assert.deepEqual([status, stderr], [0, ''], args.join(' '));
-    assert.match(stdout, /^ok: \.aidrian \(2 buckets, 8 docs\)\nstate: \/\S+\nbudget: \d+ of 16384 always-doc bytes \(engineering \d+, product 0\)\n$/, args.join(' '));
+    assert.match(stdout, /^ok: \.aidrian \(2 buckets, 8 docs\)\nstate: \/\S+\nbudget: \d+ of 16384 always-doc bytes \(engineering \d+, product 0\)\nreadiness: specialists claude \d+, codex \d+, opencode \d+; skills \d+; model pins 0 of 0\n$/, args.join(' '));
   }
 });
 

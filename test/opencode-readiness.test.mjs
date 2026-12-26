@@ -76,6 +76,24 @@ test('changed definitions and near matches are not ready', async () => {
   assert.equal(result.skills.knowledge, 'missing');
 });
 
+// Build apart from the optional coordinator: a root that never opted into orchestration carries no profile metadata, so
+// nothing but the agent says what it is, and the agent and skill evidence still stands beside it.
+test('a native Build root reports build without any coordinator metadata', async () => {
+  const root = { id: 'ses_test', location, agent: 'build' };
+  const report = await readiness([...args, '--session', root.id], async ([, op]) => {
+    if (op === 'agent.list') return agents;
+    if (op === 'skill.list') return skills;
+    return { data: root };
+  });
+  assert.deepEqual(report.session, { mode: 'build' });
+  assert.deepEqual(report.agents, { translator: 'native', 'aidrian-explorer': 'packaged' });
+  assert.deepEqual(report.skills, { knowledge: 'visible' });
+  // A Build root makes no named-profile claim, so no role is reported as confirmed or outside a profile.
+  assert.equal(report.session.roles, undefined);
+  // The coordinator is never asked to replay a choice for a root that is not it.
+  assert.doesNotMatch(JSON.stringify(report), /confirmed|outside profile|private|fixture|ses_test/);
+});
+
 test('only a matching root can prove named choices, including the native fingerprint', async () => {
   const choice = { model: 'private/model' };
   const consent = nativeConsent(directory, nativeRoles([native], catalog)[0], choice);

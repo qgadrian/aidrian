@@ -30,7 +30,7 @@ export function loadKnowledge(project) {
     const own = [];
     const ownWarnings = [];
     if (!source.local || localVersion(source, own)) {
-      for (const name of indexFiles(source)) {
+      for (const name of indexFiles(source, own)) {
         const bucket = loadBucket(source, name, own, ownWarnings);
         if (!bucket) continue;
         const shown = source.local ? `${source.label}/${source.index}/${name}` : `${source.index}/${name}`;
@@ -60,13 +60,20 @@ function localVersion(source, errors) {
 }
 
 // The .json files in a source's knowledge folder, in file-name order: the bucket load order.
-function indexFiles(source) {
+// A folder that is there but cannot be listed is an error, not an empty list: no index then says the project indexes
+// nothing, and a throw here would cost a hook every line it had not printed yet.
+function indexFiles(source, errors) {
   const dir = path.join(source.base, source.index);
   if (!isDirectory(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => !entry.isDirectory() && entry.name.endsWith('.json'))
-    .map((entry) => entry.name)
-    .sort();
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => !entry.isDirectory() && entry.name.endsWith('.json'))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    errors.push(`${source.index}: the knowledge folder is there but cannot be read, so nothing says which buckets this project has`);
+    return [];
+  }
 }
 
 // Paths in errors are relative to the source; a local source's docs leave with absolute paths.

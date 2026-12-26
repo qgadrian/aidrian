@@ -94,6 +94,8 @@ const mcp = (r, toolInput, { mark = { root: r.dir }, trail = trailOf(r.text), cw
 // A session no Human attends names the host and repository in the merge's own words (merge-review.mjs unattendedProblem).
 const MERGE = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
 const WIDGETS_MERGE = `gh pr merge https://github.com/acme/widgets/pull/7 --squash --match-head-commit ${HEAD}`;
+// The same merge as the merge tool's own call, the `toolInput` a host's connector passes (merge-review.mjs checkMcp).
+const MCP_MERGE = { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD };
 // The deny of a merge that does not name its host and repository in its own words, the merge tool's included.
 const UNNAMED = /does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told/u;
 const noBot = (r) => trailOf(r.text, { comments: [] });
@@ -651,10 +653,19 @@ test('a read of the project at the folder a call runs in that throws reads as no
   // A second clone of the same repository, the folder the call runs in, whose own project read is the one that fails.
   const clone = path.join(r.root, 'call-clone');
   cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  // An unmarked merge tool call that names no pull request, whose answer past the project read is always a refusal:
+  // with the clone's read answering, the folder's own project is the only one such a call has, and the rule judges it.
+  const unnamed = { ...MCP_MERGE, pullNumber: null };
+  assert.match(mcp(r, unnamed, { mark: null, cwd: clone }) ?? '', /could not read which one, or its head commit/u);
   stubGitSpawn(failingGitIn(realpathSync(clone)));
   assert.match(merge(r, MERGE, { cwd: clone, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
   // And the merge the guard allows is still allowed: the failing read adds no refusal of its own.
   assert.equal(merge(r, MERGE, { cwd: clone }), null);
+  // The same read for an unmarked call, where `checkTool` makes it lazily and it is the only project such a call has.
+  // With it failing, that call must reach the rule's own no-project decision instead of leaving `checkMcp` and
+  // hook-mcp-github.mjs's `handle()` by a throw, which would skip any rule the hook comes to run after this one; the
+  // same call refused above, so this null is the failing read answering as no project and nothing else.
+  assert.equal(mcp(r, unnamed, { mark: null, cwd: clone }), null);
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {

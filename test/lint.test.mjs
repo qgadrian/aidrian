@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { projectAgentFolders } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { cliCall } from './cli-call.mjs';
 import { amendAsks, decodeScalar, frontmatter, lintAgents, lintPaths, lintSkills } from '../plugins/aidrian/lib/lint.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -363,9 +364,10 @@ test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad 
 
 // A flow that requires a project agent finds it in any folder a host reads, now that the OpenCode adapter declares
 // one: a project whose roles are registered for OpenCode alone still satisfies the requirement.
-test('aidrian lint review finds an agent defined only in the OpenCode project folder', (t) => {
+test('aidrian lint review finds an agent defined only in the OpenCode project folder', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-agent-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // process-proof: the review lint reads the project's tracked files through git, which needs a real repository
   spawnSync('git', ['init', '-q', dir]);
   mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
   mkdirSync(path.join(dir, 'src'), { recursive: true });
@@ -373,12 +375,11 @@ test('aidrian lint review finds an agent defined only in the OpenCode project fo
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, review: { flows: {
     booking: { files: ['src/**'], require: ['agent:local-reviewer'] },
   } } }));
-  spawnSync('git', ['-C', dir, 'add', '-A']);
-  const run = () => spawnSync(CLI, ['lint', 'review', '--project', dir], { encoding: 'utf8' });
-  assert.match(run().stderr, /requires agent local-reviewer, which is not in \.claude\/agents or \.opencode\/agents or the plugin/);
+  const run = async () => (await cliCall(['lint', 'review', '--project', dir], { cwd: dir })).stderr;
+  assert.match(await run(), /requires agent local-reviewer, which is not in \.claude\/agents or \.opencode\/agents or the plugin/);
   mkdirSync(path.join(dir, '.opencode/agents'), { recursive: true });
   writeFileSync(path.join(dir, '.opencode/agents/local-reviewer.md'), '---\ndescription: "Reviews."\nmode: subagent\n---\n\nReview.\n');
-  assert.doesNotMatch(run().stderr, /requires agent/);
+  assert.doesNotMatch(await run(), /requires agent/);
 });
 
 test('aidrian lint review reports a git that cannot start, or a folder git does not track, instead of throwing', (t) => {

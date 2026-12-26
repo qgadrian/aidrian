@@ -29,6 +29,7 @@ const definition = ({ name = 'local-reviewer', description = 'Reviews a change a
 function fixture(t) {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'aidrian-agents-'));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  // process-proof: the command refuses to run outside a Git checkout, which only a real repository makes it accept
   execFileSync('git', ['init', '-q', cwd]);
   mkdirSync(path.join(cwd, SOURCE_FOLDER), { recursive: true });
   const put = (file, text) => {

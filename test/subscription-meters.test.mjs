@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -140,6 +140,34 @@ test('a reading is dated in the coarsest unit that says it, and a refresh keeps 
   assert.deepEqual([...eligibleSources({ ...pinned, shareLimits: false }, ['anthropic'])], ['opencode-go']);
   assert.deepEqual([...eligibleSources({ ...pinned, goLimits: false }, [])], []);
   assert.deepEqual([...eligibleSources({ ...pinned, enabled: false }, ['openai'])], []);
+});
+
+test('a reading is dated once it is stale, and at once when its last window has reset', () => {
+  const now = Date.now();
+  const window = (percent, at, resetsIn) => ({ kind: 'seven_day', percent, at, resetsAt: now + resetsIn });
+  // Read a minute ago, reset still ahead: the meter stands on its own, with no age to explain it.
+  const fresh = readingState([window(52, now - 60_000, 3600_000)], now);
+  assert.equal(fresh.limits.length, 1);
+  assert.deepEqual([fresh.stale, fresh.age], [false, undefined]);
+
+  // Read half an hour ago: the meter stays, muted, and says when it was read.
+  const old = readingState([window(52, now - 1800_000, 3600_000)], now);
+  assert.equal(old.limits.length, 1);
+  assert.deepEqual([old.stale, old.age], [true, '30m']);
+  assert.deepEqual(readingState([window(52, now - 600_000, 3600_000)], now).age, '10m', 'the cut is ten minutes');
+  assert.equal(readingState([window(52, now - 599_999, 3600_000)], now).age, undefined);
+
+  // The last window resets a minute after a fresh reading: nothing is left to meter, so the age
+  // carries the row at once rather than waiting for the staleness cut.
+  const reset = readingState([window(52, now - 60_000, -1)], now);
+  assert.deepEqual(reset.limits, []);
+  assert.deepEqual([reset.stale, reset.age], [false, '1m']);
+  // One window of two has reset: the live one still meters, and no age is owed yet.
+  const partial = readingState([window(52, now - 60_000, -1), window(11, now - 60_000, 3600_000)], now);
+  assert.deepEqual([partial.limits.length, partial.age], [1, undefined]);
+
+  // A source that never answered has no windows and no age: its row says so in its own words.
+  for (const empty of [[], undefined]) assert.deepEqual(readingState(empty, now), { limits: [], stale: false });
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

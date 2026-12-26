@@ -318,6 +318,7 @@ test('location, saved visibility and ordered IDs invalidate pending limits and c
   // on display stay until this round replaces them.
   assert.equal(view.views.at(-1).groups[0].limits[0].percent, 23);
   assert.equal(view.views.at(-1).loaded, true);
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['openai', 'anthropic', 'opencode-go']);
   view.update({ directory: '/elsewhere', alwaysShowProviders: ['anthropic', 'openai'] });
   assert.ok(view.go[1].signal.aborted && view.codex[1].signal.aborted);
   await settle(view, 1, 99);
@@ -468,6 +469,20 @@ test('a first timeout completes empty for pins; independent mounts keep partial 
   t.mock.timers.tick(120000);
   assert.deepEqual(first.counts(), [2, 2, 2]);
   assert.deepEqual(second.counts(), [1, 1, 1]);
+});
+
+test('a source that leaves the eligible list loses its reading, and the others keep theirs', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = mountedLimits(t);
+  view.update();
+  await settle(view, 0, 23);
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['openai', 'anthropic', 'opencode-go']);
+  // Unpinning Anthropic takes it out of the eligible list without changing what the other readings
+  // are about: nothing follows that provider now, so its reading goes and the others stay.
+  view.update({ alwaysShowProviders: ['openai'] });
+  const latest = view.views.at(-1);
+  assert.deepEqual(latest.groups.map(g => [g.id, g.limits[0].percent]), [['openai', 23], ['opencode-go', 23]]);
+  assert.equal(latest.loaded, true, 'without pretending nothing has been read');
 });
 
 test('an empty cache read keeps the reading it cannot replace, with the time it was taken', async t => {

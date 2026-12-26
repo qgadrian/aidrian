@@ -1270,8 +1270,10 @@ and the next poll alone. Leaving the launch directory or closing the section sto
 The refresh ends when all sources respond or after 15 seconds, whichever comes first.
 The sidebar takes the readings received in time and keeps each earlier reading no source replaced,
 dated as below, so a refresh that brings nothing leaves the display as it was. A change of location,
-limit setting or enabled source clears them instead, because those answer for something else; the
-ordered provider list and **Refresh cockpit** do not, so a manual refresh whose read fails keeps what
+limit setting or enabled source clears them instead, because those answer for something else, and a
+provider that leaves the read list, as by unpinning it or by turning off **Include child usage** for
+a provider only a child used, loses its own reading, since nothing follows it any more. Reordering
+the list and **Refresh cockpit** keep every reading, so a manual refresh whose read fails leaves what
 is on screen. The next poll starts two minutes later. Late or superseded readings cannot update the sidebar
 or start sharing Codex results. A cache write already submitted can finish without delaying the refresh.
 
@@ -1301,6 +1303,8 @@ percentage for it describes nothing.
 A reading older than ten minutes stays on display and says how old it is, as `Last read 26m ago`
 under its meters, with the meters in muted text so a stale percentage is never read as the account's
 current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
+A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
+is the only thing that says the source ever answered.
 A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
 timed out keeps its last reading instead of blanking the row; only a new location, account or setting
 clears them. `No account limit reading` therefore means an enabled source has never answered this

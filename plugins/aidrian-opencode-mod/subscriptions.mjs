@@ -105,10 +105,23 @@ export function ageLabel(ms) {
 
 // A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed
 // out or had nothing to say leaves its last reading on display, where its age tells the reader how
-// old it is. Only a new location, account or setting clears them, which `limitRefresh` does.
+// old it is. `limitRefresh` clears them for a new location, account or limit setting, and drops the
+// reading of a source that left the eligible list, since nothing follows that provider any more.
 export function mergeGroups(previous, next) {
   const kept = previous.filter(group => !next.some(fresh => fresh.id === group.id));
   return [...next, ...kept];
+}
+
+// What one source's reading comes to on screen: the windows that still lie ahead, and the age that
+// dates them. A reading is dated once it is stale, and at once when no window is left, where the age
+// is the only thing left to say the source ever answered. A source that never answered has neither.
+export function readingState(limits, now) {
+  const answered = limits ?? [];
+  const live = answered.filter(item => item.resetsAt > now);
+  const read = answered.length ? Math.max(...answered.map(item => item.at)) : undefined;
+  if (read === undefined) return { limits: live, stale: false };
+  const stale = now - read >= 600000;
+  return { limits: live, stale, age: stale || !live.length ? ageLabel(now - read) : undefined };
 }
 
 export function windowLabel(kind) {

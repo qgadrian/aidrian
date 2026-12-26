@@ -6,7 +6,7 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { ageLabel, codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { codexEnabled, countdown, limitRefresh, readingState, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -183,13 +183,7 @@ export default Plugin.define({
           .map(g => ({ id: g.id, tokens: 0, cost: 0, discovered: true })),
       ].map(row => {
         const group = groups().find(g => g.id === row.id)
-        // A window that has already reset says nothing, so it goes. The reading it came in still
-        // counts as an answer, and its age is the group's, so a source whose last window just reset
-        // says when it was read instead of claiming it was never read at all.
-        const answered = group?.limits ?? []
-        const limits = answered.filter(item => item.resetsAt > now())
-        const read = answered.length ? Math.max(...answered.map(item => item.at)) : undefined
-        const stale = read !== undefined && now() - read >= 600000
+        const { limits, stale, age } = readingState(group?.limits, now())
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
         const name = group ? group.name : provider?.name
         const options = providerOptions()
@@ -197,10 +191,6 @@ export default Plugin.define({
           || row.id === "anthropic" && options.shareLimits
           || row.id === "opencode-go" && options.goLimits !== false
         const unavailable = loaded() && configured && !group
-        // A reading is dated once it is stale, and at once when its last window has reset: with no
-        // meter left to show, the age is the only thing that says the source ever answered.
-        const dated = read !== undefined && (stale || limits.length === 0)
-        const age = dated ? ageLabel(now() - read!) : undefined
         return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable, stale, age }
       }).filter(group => group.usage || group.limits.length || group.unavailable || group.age))
       return (

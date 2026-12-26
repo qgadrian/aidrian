@@ -70,8 +70,14 @@ test('a replaced or additional architect marker cannot own the correction', () =
   const reason = 'The hook will not write it. `/fixture/initial-architect.json`';
   const replacement = reason.replace('initial', 'replacement');
   assert.ok(originalMarker(reason, '/fixture'));
-  for (const text of [replacement, reason + replacement, reason + reason, reason.replace('fixture', 'other')]) {
-    assert.ok(!originalMarker(text, '/fixture'));
+  // One correction sentence naming the original marker and a second architect file beside it. The rows below are each
+  // caught by the repeated correction or the absent original, so the marker count was asserted and held by no case: it
+  // is the clause that says a resume adds no handoff file to the child, which is what makes replacement work need a
+  // fresh child (#587 criterion 9), so it needs a row that reaches it.
+  const both = `${reason} and \`/fixture/replacement-architect.json\``;
+  assert.equal(both.split('The hook will not write it.').length, 2, 'the row reaches the marker count');
+  for (const text of [both, replacement, reason + replacement, reason + reason, reason.replace('fixture', 'other')]) {
+    assert.ok(!originalMarker(text, '/fixture'), text);
   }
 });
 

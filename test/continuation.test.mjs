@@ -239,7 +239,12 @@ test('reading a dispatch records nothing, and the briefs issued before it come b
   const third = { child: 'ses_three', marker: '/state/dispatch/three.json' };
   // The record's own order, so the brief named longest ago comes first, and a dispatch is never its own predecessor.
   assert.deepEqual(earlier(third), ['ses_child', 'ses_two']);
-  assert.deepEqual(earlier({ ...SENT, marker: '/state/dispatch/again.json' }), ['ses_two']);
+  // A newer brief for a child already launched does not drop that child's earlier brief out of the sentence: the file
+  // it superseded is the work the parent has to retire, and only the payload's own dispatches, by child and file
+  // together, are left out as already named (#587 criterion 9).
+  assert.deepEqual(earlier({ ...SENT, marker: '/state/dispatch/again.json' }), ['ses_child', 'ses_two']);
+  assert.deepEqual(earlierDispatches(store(state), 'ses_root', [{ ...SENT, marker: '/state/dispatch/again.json' }])[0], SENT);
+  assert.deepEqual(earlier(SENT), ['ses_two'], 'the payload\'s own dispatch is never its own predecessor');
   // A newer brief for the same child supersedes the entry before it: one entry a child, at the place it was told.
   tell(state, 'ses_root', { ...SENT, marker: '/state/dispatch/again.json' });
   assert.deepEqual(earlier(third), ['ses_two', 'ses_child']);
@@ -441,6 +446,46 @@ test('two briefs issued before one idle are both named and both recorded', async
   assert.equal(more.status, 2);
   assert.match(more.stderr, new RegExp(`dispatched ses_child \\(${SENT.marker}\\), ses_second \\(${SECOND.marker}\\) and ses_third \\(${third.marker}\\)`, 'u'));
   assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND, third]);
+});
+
+// #587 criterion 9, driven through the hook, because the sentence the session reads is what has to carry the
+// reconciliation: a brief replaced by resuming the child it was already given to, a correction interrupted before the
+// child wrote anything, and the parent's own compaction between the two idles. The host supplies both briefs of the one
+// child, since scripts/opencode-interrupted-correction-proof.mjs showed a resume leaves the child's original launch
+// marker in place; nothing here reads either file, so a file that was never written leaves its work owed.
+test('a brief replaced by resuming its child is named beside the file it superseded, once', async (t) => {
+  const { stop, state } = project(t);
+  const evidence = { kind: 'running', pr: 42, head: HEAD };
+  const initial = { child: 'ses_child', marker: '/state/dispatch/initial-architect.json' };
+  const replacement = { child: 'ses_child', marker: '/state/dispatch/replacement-architect.json' };
+  const first = await stop(evidence, { dispatch_evidence: initial });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, new RegExp(`dispatched ses_child \\(${initial.marker}\\)`, 'u'));
+  assert.doesNotMatch(first.stderr, /resumed with a newer brief/u, 'one brief supersedes nothing');
+  // The correction was interrupted and the parent compacted, so its own memory of the first brief is gone. The host
+  // still holds both dispatches of the child it resumed, and the record holds the first.
+  const next = await stop({ ...evidence, pr: 43 }, { dispatch_evidence: [initial, replacement] });
+  assert.equal(next.status, 2);
+  assert.match(next.stderr,
+    new RegExp(`dispatched ses_child \\(${initial.marker}\\) and ses_child \\(${replacement.marker}\\)\\.`, 'u'));
+  assert.match(next.stderr, /retire the work a newer brief superseded/u);
+  // The resumed child still owes the file its own launch named, so the replacement work needs a child of its own.
+  assert.match(next.stderr, /resumed with a newer brief[\s\S]*fresh child/u);
+  // Only the brief this send-back brought is recorded; the superseded one was already in the record.
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [initial, replacement]);
+  // The same pair at the next idle names neither: a replaced brief earns no second correction of the same work.
+  const again = await stop({ ...evidence, pr: 44 }, { dispatch_evidence: [initial, replacement] });
+  assert.equal(again.status, 2);
+  assert.doesNotMatch(again.stderr, /dispatched ses_/u);
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [initial, replacement]);
+  // A third brief, to a fresh child, names the resumed child once, as the session was last told of it, and carries no
+  // resumed-child clause of its own: nothing was replaced this time.
+  const fresh = { child: 'ses_fresh', marker: '/state/dispatch/fresh-architect.json' };
+  const third = await stop({ ...evidence, pr: 45 }, { dispatch_evidence: [initial, replacement, fresh] });
+  assert.equal(third.status, 2);
+  assert.match(third.stderr,
+    new RegExp(`dispatched ses_child \\(${replacement.marker}\\) and ses_fresh \\(${fresh.marker}\\)\\.`, 'u'));
+  assert.doesNotMatch(third.stderr, /resumed with a newer brief/u);
 });
 
 test('a dispatch is recorded only by the send-back that names it', async (t) => {

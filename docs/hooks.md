@@ -2808,15 +2808,26 @@ record the hook cannot read, a refused store and a write the disk refuses each n
 hiding it, and cost no other check its send-back. Nothing is read or recorded on a stop a hook caused, on a stop whose
 payload names no review step, or with `github.reviewLoop` off: the sentence rides the send-back that step earns and
 raises none of its own. The sentence names every dispatch of the payload the session has not been told of, and every
-earlier one of a child none of them names, one entry a child, as the session was last told of it, oldest first, and
-asks the session to read each file and retire the work a newer brief superseded. A session may dispatch twice before it
-settles, and the later brief does not retire the earlier one's work, so a payload names as many dispatches as the
-session made and one send-back names them all. Only the dispatches that payload brought are recorded; the earlier ones
-are in the record already. Nothing but those two fields reaches the store: no prompt, role, repository or report text.
+earlier one the payload is not itself, by child and handoff file together, one entry a child, as the session was last
+told of it, oldest first, and asks the session to read each file and retire the work a newer brief superseded. A session
+may dispatch twice before it settles, and the later brief does not retire the earlier one's work, so a payload names as
+many dispatches as the session made and one send-back names them all. Only the dispatches that payload brought are
+recorded; the earlier ones are in the record already. Nothing but those two fields reaches the store: no prompt, role,
+repository or report text.
+
+A brief is replaced by resuming the child that already has one, so a replacement reaches the sentence as a second
+dispatch of that child and the file it superseded is named beside it rather than dropping out with the child. The
+sentence then adds that the resume replaced neither the handoff file the child's own launch named nor the work owed at
+that file, and asks the session to retire the superseded work by name and give the replacement work a fresh child: on
+OpenCode the child keeps the markers of its original launch and no later brief adds one, so a parent waiting on the
+replacement file would wait on a file that child can no longer be asked to write. A file that was never written reports
+nothing, and nothing here reads either file, so an interrupted correction leaves its work owed rather than settled.
 
 On OpenCode the bridge parses the `Handoff file:` marker out of the prompt the dispatcher itself wrote, keeps the
 dispatches of each root session, oldest first, at most the eight the record holds, and supplies them on that root's next
-settled idle as `dispatch_evidence` ([provider page](providers/opencode.md#hooks)). It removes none of them at an idle:
+settled idle as `dispatch_evidence` ([provider page](providers/opencode.md#hooks)). A `subagent` call that resumes a
+child is one of them, since that is how a brief is replaced; what the child itself may write stays what its original
+launch named ([its markers](providers/opencode.md#hooks)). It removes none of them at an idle:
 the record, not that map, keeps a brief from being named twice, so one a send-back never reached is still named at the
 next idle. The map is kept whether or not the session guards are on, since the record is the root's own.
 

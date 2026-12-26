@@ -28,11 +28,12 @@ How to apply one:
    may turn off, and the placeholder screen target too, `src/app/**` at `/`, with the project's
    web screen files and routes. With no web screen, leave out `review.visual`, and with no screen at all, both keys:
    [Screens checked on every device](#screens-checked-on-every-device).
-   A recipe cannot know which of a project's checks may skip, so it names a placeholder no check name can contain
-   rather than the empty list: until it is replaced, no check may skip, and one that does fails the pull request with
-   `unexpected skip`, which names itself at setup time. The empty list is the permissive default, and in a recipe that
-   merges with nobody watching it would let a check the required entries do not name skip and still read ready.
-   With no check that ever skips, leave the placeholder as it is.
+   A recipe cannot know which of a project's checks may skip, so it names an angle-bracket placeholder no check name
+   can contain rather than the empty list: until it is replaced, no check may skip, and one that does fails the pull
+   request with `unexpected skip`, which names itself at setup time. The empty list is the permissive default, and in a
+   recipe that merges with nobody watching it would let a check the required entries do not name skip and still read
+   ready. With no check that ever skips, leave the placeholder as it is, and keep the angle brackets: they are what
+   makes a match impossible ([`github.conditionalChecks`](config.md#keys)).
 4. Set [`requires.aidrian`](config.md#plugin-version) to the plugin release the project runs, since an older plugin
    rejects keys it does not know.
 
@@ -62,7 +63,7 @@ keys more.
   "solo": true,
   "github": {
     "requiredChecks": ["test"],
-    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
+    "conditionalChecks": ["<the checks a path filter may turn off>"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "auto",
@@ -143,7 +144,7 @@ bodies, and the lesson inbox.
   "version": 1,
   "github": {
     "requiredChecks": ["test"],
-    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
+    "conditionalChecks": ["<the checks a path filter may turn off>"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "auto",
@@ -215,7 +216,7 @@ few points that keep them from drifting: a product call and a review that needs 
   "version": 1,
   "github": {
     "requiredChecks": ["test"],
-    "conditionalChecks": ["replace-me: the checks a path filter may turn off"],
+    "conditionalChecks": ["<the checks a path filter may turn off>"],
     "markReady": "auto",
     "reviewLoop": "auto",
     "extraRounds": "ask",

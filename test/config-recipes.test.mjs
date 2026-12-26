@@ -66,9 +66,11 @@ test('a recipe that names required checks never leaves github.conditionalChecks 
   for (const name of names) {
     const { requiredChecks = [], conditionalChecks = [] } = recipe(name).github ?? {};
     assert.equal(conditionalChecks.length > 0, requiredChecks.length > 0, `${name} names ${requiredChecks.length} required checks and ${conditionalChecks.length} conditional ones`);
-    // A placeholder that matched a real context would let that one check skip: every entry holds a space, which a
-    // check name may hold, inside a phrase no forge would report.
-    for (const entry of conditionalChecks) assert.match(entry, /^replace-me: /u, `${name} ships ${JSON.stringify(entry)}`);
+    // The shape carries the closed position, so it is asserted and not trusted: a placeholder that a real context
+    // could contain would let that one check skip, silently, since the project check's line fires on an empty list and
+    // not on a permissive one. Angle brackets are the project's placeholder style and no check name carries them, and
+    // a job name cannot grow into them, since it comes from the workflow's own text.
+    for (const entry of conditionalChecks) assert.match(entry, /^<[^<>]+>$/u, `${name} ships ${JSON.stringify(entry)}`);
   }
 });
 

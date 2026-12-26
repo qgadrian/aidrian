@@ -36,7 +36,7 @@ import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDis
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform } from '../plugins/aidrian/opencode/output.mjs';
+import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
@@ -2446,6 +2446,36 @@ test('every after-route reads the result as it came, and their contexts follow t
   await fire(errored);
   assert.deepEqual([errored, calls.length], [copy, spawned]);
   assert.ok(!readFileSync(trace, 'utf8').includes('first'), 'no context is written to the trace');
+});
+
+// OpenCode 2.6.7's own message for a question it cancelled because nothing attends the run, verbatim from its binary
+// (docs/providers/opencode.md#limits), and the event that carries it: an errored call, with no result.
+const CANCELLED_TEXT = 'This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.';
+const questionEvent = (fields = {}) => ({ tool: 'question', sessionID: 'ses_root', id: 'call_q', input: { questions: [] }, status: 'error', error: { message: CANCELLED_TEXT }, ...fields });
+
+test('a question OpenCode cancelled for want of anyone to ask ends with what nothing decided means, never with its licence to assume', async () => {
+  assert.match(CANCELLED_TEXT, CANCELLED_QUESTION, 'the phrase the bridge matches is the one this version writes');
+  assert.doesNotMatch(UNANSWERED_QUESTION, /make reasonable assumptions|Continue without an answer/, 'the replacement never tells the model to proceed without an answer');
+  const { fire, calls } = await bridge();
+  const event = questionEvent();
+  assert.equal(await fire(event), undefined);
+  assert.equal(calls.length, 0, 'no script runs for it');
+  assert.equal(event.status, 'error', 'the call still failed');
+  // OpenCode reads an error with a string `message` and no `error` of its own as the tool error of that message, so the
+  // model reads these words where it read OpenCode's.
+  assert.deepEqual(event.error, { message: UNANSWERED_QUESTION });
+  assert.equal(event.result, undefined, 'an errored call still has no result');
+  for (const said of ['nobody attending', 'not an answer', 'the Human']) assert.ok(UNANSWERED_QUESTION.includes(said), `the replacement says ${said}`);
+
+  // Another failure of the same tool, that message on another tool, and a question that was answered are each left
+  // exactly as they came.
+  for (const other of [questionEvent({ error: { message: 'Invalid input: questions must not be empty' } }),
+    questionEvent({ tool: 'shell', input: { command: 'true' } }),
+    questionEvent({ status: 'completed', error: undefined, result: { output: 'Option A', content: [] } })]) {
+    const copy = structuredClone(other);
+    await fire(other);
+    assert.deepEqual(other, copy);
+  }
 });
 
 test('a PreToolUse context is kept for its call and ends its completed result; an errored call`s result is left as it was, and the kept context is gone', async () => {

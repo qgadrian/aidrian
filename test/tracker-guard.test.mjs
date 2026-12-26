@@ -1439,10 +1439,21 @@ test('the shipped tracker declares the run tools, statuses, merge verbs, and rea
     const named = [...(each.mergeVerbs ?? []), ...(each.readyCalls ?? []).map((call) => call.tool)];
     const unwatched = named.filter((verb) => !each.writeVerbs.some((write) => nameMatches(write, verb.replace(/\*$/u, 'x'))));
     assert.deepEqual(unwatched, RULE_ONLY[each.id] ?? [], `${each.id}: every other merge verb and ready call is a write too`);
-    for (const { tool, unless } of (each.readyCalls ?? []).filter((call) => call.unless !== undefined)) {
+    // A ready row fires only on a call whose name matches `tool` and whose `field` carries one of `values`
+    // (readyCallOf), so a row with an empty name, an empty field, or no value matches no call ever: the hold it was
+    // written for never fires, and nothing says so. `unwatched` above does not see it, since `update*` matches a
+    // misspelling as readily as the name, and an empty string is a string. What a misspelling against the connection's
+    // live tool and input names would take is a recorded list of them, which this repository does not hold; these are
+    // the inert shapes that can be read off the adapter alone.
+    for (const { tool, field, values, unless } of each.readyCalls ?? []) {
+      const where = `${each.id} readyCalls ${JSON.stringify(tool)}`;
+      assert.ok(typeof tool === 'string' && tool !== '', `${where}: a ready call names the tool that makes it`);
+      assert.ok(typeof field === 'string' && field !== '', `${where}: it names the input field that marks a pull request ready`);
+      assert.ok(Array.isArray(values) && values.length > 0 && values.every((value) => typeof value === 'string' && value !== ''), `${where}: it names the values of ${JSON.stringify(field)} that mark one ready`);
+      if (unless === undefined) continue;
       assert.deepEqual(Object.keys(unless).sort(), ['field', 'only'], tool);
-      assert.equal(typeof unless.field, 'string', tool);
-      assert.ok(Array.isArray(unless.only) && unless.only.length > 0 && unless.only.every((value) => typeof value === 'string'), tool);
+      assert.ok(typeof unless.field === 'string' && unless.field !== '', tool);
+      assert.ok(Array.isArray(unless.only) && unless.only.length > 0 && unless.only.every((value) => typeof value === 'string' && value !== ''), tool);
     }
   }
 });

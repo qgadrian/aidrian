@@ -1643,6 +1643,20 @@ used its own tagged summary marker and second result for a distinct read, and re
 idle. Each read saw one completed compaction. Only the initial requests were held for overlap;
 the scripted trial does not establish simultaneous compactions or model judgment.
 
+The two roots sit in two checkouts, each its own repository on its own branch, under the shared
+project config, and each root's marker file exists only in its own checkout. A root that resolved
+the other checkout never reaches its read, so the read proves the checkout as well as the receipt.
+The probe records each root's directory, branch and head at creation and rereads all three after
+both roots idle. `verifyCheckouts` requires distinct directories, branches and heads, exactly the
+two checkouts in the reread, and the same branch and head at the reread as at creation. The second
+root is created after the first and still cannot stand in for it: the key is the root's own checkout
+and the head its brief was verified against, never which brief is newer. The same key holds the
+continuation record, which compares `{ kind, pr, head }` and never a timestamp
+(`plugins/aidrian/lib/continuation.mjs`); `blockedSiblings` uses record order only to pick each
+pull request's last entry, never to decide which pull request wins. This trial gives each root
+one branch for one run; it does not establish a checkout that moves mid-run, two roots in one
+checkout, or a head that changes between verification and reread.
+
 `node scripts/opencode-launch-proof.mjs` observed `execute.after` before child idle and retained
 the original marker through parent compaction. The bridge parses the original prompt
 at launch, keeping only marker paths and session details in memory for up to 256 launches.
@@ -1673,6 +1687,24 @@ This checks correction order, not whether each correction immediately follows th
 the provider sent. Only the fresh corrected reply may reach the parent as completed.
 The dispatch folder was empty at shutdown; that does not exclude transient writes. This checks
 neither when to retire the original assignment nor how to give a fresh assignment its own marker.
+
+Read with `node scripts/opencode-brief-compaction-proof.mjs`, the two probes answer what a session
+can know after compaction and resume, and what it cannot. At the resumed launch the parent's
+`session.context` still holds one completed compaction boundary, so the parent can see *that* it
+compacted; the brief-compaction probe showed the original dispatch call and its input gone from
+that same context, before resume and at child idle, while the uncompacted control kept them. A
+parent can therefore learn that it compacted but not which brief it issued, so which obligation
+remains cannot be read from the parent's context at all — only from a record outside it, and the
+continuation record is `{ kind, pr, head }` with no brief, child session or marker path.
+
+Retiring superseded work explicitly needs a signal that does not exist: a per-dispatch record
+naming the child session and its marker path, surviving compaction and restart. Today that pairing
+lives only in the bridge's in-process launch map (up to 256 launches, cleared by restart or
+eviction), the Stop payload carries `review_evidence` and no dispatch evidence, and no compaction
+boundary reaches the Stop hook, so the hook cannot tell a first idle from one after a resume. Until
+such a record exists, retirement stays a judgment the session states in its own words: let prior
+work settle, reconcile completed actions against outstanding obligations, and launch a fresh child
+with the new markers rather than resuming the superseded one.
 
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one

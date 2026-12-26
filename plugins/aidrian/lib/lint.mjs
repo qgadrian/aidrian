@@ -21,6 +21,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { commandConfig } from './config.mjs';
+import { decodeScalar, frontmatter } from './frontmatter.mjs';
 import { isDirectory, isFile, isObject, readJson } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { projectFolders } from './hosts/index.mjs';
@@ -282,46 +283,6 @@ function checkDescription(meta, file, limit, problems) {
   return problem ? null : decoded.value;
 }
 
-// The top-level `key: value` lines of a YAML frontmatter block, or null without one. `descriptionContinues` is true when
-// an indented line follows `description:`, which YAML folds into the value.
-export function frontmatter(text) {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
-  if (block === undefined) return null;
-  const meta = { descriptionContinues: false };
-  let key = null;
-  for (const line of block.split(/\r?\n/)) {
-    const field = /^([A-Za-z_][\w-]*):[ \t]*(.*)$/.exec(line);
-    if (field) {
-      key = field[1];
-      meta[key] = field[2].trim();
-    } else if (key === 'description' && line.trim() !== '' && !line.startsWith('#')) {
-      meta.descriptionContinues = true;
-    }
-  }
-  return meta;
-}
-
-// A YAML scalar as a strict loader reads it: { value } or { problem }. Plain, double-quoted, or single-quoted only.
-export function decodeScalar(raw) {
-  if (raw.startsWith('"')) {
-    if (raw.length < 2 || !raw.endsWith('"')) return { problem: 'unterminated double-quoted string' };
-    try {
-      return { value: JSON.parse(raw) };
-    } catch {
-      return { problem: 'an escape this check cannot read; use a plain string' };
-    }
-  }
-  if (raw.startsWith("'")) {
-    if (raw.length < 2 || !raw.endsWith("'")) return { problem: 'unterminated single-quoted string' };
-    const inner = raw.slice(1, -1);
-    if (/(^|[^'])'([^']|$)/.test(inner)) return { problem: "a lone ' inside single quotes; write it as ''" };
-    return { value: inner.replace(/''/g, "'") };
-  }
-  if (/^[,[\]{}#&*!|>%@`]/.test(raw) || /^[-?:](\s|$)/.test(raw)) return { problem: `a plain string cannot start with "${raw[0]}"; quote it` };
-  if (raw.includes(': ') || raw.endsWith(':')) return { problem: 'a plain string cannot hold ": " or end with ":"; quote it or use " — "' };
-  if (raw.includes(' #')) return { problem: 'a plain string cannot hold " #", which starts a comment; quote it' };
-  if (/^(~|null|true|false|yes|no|on|off|[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?|[-+]?\.inf|\.nan|0o[0-7]+|0x[0-9a-f]+|\d{4}-\d\d?-\d\d?([Tt ].*)?)$/i.test(raw)) {
-    return { problem: `"${raw}" reads as null, a boolean, a number, or a date; quote it` };
-  }
-  return { value: raw };
-}
+// The frontmatter readers moved to lib/frontmatter.mjs, which a project agent's definition is read through too
+// (lib/hosts/opencode-agent-files.mjs). Re-exported here, so every importer of this module is unchanged.
+export { decodeScalar, frontmatter };

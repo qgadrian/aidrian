@@ -487,6 +487,9 @@ team defaults for roles without a model. Re-export to update installed defaults.
 A project preference file that is present but unreadable or malformed refuses the inspection
 ("Cannot resolve project models") instead of falling back to the team or host default,
 so no picker, profile, or dispatch can quietly ask for a model the files never named.
+The project identity a project default is saved under refuses on the same files, so **Model profiles**
+shows `Default: unknown` and declines the project scope rather than showing or writing a default for
+settings that are not in force.
 The picker shows separate sources for the model and effort. For example, an effort-only
 personal project setting keeps an installed native model. A native model without a variant
 uses its own default instead of a team variant. A terminal selection replaces both fields.
@@ -1313,6 +1316,18 @@ cannot distinguish a remote directory without a workspace ID from a local one wi
 The snapshot requires a root session without a workspace ID in the terminal launch directory.
 Provider limit reads apply the same check to the displayed session.
 Launch from the desired checkout or subdirectory. Losing that directory clears the rows and stops polling.
+
+Across the locations of criterion 16, what each answers for is read where it is consumed, in
+`test/opencode-checkout-locations.test.mjs`. The repository root, a subdirectory of it and a linked worktree are one
+project, so one saved project default is in force in all three, and moving the project folder with `.aidrian.json`
+inside the same root keeps it. A project below the root and an unrelated checkout are other projects, so each falls
+back to the personal default. Model assignments and the cockpit's own settings are keyed by launch directory, not by
+identity, so a linked worktree inherits neither from the main checkout. Where the pointer or this machine's file is
+there but could not be read, the identity read refuses, and the [snapshot](../handoff.md#the-snapshot) names every
+section in `errors`, which the sidebar shows as `Unavailable or partial`, rather than reporting the default folder's
+ledger as the project's. A worktree removed under a running session reads the same way: the parent checkout's project is
+not that folder's answer. `atLaunchDirectory` already refuses a removed directory before the cockpit asks
+(`test/opencode-cockpit-location.test.mjs`); the snapshot refuses it for callers that do not, such as a status line.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the cockpit rendered

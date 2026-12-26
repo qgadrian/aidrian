@@ -121,7 +121,8 @@ const bucketNames = {
 function bucketTokens(info) {
   const total = info?.estimatedTotal;
   if (!Number.isFinite(total) || total <= 0) return;
-  const counted = (info.buckets ?? []).filter(bucket => Number.isFinite(bucket?.tokens) && bucket.tokens > 0);
+  const listed = Array.isArray(info.buckets) ? info.buckets : [];
+  const counted = listed.filter(bucket => Number.isFinite(bucket?.tokens) && bucket.tokens > 0);
   // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
   if (!counted.length) return;
   return { total, tokens: new Map(counted.map(bucket => [bucket.id, bucket.tokens])) };
@@ -175,9 +176,11 @@ export function contextReader(show, read) {
     const ticket = ++newest;
     const keep = () => ticket === newest;
     if (!key || !read) return show(undefined);
+    // One chain, so a refused read and a reading the view cannot apply both end at the plain meter
+    // rather than as an unhandled rejection.
     read(sessionID).then(info => {
       if (keep()) show(info);
-    }, () => {
+    }).catch(() => {
       if (keep()) show(undefined);
     });
   }

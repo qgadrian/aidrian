@@ -179,6 +179,11 @@ test('the breakdown groups every bucket of the estimate, in one fixed order, wit
   }
   assert.equal(contextBreakdown(undefined), undefined);
   assert.equal(contextBreakdown({ estimatedTotal: 20_000 }), undefined);
+  // A reading whose buckets are not a list is no reading at all, and no exception either.
+  for (const buckets of [{}, 'buckets', 7]) {
+    assert.equal(contextBreakdown({ estimatedTotal: 20_000, buckets }), undefined);
+    assert.deepEqual(contextBuckets({ estimatedTotal: 20_000, buckets }), []);
+  }
 });
 
 test('a view reads the breakdown once per measured reply, and never behind a revert or a switch', () => {
@@ -247,6 +252,17 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
   owed.at(-1).reject(new Error('no such reading'));
   await setImmediate();
   assert.equal(shown.length, 3, 'the refusal owed to the disposed view changes nothing');
+
+  // A reading the view cannot apply ends at the plain meter, not at an unhandled rejection.
+  const applied = [];
+  const brittle = contextReader(info => {
+    applied.push(info);
+    if (info) throw new TypeError('the view could not draw this reading');
+  }, deferred);
+  brittle.update('ses', 'first:1023', 0);
+  owed.at(-1).resolve({ estimatedTotal: 10, buckets: {} });
+  await setImmediate();
+  assert.deepEqual(applied, [{ estimatedTotal: 10, buckets: {} }, undefined], 'the fallback cleared the breakdown');
 
   // A server without the experimental reading stops the view exactly as a withdrawn key does.
   const started = reads.length;

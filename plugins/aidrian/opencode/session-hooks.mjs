@@ -142,8 +142,11 @@ export function compactionHook(runner, checklist) {
     addParts(event, await systemParts(runner, event?.sessionID));
     // Native system text has no verdict. A routed PreCompact hook owns the
     // whole checklist when present, including a decision to supply no text.
+    // Without a route the checklist is static text that needs no folder and no session read, so it goes in whatever
+    // the start did, as hook-compact.mjs prints it for any input at all, even one it cannot parse: a session the bridge
+    // cannot place, a child whose own folder is gone included, loses its start lines, never the summary's instructions.
     if (checklist) await checklist(event);
-    else if (runner.starts.has(event?.sessionID)) addChecklist(event, summaryContext());
+    else addChecklist(event, summaryContext());
   });
 }
 

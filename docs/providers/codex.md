@@ -109,6 +109,19 @@ export PATH="${aidrian_dir}bin:$PATH"
 
 To check that the hooks run, open a session, run `git commit --amend --dry-run`, and check that the Bash hook blocks it.
 
+## The compaction checklist does not reach Codex
+
+`hooks.json` runs `hook-compact.mjs` on `PreCompact` here as on Claude Code, and Codex 0.180.0 does fire the event,
+but its summary never receives the checklist: the hook prints plain text, and Codex keeps only JSON from a compaction
+hook. Its own test, `pre_compact_ignores_plain_stdout` in `codex-rs/hooks/src/events/compact.rs`, holds a plain-stdout
+run to a completed status with no output entry, and the JSON it does read offers no field for summary instructions:
+a `systemMessage` becomes a warning entry, and `decision: "block"` is refused as invalid. So the hook costs one
+process per compaction and changes nothing. [hooks.md](../hooks.md) marks the checklist Claude Code and OpenCode.
+
+`PreCompactCommandInput` in the same file carries `session_id`, `turn_id`, `agent_id`, `agent_type`,
+`transcript_path`, `cwd`, `hook_event_name`, `model`, and `trigger`. It has no `custom_instructions`, so nothing here
+can type instructions for a summary, and the hook's step-aside for them is Claude Code's alone.
+
 ## Answers to its question tool
 
 No Codex answer counts as the Human's for the [product feedback answer rule](../hooks.md#bash-rules): the adapter has no

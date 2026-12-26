@@ -329,6 +329,11 @@ test('check refuses an OpenCode config it cannot read whole instead of reporting
   assert.notEqual(stderr, absent.stderr, 'an unreadable config is not the silence a missing one gets');
   // It makes no claim about the guards either: an unread config supports neither state, so it names none.
   assert.equal(unguardedCount(stderr), 0, 'no install state is reported off an unread config');
+  // The subject of the refusal is what was being read. This project configures no tracker, so a refusal that names a
+  // tracker connection sends its reader looking for a key the project does not have.
+  const refusal = stderr.split('\n').find((line) => line.includes('host.config:')) ?? '';
+  assert.doesNotMatch(refusal, /tracker/iu, 'the refusal names no tracker where the project configures none');
+  assert.match(refusal, /whether it sets this plugin up here, and what it asks this plugin for, is unknown/u);
 });
 
 // `capabilities.setUp` and the config reader behind it read only the variables that locate OpenCode's config files, and

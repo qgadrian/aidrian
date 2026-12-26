@@ -21,7 +21,7 @@ import { mergePermission as claudeMergePermission } from '../plugins/aidrian/lib
 import { pushPermission as claudePushPermission } from '../plugins/aidrian/lib/hosts/claude-code-push.mjs';
 import { heldSessions, listBackground } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { agentAliases, backgroundHeld, backgroundList, continueRoutes, deniedNames, detectHost, fileEditOf, fileReadOf, HOSTS, humanPrompts, MERGE_ANSWERS, mergePermission, normalizeHookInput, opaqueShellCommand, PUSH_ANSWERS, pushPermission, scratchVariables, sessionScratch, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { trackerWarnings, unwatchedLine } from '../plugins/aidrian/lib/tracker-check.mjs';
+import { trackerWarnings, unreadWarnings, unwatchedLine } from '../plugins/aidrian/lib/tracker-check.mjs';
 import { judgeTrackerWrite, readTrackerValue, serverPrefix, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from '../plugins/aidrian/lib/trackers/index.mjs';
 import fakeHost from './fixtures/adapters/fake-host.mjs';
@@ -823,7 +823,8 @@ test('a host\'s unguarded routes are told only where that host is set up, so ano
   assert.deepEqual(unparsed.filter((line) => route.test(line)), [], 'a config it cannot parse counts as none, and throws nothing');
   assert.deepEqual(unparsed.map((line) => line.replace(/config \S+ could/u, 'config … could')), [
     'host.config: OpenCode\'s config … could not be read whole (it is no JSONC document), so whether it sets this plugin up here, ' +
-    'and whether it defines a tracker connection no pattern covers, is unknown; read it, or remove it, and run this check again',
+    'and what it asks this plugin for, and whether it defines a tracker connection no pattern covers, is unknown; ' +
+    'read it, or remove it, and run this check again',
   ]);
   const trusting = (answer) => ({ ...opencode, capabilities: { ...opencode.capabilities, setUp: () => false, trackerGuard: { ...opencode.capabilities.trackerGuard, hookTrust: () => answer, trustStep: 'trust it', offStep: 'turn it on' } } });
   assert.ok(trackerWarnings(tracker, { env: {}, hosts: [trusting('trusted')] }).some((line) => route.test(line)), 'its hook trust finds it set up here');
@@ -911,7 +912,12 @@ test('the check says which config read it could not make, and reads a server pas
   const unread = (ask) => told(ask).filter((line) => line.startsWith('host.config:'));
   writeFileSync(file, '{ "plugins": [ "aidrian" ');
   assert.equal(unread().length, 1, told().join('\n') || 'an unparseable config said nothing at all');
-  assert.match(unread()[0], /^host\.config: OpenCode's config .*opencode\.json could not be read whole \(it is no JSONC document\), so whether it sets this plugin up here, and whether it defines a tracker connection no pattern covers, is unknown/u);
+  assert.match(unread()[0], /^host\.config: OpenCode's config .*opencode\.json could not be read whole \(it is no JSONC document\), so whether it sets this plugin up here, and what it asks this plugin for, and whether it defines a tracker connection no pattern covers, is unknown/u);
+  // The tracker clause is the loaded key's, not the reader's: with the guard off the same failed read refuses in the
+  // same words minus that clause, so a project with no tracker is never told of a connection it configures none of.
+  assert.deepEqual(unreadWarnings(opencode, { env: { OPENCODE_CONFIG_DIR: config } }).map((line) => line.replace(/config \S+ could/u, 'config … could')), [
+    unread()[0].replace(/config \S+ could/u, 'config … could').replace(', and whether it defines a tracker connection no pattern covers', ''),
+  ], 'one refusal, with the subject of the read behind it');
   // A path that cannot exist is no config this check could not read: a `.opencode` file where the walk expects a folder
   // leaves every name under it unreachable, and a warning that an operator cannot act on costs the real ones their cap.
   writeFileSync(path.join(project, '.opencode'), 'not a folder');

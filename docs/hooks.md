@@ -2730,6 +2730,11 @@ which is in the record already. No settlement signal exists to read, so none of 
 sentence asks for the same recheck of each rather than calling it open. A sibling adds no send-back of its own: an
 obligation already recorded reaches the check as null, so a stop with nothing new owed stays quiet.
 
+The order that sentence claims is the order the session was told, and nothing else: no dispatch is recorded, so two
+children whose results reach the root in the opposite order to their dispatch are named in the order their results
+arrived, which is neither the order they were dispatched in nor the order of their numbers. A result that arrives a
+second time names nothing and records nothing, so a reversed order grants no permission to dispatch anything again.
+
 Compaction needs no mechanism of its own, and gets none. The record lives in the store rather than the transcript, so it
 survives a compaction that drops the review result at the source; what compaction costs is the session's own memory of
 an obligation the record calls told. Reviving it on a compaction would make the object announce rather than suppress,
@@ -2740,6 +2745,21 @@ The object holds no owner. Discharging a review obligation needs an agent dispat
 agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a
 coordinator by hand. Two behaviours stay out for want of evidence: a child's obligation, which needs a `SubagentStop`
 payload no host here supplies, and cancellation, which has no settlement signal to read.
+
+A receipt, that the parent took in a given child's result, needs that same payload.
+`capabilities.wakesOnChildReport` ([the adapter's fields](providers/adding-a-host.md#the-adapters-fields)) says only that a report of
+one of its task types wakes the parent and starts it again, as a standing property of the host; it never says that this
+child's result reached this parent. The root's own stop carries the task ids and statuses under `background_tasks` and
+one assistant message, and neither of those names the result the turn consumed. The missing signal is a child-end
+payload that names both the child and the root it reports to, which on OpenCode means the child `Stop` route that only
+`sessionGuards` turns on ([its limits](providers/opencode.md#limits)).
+
+A progress-only reply after a background task ended reaches the hook only as far as that one message goes. On a host
+with no transcript it is the whole text the hook has (`last_assistant_message`), so the hook can tell that no task of
+the payload still runs and read the last paragraph of the reply, and it cannot tell a report of progress from a report
+of completion: that needs the child's result, which it never sees. The [announce check](#announced-work) covers what is
+left of the case from the same message: a progress-only reply that announces no work ends the turn, and one that
+announces the next step and stops is sent back to do it.
 
 ## Merge hand-back check
 

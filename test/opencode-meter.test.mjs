@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, readingGate, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { setImmediate } from 'node:timers/promises';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -196,17 +197,63 @@ test('a view reads the breakdown once per measured reply, and never behind a rev
   assert.equal(contextRequestKey(first, { enabled: true, reverted: true }), null);
   for (const absent of [undefined, contextUsage([], [])]) assert.equal(contextRequestKey(absent, on), null);
 
-  // Each start abandons the answer owed to the one before it, so a reply that lands after the view
-  // stopped wanting it, through a revert, a switch or disposal, cannot put the breakdown back.
-  const gate = readingGate();
-  const pending = gate.start();
-  assert.equal(gate.keep(pending), true);
-  const next = gate.start();
-  assert.equal(gate.keep(pending), false, 'the older read no longer owns the view');
-  assert.equal(gate.keep(next), true);
-  gate.start();
-  assert.equal(gate.keep(next), false, 'a run that reads nothing still abandons the answer owed');
-  assert.equal(readingGate().keep(pending), false, 'tickets never cross views');
+});
+
+test('a late reading cannot restore the breakdown the view stopped wanting', async () => {
+  const shown = [];
+  const reads = [];
+  const owed = [];
+  const deferred = sessionID => {
+    reads.push(sessionID);
+    return new Promise((resolve, reject) => owed.push({ resolve, reject }));
+  };
+  const mount = read => contextReader(info => shown.push(info), read);
+  const settle = async (index, info) => {
+    owed[index].resolve(info);
+    await setImmediate();
+  };
+  const view = mount(deferred);
+
+  view.update('ses', 'first:1023', 0);
+  view.update('ses', 'first:1023', 0);
+  assert.deepEqual(reads, ['ses'], 'the same reply, session and refresh read once');
+  view.update('ses', 'first:1023', 1);
+  assert.deepEqual(reads, ['ses', 'ses'], 'an explicit refresh reads the same reply again');
+
+  // A revert is staged, so the view stops reading and abandons the answers owed to both reads.
+  view.update('ses', null, 1);
+  assert.deepEqual(shown, [undefined]);
+  await settle(0, { estimatedTotal: 10 });
+  await settle(1, { estimatedTotal: 20 });
+  assert.deepEqual(shown, [undefined], 'neither late reading comes back');
+
+  // The reply that follows the cleared revert is read and shown, and then the view goes away.
+  view.update('ses', 'later:2048', 1);
+  await settle(2, { estimatedTotal: 30 });
+  assert.deepEqual(shown, [undefined, { estimatedTotal: 30 }]);
+  view.update('ses', 'latest:4096', 1);
+  view.dispose();
+  await settle(3, { estimatedTotal: 40 });
+  assert.deepEqual(shown.at(-1), { estimatedTotal: 30 }, 'a disposed view takes no further reading');
+
+  // A refused reading clears the breakdown, and a refusal owed to a disposed view clears nothing.
+  const refused = mount(deferred);
+  refused.update('ses', 'first:1023', 0);
+  owed.at(-1).reject(new Error('no such reading'));
+  await setImmediate();
+  assert.deepEqual(shown.at(-1), undefined);
+  refused.update('ses', 'later:2048', 0);
+  refused.dispose();
+  owed.at(-1).reject(new Error('no such reading'));
+  await setImmediate();
+  assert.equal(shown.length, 3, 'the refusal owed to the disposed view changes nothing');
+
+  // A server without the experimental reading stops the view exactly as a withdrawn key does.
+  const started = reads.length;
+  const unsupported = mount(undefined);
+  unsupported.update('ses', 'first:1023', 0);
+  assert.deepEqual(shown.slice(3), [undefined], 'the view is told there is nothing to show');
+  assert.equal(reads.length, started, 'and no read was started without a reading to call');
 });
 
 test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {

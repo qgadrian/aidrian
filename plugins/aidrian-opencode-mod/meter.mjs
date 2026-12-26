@@ -158,12 +158,30 @@ export function contextRequestKey(usage, { enabled, reverted }) {
   return `${usage.id ?? ''}:${usage.tokens}`;
 }
 
-// One owner per mounted view. A read takes a ticket, and its answer counts only while that ticket is
-// still the newest: every later start, including the one a stopped read takes and the one disposal
-// takes, abandons the answer owed to the ticket before it.
-export function readingGate() {
+// One owner per mounted view, as `limitRefresh` is for account limits. The view hands over the
+// session, the key above and the explicit refresh; the same three again read nothing, and anything
+// else starts one read. A read takes a ticket and its answer counts only while that ticket is the
+// newest, so every later start, including the one a stopped read takes and the one disposal takes,
+// abandons the answer owed before it: a reading that arrives after the breakdown was switched off,
+// after a revert, or after the view went away can never show up. `read` is absent on a server
+// without the experimental reading, which stops the view exactly as a null key does.
+export function contextReader(show, read) {
   let newest = 0;
-  return { start: () => ++newest, keep: ticket => ticket === newest };
+  let previous;
+  function update(sessionID, key, revision) {
+    const inputs = `${revision}\n${sessionID}\n${key}`;
+    if (previous === inputs) return;
+    previous = inputs;
+    const ticket = ++newest;
+    const keep = () => ticket === newest;
+    if (!key || !read) return show(undefined);
+    read(sessionID).then(info => {
+      if (keep()) show(info);
+    }, () => {
+      if (keep()) show(undefined);
+    });
+  }
+  return { update, dispose: () => { newest++; } };
 }
 
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the

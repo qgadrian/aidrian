@@ -1289,10 +1289,18 @@ Subscription meters are independent of the Context meter:
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
-Meters show the percentage used and time to reset. Warning, orange and error start at 40%, 60% and 85%.
-Refresh runs every two minutes while mounted. Only reported five-hour and weekly windows appear;
-missing, expired and ten-minute-old readings disappear. An enabled source with a visible provider row
-shows `No account limit reading` when it has no current measurement. These accounts can differ from the selected model.
+Meters show the percentage used and time to reset, one blank line between providers. Warning, orange
+and error start at 40%, 60% and 85%. Refresh runs every two minutes while mounted. Only reported
+five-hour and weekly windows appear, and a window that has already reset disappears, since a
+percentage for it describes nothing.
+
+A reading older than ten minutes stays on display and says how old it is, as `Last read 26m ago`
+under its meters, with the meters in muted text so a stale percentage is never read as the account's
+current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
+A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
+timed out keeps its last reading instead of blanking the row; only a new location, account or setting
+clears them. `No account limit reading` therefore means an enabled source has never answered this
+mount, not that one answer was late. These accounts can differ from the selected model.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
 refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, with failures

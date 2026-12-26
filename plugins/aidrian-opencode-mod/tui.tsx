@@ -6,7 +6,7 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { ageLabel, codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -54,18 +54,25 @@ export default Plugin.define({
       const clock = () => cache() ? `est. ${cacheWords(cache()!.left, "", " left")}` : "TTL unknown"
       return <text fg={color()}>{`${props.prefix ?? "Cache · "}${clock()}`}</text>
     }
-    function Gauge(props: { percent: number, thresholds?: number[] }) {
+    // `muted` is for a reading that is no longer current: it keeps its figure but gives up its
+    // colour, so a stale percentage is never mistaken for what the account shows now.
+    function Gauge(props: { percent: number, thresholds?: number[], muted?: boolean }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
       const shade = () => {
-        const { base, feedback } = context.theme.text
+        const { base, feedback, muted } = context.theme.text
+        if (props.muted) return muted
         const a = feedback.warning.base
         const b = feedback.error.base
         const orange = RGBA.fromValues((a.r + b.r) / 2, (a.g + b.g) / 2, (a.b + b.b) / 2)
         return [base, accent(a), accent(orange), accent(b)][bar().level]
       }
+      const filled = () => {
+        if (props.muted || bar().level) return shade()
+        return accent(context.theme.text.feedback.success.base)
+      }
       return (
         <text fg={shade()}>
-          <span style={{ fg: bar().level ? shade() : accent(context.theme.text.feedback.success.base) }}>{bar().filled}</span>
+          <span style={{ fg: filled() }}>{bar().filled}</span>
           <span style={{ fg: context.theme.text.muted }}>{bar().empty}</span>{` ${bar().label}`}
         </text>
       )
@@ -176,7 +183,11 @@ export default Plugin.define({
           .map(g => ({ id: g.id, tokens: 0, cost: 0, discovered: true })),
       ].map(row => {
         const group = groups().find(g => g.id === row.id)
-        const limits = group?.limits.filter(item => item.resetsAt > now() && now() - item.at < 600000) ?? []
+        // A window that has already reset says nothing, so it goes. An old reading stays and carries
+        // its age: "nothing was ever read" and "this is what it was an hour ago" are not the same.
+        const limits = group?.limits.filter(item => item.resetsAt > now()) ?? []
+        const read = limits.length ? Math.max(...limits.map(item => item.at)) : undefined
+        const stale = read !== undefined && now() - read >= 600000
         const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
         const name = limits.length ? group?.name : provider?.name
         const options = providerOptions()
@@ -184,24 +195,29 @@ export default Plugin.define({
           || row.id === "anthropic" && options.shareLimits
           || row.id === "opencode-go" && options.goLimits !== false
         const unavailable = loaded() && configured && !limits.length
-        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable }
+        const age = stale ? ageLabel(now() - read!) : undefined
+        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable, stale, age }
       }).filter(group => group.usage || group.limits.length || group.unavailable))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">
             <text fg={context.theme.text.base}><b>{prefs().family ? "Provider usage · family" : "Provider usage"}</b></text>
-            <For each={visibleGroups()}>{group => <>
-              <text fg={context.theme.text.base}>{group.name}</text>
-              <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
-              <Show when={group.unavailable}><text fg={context.theme.text.muted}>No account limit reading</text></Show>
-              <For each={group.limits}>{item => (
-                <box flexDirection="row" flexWrap="wrap">
-                  <text fg={context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
-                  <Gauge percent={item.percent} thresholds={usageThresholds} />
-                  <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
-                </box>
-              )}</For>
-            </>}</For>
+            <For each={visibleGroups()}>{(group, index) => (
+              // One blank line between providers, so two accounts never read as one block.
+              <box flexDirection="column" marginTop={index() ? 1 : 0}>
+                <text fg={context.theme.text.base}>{group.name}</text>
+                <Show when={group.usage}><text fg={context.theme.text.muted}>{group.usage}</text></Show>
+                <Show when={group.unavailable}><text fg={context.theme.text.muted}>No account limit reading</text></Show>
+                <For each={group.limits}>{item => (
+                  <box flexDirection="row" flexWrap="wrap">
+                    <text fg={group.stale ? context.theme.text.muted : context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
+                    <Gauge percent={item.percent} thresholds={usageThresholds} muted={group.stale} />
+                    <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
+                  </box>
+                )}</For>
+                <Show when={group.age}>{age => <text fg={context.theme.text.muted}>{`Last read ${age()} ago`}</text>}</Show>
+              </box>
+            )}</For>
           </box>
         </Show>
       )

@@ -231,7 +231,7 @@ function mountedLimits(t, { discovery, publication } = {}) {
     (location, signal) => read('go', location, signal), {
       findCodex: async () => { discoveries.push('lookup'); return discovery ?? '/fake/discovered'; },
       readCodex: (binary, signal) => read('codex', binary, signal),
-      recent: source => read('claude', source),
+      last: source => read('claude', source),
       publish: async (source, limits, at) => { writes.push({ source, limits, at }); return publication; },
     });
   t.after(owner.dispose);
@@ -414,11 +414,16 @@ test('a mixed timeout keeps timely sources, rejects late readings and polls once
   await setImmediate();
   deadlines[1].controller.abort();
   await setImmediate();
-  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['opencode-go']);
-  view.codex[1].resolve([limit]);
-  view.claude[1].resolve([{ ...limit, at: Date.now() }]);
+  // Go answered this round; the two that timed out keep the readings of the round before, which the
+  // sidebar shows with their age rather than dropping to "No account limit reading".
+  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['opencode-go', 'openai', 'anthropic']);
+  view.codex[1].resolve([{ ...limit, percent: 7 }]);
+  view.claude[1].resolve([{ ...limit, percent: 7, at: Date.now() }]);
   await setImmediate();
-  assert.deepEqual(view.views.at(-1).groups.map(g => g.id), ['opencode-go']);
+  const kept = view.views.at(-1).groups;
+  assert.deepEqual(kept.map(g => g.id), ['opencode-go', 'openai', 'anthropic']);
+  assert.deepEqual(kept.filter(g => g.id !== 'opencode-go').map(g => g.limits[0].percent), [42, 42],
+    'the late readings are still rejected, and the kept ones are the timely ones, not those');
   assert.equal(view.writes.length, 1);
   t.mock.timers.tick(120000);
   assert.deepEqual(view.counts(), [3, 3, 3]);
@@ -461,12 +466,13 @@ test('a first timeout completes empty for pins; independent mounts keep partial 
   assert.deepEqual(second.counts(), [1, 1, 1]);
 });
 
-test('a timely empty cache read clears the previous reading when Go times out', async t => {
+test('an empty cache read keeps the reading it cannot replace, with the time it was taken', async t => {
   const deadlines = mockDeadlines(t);
   const view = mountedLimits(t);
   view.update({ codex: false });
+  const at = Date.now();
   view.go[0].resolve();
-  view.claude[0].resolve([{ kind: 'five_hour', percent: 31, at: Date.now(), resetsAt: Date.now() + 3600000 }]);
+  view.claude[0].resolve([{ kind: 'five_hour', percent: 31, at, resetsAt: at + 3600000 }]);
   await setImmediate();
   assert.equal(view.views.at(-1).groups[0].limits[0].percent, 31);
   t.mock.timers.tick(120000);
@@ -475,9 +481,32 @@ test('a timely empty cache read clears the previous reading when Go times out', 
   deadlines[1].controller.abort();
   view.go[1].reject(new Error('late'));
   await setImmediate();
-  assert.deepEqual(view.views.at(-1), { groups: [], loaded: true });
+  const latest = view.views.at(-1);
+  assert.deepEqual(latest.groups.map(g => g.id), ['anthropic'], 'the cache had nothing newer to say');
+  assert.equal(latest.groups[0].limits[0].percent, 31, 'so the reading stays on display');
+  assert.equal(latest.groups[0].limits[0].at, at, 'with the time it was taken, which dates it in the sidebar');
+  assert.equal(latest.loaded, true);
   assert.equal(view.views.length, 3);
   assert.deepEqual(view.writes, []);
+});
+
+test('a new location, account or setting carries no reading over from the one before', async t => {
+  const deadlines = mockDeadlines(t);
+  const view = mountedLimits(t);
+  view.update({ codex: false });
+  const at = Date.now();
+  view.go[0].resolve();
+  view.claude[0].resolve([{ kind: 'five_hour', percent: 31, at, resetsAt: at + 3600000 }]);
+  await setImmediate();
+  assert.equal(view.views.at(-1).groups.length, 1);
+  // Turning a source on asks a different question: the earlier reading is not an answer to it.
+  view.update({ codex: true });
+  assert.deepEqual(view.views.at(-1), { groups: [], loaded: false });
+  view.go[1].resolve();
+  view.claude[1].resolve([]);
+  view.codex[0].resolve([]);
+  await setImmediate();
+  assert.deepEqual(view.views.at(-1).groups, [], 'and the refresh that follows brings nothing back');
 });
 
 test('an already expired batch completes without starting lookups', async t => {

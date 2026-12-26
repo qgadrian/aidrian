@@ -4,7 +4,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
+import { last, publish, windows } from '../aidrian/lib/subscription-cache.mjs';
 import { unpricedCost, usage } from './profile-outcomes.mjs';
 import { atLaunchDirectory } from './snapshot.mjs';
 
@@ -91,6 +91,24 @@ export function usageLabel(row, showNoSessionUsage = true) {
   const spent = row.cost < 0.00005 ? '<$0.0001' : `$${row.cost.toFixed(4)}`;
   const partial = row.costPartial ? ' (partial)' : '';
   return `${spent} spent${partial}`;
+}
+
+// How long ago a reading was taken, in the coarsest unit that still says it. A reading from the
+// future, which a clock change can leave behind, has no age.
+export function ageLabel(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+// A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed
+// out or had nothing to say leaves its last reading on display, where its age tells the reader how
+// old it is. Only a new location, account or setting clears them, which `limitRefresh` does.
+export function mergeGroups(previous, next) {
+  const kept = previous.filter(group => !next.some(fresh => fresh.id === group.id));
+  return [...next, ...kept];
 }
 
 export function windowLabel(kind) {
@@ -183,7 +201,7 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
   }
 }
 
-const localSources = { findCodex, readCodex, recent, publish };
+const localSources = { findCodex, readCodex, last, publish };
 
 export async function subscriptions(options, go, signal, ids, sources = localSources) {
   if (options.enabled === false || signal.aborted) return [];
@@ -197,8 +215,9 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
+  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing.
   if (ids.includes('anthropic') && options.shareLimits === true) jobs.push(async () => {
-    const limits = await sources.recent('anthropic', Date.now());
+    const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
@@ -226,6 +245,7 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
 export function limitRefresh(show, go, sources) {
   let previous;
   let stop;
+  let readings = [];
   function update(options, revision, location, ids) {
     const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
@@ -235,6 +255,8 @@ export function limitRefresh(show, go, sources) {
     if (isDeepStrictEqual(previous, inputs)) return;
     previous = inputs;
     stop?.();
+    // A new location, account or setting answers for a different thing: nothing is carried over.
+    readings = [];
     show([], false);
     if (!local) return;
 
@@ -257,7 +279,8 @@ export function limitRefresh(show, go, sources) {
       const groups = await subscriptions(options, () => go(location, signal), signal, ids, sources);
       // A timeout drops only late sources. A replaced or disposed mount drops the whole batch.
       if (!current()) return;
-      show(groups, true);
+      readings = mergeGroups(readings, groups);
+      show(readings, true);
       if (!controller.signal.aborted) timer = setTimeout(refresh, 120000);
     }
     void refresh();

@@ -387,6 +387,8 @@ export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, 
   if (!writer || !kind.write || writer.role === 'unattended') return null;
   if (writer.role === 'held') return refused(writer.why, typeof writer.next === 'string' ? writer.next : `Try again once that has settled, or tell ${human}`);
   if (kind.unscreened) return unscreenedRefusal(short, serverPrefix(tool), { unread, listed: listedServer(serverPrefix(tool), mcpServers, otherServers) }, human);
+  const gap = nameStyleRefusal(adapter, short, human);
+  if (gap) return gap;
   const call = runCall(adapter, short, input);
   if (writer.role === 'child') return childRefusal(writer, call, adapter, short, human);
   if (writer.role === 'driver') return driverRefusal(writer, call, adapter, short, human);
@@ -404,6 +406,16 @@ function laterReadyRefusal(short, { field, only }, { mapped, strict }, human) {
   return refused(what, strict
     ? `Leave it to ${human}`
     : `Pass \`${field}\` as a list of one or more of ${list}; to mark it ready, use \`gh pr ready <number>\`, which the ready hold judges`);
+}
+
+// The refusal of a call the adapter's `run.otherNames` names: a tool the connection in front of this session offers in
+// place of one the `run` block names, because it spells its tools another way. The run block drives one spelling, so
+// such a session can neither read nor write through this connection, and the generic refusal would send it to a tool
+// the connection does not have. The cause names both tools, and the next step is the adapter's own `run.otherHint`,
+// since this module names no tracker's tool. Null for every other call, including on a tracker with no such list.
+function nameStyleRefusal(adapter, short, human) {
+  const named = (adapter?.run?.otherNames ?? []).find((each) => namesCall(each.name, short));
+  return named ? refused(`${short} is this connection's name for the run's ${named.instead}, which it does not offer`, `${adapter.run.otherHint}, or tell ${human}`) : null;
 }
 
 // The roles the run rule holds to its run: every call that may write a tracker is judged.

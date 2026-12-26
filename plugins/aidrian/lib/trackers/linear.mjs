@@ -81,6 +81,22 @@ export default {
     textRead: { tools: ['get_issue', 'list_issues'], keys: ['identifier', 'id'], lists: ['issues', 'nodes'], truncated: /… \(truncated, use `get_issue` for full description\)\s*$/u, truncatedBy: ['list_issues'] },
     labelRead: 'list_issue_labels',
     statusRead: 'list_issue_statuses',
+    // The tools a connection that names its tools in PascalCase offers in place of the ones above, each with the one it
+    // stands in for. A run cannot be driven through them, and not for want of a name: that connection names an issue by
+    // UUID where `key` above is an issue key, takes a status as an object where the run sets a string, moves labels with
+    // delta operations where the run has two fields, and offers no list of a team's statuses at all. So a run's session
+    // is refused each of them with that gap named (lib/tracker-guard.mjs runWriteRefusal), rather than sent to a tool
+    // its connection does not have. Each is a whole name, so one entry covers every spelling a host may send.
+    otherNames: [
+      { name: 'CreateIssue', instead: 'save_issue' },
+      { name: 'UpdateIssue', instead: 'save_issue' },
+      { name: 'PostComment', instead: 'save_comment' },
+      { name: 'ListIssues', instead: 'list_issues' },
+      { name: 'ListIssueLabels', instead: 'list_issue_labels' },
+    ],
+    // What such a session does instead. `RetrieveEntities` is the one entity read of that connection the run rule lets
+    // through, since its own read words are lower-case and these names are not.
+    otherHint: 'A project run drives no connection that names its tools this way: read an entity with RetrieveEntities, and put a write in the result',
   },
   // Tools that merge code, refused on a tracker server to every session: a merge goes through `gh pr merge`, which the
   // merge guard judges, and for a session no Human attends only through pr-auto-merge. A name that matches on any other

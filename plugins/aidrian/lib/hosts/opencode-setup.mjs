@@ -114,13 +114,13 @@ function configOf(file) {
   return { config };
 }
 
+const pluginEntries = (config) => [config.plugins, config.plugin].flatMap((list) => (Array.isArray(list) ? list : []));
+
 // Whether the config file `file` lists this plugin. A file that is missing, no regular file, too large, or not JSONC counts as none.
 function listsThisPlugin(file) {
   try {
     const { config } = configOf(file) ?? {};
-    if (!config) return false;
-    const entries = [config.plugins, config.plugin].flatMap((list) => (Array.isArray(list) ? list : []));
-    return entries.some((entry) => namesThisPlugin(typeof entry === 'string' ? entry : entry?.package));
+    return Boolean(config) && pluginEntries(config).some((entry) => namesThisPlugin(typeof entry === 'string' ? entry : entry?.package));
   } catch {
     return false;
   }
@@ -169,6 +169,42 @@ export function setUp({ env = process.env, root } = {}) {
 const SERVERS_MAX = 64;
 const NAME_MAX = 64;
 const UNREAD_MAX = 8;
+
+// What the plugin entries OpenCode would load for the project at `root` ask of the session guards, which `setUp` cannot
+// say: it reads only whether this plugin is listed, so a default install and an opted-in one are one answer there.
+// `sessionGuards` is 'on' when an entry naming this plugin carries `sessionGuards: true`, the value the plugin itself
+// consumes (opencode/install.mjs), so another type is that consumer's own no, and one entry that asks is enough, since
+// OpenCode installs the plugin for each entry it loads; 'off' when every entry read asks nothing; and 'unknown' when a
+// read failed and none that was read asks, so no caller reports a default install for a config it could not read.
+// `unread` names each read this reader could not make, { file, why }, as `mcpServers` does, an entry whose `options` is
+// no object among them: that shape names no option, which is not naming none. Never throws, and says nothing of whether
+// a registration took effect, which is in no config file.
+export function sessionGuardsOption({ env = process.env, root } = {}) {
+  const unread = [];
+  let on = false;
+  const fail = (file, why) => { if (unread.length < UNREAD_MAX) unread.push({ file, why }); };
+  try {
+    for (const file of configFiles(env ?? {}, root)) {
+      const read = configOf(file);
+      if (read === null) continue;
+      if (read.why) {
+        fail(file, read.why);
+        continue;
+      }
+      for (const entry of pluginEntries(read.config)) {
+        if (typeof entry === 'string' || !namesThisPlugin(entry?.package)) continue;
+        const { options } = entry;
+        if (options === undefined) continue;
+        if (typeof options !== 'object' || options === null || Array.isArray(options)) fail(file, 'it lists this plugin with an "options" key that holds no object');
+        else if (options.sessionGuards === true) on = true;
+      }
+    }
+  } catch {
+    fail(null, 'this reader failed');
+  }
+  const read = unread.length === 0 ? 'off' : 'unknown';
+  return { sessionGuards: on ? 'on' : read, unread };
+}
 
 // A reference to a variable, which a client expands in its own environment and this reader never resolves
 // (docs/project-folder.md). Two constants, since a global one carries its lastIndex from one test to the next.

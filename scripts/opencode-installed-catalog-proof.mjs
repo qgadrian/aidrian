@@ -10,6 +10,9 @@ import { cliVersion } from './opencode-proof-version.mjs';
 const plugin = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
 const reference = 'references/code-style.md';
+// Deliberately unlike the packaged file at the same relative path, so a read that returns it can only have resolved
+// inside the project's own skill folder.
+const projectReference = `# Project code style\n\nThe project's own ${reference}, which the installed copy never carries.\n`;
 
 // A body OpenCode receives in place of the shared steps, found by its own name rather than by the installer's map, so
 // the expectation is independent of the code it checks. test/opencode-merge-bodies.test.mjs holds the two in agreement.
@@ -85,6 +88,23 @@ export function verifyReference(result, source) {
     source.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`));
 }
 
+// What a skill step that must ask a person gets here, measured on 2.6.7 rather than carried over from the unattended
+// project role of #1236, which refuses with `permission.rejected` on another path. This run reaches the host's own
+// `question` tool, offered in the tool list even with no one attending, and the answer is not a refusal that holds the
+// step: the question is cancelled and the message instructs the session to continue without an answer and assume. So a
+// step whose whole purpose is a human decision is handed a nudge to proceed without one, which is the half a skill has
+// to plan for. Pinned exactly, because the consequence changes if a release ever holds the step or drops the
+// instruction - either is a different behaviour for every skill step that must ask.
+export const askRequest = { questions: [{ question: 'Approve the route that needs the Human?', header: 'Route approval',
+  options: [{ label: 'Approve', description: 'route it now' }, { label: 'Hold', description: 'leave it pending' }] }] };
+export const cancelledAsk = { error: { type: 'tool.execution',
+  message: 'This non-interactive run cannot ask the user questions, so the question was cancelled. ' +
+    'Continue without an answer; make reasonable assumptions and state them.' }, content: [] };
+
+export function verifyAsk(result) {
+  assert.deepEqual(JSON.parse(result), cancelledAsk);
+}
+
 function prepare({ dir, file, run }, override) {
   const copy = path.join(path.dirname(dir), 'plugin');
   cpSync(plugin, copy, { recursive: true });
@@ -116,32 +136,45 @@ function prepare({ dir, file, run }, override) {
       writeFileSync(path.join(entry.base, 'SKILL.md'),
         `---\nname: ${entry.id}\ndescription: ${entry.description}\n---\n\n${entry.content}\n`);
     }
+    // The project's own copy of the one reference path the packaged skill also carries. The override was checked on the
+    // body and on the base string; a base is only a string in the result until a file inside it is read, so the read
+    // below answers what an override actually wins: the directory the body's own references resolve from.
+    mkdirSync(path.join(knowledge.base, path.dirname(reference)), { recursive: true });
+    writeFileSync(path.join(knowledge.base, reference), projectReference);
   }
   const calls = entries.filter(entry => override ? !entry.base || entry.override : entry.base);
-  const refs = override ? [] : [[knowledge, reference], [writer, checklist]];
+  const packaged = (entry, ref) => read(path.join(plugin, 'skills', entry.id, ref));
+  // Each reference read carries the text it must return, so the override run expects the project's file where the
+  // installed run expects the packaged one, at the same relative path.
+  const refs = override ? [[knowledge, reference, projectReference]]
+    : [[knowledge, reference, packaged(knowledge, reference)], [writer, checklist, packaged(writer, checklist)]];
+  // Were the two identical, the read could not tell the project's copy from the installed one and would prove nothing.
+  if (override) assert.notEqual(projectReference, packaged(knowledge, reference));
+  // Only the installed run asks: one measurement of the host's answer is enough, and an override changes no part of it.
+  const asks = !override;
   const snapshot = () => [run('git', 'status', '--porcelain', '-uall', '--', '.', ':!cache/', ':!data/', ':!state/',
     ':!.bun-*.node', ':!.bun-*.dylib'), read(path.join(writer.base, 'SKILL.md')), read(path.join(copy, 'skills/skill-writer', checklist))];
   const before = snapshot();
   return {
-    expectedSteps: calls.length + refs.length + 1,
+    expectedSteps: calls.length + refs.length + (asks ? 2 : 1),
     call(body, step) {
       const results = body.messages.filter(message => message.role === 'tool');
       assert.equal(results.length, step);
+      const ref = step - calls.length - 1;
       if (!step) guidance(body, entries);
       else if (step <= calls.length) loaded(results.at(-1).content, calls[step - 1]);
-      else {
-        const [entry, ref] = refs[step - calls.length - 1];
-        verifyReference(results.at(-1).content, read(path.join(plugin, 'skills', entry.id, ref)));
-      }
+      else if (ref < refs.length) verifyReference(results.at(-1).content, refs[ref][2]);
+      else verifyAsk(results.at(-1).content);
       if (step < calls.length) return ['skill', { id: calls[step].id }];
       const next = refs[step - calls.length];
       if (next) return ['read', { path: path.join(next[0].base, next[1]) }];
+      if (asks && step === calls.length + refs.length) return ['question', askRequest];
       return null;
     },
     verify() {
       assert.deepEqual(snapshot(), before);
-      console.log(override ? `${calls.length - unavailableSkills.length} project overrides and ${unavailableSkills.length} missing IDs verified.` :
-        `${calls.length} installed skills, knowledge reference and maintenance checklist verified.`);
+      console.log(override ? `${calls.length - unavailableSkills.length} project overrides, the project's own reference and ${unavailableSkills.length} missing IDs verified.` :
+        `${calls.length} installed skills, knowledge reference, maintenance checklist and one cancelled must-ask step verified.`);
     },
   };
 }

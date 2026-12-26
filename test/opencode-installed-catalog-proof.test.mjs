@@ -8,8 +8,10 @@ import { withHome } from '../scripts/opencode-attended-proof.mjs';
 import test from 'node:test';
 import { attended, limited, offeredSkills, opening, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { limits } from '../plugins/aidrian/opencode/install.mjs';
-import { catalog, guidance, loaded, runCatalog, verifyReference } from '../scripts/opencode-installed-catalog-proof.mjs';
+import { askRequest, cancelledAsk, catalog, guidance, loaded, runCatalog, verifyAsk, verifyReference }
+  from '../scripts/opencode-installed-catalog-proof.mjs';
 
+const PLUGIN = join(import.meta.dirname, '../plugins/aidrian');
 const entries = catalog('/copy');
 const offered = entries.filter(entry => entry.base && !attended.includes(entry.id));
 const missing = entries.find(entry => !entry.base);
@@ -87,10 +89,14 @@ function fakeCatalog(lines, started) {
     const messages = expected.filter(entry => entry.base && (entry.override || !attended.includes(entry.id))).map(item);
     const ids = override ? [...overridden, ...unavailableSkills] : offeredSkills;
     // Each load of a restricted skill carries the installer's notice; a project override replaces it.
-    const refs = override ? [] : [['knowledge', 'references/code-style.md'], ['skill-writer', 'references/checklist.md']];
-    assert.equal(project.expectedSteps, ids.length + refs.length + 1);
-    // 37 loads, two reference reads and the initial guidance; five overrides and three missing IDs.
-    assert.equal(project.expectedSteps, override ? 9 : 42);
+    // The override run reads the reference inside the project's own base, which the packaged copy also carries at that
+    // path, so the read answers what the override wins at: the directory a body's references come from, not just a count.
+    const refs = override ? [['knowledge', 'references/code-style.md']]
+      : [['knowledge', 'references/code-style.md'], ['skill-writer', 'references/checklist.md']];
+    assert.equal(project.expectedSteps, ids.length + refs.length + (override ? 1 : 2));
+    // 39 loads, two reference reads, one cancelled must-ask step and the initial guidance;
+    // seven overrides, one missing ID and the project's own reference.
+    assert.equal(project.expectedSteps, override ? 10 : 43);
     for (const [step, id] of ids.entries()) {
       assert.deepEqual(project.call({ messages }, step), ['skill', { id }]);
       const { content, base, override: local } = expected.find(entry => entry.id === id);
@@ -99,11 +105,25 @@ function fakeCatalog(lines, started) {
         JSON.stringify({ error: { type: 'tool.execution', message: `Unable to load skill ${id}` }, content: [] });
       messages.push({ role: 'tool', content: result });
     }
+    const numbered = text => text.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
     for (const [step, [id, ref]] of refs.entries()) {
       const path = join(expected.find(entry => entry.id === id).base, ref);
       assert.deepEqual(project.call({ messages }, ids.length + step), ['read', { path }]);
-      const content = readFileSync(path, 'utf8').trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
-      messages.push({ role: 'tool', content });
+      if (override) {
+        // The packaged file sits at the same relative path. If the base the host reported resolved to the installed
+        // copy, this is the text that would come back, so the read has to reject it for the override to mean anything.
+        const packaged = readFileSync(join(PLUGIN, 'skills', id, ref), 'utf8');
+        assert.notEqual(readFileSync(path, 'utf8'), packaged);
+        assert.throws(() => project.call({ messages: [...messages, { role: 'tool', content: numbered(packaged) }] },
+          ids.length + step + 1));
+      }
+      messages.push({ role: 'tool', content: numbered(readFileSync(path, 'utf8')) });
+    }
+    if (!override) {
+      // A step that must ask reaches a person through no path here: the host cancels the question and returns a
+      // message telling the session to carry on without an answer. The run records that rather than assuming it.
+      assert.deepEqual(project.call({ messages }, ids.length + refs.length), ['question', askRequest]);
+      messages.push({ role: 'tool', content: JSON.stringify(cancelledAsk) });
     }
     assert.equal(project.call({ messages }, project.expectedSteps - 1), null);
     project.verify();
@@ -195,6 +215,29 @@ test('hidden guidance alone or an unrelated tool failure cannot prove an unavail
   assert.throws(() => loaded(result, offered[0]));
   assert.throws(() => loaded(result.replace(missing.id, 'different'), missing));
   assert.throws(() => loaded(result.replace(error.message, 'permission denied'), missing));
+});
+
+test('only the cancelled question, with its instruction to continue, is the recorded must-ask outcome', () => {
+  verifyAsk(JSON.stringify(cancelledAsk));
+  const { message } = cancelledAsk.error;
+  // The half that matters to a skill step: the host does not hold the step, it tells the session to go on without
+  // the answer. A future release that cancels without that instruction is a different behaviour and must fail here.
+  assert.ok(message.includes('cannot ask the user questions') && message.includes('Continue without an answer'));
+  for (const bad of [
+    JSON.stringify({ error: { type: 'permission.rejected', message }, content: [] }),
+    JSON.stringify({ error: { type: 'tool.execution', message: 'This non-interactive run cannot ask the user questions.' },
+      content: [] }),
+    JSON.stringify({ error: { type: 'tool.execution', message: 'Unable to load skill knowledge' }, content: [] }),
+    JSON.stringify({ ...cancelledAsk, content: ['answered'] }),
+    JSON.stringify('Approve'),
+  ]) {
+    assert.throws(() => verifyAsk(bad), `a non-answer must not pass: ${bad}`);
+  }
+  assert.throws(() => verifyAsk('Approve'));
+  // The request has to be a real question with options, or the host would reject it before the behaviour shows.
+  assert.equal(askRequest.questions.length, 1);
+  assert.ok(askRequest.questions[0].question && askRequest.questions[0].header.length <= 30);
+  assert.ok(askRequest.questions[0].options.every(option => option.label && option.description));
 });
 
 test('a reference path or partial read is not the reference content', () => {

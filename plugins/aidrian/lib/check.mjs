@@ -11,6 +11,7 @@ import { place, scanDecisions } from './decisions-cli.mjs';
 import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mjs';
 import { isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
+import { hooksPathProblem } from './hooks-path.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
 import { findProject, noProjectMessage, projectAt, stateDir, worktreesDir } from './project.mjs';
@@ -127,6 +128,10 @@ export const commands = {
       errors.push(...bannedFileProblems(project.root));
       const floor = versionFloorProblem(config);
       if (floor) errors.push(floor);
+      // A hooks path that names nothing runs every guard of a commit silently past: it is refused by the path, never
+      // only warned about, since nothing else in this checkout can say it (lib/hooks-path.mjs).
+      const hooks = hooksPathProblem(project.root);
+      if (hooks) errors.push(hooks);
       // The specialists, skills, and model pins a session has before it starts work: a catalog this copy cannot read,
       // or a pin its host does not ship, is an error, since a session must name it rather than proceed past it.
       const ready = readiness(config.models);

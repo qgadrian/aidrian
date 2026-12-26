@@ -111,6 +111,11 @@ It writes nothing at all when a symlink would take a write outside the project, 
   A key the plugin does not read, such as one a newer release adds, top-level or a field inside a setting, is a warning,
   and the check passes; the key is ignored, and the rest of the file applies: [Plugin version](config.md#plugin-version).
 - `.gitignore`: git ignores `.aidrian.local.json`, and the worktrees and state folders when they are inside the repository.
+- This checkout's `core.hooksPath`, when one is set: the folder it names is there. Git resolves a relative one against
+  the top of the working tree and never follows a `.git` file's gitdir pointer, so `.git/hooks` names nothing in a linked
+  worktree, and a hooks path that names nothing is no error to git: it starts no hook and says nothing, and every commit
+  under it succeeds with no [guard](hooks.md#commit-guard) run. The check names that path and fails, the same as a reader
+  that cannot read; it says nothing when the folder is there, when no hooks path is set, and when git cannot answer.
 
 On success it also prints the state folder, the size of the `always` docs against their
 [budget](config.md#knowledge-budgets), and the readiness line below:

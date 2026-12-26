@@ -52,9 +52,15 @@ export const LAUNCH_CAP = 8;
 // twice, so a send-back an earlier check preempted still names it at the next idle. The entries are kept whether or not
 // the child-idle routes are on: the record is the root's own, and parses the prompt the dispatcher wrote, never the
 // child's report.
+//
+// A resume counts here, unlike in rememberBrief above: the two answer different questions. rememberBrief holds the
+// files a child may write, which its original launch fixed and no later brief replaces, while this map holds the briefs
+// the root issued, and replacing a brief is done by resuming the child that already has one. A map that kept first
+// launches alone left the root's newest brief out of its own record, so a parent that compacted was told neither which
+// obligation remained nor which file it had to retire (#587 criterion 9, docs/hooks.md#the-dispatch-record).
 export function noteLaunch(runner, { event, root, agent }, cap) {
   const { input, result, sessionID } = event;
-  if (!sessionId(root) || !sessionId(sessionID) || !input || Object.hasOwn(input, 'sessionID') ||
+  if (!sessionId(root) || !sessionId(sessionID) || !input ||
       typeof input.prompt !== 'string' || input.prompt.length > 65536 || !input.agent ||
       !dispatchRunning(result)) return;
   const child = dispatchedChild(result, input, root, agent);

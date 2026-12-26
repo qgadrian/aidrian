@@ -72,16 +72,22 @@ function besides(siblings, pr) {
 // superseded, and retire that work. A session that dispatched twice before one idle has both named, since the later
 // does not retire the earlier one's work. It is part of a send-back the review step of `pr` already earned, so it adds
 // no send-back of its own, and only the dispatches this payload brought are recorded: the earlier ones are in the
-// record already.
+// record already. A child named twice is one whose brief was replaced by resuming it, which replaces neither the file
+// its own launch named nor the work owed at it, so the sentence asks for a fresh child for the replacement work rather
+// than letting the parent wait on a file that child can no longer be asked to write.
+const sameBrief = (a, b) => a.child === b.child && a.marker === b.marker; // lib/continuation.mjs holds the same rule.
 function briefs(dispatches, earlier) {
   if (!Array.isArray(dispatches) || !dispatches.length) return '';
-  const children = new Set(dispatches.map((each) => each.child));
-  const all = [...earlier.filter((each) => !children.has(each.child)), ...dispatches];
+  const all = [...earlier.filter((each) => !dispatches.some((one) => sameBrief(one, each))), ...dispatches];
   const names = all.map((each) => `${each.child} (${each.marker})`);
   const several = names.length > 1;
+  const resumed = all.some((each, at) => all.some((one, other) => other !== at && one.child === each.child));
   return ` This session dispatched ${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.` +
     ` Read the handoff file of ${several ? 'each' : 'it'} before you dispatch again, and retire the work a newer brief` +
-    ' superseded instead of leaving it running. Dispatch nothing again for work a file there already reports.';
+    ' superseded instead of leaving it running. Dispatch nothing again for work a file there already reports.' +
+    (resumed ? ' A child named above more than once was resumed with a newer brief, which replaced neither the handoff' +
+      ' file its own launch named nor the work owed at that file, so retire the superseded work by name and give the' +
+      ' replacement work a fresh child.' : '');
 }
 
 function draftReminder(actions, human) {

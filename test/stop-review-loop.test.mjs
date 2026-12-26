@@ -161,12 +161,23 @@ test('a split review reminder expires with the current successful step', () => {
   // Two dispatches made before one idle are both named, in the order they were made, after the ones they may supersede.
   assert.match(issued([sent, also], [earlier]),
     /dispatched ses_old \([^)]+\), ses_child \([^)]+\) and ses_other \(\/state\/dispatch\/other\.json\)\. Read the handoff file of each/u);
+  // A brief replaced by resuming the child it already launched: both files are named, oldest first, and the sentence
+  // says the resume replaced neither the child's own handoff file nor the work owed at it, so the replacement needs a
+  // fresh child (#587 criterion 9, scripts/opencode-interrupted-correction-proof.mjs).
+  const replacement = { child: 'ses_child', marker: '/state/dispatch/two.json' };
+  const replaced = issued([replacement], [sent]);
+  assert.match(replaced,
+    /dispatched ses_child \(\/state\/dispatch\/one\.json\) and ses_child \(\/state\/dispatch\/two\.json\)\./u);
+  assert.match(replaced, /resumed with a newer brief/u);
+  assert.match(replaced, /fresh child/u);
+  // Distinct children carry no such clause: nothing there was resumed, so no launch marker was left behind.
+  assert.doesNotMatch(issued([sent, also], [earlier]), /resumed with a newer brief|fresh child/u);
   // Every dispatch this send-back named is recorded, and no dispatch it did not: the earlier ones are already there.
-  assert.deepEqual(told, [[sent], [sent], [sent, also]]);
+  assert.deepEqual(told, [[sent], [sent], [sent, also], [replacement], [sent, also]]);
   // A transcript step reads the whole turn, so it names no dispatch and records none.
   assert.equal(reviewLoopOwed({ stop_hook_active: false }, turnActions(jsonl(...turn)),
     { reviewLoop: 'auto', dispatches: [sent], announcedDispatch: () => told.push([sent]) }), owed(turn));
-  assert.equal(told.length, 3);
+  assert.deepEqual(told.at(-1), [sent, also], 'a transcript step recorded no dispatch of its own');
   assert.equal(owed(turn, true), null);
   assert.equal(owed([...loop, result('r', step, true), DONE]), null);
   for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {

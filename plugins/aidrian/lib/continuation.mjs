@@ -144,18 +144,21 @@ export function pendingDispatches(store, session, evidence, { now = Date.now() }
   return dispatches.filter((each) => !sent.some((was) => sameSent(was, each)));
 }
 
-// The dispatches `session` was already told about that none of `dispatches` supersedes: those of a child session none
-// of them names, one for each, as the session was last told of it. The order is the record's, which is append-ordered,
-// at each child's last entry, so the brief named longest ago comes first. A send-back that names a new dispatch names
-// these beside it, so a parent that compacted can tell which of its briefs the newer ones superseded and retire that
-// work rather than leaving it running. Reads only, and an empty list wherever the record is empty, refused, unreadable
-// or another session's: an earlier dispatch is only ever named in a send-back a new one already earned.
+// The dispatches `session` was already told about that none of `dispatches` is: one for each child, as the session was
+// last told of it, minus the payload's own, which that send-back names itself. The order is the record's, which is
+// append-ordered, at each child's last entry, so the brief named longest ago comes first. A send-back that names a new
+// dispatch names these beside it, so a parent that compacted can tell which of its briefs the newer ones superseded and
+// retire that work rather than leaving it running. A dispatch drops out by child and handoff file together, never by
+// child alone: a replacement brief is delivered by resuming the child that already has one, and that resume replaces
+// neither the file the child's own launch named nor the work owed at it, so the superseded file is exactly what the
+// parent has to retire and it stays named beside its replacement (docs/hooks.md#the-dispatch-record). Reads only, and
+// an empty list wherever the record is empty, refused, unreadable or another session's: an earlier dispatch is only
+// ever named in a send-back a new one already earned.
 export function earlierDispatches(store, session, dispatches, { now = Date.now() } = {}) {
   if (!Array.isArray(dispatches) || !dispatches.length) return [];
-  const children = new Set(dispatches.map((each) => each?.child));
   const byChild = new Map();
   for (const each of sentBy(store, session, now)) {
-    if (children.has(each.child)) continue;
+    if (dispatches.some((one) => one && sameSent(one, each))) continue;
     byChild.delete(each.child);
     byChild.set(each.child, each);
   }

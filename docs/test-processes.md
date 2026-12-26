@@ -31,6 +31,16 @@ A file over its budget has two ways out. Run its commands and hooks in the test'
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.
 
+## What a run did not run
+
+A skipped case is no pass, so the run summary ends with a `Skipped:` line that counts the skipped cases by class:
+one this run turned off, such as a host case under `AIDRIAN_SKIP_HOSTS=1`, apart from one whose host is not installed,
+and from any other reason, which is named by its file instead. A skip reason carries its class's tag, `off:` or
+`unavailable:`, which `scripts/run-failures.mjs` exports as `SKIP_OFF` and `SKIP_UNAVAILABLE`; write a new skipped case's
+reason with the tag of its class. An untagged reason counts as another reason and its words stay out of the summary, by
+the rule on messages in that file. A run that skipped nothing prints no such line, so the line only ever reports an
+absence the run really has: a run whose host cases all skipped never reads as host coverage.
+
 ## Fixture git calls
 
 A test makes its repositories with plain `git` calls, and `scripts/quick-git.mjs`, which every test file's preload installs,

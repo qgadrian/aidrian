@@ -37,6 +37,16 @@ const FILES = {
     '});',
   ],
   'quiet.test.mjs': ["import test from 'node:test';", "test('does nothing', () => {});"],
+  // Passes, and skips one case a run turned off, one whose host is not there, one with an untagged reason, and holds a todo.
+  'hosts.test.mjs': [
+    "import test from 'node:test';",
+    "import { SKIP_OFF, SKIP_UNAVAILABLE } from '<run-failures>';",
+    "test('the run turned it off', { skip: SKIP_OFF + 'AIDRIAN_SKIP_HOSTS=1' }, () => {});",
+    "test('its host is not there', { skip: SKIP_UNAVAILABLE + 'opencode is not on PATH' }, () => {});",
+    "test('it says no reason', { skip: true }, () => {});",
+    "test('it is still to write', { todo: 'later' }, () => {});",
+    "test('it ran', () => {});",
+  ],
   'fails.test.mjs': ["import test from 'node:test';", "test('fails', () => { throw new Error('a failure'); });"],
   'kills.test.mjs': ["import test from 'node:test';", "test('kills its runner', () => { process.kill(process.ppid, 'SIGKILL'); });"],
   // Passes, and leaves a read-only folder holding a file in the script's log folder, so the script cannot remove it.
@@ -116,7 +126,8 @@ const FILES = {
 function folder(t, budget) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-run-tests-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const [name, lines] of Object.entries(FILES)) writeFileSync(path.join(dir, name), `${lines.join('\n')}\n`);
+  const source = pathToFileURL(path.join(ROOT, 'scripts/run-failures.mjs')).href;
+  for (const [name, lines] of Object.entries(FILES)) writeFileSync(path.join(dir, name), `${lines.join('\n').replaceAll('<run-failures>', source)}\n`);
   const temp = path.join(dir, 'tmp');
   mkdirSync(temp);
   if (budget !== undefined) {
@@ -316,6 +327,17 @@ test('a file at its budget passes', (t) => {
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
   assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);
+});
+
+test('a run that skipped a host case says so, and tells one it turned off from a host that is not there', (t) => {
+  const where = folder(t);
+  // process-proof: only a whole run shows that a pass with every host case skipped no longer reads as coverage
+  const run = runTests(where, ['hosts.test.mjs', 'quiet.test.mjs']);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stderr, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(opencode is not on PATH\), 1 for another reason \(hosts\.test\.mjs\)$/mu);
+  assert.match(run.stderr, /\nResult: exit 0, the tests and the child-process budget passed\n$/u, 'the skips are no failure of their own');
+  // process-proof: a run with nothing skipped must say nothing, so the line only ever reports a real absence
+  assert.doesNotMatch(runTests(where, ['quiet.test.mjs']).stderr, /Skipped/u);
 });
 
 test('with AIDRIAN_TEST_GIT=real no count is held to a budget, and a lost row still fails the run', (t) => {

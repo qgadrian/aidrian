@@ -1,6 +1,10 @@
 // Checks against the real Claude Code, Codex, and OpenCode command lines. No model runs and no login are needed.
 // Each test skips when its command is not on PATH, or when AIDRIAN_SKIP_HOSTS=1; OpenCode's also skips below
 // major version 2.
+//
+// Every skip reason carries its class's tag, so the run's summary counts a case this run turned off apart from one
+// whose host is not installed, and a pass with every host case skipped never reads as host coverage
+// (scripts/run-failures.mjs).
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -13,6 +17,7 @@ import test from 'node:test';
 
 import { SESSION_HOOKS } from '../plugins/aidrian/opencode/bridge.mjs';
 import { DELETED_EVENT, EVENTS } from '../plugins/aidrian/opencode/routes.mjs';
+import { SKIP_OFF, SKIP_UNAVAILABLE, skipOf } from '../scripts/run-failures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins/aidrian');
@@ -28,8 +33,8 @@ const MANUAL_SKILL = 'visual-brief';
 // version in it, skips. The version is the first <digits>.<digits>.<digits> of `opencode --version`'s output.
 function opencodeSkip(output) {
   const major = /(\d+)\.\d+\.\d+/u.exec(output ?? '')?.[1];
-  if (major === undefined) return 'opencode --version printed no version';
-  return Number(major) >= 2 ? false : `opencode ${major}.x is older than 2.0`;
+  if (major === undefined) return `${SKIP_UNAVAILABLE}opencode --version printed no version`;
+  return Number(major) >= 2 ? false : `${SKIP_UNAVAILABLE}opencode ${major}.x is older than 2.0`;
 }
 // PATH locates the installed command. Nothing else comes from the launching session.
 function isolatedHost(command, home, from) {
@@ -83,19 +88,19 @@ function opencodeModels(env, cwd, trace) {
 }
 
 function skipUnless(command, from = process.env) {
-  if (from.AIDRIAN_SKIP_HOSTS === '1') return 'AIDRIAN_SKIP_HOSTS=1';
+  if (from.AIDRIAN_SKIP_HOSTS === '1') return `${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`;
   const home = mkdtempSync(path.join(realpathSync(tmpdir()), `aidrian-${command}-probe-`));
   try {
     const env = isolatedHost(command, home, from);
     if (command !== 'opencode') {
       // process-proof: Claude and Codex qualify by their actual version command's exit status.
-      return spawnSync(command, ['--version'], { env, cwd: home }).status === 0 ? false : `${command} is not on PATH`;
+      return spawnSync(command, ['--version'], { env, cwd: home }).status === 0 ? false : `${SKIP_UNAVAILABLE}${command} is not on PATH`;
     }
     try {
       // process-proof: OpenCode registration requires a parseable version from the installed CLI.
       return opencodeSkip(opencodeRunner(env, home)('--version'));
     } catch {
-      return 'opencode is not on PATH';
+      return `${SKIP_UNAVAILABLE}opencode is not on PATH`;
     }
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -219,9 +224,18 @@ test('Codex gives a role the model and effort that a project install writes from
 });
 
 test('the OpenCode gate runs on major version 2 and later, and skips an older version or output with no version', () => {
-  for (const output of ['1.14.0', 'opencode v1.14.0\n']) assert.match(opencodeSkip(output), /older than 2\.0/u, output);
+  for (const output of ['1.14.0', 'opencode v1.14.0\n']) assert.equal(opencodeSkip(output), `${SKIP_UNAVAILABLE}opencode 1.x is older than 2.0`, output);
   for (const output of ['2.0.0', 'opencode v2.4.0\n', '3.1.0']) assert.equal(opencodeSkip(output), false, output);
-  for (const output of ['', 'opencode\n', 'v2', undefined]) assert.equal(opencodeSkip(output), 'opencode --version printed no version', String(output));
+  for (const output of ['', 'opencode\n', 'v2', undefined]) assert.equal(opencodeSkip(output), `${SKIP_UNAVAILABLE}opencode --version printed no version`, String(output));
+});
+
+test('every reason a host case skips for is counted as a host that is not there, and only AIDRIAN_SKIP_HOSTS=1 as turned off', () => {
+  const reasons = ['1.14.0', '', 'opencode\n'].map((output) => opencodeSkip(output));
+  for (const reason of [...reasons, ...['claude', 'codex', 'opencode'].map((command) => `${SKIP_UNAVAILABLE}${command} is not on PATH`)]) {
+    // A reason the summary cannot class keeps no words, so an untagged one would report the absence as nothing at all.
+    assert.deepEqual(skipOf({ file: import.meta.filename, skip: reason }, { root: ROOT }).why, 'unavailable', reason);
+  }
+  assert.equal(skipOf({ file: import.meta.filename, skip: skipUnless('opencode', { AIDRIAN_SKIP_HOSTS: '1', PATH: '' }) }, { root: ROOT }).why, 'off');
 });
 
 test('host probes and commands see only disposable settings; OpenCode requires --standalone', async (t) => {
@@ -274,7 +288,7 @@ fi
   for (const command of ['claude', 'codex', 'opencode']) {
     writeFileSync(path.join(bin, command), fake, { mode: 0o755 });
     from.AIDRIAN_SKIP_HOSTS = '1';
-    assert.equal(skipUnless(command, from), 'AIDRIAN_SKIP_HOSTS=1');
+    assert.equal(skipUnless(command, from), `${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`);
     assert.equal(existsSync(record), false, 'AIDRIAN_SKIP_HOSTS=1 runs nothing');
     from.AIDRIAN_SKIP_HOSTS = '0';
     // process-proof: the version executable checks the directories before probe cleanup removes them.

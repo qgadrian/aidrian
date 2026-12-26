@@ -28,6 +28,9 @@ Before recording success, `Tests (Node 24, 1/6)` also downloads the official Ope
 checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
 CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
 as a pass when no test matches, so the pass count alone cannot prove registration.
+No credential and no model turn is needed: the test loads the plugin as a package from an isolated config and reads the
+bridge's own setup trace. It is the only host case CI runs: no job installs Claude Code or Codex, so their cases report
+as a host that is not there ([what a run did not run](test-processes.md#what-a-run-did-not-run)).
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
@@ -222,6 +225,8 @@ machine whose name does not resolve each clone, checkout, or commit waits about 
   and a skill with several modes keeps each mode in `modes/<mode>.md`, read once the mode is selected.
 
 Locally, `test/hosts.test.mjs` checks the real hosts available on PATH unless `AIDRIAN_SKIP_HOSTS=1`. No model runs.
+A case it skips names its class in the summary ([what a run did not run](test-processes.md#what-a-run-did-not-run)),
+so the host evidence a run holds is read from what ran, not from its exit status.
 
 - Claude Code validates the plugin and loads every agent, skill, and hook event.
 - OpenCode 2 or later loads the package in an isolated home with `--standalone` and registers the bridge hooks.

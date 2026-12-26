@@ -3178,6 +3178,18 @@ from root and child sessions, write and patch gates, and outer session-move refu
 idle context reads still omitted the first primary request after compaction. These probes require
 one consistent host version throughout each run.
 
+- One host check runs in CI, on a runner and not on one person's machine: `Tests (Node 24, 1/6)` downloads the pinned
+  official OpenCode 2.6.6 Linux x64 baseline archive, checks its SHA-256 before extraction and runs the package
+  registration case against that binary, requiring a TAP success line with no skip or TODO directive
+  ([Build and check](../contributing.md#build-and-check)). It needs no credential and no model turn: it loads the
+  plugin as a package from an isolated config, reads back the config OpenCode itself reports and counts the hooks the
+  bridge's setup registered. It covers registration alone. No CI job starts a session, a model turn or a dispatch, so
+  every probe on this page is evidence from a local host on macOS, of the version each one names, and nothing in CI
+  reruns it. A job that silently skipped when the download or the install failed would read as coverage it does not
+  have, which is why the step requires the pass line rather than the run's exit status.
+- Every run says which host cases it did not run, and why, apart: the run summary's `Skipped:` line counts a case
+  turned off under `AIDRIAN_SKIP_HOSTS=1` separately from one whose host is not installed, including the OpenCode cases
+  below major version 2 and a CLI whose `--version` prints no version. Read a probe's claim from the cases that ran.
 - Tool checks require explicit opt-in. The [child probes](#child-guard-probes) verified Bash and GitHub merge checks in a disposable project.
   `aidrian check` detects configuration but cannot certify active callbacks. It warns about default coverage
   and independent shells. Work only in a task worktree and never merge

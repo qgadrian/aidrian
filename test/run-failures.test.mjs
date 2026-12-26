@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import failures, { failureOf, formatSummary, reporterArgs } from '../scripts/run-failures.mjs';
+import failures, { SKIP_OFF, SKIP_UNAVAILABLE, failureOf, formatSummary, reporterArgs, skipOf } from '../scripts/run-failures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HERE = import.meta.filename;
@@ -79,6 +79,51 @@ test('the reporter writes one line a failing test, none for a todo or a parent, 
   assert.doesNotMatch(JSON.stringify(lines), /token|elsewhere/u);
 });
 
+test('a skipped case keeps the class its reason`s tag names, and an untagged one keeps no words', () => {
+  const skipped = (skip, more = {}) => skipOf({ file: HERE, name: 'a test', skip, ...more }, { root: ROOT });
+  assert.deepEqual(skipped(`${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`), { file: 'test/run-failures.test.mjs', why: 'off', reason: 'AIDRIAN_SKIP_HOSTS=1' });
+  assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}opencode is not on PATH`), { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: 'opencode is not on PATH' });
+  assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}opencode 1.x is older than 2.0`).why, 'unavailable');
+  // A tag with words no reason may carry keeps the class and loses the text, by the rule on messages.
+  assert.deepEqual(skipped(`${SKIP_UNAVAILABLE}${SECRET}\u0007`), { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: '' });
+  for (const skip of [true, 'the host answered nothing', `${SECRET} is not on PATH`]) {
+    const read = skipped(skip);
+    assert.deepEqual([read.why, read.reason], ['other', ''], String(skip));
+  }
+  // A case that ran, one that failed, and a todo are no skip of their own.
+  for (const data of [{ skip: false }, { skip: undefined }, { skip: `${SKIP_OFF}x`, todo: true }, { skip: `${SKIP_OFF}x`, todo: 'later' }]) {
+    assert.equal(skipOf({ file: HERE, name: 'a test', ...data }, { root: ROOT }), null, JSON.stringify(data));
+  }
+  assert.doesNotMatch(JSON.stringify([skipped(`${SKIP_UNAVAILABLE}${SECRET}`), skipped(SECRET)]), /token|private/u);
+});
+
+test('the reporter writes one line a skipped case, and the summary tells a case turned off from a host that is not there', async () => {
+  const events = [
+    { type: 'test:pass', data: { file: HERE, name: 'ran', skip: null, todo: null } },
+    { type: 'test:pass', data: { file: HERE, name: 'off', skip: `${SKIP_OFF}AIDRIAN_SKIP_HOSTS=1`, todo: null } },
+    { type: 'test:pass', data: { file: HERE, name: 'no host', skip: `${SKIP_UNAVAILABLE}codex is not on PATH`, todo: null } },
+    { type: 'test:pass', data: { file: HERE, name: 'bare', skip: true, todo: null } },
+    { type: 'test:fail', data: failed(new TypeError('x')) },
+  ];
+  const lines = [];
+  for await (const line of failures(events)) lines.push(JSON.parse(line));
+  assert.deepEqual(lines.filter((line) => line.why !== undefined), [
+    { file: 'test/run-failures.test.mjs', why: 'off', reason: 'AIDRIAN_SKIP_HOSTS=1' },
+    { file: 'test/run-failures.test.mjs', why: 'unavailable', reason: 'codex is not on PATH' },
+    { file: 'test/run-failures.test.mjs', why: 'other', reason: '' },
+  ]);
+  assert.equal(lines.filter((line) => line.kind !== undefined).length, 1, 'a failure still writes its own line');
+
+  const skipped = lines.filter((line) => line.why !== undefined);
+  const summary = formatSummary({ status: 0, code: 0, ran: 1, skipped });
+  assert.match(summary, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(codex is not on PATH\), 1 for another reason \(test\/run-failures\.test\.mjs\)$/mu);
+  // Nothing skipped says nothing, and a class the run never saw is never named.
+  assert.doesNotMatch(formatSummary({ status: 0, code: 0, ran: 1 }), /Skipped/u);
+  const off = formatSummary({ status: 0, code: 0, ran: 1, skipped: [skipped[0], { ...skipped[0] }] });
+  assert.match(off, /^Skipped: 2 turned off \(AIDRIAN_SKIP_HOSTS=1 ×2\)$/mu);
+  assert.doesNotMatch(off, /unavailable|another reason/u);
+});
+
 test('the summary counts each file`s failures, keeps the first, and ends on the exit status, within its bounds', () => {
   const one = (file, kind = 'Error') => ({ file, at: `${file}:3`, source: 'assert.ok(x);', kind });
   assert.equal(formatSummary({ status: 1, code: 1, ran: 2, failed: [one('a.test.mjs'), one('b.test.mjs', 'TypeError'), one('b.test.mjs')] }), [
@@ -90,7 +135,8 @@ test('the summary counts each file`s failures, keeps the first, and ends on the 
   assert.match(formatSummary({ status: 0, code: 0 }), /\nResult: exit 0, no test file ran\n$/u);
 
   const many = Array.from({ length: 75 }, (_, i) => ({ file: `test/${'é'.repeat(300)}${i}.test.mjs`, at: null, source: `\u001b[31m${'é'.repeat(500)}`, kind: 'Error' }));
-  const text = formatSummary({ status: 1, code: 0, failed: many, problems: many.map(({ file }) => file) });
+  const skipped = many.map(({ file }, i) => ({ file, why: i % 2 ? 'unavailable' : 'off', reason: `${'é'.repeat(70)}${i}` }));
+  const text = formatSummary({ status: 1, code: 0, failed: many, problems: many.map(({ file }) => file), skipped });
   assert.ok(Buffer.byteLength(text) <= 4096, `${Buffer.byteLength(text)} bytes`);
   assert.ok(text.split('\n').length <= 32, text);
   assert.doesNotMatch(text, /\u001b/u);

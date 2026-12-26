@@ -46,7 +46,8 @@ function places(t) {
     assert.equal(made.status, 0, `git ${args.join(' ')}: ${made.stderr}`);
   }
   const pointer = (text) => writeFileSync(path.join(root, '.aidrian.json'), text);
-  return { base, root, sub: path.join(root, 'sub'), linked, nested: path.join(root, 'pkg'), unrelated, pointer };
+  const machineFile = (text) => writeFileSync(path.join(root, '.aidrian.local.json'), text);
+  return { base, root, sub: path.join(root, 'sub'), linked, nested: path.join(root, 'pkg'), unrelated, pointer, machineFile };
 }
 
 // The identity settings.mjs changeDefault recomputes before it writes a project default, for a session at `dir`.
@@ -127,4 +128,45 @@ test('a location whose project is not its own shows the ledger and branch as una
   assert.deepEqual(rows(gone)[0], [{ text: `Unavailable or partial: ${SECTIONS.join(', ')}`, tone: 'warning', bold: false }]);
   // A folder that never held a project still reports no project rather than an unavailable one.
   assert.deepEqual(snapshot({ cwd: path.dirname(root), session }).errors, []);
+});
+
+// The machine's own file can move neither the state folder nor the project folder, so it reaches one section. It does
+// reach that one: the decision count is read over the knowledge sources this file adds, so an unread copy of it would
+// silently leave their markers out.
+test('an unread machine file costs the one section it feeds, not the seven it cannot', (t) => {
+  const { root, linked, machineFile } = places(t);
+  const session = 'ses_d4c7machine';
+  const notes = path.join(root, 'notes');
+  mkdirSync(path.join(notes, 'knowledge'), { recursive: true });
+  mkdirSync(path.join(notes, 'docs'));
+  writeFileSync(path.join(notes, 'knowledge/personal.json'),
+    JSON.stringify({ dir: 'docs', always: [], docs: { 'rules.md': { summary: 'Local rules.', tags: [] } } }));
+  writeFileSync(path.join(notes, 'docs/rules.md'),
+    '# Rules\n\n- One.\n  <!-- aidrian:decision id=local-one status=unconfirmed class=copy domain=ux date=2026-11-01 pr=none -->\n');
+  // With no machine file the project folder's own markers are all there are, and there are none: this is the count an
+  // unread file would silently fall back to.
+  assert.deepEqual(snapshot({ cwd: root, session }).decisions, { provisional: 0 });
+  machineFile(JSON.stringify({ sources: ['notes'] }));
+  const held = snapshot({ cwd: root, session });
+  assert.ok(!held.errors.includes('decisions'), JSON.stringify(held.errors));
+  assert.deepEqual(held.decisions, { provisional: 1 }, 'the source this file adds is counted while it is in force');
+  // The same project with the file there but unreadable: `decisions` refuses rather than reporting the lower count,
+  // and it is the only name the refusal adds. `worktrees` names itself either way, for the forge this fixture lacks.
+  machineFile('{"sources":["notes"],');
+  const unread = snapshot({ cwd: root, session });
+  assert.deepEqual(unread.errors.filter((name) => !held.errors.includes(name)), ['decisions']);
+  assert.equal(unread.decisions, null);
+  for (const name of SECTIONS.filter((each) => each !== 'decisions')) {
+    assert.deepEqual(unread[name], held[name], `${name}: ${JSON.stringify(unread[name])}`);
+  }
+  assert.deepEqual(rows(unread)[0],
+    [{ text: `Unavailable or partial: ${unread.errors.join(', ')}`, tone: 'warning', bold: false }]);
+  assert.ok(rows(unread)[0][0].text.includes('decisions'), rows(unread)[0][0].text);
+  // A git worktree has no copy of that git-ignored file, so it reads the main checkout's, which the project records by
+  // its absolute path. The kind, not the spelling, decides, so the worktree costs the same one section.
+  const fromWorktree = snapshot({ cwd: linked, session });
+  assert.deepEqual(findProject(linked).unreadable, [path.join(root, '.aidrian.local.json')]);
+  assert.deepEqual(fromWorktree.errors.filter((name) => name !== 'worktrees'), ['decisions']);
+  assert.equal(fromWorktree.decisions, null);
+  assert.notEqual(fromWorktree.lessons, null, JSON.stringify(fromWorktree));
 });

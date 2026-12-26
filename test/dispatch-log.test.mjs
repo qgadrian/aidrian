@@ -610,8 +610,12 @@ test('a marked handoff file not named for the agent is never written, nor sent b
 
   // However a report spells the path, the file's name tells it: from the folder that holds the state folder, or cut at a
   // space, as the claim reader cuts one in a state folder with a space.
-  for (const report of [path.join(path.basename(state()), 'dispatch', names[0]), `/a folder/state/dispatch/${names[0]}`]) {
-    const spelled = await stop('spelled', [names[0]], report);
+  const spellings = [
+    [path.join(path.basename(state()), 'dispatch', names[0])], [`/a folder/state/dispatch/${names[0]}`],
+    [`${dispatch}/./${names[0]}`], [`${dispatch}//${names[0]}`], [`./${names[0]}`, dispatch],
+  ];
+  for (const [report, cwd] of spellings) {
+    const spelled = await stop('spelled', [names[0]], report, false, cwd);
     assert.deepEqual([spelled.status, spelled.stderr], [0, ''], report);
     assert.deepEqual(row(), chat, report);
   }

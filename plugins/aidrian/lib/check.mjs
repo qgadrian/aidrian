@@ -19,7 +19,7 @@ import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
 import { unseenScreenWarnings } from './screen-check.mjs';
-import { trackerWarnings, unguardedWarnings, unreadWarnings } from './tracker-check.mjs';
+import { laterPluginWarnings, trackerWarnings, unguardedWarnings, unreadWarnings } from './tracker-check.mjs';
 import { loadTerms } from './terms.mjs';
 import { bannedFileProblems } from './banned-terms.mjs';
 
@@ -172,7 +172,7 @@ export const commands = {
       const markers = errors.length ? [] : scanDecisions(project).problems.map((each) => `${place(each)}: ${each.problem}`);
       // Only with no errors too: a `review.visual` with an error reads as unset, and its error already says what to fix.
       const screens = errors.length ? [] : [...unseenScreenWarnings(project, config, () => trackedFiles(project)), ...allWidthsWarnings(config)];
-      const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unreadHostWarnings(project, config), ...unguardedWarnings({ root: project.root }), ...screens];
+      const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unreadHostWarnings(project, config), ...unguardedWarnings({ root: project.root }), ...laterPluginWarnings({ root: project.root }), ...screens];
       const shown = [...[...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`), ...checkNotes(project, config, tags).map((note) => `note: ${note}`)];
       if (shown.length) console.error(shown.join('\n'));
       if (errors.length) {

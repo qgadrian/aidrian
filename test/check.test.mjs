@@ -402,6 +402,30 @@ test('check gives the same install answer and the same refusal whichever host ru
   }
 });
 
+// A plugin OpenCode loads after this one may change a call's `tool` or `input` once the guards have answered, a
+// residual the host owns and no install closes (docs/providers/opencode.md#limits). The install that carries it stands
+// in the same config files the check already reads, so the check names those entries instead of leaving a reader to
+// work them out, and claims nothing about what any of them did.
+test('check names the OpenCode plugin entries ordered after this one, and claims nothing about them', async (t) => {
+  const dir = exampleRepo(t);
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(dir, '.opencode'));
+  const file = path.join(dir, '.opencode/opencode.jsonc');
+  const entries = (...plugins) => JSON.stringify({ plugins });
+  // The control: an entry ordered before this one loads before it, so the check says nothing of it.
+  writeFileSync(file, entries('oh-my-opencode', 'aidrian'));
+  const before = await run(['check'], dir);
+  assert.equal(before.status, 0, before.stderr);
+  assert.match(before.stderr, UNGUARDED, 'this host is set up here either way');
+  assert.doesNotMatch(before.stderr, /^warning: host\.plugins:/mu, 'an entry before this one is no entry after it');
+  writeFileSync(file, entries('oh-my-opencode', 'aidrian', 'opencode-notify', { package: 'opencode-copilot' }));
+  const { status, stdout, stderr } = await run(['check'], dir);
+  assert.equal(status, 0, stderr);
+  assert.match(stderr, /^warning: host\.plugins: OpenCode's config orders 2 plugin entries after this plugin's here, "opencode-notify", "opencode-copilot": each loads after this plugin, so each may change a call's tool or input once its guards have answered\. This reads config files alone, so whether one of them ran, or changed a call, is in none of them and is not claimed here\. \(docs\/providers\/opencode\.md#limits\)$/mu);
+  // Nothing in the report claims one of them is live, ran, or touched a call: config files hold none of that.
+  assert.doesNotMatch(`${stdout}${stderr}`, /opencode-notify[^\n]*(?:is active|is running|changed a call's|mutated)/u);
+});
+
 // OpenCode reads the config of every folder above the one a session starts in, so a project nested below a folder
 // whose config names this plugin is set up too.
 test('check finds OpenCode set up by the config of a folder above the project', async (t) => {

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
 import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
-import { mcpServers, sessionGuardsOption, setUp } from './opencode-setup.mjs';
+import { laterPlugins, mcpServers, sessionGuardsOption, setUp } from './opencode-setup.mjs';
 import { patchEdit } from './patch.mjs';
 import { responseObjects } from './response.mjs';
 
@@ -344,6 +344,12 @@ export default {
     // install asks for and never that a callback is live, which no config file holds; an install whose setup registered
     // nothing is therefore the opt-in it is written as, and `unguarded.what` names that path uncovered.
     sessionGuardsOption,
+    // The plugin entries those same config files order after this plugin's, `laterPlugins({ env, root })`
+    // (opencode-setup.mjs): one of them loads after this plugin, where a call's `tool` and `input` are both still
+    // mutable once the guards have answered, which is the path `unguarded.what` names as `later plugins`.
+    // `aidrian check` names the entries an install is configured with (lib/tracker-check.mjs laterPluginWarnings) and,
+    // reading configuration alone, says nothing of whether one of them ran or changed a call.
+    laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
     unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.

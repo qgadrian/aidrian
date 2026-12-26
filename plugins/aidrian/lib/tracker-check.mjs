@@ -6,7 +6,9 @@
 // lists, where that host's adapter reads them (`capabilities.mcpServers`), by its name alone.
 // These are warnings: the guard is right to stay on for the hosts where it holds.
 // Only `aidrian check` loads this for all hosts; the start hook asks for one host, so no other hook pays to read a host's files.
-// It also says, by the same setup probe, of a host set up here whose sessions no guard holds at all (unguardedWarnings).
+// It also says, by the same setup probe, of a host set up here whose sessions no guard holds at all (unguardedWarnings),
+// and names the plugin entries such a host's config files order after this plugin's, each of which loads after it
+// (laterPluginWarnings).
 
 import { nameMatches } from './agent-gates.mjs';
 import { detectHost, HOSTS, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
@@ -149,6 +151,44 @@ export function unguardedWarnings({ env = process.env, hosts = HOSTS, root } = {
   return hosts.filter((host) => typeof host.capabilities?.unguarded?.what === 'string' && probedSetUp(host, { env, root }))
     .map((host) => `${host.name} is set up here, and ${host.capabilities.unguarded.what}.${guardsAsked(host, { env, root })} ` +
       `Work there only in a task worktree, and never merge from it (${host.capabilities.unguarded.doc})`);
+}
+
+// The warnings naming the plugin entries a host's own config files order after this plugin's, for each host its setup
+// probe finds set up here that reads them (`capabilities.laterPlugins({ env, root })`, { later, unread }). An entry
+// ordered after this one loads after it, where a call's `tool` and `input` may both still change once this plugin's
+// guards have answered: a residual the host owns, which no install can close, and which an install can at least detect,
+// since it stands in the same config files this check already reads. A host with no such reader, one that throws, or an
+// answer in another shape adds no warning.
+// The line names entries and nothing else: this reads configuration alone, so it never says that one of those plugins
+// registered a callback, ran, or changed a call, none of which a config file holds.
+// A config file that could not be read is told only where an entry was found, as what may hide more of them. It is
+// never read as "no plugin loads later", because this says nothing at all when it finds nothing: the file itself is
+// already refused by name, with the install behind it, in the one `host.config:` refusal that carries every subject
+// that read was for (unreadWarnings), and a second refusal for the same file would be the one prefix for two
+// conditions that refusal's own rule keeps apart.
+export function laterPluginWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
+  const warnings = [];
+  for (const host of hosts) {
+    if (typeof host.capabilities?.laterPlugins !== 'function' || !probedSetUp(host, { env, root })) continue;
+    let read;
+    try {
+      read = host.capabilities.laterPlugins({ env, root });
+    } catch {
+      continue;
+    }
+    const later = (Array.isArray(read?.later) ? read.later : []).filter((name) => typeof name === 'string');
+    if (!later.length) continue;
+    const unread = Array.isArray(read.unread) ? read.unread : [];
+    const named = unread.map(({ file }) => file).filter((file) => typeof file === 'string');
+    const files = named.length ? named.join(', ') : 'files';
+    const more = unread.length ? ` Its config ${files} could not be read, so there may be more.` : '';
+    const doc = host.capabilities.unguarded?.doc;
+    warnings.push(`host.plugins: ${host.name}'s config orders ${later.length} plugin ${later.length === 1 ? 'entry' : 'entries'} after this plugin's here, ` +
+      `${later.map((name) => JSON.stringify(name)).join(', ')}: each loads after this plugin, so each may change a call's tool or input once its guards have answered. ` +
+      `This reads config files alone, so whether one of them ran, or changed a call, is in none of them and is not claimed here.${more}` +
+      `${typeof doc === 'string' ? ` (${doc})` : ''}`);
+  }
+  return warnings;
 }
 
 // The warnings for `tracker`, the loaded key, with `root` the project's root, which a host's setup probe may read.

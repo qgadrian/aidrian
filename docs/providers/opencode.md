@@ -1241,8 +1241,13 @@ out and says `Project knowledge unread` in both views, rather than passing those
 project with no knowledge. After **Aidrian: Move session** the rows classify the whole context by the
 new project's index, since a part carries no location of its own.
 
-Only the result of a `read` or a `grep` counts, the part that carries the doc. The call that asked for
-it carries the path and stays in `Work`, as do an edit or a write of an indexed doc, a `glob`, whose
+Only the result of a `read` or a `grep` counts, the part that carries the doc. A result that failed or
+matched nothing is counted with them: nothing in the reading says how a result ended, and only its
+title names the doc. Those are small next to the doc they name — a no-match search of an indexed doc
+measured 5 tokens against a 2,452-token row on the session above — and the alternative, counting a
+`read` alone, would drop the quarter of that row which searches of those docs put in the context.
+The call that asked for a doc carries the path and stays in `Work`, as do an edit or a write of an
+indexed doc, a `glob`, whose
 title is a pattern and whose result is a list of names, and a part whose tool the reading does not
 name, since its text need not be the doc's. A doc printed by a shell command stays there too, because
 that part is the whole command's output, and the `knowledge` skill's own body stays in `Skills`. `Memory` keeps its meaning: the

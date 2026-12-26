@@ -55,10 +55,13 @@ export default {
   // below does: such a connection shows no `get_workspace`, so the workspace rule would refuse every use.
   mergeVerbs: ['merge_*', 'MergePullRequest', 'EnablePullRequestAutoMerge'],
   // Calls that mark a pull request ready for review, refused as a merge is: `gh pr ready` is the route the ready hold
-  // judges.
+  // judges. Autopilot can mark a draft ready later, so turning it on or changing its tasks counts as one too, unless
+  // `scopes` lists only tasks that never do. With no list, the workspace's own defaults may decide, which the call does
+  // not show. A task Linear adds later stays refused until it is listed here.
   readyCalls: [
     { tool: 'update_diff', field: 'statusAction', values: ['markReadyForReview'] },
     { tool: 'UpdatePullRequest', field: 'statusAction', values: ['markReadyForReview'] },
+    { tool: 'ManagePullRequestAutopilot', field: 'action', values: ['engage', 'updateScopes'], unless: { field: 'scopes', only: ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers'] } },
   ],
   // Tools that only read, under a name the guard's first-word check does not know.
   readVerbs: ['extract_images'],

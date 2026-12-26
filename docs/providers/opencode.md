@@ -1306,8 +1306,10 @@ current one. The age is given in the coarsest unit that states it: minutes, then
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
 is the only thing that says the source ever answered.
 A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
-timed out keeps its last reading instead of blanking the row; only a new location, account or setting
-clears them. `No account limit reading` therefore means an enabled source has never answered this
+timed out keeps its last reading instead of blanking the row. A new location, account or limit
+setting clears every reading, and a provider that leaves the read list loses its own, as
+[above](#context-meter-and-provider-usage); reordering that list and **Refresh cockpit** clear none.
+`No account limit reading` therefore means an enabled source has never answered this
 mount, not that one answer was late; a source whose last window has since reset keeps its age line
 instead, since it did answer. A retained reading is the last one this mount took and carries no
 account identity, so it can predate a change of signed-in account: the next answer replaces it, and

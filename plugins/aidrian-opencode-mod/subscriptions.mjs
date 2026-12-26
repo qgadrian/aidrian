@@ -276,9 +276,10 @@ export function limitRefresh(show, go, sources) {
     const local = options.enabled !== false && atLaunchDirectory(location?.directory, location?.workspaceID);
     const codex = codexEnabled(options);
     const binary = codex ? options.codexBinary : undefined;
-    // What a reading is about. A change here means the readings answer for a different thing, so
-    // they go. The explicit refresh and the provider list restart a refresh without invalidating
-    // anything: a manual refresh whose read then fails must not empty the sidebar.
+    // What a reading is about. A change here means every reading answers for a different thing, so
+    // they all go. The explicit refresh and the provider list restart a refresh without that: a
+    // manual refresh whose read then fails must not empty the sidebar, and a reordered list answers
+    // for the same accounts. Only a provider that left the list loses its own reading, below.
     const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true];
     const inputs = [identity, revision, [...ids]];
     if (isDeepStrictEqual(previous, inputs)) return;

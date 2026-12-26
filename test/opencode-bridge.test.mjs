@@ -3592,6 +3592,27 @@ test('the compaction request gets the start lines, then the checklist, as system
   assert.deepEqual(event.messages, [], 'the conversation stays as it was');
 });
 
+// The checklist needs no folder and no session read, so it goes in where the start could not run at all, as
+// hook-compact.mjs prints it for any input (test/hook-compact.test.mjs). Only the start lines are lost.
+test('the native checklist reaches a compaction request whose session the bridge cannot place', async () => {
+  const gone = { location: { directory: path.join(ROOT, 'no-such-folder') } };
+  for (const [name, sessions] of [['read', { ses_main: new Error('read') }], ['gone', { ses_main: gone }]]) {
+    const context = fakeContext({ sessions });
+    const { calls } = await startBridge(`compact-unplaced-${name}`, { context });
+    const event = request('ses_main');
+    assert.equal(await context.hooks.compaction(event), undefined, name);
+    assert.deepEqual(event.system.slice(1), [startPart(summaryContext(), 'compaction')], name);
+    assert.deepEqual(ran(calls), [], `${name}: no start script runs for a session the bridge cannot place`);
+  }
+  // A child whose own folder is gone runs no --subagent start, so its id is not among the starts, while its root's is.
+  const context = fakeContext({ sessions: { ses_child: { parentID: 'ses_main', ...gone } } });
+  const { calls } = await startBridge('compact-unplaced-child', { context });
+  const child = request('ses_child');
+  await context.hooks.compaction(child);
+  assert.deepEqual(ran(calls), [['hook-session-start.mjs']], 'the root started, the child did not');
+  assert.deepEqual(child.system.slice(1), [startPart(summaryContext(), 'compaction')], 'no start lines, the checklist still');
+});
+
 test('the context, prompt, and compaction callbacks resolve whatever fails: a read, a spawn, an event that cannot be read', async (t) => {
   const unhandled = [];
   const onUnhandled = (error) => unhandled.push(error);

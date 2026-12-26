@@ -205,7 +205,9 @@ async function trial(agent) {
 // offered: the child session the dispatch opened, its parent, and the role whose exact prompt reached that child.
 // Clause 2 reads the same run: whether the real packaged skill the role requires is reachable at all here, and
 // whether requiring it changes what the role may load unattended.
-export function verifySelection(version, { dispatches, skill }) {
+// Clause 3 is the resume of clause 1's project role while the packaged rival stays installed and dispatchable:
+// the second turn must reopen that role's own first child and carry its own prompt, never the rival's.
+export function verifySelection(version, { dispatches, resume, skill }) {
   proofVersion(version);
   assert.deepEqual(dispatches.map(record => record.requested), [rival, packagedRival],
     'Expected one record per dispatch, the project role first');
@@ -218,12 +220,23 @@ export function verifySelection(version, { dispatches, skill }) {
     sessions.add(sessionID);
   }
   assert.equal(sessions.size, dispatches.length, 'Expected a separate child session per dispatch');
+  assert.equal(resume.requested, rival, 'Expected the resume to name the project role, not a packaged one');
+  assert.equal(resume.sessionID, dispatches[0].sessionID,
+    `${rival}: the resume reached ${resume.sessionID ?? 'no session'}, not the child its first dispatch opened`);
+  assert.equal(resume.parent, 'root', `${rival}: expected the resumed child still under the root session`);
+  assert.deepEqual(resume.deliveries, ['dispatch', 'resume'],
+    `${rival}: expected its first child to receive its dispatch and then the resume, not ${resume.deliveries?.join(', ')}`);
+  assert.equal(resume.reached, rival, `${rival}: the resume reached ${resume.reached ?? 'no exported role'}`);
+  assert.equal(resume.foreign, false, `${rival}: the packaged role's prompt reached the resumed turn`);
   assert.equal(skill.id, requiredSkill);
   assert.equal(skill.root, 'loaded', `${skill.id}: unreachable on this host, so the requirement cannot be met`);
   assert.equal(skill.child, 'rejected', `${skill.id}: the unattended project role must not load a required skill`);
 }
 
 const rivalPrompt = agent => `${dispatch.prompt} for ${agent}`;
+// Deliberately not a superstring of rivalPrompt(rival): the verifier locates the first dispatch and the resume
+// as separate prompt events on the host, so neither may match the other's text.
+const rivalResumePrompt = `Resumed probe for ${rival}`;
 const requested = [rival, packagedRival];
 
 function configureSelection(dir, write) {
@@ -287,10 +300,26 @@ export async function selectionTrial() {
       const results = body.messages.filter(message => message.role === 'tool');
       turns.push({ agent, index, text: first, results,
         system: body.messages.filter(message => message.role === 'system').map(message => message.content).join('\n') });
-      const calls = agent === rival ? [['skill', { id: requiredSkill }]]
-        : agent ? [] : [['skill', { id: requiredSkill }],
-          ...requested.map(id => ['subagent', { ...dispatch, agent: id, prompt: rivalPrompt(id) }])];
-      const [name, input] = calls[index] ?? [];
+      // The resume is placed between the two dispatches, so exactly one background result is in scope and the
+      // child session id it carries can only be the project role's own. Its landing is checked against the
+      // host's prompt events, so resuming the wrong session fails rather than passing unnoticed.
+      let call;
+      if (agent === rival) {
+        call = [['skill', { id: requiredSkill }]][index];
+      } else if (!agent) {
+        if (index === 2) {
+          const returned = users.at(-1) ?? '';
+          const sessionID = returned.includes('<background-result') ? returned.match(/ses_[a-zA-Z0-9]+/u)?.[0] : null;
+          if (!sessionID) return;
+          call = ['subagent', { ...dispatch, agent: rival, sessionID, prompt: rivalResumePrompt }];
+        } else {
+          call = [['skill', { id: requiredSkill }],
+            ['subagent', { ...dispatch, agent: rival, prompt: rivalPrompt(rival) }],
+            undefined,
+            ['subagent', { ...dispatch, agent: packagedRival, prompt: rivalPrompt(packagedRival) }]][index];
+        }
+      }
+      const [name, input] = call ?? [];
       if (name && body.tools?.some(tool => tool.function?.name === name)) return [name, input, `${label}${index}`];
     },
     verify(dir, events, read) {
@@ -307,12 +336,28 @@ export async function selectionTrial() {
           reached: carried(exported) ? rival : carried(packaged) ? packagedRival : null,
           foreign: carried(id === rival ? packaged : exported) };
       });
+      // The resumed turn is read on its own, not with the first one: a resume that arrived without the role's
+      // prompt, or with the packaged rival's, must not be covered by what the first dispatch already carried.
+      const rivalTurns = turns.filter(turn => turn.agent === rival);
+      const resumed = rivalTurns.at(-1)?.system ?? '';
+      const resumeRow = events.find(event => event.text.includes(rivalResumePrompt));
+      // What the host delivered into the project role's own child, in order. A resume that opened a fresh child
+      // leaves only the dispatch here; one the packaged role answered never appears at all.
+      const deliveries = events.filter(event => event.sessionID === dispatches[0].sessionID)
+        .map(event => event.text.includes(rivalResumePrompt) ? 'resume'
+          : event.text.includes(rivalPrompt(rival)) ? 'dispatch' : 'other');
+      const resume = { requested: rival, sessionID: resumeRow?.sessionID ?? null,
+        parent: resumeRow?.parentID === root.sessionID ? 'root' : null, deliveries,
+        reached: resumed.includes(exported) ? rival : resumed.includes(packaged) ? packagedRival : null,
+        foreign: resumed.includes(packaged) };
       const turnsOf = agent => turns.filter(turn => turn.agent === agent).flatMap(turn => turn.results);
       const skill = { id: requiredSkill, root: skillOutcome(turnsOf(undefined), requiredSkill),
         child: skillOutcome(turnsOf(rival), requiredSkill) };
-      verifySelection(version, { dispatches, skill });
+      verifySelection(version, { dispatches, resume, skill });
       console.log(version, 'each dispatch reached the role it named:',
         dispatches.map(record => `${record.requested} -> ${record.reached}`).join(', '));
+      console.log(version, `${rival} resumed by its own name into ${resume.sessionID}, its first child,`,
+        `while ${packagedRival} stayed installed; the resumed turn carried only the project prompt`);
       console.log(version, `required skill ${requiredSkill}: root ${skill.root}, unattended project role ${skill.child}`);
     },
   });

@@ -14,7 +14,8 @@
 //
 // THE SETUP BINDING, which is what makes this more than a session-lifetime sticker. A bridge mints an identifier for
 // each setup and publishes it, with the claim only it can make, to the processes it runs the guards as and to the
-// session's own shells, and only after both the blocking tool hook and the shell callback registered. A reader
+// shells the session itself runs commands in, and only after both the blocking tool hook and the shell callback
+// registered. A reader
 // accepts a record only when the identifier the record carries equals the one its own environment carries. So:
 //   - a setup where the plugin never loaded, or whose blocking hook or shell callback was refused, publishes nothing,
 //     writes no receipt, and matches none;
@@ -63,7 +64,7 @@
 // write path reads.
 //
 // NO TOKEN, and the reason is structural rather than a fact about any one operating system. The party that verifies a
-// receipt is the `aidrian` command running in the session's own shell, so any secret sufficient to verify is a secret
+// receipt is the `aidrian` command running in a shell of the session it judges, so any secret sufficient to verify is one
 // the model can read: an HMAC is self-defeating, and a signature the model cannot forge would need a public key pinned
 // where the model cannot write, which a machine where the host service and the shell tool share one uid does not
 // provide. The environment of a sibling process is not the reason: on darwin 25.6.0 `ps -E` prints no environment for

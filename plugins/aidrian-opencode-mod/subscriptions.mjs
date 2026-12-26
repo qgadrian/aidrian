@@ -81,14 +81,16 @@ function providerRows(totals, options) {
   return [...totals.values()];
 }
 
+// What a session spent, and nothing else. A token total answers no question this sidebar is asked:
+// the account limits below say what is left, and spending says what an API key cost. A provider with
+// no priced reply therefore has no label, and its group drops out unless a limit reading holds it.
+// The row keeps its counters for every other reader of these totals.
 export function usageLabel(row, showNoSessionUsage = true) {
   if (row.discovered || row.tokens === undefined) return showNoSessionUsage ? 'No session usage' : '';
-  let tokens = row.tokens === null ? 'Tokens unavailable' : `${row.tokens.toLocaleString('en')} tokens`;
-  let cost = 'cost unavailable';
-  if (row.cost > 0) cost = row.cost < 0.00005 ? '<$0.0001' : `$${row.cost.toFixed(4)}`;
-  if (row.tokensPartial) tokens += ' (partial)';
-  if (row.costPartial) cost += ' (partial)';
-  return `${tokens} · ${cost}`;
+  if (!(row.cost > 0)) return '';
+  const spent = row.cost < 0.00005 ? '<$0.0001' : `$${row.cost.toFixed(4)}`;
+  const partial = row.costPartial ? ' (partial)' : '';
+  return `${spent} spent${partial}`;
 }
 
 export function windowLabel(kind) {

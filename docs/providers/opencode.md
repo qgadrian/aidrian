@@ -439,13 +439,14 @@ tools. It does not test optional guards, project overrides, other tools or shell
 ## Coordinated sessions and personal settings
 
 With the optional cockpit installed, press **Ctrl+P → Aidrian: Settings → Cockpit**
-or **Aidrian: Configure cockpit**. Toggle individual sections, family usage and unused
-provider labels, or enter a refresh interval (10–3600 seconds), sidebar PR count
+or **Aidrian: Configure cockpit**. Toggle individual sections, family usage, unused
+provider labels and the [detailed context breakdown](#context-meter-and-provider-usage),
+or enter a refresh interval (10–3600 seconds), sidebar PR count
 (1–10) and ticket prefixes such as `ENG|OPS`. Save applies terminal preferences
 immediately and across restarts. Cancel discards edits. Restore inherited settings
 then Save returns to CLI options and defaults (60 seconds, three PRs).
 Family usage sums loaded messages across the root and children up to each revert,
-including DeepSeek tokens and reported costs. Totals can be partial during sync.
+including the costs DeepSeek reports. Totals can be partial during sync.
 Provider limits appear once per provider. Context always describes the current session.
 
 For local orchestration on OpenCode 2.6.6, run from the harness checkout:
@@ -1185,14 +1186,16 @@ that provider and session type. The countdown is estimated from the request star
 measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at expiry.
 
 Provider usage counts loaded assistant replies before each session's revert boundary, including
-children in family mode. A token count needs all five counters: input, output, reasoning, cache
-reads and cache writes. Explicit zero tokens count. Only positive reported costs count because
-OpenCode can report zero for an unpriced model, the one rule every reader of these counters applies
-through `unpricedCost` ([What measures a session on OpenCode](#what-measures-a-session-on-opencode)).
-Each total says `partial` when some replies lack
-a valid measurement, or `unavailable` when none qualify or the sum overflows. `No session usage`
-means a pinned provider had no matching replies. Account limits are separate. For example, DeepSeek
-shows tokens and reported cost without reading an API key or querying a prepaid balance.
+children in family mode. A provider's row says what the session spent there, as `$0.0060 spent`,
+and never how many tokens it counted: the account limits under it say what is left. Only positive
+reported costs count because OpenCode can report zero for an unpriced model, the one rule every
+reader of these counters applies through `unpricedCost`
+([What measures a session on OpenCode](#what-measures-a-session-on-opencode)). A total says
+`partial` when some replies lack a valid price, and a provider that priced no reply has no label at
+all, so its group shows only when a limit reading holds it. `No session usage` means a pinned
+provider had no matching replies. Account limits are separate. For example, DeepSeek shows its
+reported cost without reading an API key or querying a prepaid balance. Every count behind those
+figures, including the five token counters, stays in the totals for the profile outcomes that read them.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
 `options` alongside `binary`. This example pins three providers and hides empty usage labels:
 

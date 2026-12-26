@@ -827,7 +827,8 @@ tag, OpenCode 2.6.7 installed both copies in the cache, and `plugin list` printe
 printed the second as `(check failed)` and `plugin update` printed `Failed to check Server plugin "aidrian":
 Duplicate plugin ID: aidrian`. A session in that project loaded one of them without a word: the trace held one
 `setup` with five routes, all three hooks exited 0, and the shell's `aidrian` resolved to the global `#main` copy, so
-the project's tag pinned nothing. Checked on Linux (see
+the project's tag pinned nothing. Checked on Linux and on macOS 26.7.5, where every reading, the failure and the
+copy the session loaded were the same; on macOS the three readings printed nothing at all until the session ran (see
 [Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
 From a checkout, to try a branch: an absolute path to the plugin folder, which must be a directory.
@@ -870,8 +871,21 @@ opencode plugin list
 A changed ref can also read as nothing at all: in one swap of the same home, `plugin list` printed `No plugins
 found`, `plugin check` `No package plugins found` and `plugin update` `No plugin updates available` while the
 configuration named a valid pinned entry whose copy was in the cache. Neither reading is the configuration; only a
-reading taken after a plugin-loading command is. A session is not stale the same way: a `--standalone` run after the
-swap loaded the newly pinned copy, with all three hooks exiting 0. Checked on Linux (see
+reading taken after a plugin-loading command is. Both shapes appeared on macOS 26.7.5 as well as on Linux, and on
+macOS the empty shape survived `opencode models`.
+
+A session is not stale the same way, and starting one is itself a plugin-loading command. On Linux a `--standalone`
+run after the swap loaded the newly pinned copy, with all three hooks exiting 0. On macOS 26.7.5 a **managed-service**
+session did the same while `plugin list` was still printing `No plugins found`: its trace held a fresh `setup` with
+five routes and all three hooks at 0, its shell's `aidrian` resolved inside the newly pinned copy, and after it
+`plugin list` and `plugin check` read the new entry as `(current)` with no `opencode models` and no restart.
+
+**A session that is already open keeps the copy it loaded.** On macOS 26.7.5, with the pin swapped while one
+managed-service session sat in a tool call, that session's shell kept the previous copy's `bin/` on its `PATH` and its
+post-call and stop hooks still ran from that copy 40 seconds after the swap, while a second session started in the same
+project folder during it loaded the new copy. A second session with the configuration unchanged reuses the loaded copy
+instead, and writes no new `setup` line. So an upgrade reaches the sessions that start after it, and only those; no
+service restart is needed, and no session outlives the copy it started with. Checked on Linux and macOS 26.7.5 (see
 [Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
 `plugin remove` keeps the rest of the configuration byte for byte, including unrelated keys such as `theme`, and
@@ -924,18 +938,26 @@ and each home went afterwards.
   must be set and writable whatever the XDG variables say.
 - **Mismatched versions.** Two entries of this package disagreeing, in one file or across the global and project
   configurations, and a changed ref read before a plugin-loading command: both above
-  ([Install](#install), [Remove the plugin](#remove-the-plugin)), checked on Linux.
+  ([Install](#install), [Remove the plugin](#remove-the-plugin)), checked on Linux and on macOS 26.7.5, which
+  agreed on every reading, on the failure, and on the copy the session loaded.
+- **A loaded service after an upgrade.** On macOS 26.7.5 (Apple silicon, Node 24.21.0), in a disposable home with its
+  own managed port and `AIDRIAN_OPENCODE_TRACE` in the service's own configuration. The managed service, not a
+  `--standalone` command, served every session here: its sessions wrote the trace, each project folder's first session
+  wrote one `setup` with five routes, and a later session in that folder reused the loaded copy and wrote none. After
+  a pin swap with the service left running, the next session loaded the newly pinned copy, and the session that was
+  already in a tool call kept the previous one to the end ([Remove the plugin](#remove-the-plugin)). A session served
+  by that service also refreshed `plugin list` and `plugin check`, which a plugin-loading command otherwise does.
 - **Two homes on one machine.** The documented managed-port collision also happens on Linux, with its own wording
   ([Troubleshooting](#troubleshooting)).
 - **Setting a service variable.** On both hosts, and they differ: setting one while the service runs is refused on
   Linux and silently stops the service on macOS ([Running aidrian](#running-aidrian)). With the variable set and the
   service started again, the service's own `setup` line reached the trace file on both.
 
-What this trial does not establish: the mismatch cases ran on Linux only; whether a *stale loaded
-service* keeps serving the previous copy is unevidenced, since `plugin list` was the only reading taken before the
-refresh and a session always started from the configuration; and what the managed service's own sessions record needs
-`AIDRIAN_OPENCODE_TRACE` in the service's environment, so a managed-service run with the variable only in the
-command's environment left no trace at all and proved nothing about its hooks.
+What this trial does not establish: the loaded-service and managed-service results above ran on macOS only, with the
+Linux host left on the `--standalone` readings; a managed-service run takes
+`AIDRIAN_OPENCODE_TRACE` from the service's own configuration, set with the service stopped, and one with the variable
+only in the command's environment left no trace at all; and no case here held two copies open in one session, since
+each project folder's service loads one.
 
 Without a checkout, verify an install with these three, which need nothing from this repository:
 
@@ -2678,7 +2700,9 @@ opencode service start
 ```
 
 A command that runs its own private server, `--standalone` or `opencode run` with no service, takes the variable
-from its own environment instead, and the service's copy reaches only the service's sessions.
+from its own environment instead, and the service's copy reaches only the service's sessions. Set that way, on
+macOS 26.7.5 the managed service's own sessions wrote `setup` and every hook exit to the file, one `setup` for each
+project folder it loaded the plugin for ([Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
 | `step` | When | `status` |
 | --- | --- | --- |

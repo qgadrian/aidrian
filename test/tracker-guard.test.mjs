@@ -1465,7 +1465,10 @@ const linearRead = { value: LINEAR_WORKSPACE, unreadable: false, tool: 'mcp__lin
 const linearWrite = (short, input, read = linearRead, key = {}) => judgeTrackerWrite({ tracker: linearTracker(key), names: { human: 'the Human' } }, `mcp__linear__${short}`, input, read)?.reason ?? null;
 
 test('Linear\'s PascalCase writes are judged for the connected workspace, and refused until this session read it', () => {
-  for (const short of ['CreateIssue', 'UpdateIssue', 'PostComment', 'DeleteIssue', 'DeleteComment', 'UpdatePullRequest', 'SaveReviewCriterion']) {
+  for (const short of [
+    'CreateIssue', 'UpdateIssue', 'PostComment', 'DeleteIssue', 'DeleteComment', 'UpdatePullRequest', 'SaveReviewCriterion',
+    'PrepareFileUpload', 'ShareDocument', 'UnshareDocument', 'SubmitReview', 'RetireProject', 'RestoreIssue', 'ResolveDiffThread',
+  ]) {
     const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null);
     assert.match(refusal?.reason ?? '', /has not read the connected workspace\. Call mcp__linear__get_workspace, then write again/u, `${short}: no read recorded`);
     assert.equal(refusal?.routine, true, `${short}: the read is the routine first step`);
@@ -1480,7 +1483,12 @@ test('Linear\'s PascalCase writes are judged for the connected workspace, and re
 test('a Linear write under a name a host ran together is judged under every verb, not only the ones listed whole', () => {
   // A Codex app connector lowercases a connector's tool names and runs their words together, so `Create*` reaches none
   // of them. Every verb the adapter claims must be judged in that spelling too, not just the tools named one by one.
-  for (const short of ['createissue', 'createcomment', 'createproject', 'updateproject', 'updatepullrequest', 'deletecomment', 'savereviewcriterion', 'createissuelabel', 'postcomment']) {
+  for (const short of [
+    'createissue', 'createcomment', 'createproject', 'updateproject', 'updatepullrequest', 'deletecomment', 'savereviewcriterion', 'createissuelabel', 'postcomment',
+    // Every verb the adapter claims, not only the ones a create or an update names: `prepare*` most of all, the step
+    // before file bytes reach the workspace.
+    'preparefileupload', 'sharedocument', 'unsharedocument', 'submitreview', 'retireproject', 'restoreissue', 'resolvediffthread',
+  ]) {
     const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__codex_apps_linear__${short}`, PULL, null);
     assert.match(refusal?.reason ?? '', /has not read the connected workspace/u, `${short}: judged`);
     assert.equal(unlistedTool(linearTracker(), `mcp__codex_apps_linear__${short}`), false, `${short}: judged, so no lesson`);

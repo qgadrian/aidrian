@@ -16,20 +16,22 @@ export default {
   // `prepare_*` counts: those tools are the step before file bytes reach the workspace. `mark_notification` stays out,
   // since it changes only one person's inbox. A connection that names its tools in PascalCase spells the same verbs
   // `CreateIssue`; a Codex app connector lowercases those names and runs their words together, as `createissue`. A
-  // pattern matches as it is written (lib/tracker-guard.mjs namesCall), so each verb of that group is listed in both
-  // spellings, and the one with no underscore covers the snake_case tool too. `Merge*` stays out: `MergeIssueLabels`
-  // merges labels, and `MergePullRequest` is a code merge, refused to every session by `mergeVerbs` below whatever the
-  // workspace rule says, so `merge_*` keeps its underscore. `UpdatePullRequest` is a write under `Update*`; the ready
-  // rule judges its `statusAction` first, whatever `enabled` says. A write under a verb no pattern here names leaves an
-  // unlisted-tool lesson, which is how a verb these lists have not caught up with is found.
+  // pattern matches as it is written (lib/tracker-guard.mjs namesCall), so every verb is listed in both spellings, and
+  // the one with no underscore covers the snake_case tool too. `merge_*` is the one that keeps its underscore and gets
+  // no PascalCase twin: `MergeIssueLabels` merges labels, and `MergePullRequest` is a code merge, refused to every
+  // session by `mergeVerbs` below whatever the workspace rule says. `resolve_diff_thread` is a whole name, which matches
+  // every spelling already. `UpdatePullRequest` is a write under `Update*`; the ready rule judges its `statusAction`
+  // first, whatever `enabled` says. A write under a verb no pattern here names leaves an unlisted-tool lesson, which is
+  // how a verb these lists have not caught up with is found.
   writeVerbs: [
-    'save*', 'create*', 'delete*', 'post*', 'update*', 'share_*', 'unshare_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*',
-    'Save*', 'Create*', 'Delete*', 'Post*', 'Update*',
+    'save*', 'create*', 'delete*', 'post*', 'update*', 'share*', 'unshare*', 'submit*', 'retire*', 'restore*', 'prepare*', 'merge_*', 'resolve_diff_thread',
+    'Save*', 'Create*', 'Delete*', 'Post*', 'Update*', 'Share*', 'Unshare*', 'Submit*', 'Retire*', 'Restore*', 'Prepare*',
   ],
   workspaceField: 'url',
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
   // A PascalCase connection passes these as objects, `team: { key }` or `{ id }`, `project: { id }`, and
-  // `issue: { id }`; the guard reads the `key` or `id` such an object names (lib/tracker-guard.mjs namedValue).
+  // `issue: { id }`; the guard judges every value such an object names, its `key` and its `id` both, since it cannot
+  // tell which one the connector acts on (lib/tracker-guard.mjs namedValues).
   team: { createFields: ['team', 'addTeams', 'setTeams', 'leadTeam'], keyFields: ['id', 'issueId', 'issue'] },
   project: { field: 'project' },
   // A UUID names no team, so the team check skips it: a write by UUID to another team passes.

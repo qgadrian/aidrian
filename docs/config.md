@@ -2586,10 +2586,12 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   `mcp__plugin_linear_linear__` and `mcp__claude_ai_Linear__` on Claude Code, and `mcp__codex_apps_linear__` on Codex.
   Each also comes in every host's spelling: Codex replaces a hyphen in a server's name, so `linear-server` also gives `mcp__linear_server__`.
 - `get_workspace` as the read tool on each, and the write patterns `save*`, `create*`, `delete*`, `post*`, `update*`,
-  `share_*`, `unshare_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`,
-  with `Save*`, `Create*`, `Delete*`, `Post*`, and `Update*` for a connection that names the same tools in PascalCase.
-  The five verbs of that group carry no underscore, so one pattern covers `save_issue` and the `saveissue` a Codex app
-  connector sends; `merge_*` keeps its underscore, so a label merge stays out of the write patterns.
+  `share*`, `unshare*`, `submit*`, `retire*`, `restore*`, `prepare*`, `merge_*`, and `resolve_diff_thread`, with
+  `Save*`, `Create*`, `Delete*`, `Post*`, `Update*`, `Share*`, `Unshare*`, `Submit*`, `Retire*`, `Restore*`, and
+  `Prepare*` for a connection that names the same tools in PascalCase. Every verb carries no underscore, so one pattern
+  covers `save_issue` and the `saveissue` a Codex app connector sends, and `resolve_diff_thread`, a whole name, matches
+  every spelling already. `merge_*` is the one that keeps its underscore and gets no PascalCase pattern, so a label
+  merge stays out of the write patterns.
 - `url` as `workspace.field`, `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
@@ -2770,10 +2772,11 @@ The values compare like this:
   A project's identifier or slug is no UUID, so it passes only when listed.
 - **Arrays**: in a `createFields` field or `project.field`, each entry is judged, and the first wrong one is named. An empty array names no value to check.
 - **Objects**: a tool that names its team, project, or issue as an object, as `team: { "key": "ENG" }`, `team: { "id": "<uuid>" }`,
-  `project: { "id": "<uuid>" }`, or `issue: { "id": "ENG-7" }`, is read for the `key` the object holds, else its `id`,
-  and that value is judged by the rules above. In a `createFields` field or `project.field`, an object that holds neither
-  as text refuses: a field the guard cannot read is not a field it may pass, since such an object cannot be told from one
-  naming another team. The reason names the object.
+  `project: { "id": "<uuid>" }`, or `issue: { "id": "ENG-7" }`, is read for every value it names, its `key` and its `id`
+  both, and each is judged by the rules above: the guard cannot tell which one the connector acts on, so an object that
+  names a listed team by its `key` and another team by its `id` is refused on the `id`, and the reason names that value.
+  In a `createFields` field or `project.field`, an object that holds neither as text refuses: a field the guard cannot
+  read is not a field it may pass, since such an object cannot be told from one naming another team. The reason names the object.
 - **Null**: an absent field or `null` names no value to check, so the rule passes.
 - **Other values**: in a `createFields` field or `project.field`, a number, an empty string, or any other value not listed refuses.
 - **`keyFields`**: they apply to every tool in `writeTools`, and read a single string of the form `<KEY>-<n>`, or an object's

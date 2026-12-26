@@ -297,6 +297,22 @@ Its verifier throws when a dispatch reaches the rival role, reaches no exported 
 shares one child session, runs on the root itself, or names only one role, and the covering test mutates a
 correct record set each of those ways.
 
+**Resumed under its own name while the rival stays installed.** The resume trial above runs with no packaged
+rival present, so it does not show which role a *second* turn reaches once one covers the same task. The same
+selection trial therefore resumes the project role between the two dispatches: the root dispatches
+`synthetic-rival`, takes the child session ID from that dispatch's background result, and dispatches the same
+name again with it before `aidrian-code-reviewer` is dispatched at all, so only one background result is in
+scope and the ID it carries can only be the project role's own. On OpenCode 2.6.7 the host reopened that first
+child, still under the root, and the resumed turn carried the exported project prompt and not the packaged one,
+while the packaged role stayed installed and was dispatched successfully by its own name on the next turn.
+The record of what reached the child comes from the host's prompt events for that session, in order, so a resume
+that opened a fresh child or that the packaged role answered leaves its dispatch standing alone there and fails.
+The resumed turn's prompt is read on its own, never together with the first turn's, so a resume arriving without
+the role's prompt is not covered by what the dispatch already carried. Each run requires all of it: a resume that
+reaches another session, reaches none, arrives before its dispatch, loses the role's prompt, gains the packaged
+role's, or names the packaged role instead all fail, and the covering test mutates a correct record set each way.
+Attended approval and a resume across a changed definition stay unverified.
+
 **A role requiring a real packaged skill.** That trial declares `skills: [aidrian:knowledge]`, with no fixture
 of that name and the plugin installed from a Git snapshot, so `knowledge` is the packaged skill itself.
 On 2.6.7 the root loaded it and received the real skill body, while the unattended project role requiring it

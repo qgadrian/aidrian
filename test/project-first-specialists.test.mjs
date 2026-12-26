@@ -17,6 +17,8 @@ const selection = () => ({
     { requested: rival, sessionID: 'ses_child1', parent: 'root', reached: rival, foreign: false },
     { requested: packagedRival, sessionID: 'ses_child2', parent: 'root', reached: packagedRival, foreign: false },
   ],
+  resume: { requested: rival, sessionID: 'ses_child1', parent: 'root', deliveries: ['dispatch', 'resume'],
+    reached: rival, foreign: false },
   skill: { id: requiredSkill, root: 'loaded', child: 'rejected' },
 });
 
@@ -35,6 +37,29 @@ test('the dispatch records prove which role each name reached, and the project r
     [records => { records.dispatches[0].parent = null; }, /expected a child of the root session/],
     // Only one role was dispatched, so no selection was put to the host.
     [records => records.dispatches.pop(), /one record per dispatch/],
+    // The resume opened a fresh child instead of reopening the one the project role's first dispatch created.
+    [records => { records.resume.sessionID = 'ses_child3'; }, /not the child its first dispatch opened/],
+    // The resume never reached the host at all, so no second turn can be credited.
+    [records => { records.resume.sessionID = null; }, /reached no session/],
+    // The resumed turn landed in the packaged rival's child, which the first dispatch's record cannot reveal.
+    [records => { records.resume.sessionID = 'ses_child2'; }, /not the child its first dispatch opened/],
+    // The session was never reopened, however the name resolved: only its first dispatch ever arrived.
+    [records => { records.resume.deliveries = ['dispatch']; }, /receive its dispatch and then the resume, not dispatch/],
+    // The resume arrived first, so it cannot be a continuation of that dispatch.
+    [records => { records.resume.deliveries = ['resume', 'dispatch']; }, /not resume, dispatch/],
+    // Something else was delivered into the child, so the record does not say the resume landed there.
+    [records => { records.resume.deliveries = ['dispatch', 'other']; }, /not dispatch, other/],
+    // The resumed child is no longer under the root, so the resume did not continue that dispatch.
+    [records => { records.resume.parent = null; }, /expected the resumed child still under the root/],
+    // The resumed turn arrived with no role prompt, so a host default answered the second turn.
+    [records => { records.resume.reached = null; }, /the resume reached no exported role/],
+    // The packaged role's prompt answered the resume under the project role's own name.
+    [records => { records.resume.reached = packagedRival; records.resume.foreign = true; },
+      /the resume reached aidrian-code-reviewer/],
+    // Both prompts reached the resumed turn, so it cannot say which role continued the work.
+    [records => { records.resume.foreign = true; }, /the packaged role's prompt reached the resumed turn/],
+    // A resume named for the packaged role proves nothing about the project role's own name.
+    [records => { records.resume.requested = packagedRival; }, /name the project role, not a packaged one/],
     // The required skill is not reachable here, which the finding must name by its ID.
     [records => { records.skill.root = 'missing'; }, /knowledge: unreachable on this host/],
     // The unattended project role loaded a required skill it may only ask for.

@@ -24,6 +24,9 @@ test('the agent list must rise to both children and then fall one at a time to n
     [[], [alpha, beta], [alpha, beta], [beta], []], // stalled at both instead of falling by one
     [[], [alpha, agent('Run BETA', { owned: false })], [beta], []], // a row outside this root's family
     [[], [alpha, agent('Run BETA', { status: 'idle' })], [beta], []], // a row that was not running
+    // Before the two-child state the whole-row comparisons read nothing, so only the per-row check covers these.
+    [[], [agent('Run ALPHA', { owned: false })], [alpha, beta], [beta], []], // an early row outside this root's family
+    [[], [agent('Run ALPHA', { status: 'idle' })], [alpha, beta], [beta], []], // an early row that was not running
     [[], [alpha, agent('Run GAMMA')], [beta], []], // an unexpected child title
     [[], [alpha, beta], [alpha], []], // the released child stayed and the held one left
   ]) assert.throws(() => verifyConcurrent(broken), assert.AssertionError);

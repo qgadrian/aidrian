@@ -1,13 +1,11 @@
-// This plugin copy's manifest, and the error for a project folder of another version.
-
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+// The error for a project folder of another version, and where the rest of the plugin asks for this copy's manifest.
 
 import { VERSION } from './config-schema.mjs';
-
 // The manifest readers live in lib/plugin-manifest.mjs, a leaf of built-ins, so a host adapter's module can read the
 // version without loading the config schema. This file is where the rest of the plugin asks for them.
-export { pluginRepository, pluginVersion } from './plugin-manifest.mjs';
+import { pluginRepository, pluginVersion } from './plugin-manifest.mjs';
+
+export { pluginRepository, pluginVersion };
 
 // Whether semver `a` is older than `b`; both are x.y.z.
 export const older = (a, b) => {

@@ -55,10 +55,9 @@ import { checkDeadline } from './deadline.mjs';
 import { checkoutHolding, foldCase, foreignFile, isObject, processUid, readOwnFile, resolvedPath, SESSION_ID, SESSION_PART } from './fs.mjs';
 import { withLocks } from './jsonl.mjs';
 
-// A session id that may name a file.
-// The own-file reader and the session id format live in lib/fs.mjs, a leaf every store can load; this module is
-// where the rest of the plugin asks for them.
-export { readOwnFile, SESSION_ID } from './fs.mjs';
+// A session id that may name a file, and the own-file reader, both in lib/fs.mjs, a leaf every store of the plugin's
+// own records can load; this module is where the rest of the plugin asks for them.
+export { readOwnFile, SESSION_ID };
 // The one slug pattern of every route, held at the gate and on every read.
 export const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
 // The name of a brief the gate takes: `<UTC date>-<slug>.md`.

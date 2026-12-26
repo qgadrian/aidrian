@@ -120,19 +120,28 @@ const bucketNames = {
   media: 'Media',
 };
 
-// Whether a part is a project knowledge doc this session read. The titles of file parts are the paths
-// the tool was given, relative to the project root or absolute, and `docs` holds the paths of the
-// project's knowledge index, so the doc is matched at the end of the title. Only a read counts: a doc
-// printed by a shell command arrives inside that command's whole output, which is not the doc's.
-function knowledgeRead(part, docs) {
-  if (part.category !== 'files' || typeof part.title !== 'string') return false;
-  return docs.some(doc => part.title === doc || part.title.endsWith(`/${doc}`));
+// The file tools whose part holds the text of the one file its title names. An edit, a write, or a
+// batch whose title names one path while its result carries several, is not a read of that doc and
+// stays in `Work`, as does a part whose tool the reading does not name at all.
+const readTools = new Set(['read', 'grep', 'glob']);
+
+// Whether a part is a project knowledge doc this session read. A file part's title is the path the
+// tool was given: inside the project it is relative to the project root, which is what the knowledge
+// index lists, and an absolute one has to be under the session's own directory before the doc is
+// matched at its end, so a file of that name in another tree is not counted as this project's.
+function knowledgeRead(part, docs, directory) {
+  if (part.category !== 'files' || !readTools.has(part.ref?.toolName)) return false;
+  const { title } = part;
+  if (typeof title !== 'string' || !title) return false;
+  if (docs.includes(title)) return true;
+  if (!title.startsWith('/') || !directory) return false;
+  return title.startsWith(`${directory}/`) && docs.some(doc => title.endsWith(`/${doc}`));
 }
 
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
 // bucket so the two never double-count. `/context/raw` lists them all; the bucketed reading reports
 // only the largest few items of each bucket, which cannot be matched against anything.
-function bucketTokens(raw, docs = []) {
+function bucketTokens(raw, { docs = [], directory } = {}) {
   const parts = Array.isArray(raw?.parts) ? raw.parts : [];
   const counted = parts.filter(part => Number.isFinite(part?.tokens) && part.tokens > 0);
   // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
@@ -140,7 +149,7 @@ function bucketTokens(raw, docs = []) {
   const tokens = new Map();
   let total = 0;
   for (const part of counted) {
-    const id = knowledgeRead(part, docs) ? 'knowledge' : part.category;
+    const id = knowledgeRead(part, docs, directory) ? 'knowledge' : part.category;
     tokens.set(id, (tokens.get(id) ?? 0) + part.tokens);
     total += part.tokens;
   }
@@ -152,10 +161,10 @@ function bucketTokens(raw, docs = []) {
 // measured prompt of the Context gauge does not match, so a row is a share of that estimate and never
 // of the model window: free space belongs to the window and is on the token line instead. `Other` is
 // the remainder, so the rows always account for the whole estimate. A group with nothing in the
-// context is left out. `docs` names the project's knowledge docs, which are counted apart from the
-// rest of the file reads. Returns undefined when the reading holds no counted part.
-export function contextBreakdown(info, docs) {
-  const counted = bucketTokens(info, docs);
+// context is left out. `index` is { docs, directory }: the project's knowledge docs and the directory
+// an absolute path has to sit under, which are counted apart from the rest of the file reads. Returns undefined when the reading holds no counted part.
+export function contextBreakdown(info, index) {
+  const counted = bucketTokens(info, index);
   if (!counted) return;
   const { total, tokens } = counted;
   const rows = [];
@@ -209,8 +218,8 @@ export function contextReader(show, read) {
 
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the
 // sidebar does not. The shares are the sidebar's, so both views divide the one estimate.
-export function contextBuckets(info, docs) {
-  const counted = bucketTokens(info, docs);
+export function contextBuckets(info, index) {
+  const counted = bucketTokens(info, index);
   if (!counted) return [];
   return [...counted.tokens].map(([id, value]) => ({
     id, label: bucketNames[id] ?? id, tokens: value, percent: value * 100 / counted.total,

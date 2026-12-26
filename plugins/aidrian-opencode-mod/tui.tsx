@@ -112,17 +112,19 @@ export default Plugin.define({
       onCleanup(reader.dispose)
       // The project's own knowledge docs, so the reads this harness asked for are counted apart from
       // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
-      const [docs, setDocs] = createSignal<string[]>([])
+      type Index = { docs: string[], unavailable?: boolean }
+      const [docs, setDocs] = createSignal<Index>({ docs: [] })
       const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
       const binary = context.options.binary
       const docsReader = contextReader(
-        (paths: string[] | undefined) => setDocs(() => paths ?? []),
+        (index: Index | undefined) => setDocs(() => index ?? { docs: [] }),
         binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
       )
       createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
       onCleanup(docsReader.dispose)
-      const rows = createMemo(() => contextBreakdown(reading(), docs()) ?? [])
-      const buckets = createMemo(() => props.detail ? contextBuckets(reading(), docs()) : [])
+      const index = createMemo(() => ({ docs: docs().docs, directory: directory() }))
+      const rows = createMemo(() => contextBreakdown(reading(), index()) ?? [])
+      const buckets = createMemo(() => props.detail ? contextBuckets(reading(), index()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
       const width = createMemo(() => Math.max(...rows().map(row => row.label.length), "Context".length))
       // A share of the context needs no window, so the rows survive an unknown capacity. Only the
@@ -151,6 +153,9 @@ export default Plugin.define({
             <Show when={buckets().length}>
               <box flexDirection="column" marginTop={1}>
                 <text fg={context.theme.text.base}><b>Context sources</b></text>
+                <Show when={docs().unavailable}>
+                  <text fg={context.theme.text.muted}>Project knowledge unread · counted as file reads</text>
+                </Show>
                 <For each={buckets()}>{row => (
                   <box flexDirection="row">
                     <text fg={context.theme.text.base}>{`${row.label.padEnd(names())} `}</text>

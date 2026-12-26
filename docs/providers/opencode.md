@@ -1229,18 +1229,31 @@ always account for the whole reading. A group holding nothing in the context has
 `Knowledge` counts the project's knowledge docs this session read, carved out of `Work` rather than
 added to it, so the rows still add up. The cockpit asks `aidrian-knowledge index` for the project's
 doc paths, beside the `binary` it was given, once per project and **Refresh cockpit**, and matches
-them against the path each file read names. A directory with no project folder has no row, and a doc
-added mid-session is counted from the next refresh.
+them against the path each file read names: a path from the project root as the index lists it, or an
+absolute one under the session's own directory, so a file of that name in another tree is not counted
+as this project's. A directory with no project folder has no row, and a doc added mid-session is
+counted from the next refresh. A read that could not answer, such as a missing command or a refused
+index, leaves the row out and says `Project knowledge unread · counted as file reads` in the cockpit,
+rather than passing those reads off as a project with no knowledge.
 
-Only a read counts. A doc printed by a shell command stays in `Work`, because that part is the whole
-command's output and not the doc's, and the `knowledge` skill's own body stays in `Skills`. `Memory`
-keeps its meaning: the instruction documents the host loads, never the docs a route or a search
-brought in.
+Only a read of the doc counts, by `read`, `grep` or `glob`. An edit or a write of an indexed doc
+stays in `Work`, as does a part whose tool the reading does not name, since its text need not be the
+doc's; a doc printed by a shell command stays there too, because that part is the whole command's
+output; and the `knowledge` skill's own body stays in `Skills`. `Memory` keeps its meaning: the
+instruction documents the host loads, never the docs a route or a search brought in.
 
 The rows divide OpenCode's own estimate of what currently fills the context and are never shares of
 the model window, so free space has no row: it is on the token line instead, which names it whenever
 the window is known. The `Context` row alone stays the measured prompt against that window, and the
-two readings differ, so the rows do not add up to it. An unknown window leaves the rows in place and
+two readings differ, so the rows do not add up to it.
+
+They are two readings of two different things, and both differ from the bucketed reading the cockpit
+took before. The rows count every part recorded through the session's latest step, each at its own
+estimate: what the next request would carry, the newest reply included, which the prompt behind the
+gauge did not. The bucketed reading calibrates the message parts against the provider's own token
+deltas, which the raw parts are not, and the gauge is the prompt the provider actually measured. On
+one project session, at the same step: 119,691 tokens of recorded parts, a 116,611 bucketed estimate,
+and a 99,306 measured prompt. Read a row as the share of the context a source holds, not as an invoice. An unknown window leaves the rows in place and
 drops only the `Context` gauge, as the plain meter already drops its bar.
 
 Turn the breakdown on with `"contextDetail": true` alongside `binary`, or with **Detailed context

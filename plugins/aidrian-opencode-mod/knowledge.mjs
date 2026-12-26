@@ -7,14 +7,24 @@ import { dirname, join } from 'node:path';
 
 const run = promisify(execFile);
 
-// Each doc's path as `aidrian-knowledge index` prints it: the first tab-separated column of a line,
-// relative to the project root. A directory with no project folder exits nonzero, which the caller
-// reads as no knowledge rather than as a failure.
+// What `lib/project.mjs` prints when a directory has no project folder at or above it. That is the
+// one refusal which means this project has no knowledge to count, as against a read that failed and
+// leaves the total unknown, which the cockpit says rather than counting those reads as ordinary ones.
+const ABSENT = 'no project folder at or above';
+
+// `{ docs }`: each doc's path as `aidrian-knowledge index` prints it, the first tab-separated column
+// of a line, relative to the project root. `unavailable` marks a read that could not answer, such as
+// a missing command, a timeout, or an index the command refused.
 export async function knowledgePaths(binary, directory, exec = run) {
   const command = join(dirname(binary), 'aidrian-knowledge');
-  const { stdout } = await exec(command, ['index', '--project', directory], { cwd: directory, timeout: 10000 });
-  const paths = stdout.split('\n').map(line => line.split('\t')[0].trim()).filter(Boolean);
-  return [...new Set(paths)];
+  try {
+    const { stdout } = await exec(command, ['index', '--project', directory], { cwd: directory, timeout: 10000 });
+    const paths = stdout.split('\n').map(line => line.split('\t')[0].trim()).filter(Boolean);
+    return { docs: [...new Set(paths)] };
+  } catch (error) {
+    if (String(error?.stderr ?? '').startsWith(ABSENT)) return { docs: [] };
+    return { docs: [], unavailable: true };
+  }
 }
 
 // One read per project and refresh, since the index changes only when the project does.
@@ -24,8 +34,8 @@ export async function knowledgePaths(binary, directory, exec = run) {
 const reads = new Map();
 
 export function knowledgeDocs(binary, directory, revision, read = knowledgePaths) {
-  if (!binary || !directory) return Promise.resolve([]);
+  if (!binary || !directory) return Promise.resolve({ docs: [] });
   const key = `${revision}\n${binary}\n${directory}`;
-  if (!reads.has(key)) reads.set(key, read(binary, directory).catch(() => []));
+  if (!reads.has(key)) reads.set(key, read(binary, directory).catch(() => ({ docs: [], unavailable: true })));
   return reads.get(key);
 }

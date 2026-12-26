@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
 import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
@@ -138,25 +139,31 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
 // A reading as OpenCode's experimental raw context index returns it, shaped on a real project
 // session: every category the sidebar groups, one it names in no group, one no release has defined
 // yet, and the file reads a project's knowledge docs arrive as.
-const part = (category, tokens, title) => ({
+const part = (category, tokens, title, toolName) => ({
   category, tokens, title, index: 0, slot: 'messages', wire: 'm0', role: 'tool', chars: tokens * 4, offsetTokens: 0,
+  ...(toolName ? { ref: { kind: 'part', toolName } } : {}),
 });
 const reading = {
   sessionID: 'ses_example', throughSeq: 9, source: 'estimated', measuredPrompt: 19_000,
   parts: [
-    part('compaction', 6000), part('skills', 4000, 'skill-guidance'),
-    part('files', 1200, 'docs/rules/core/invariants-card.md'), part('files', 500, 'src/server.ts'),
-    part('files', 300, '/Users/someone/project/docs/rules/shared/pull-requests.md'),
-    part('shell', 1600, 'cat docs/rules/core/invariants-card.md'), part('codemode', 400, 'execute'),
+    part('compaction', 6000), part('skills', 4000, 'skill-guidance', 'skill'),
+    part('files', 1200, 'docs/rules/core/invariants-card.md', 'read'),
+    part('files', 500, 'src/server.ts', 'read'),
+    part('files', 300, '/p/docs/rules/shared/pull-requests.md', 'grep'),
+    part('shell', 1600, 'cat docs/rules/core/invariants-card.md', 'shell'),
+    part('codemode', 400, 'execute', 'execute'),
     part('mcp', 1000, 'mcp-guidance'), part('cm_catalog', 800, 'Tool definitions (12)'),
     part('baseline', 600, 'Model system prompt'), part('agents_local', 1000, '/p/AGENTS.md'),
-    part('agents', 700, 'Run WORKER'), part('agents_global', 1000, '/home/p/CLAUDE.md'),
+    part('agents', 700, 'Run WORKER', 'subagent'), part('agents_global', 1000, '/home/p/CLAUDE.md'),
     part('chat', 600, 'Make some changes'), part('reasoning', 100, 'Encrypted thinking'),
     part('notices', 100, 'notice'), part('a_later_release', 100, 'something new'),
   ],
 };
 // The project's knowledge index, as `aidrian-knowledge index` lists it: paths from the project root.
-const docs = ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md', 'docs/rules/unread.md'];
+const paths = ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md', 'docs/rules/unread.md'];
+const docs = { docs: paths, directory: '/p' };
+// The prefix of the one refusal that means a directory has no project folder, pinned by a test below.
+const noProject = 'no project folder at or above';
 
 test('the breakdown groups every part of the reading, in one fixed order, with a remainder', () => {
   assert.deepEqual(contextBreakdown(reading, docs), [
@@ -182,13 +189,28 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
 
   // The Knowledge row is carved out of Work, never added to it: the total is the same either way,
   // and a project with no knowledge index has no row and loses no tokens.
-  const plain = contextBreakdown(reading, []);
+  const plain = contextBreakdown(reading, { docs: [], directory: '/p' });
   assert.deepEqual(plain.map(row => row.label).includes('Knowledge'), false);
   assert.equal(plain.find(row => row.label === 'Work').tokens, 4000);
   const sum = rows => rows.reduce((total, row) => total + row.tokens, 0);
   assert.equal(sum(plain), sum(contextBreakdown(reading, docs)));
   assert.equal(contextBreakdown(reading).find(row => row.label === 'Work').tokens, 4000,
     'and a reading taken before the index was read counts them as ordinary reads');
+
+  // What is not a read of this project's doc, each of which leaves its tokens in Work.
+  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens;
+  const doc = paths[0];
+  assert.equal(only([part('files', 10, doc, 'read')], docs), 10, 'the read this is measured against');
+  assert.equal(only([part('files', 10, doc, 'edit')], docs), undefined, 'an edit is no read of the doc');
+  assert.equal(only([part('files', 10, doc, 'write')], docs), undefined);
+  assert.equal(only([part('files', 10, doc)], docs), undefined, 'nor is a part whose tool is unnamed');
+  assert.equal(only([part('chat', 10, doc, 'read')], docs), undefined, 'nor a part of another category');
+  // An absolute path is this project's only inside the session's own directory.
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10);
+  assert.equal(only([part('files', 10, `/elsewhere/${doc}`, 'read')], docs), undefined);
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], { docs: paths }), undefined, 'with no directory, no anchor');
+  // A doc of a local source outside the project is listed by its absolute path and matched whole.
+  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')], { docs: ['/shared/rules.md'] }), 10);
 
   // A group with nothing in the context keeps no row, and a reading with no part at all has none.
   assert.deepEqual(contextBreakdown({ parts: [part('skills', 20_000, 'skill-guidance')] })
@@ -235,30 +257,46 @@ test('the knowledge index is read once per project and refresh, and a project wi
   };
   // The command beside the binary the cockpit was given, asked about that project, with a bound.
   assert.deepEqual(await knowledgePaths('/opt/aidrian/bin/aidrian', '/p', exec),
-    ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md']);
+    { docs: ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md'] });
   assert.deepEqual(calls, [{
     command: '/opt/aidrian/bin/aidrian-knowledge', args: ['index', '--project', '/p'], cwd: '/p', timeout: 10000,
   }]);
+
+  // A directory with no project folder is told apart from a read that could not answer: the first
+  // has no knowledge to count, the second leaves the total unknown and says so.
+  const refuse = stderr => async () => { throw Object.assign(new Error('failed'), { stderr }); };
+  assert.deepEqual(await knowledgePaths('/bin/a', '/p', refuse(`${noProject} /p; run aidrian init`)), { docs: [] });
+  for (const stderr of ['', undefined, 'spawn ENOENT', 'docs/x.md: "summary" is 184 characters']) {
+    assert.deepEqual(await knowledgePaths('/bin/a', '/p', refuse(stderr)), { docs: [], unavailable: true }, String(stderr));
+  }
 
   // One read per project and refresh; a later refresh reads again, since the project may have changed.
   const reads = [];
   const read = async (binary, directory) => {
     reads.push(`${binary} ${directory}`);
-    return ['docs/one.md'];
+    return { docs: ['docs/one.md'] };
   };
-  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 0, read), ['docs/one.md']);
+  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 0, read), { docs: ['docs/one.md'] });
   await knowledgeDocs('/bin/a', '/p', 0, read);
   assert.deepEqual(reads, ['/bin/a /p']);
   await knowledgeDocs('/bin/a', '/other', 0, read);
   await knowledgeDocs('/bin/a', '/p', 1, read);
   assert.deepEqual(reads, ['/bin/a /p', '/bin/a /other', '/bin/a /p']);
 
-  // A directory with no project folder exits nonzero: no knowledge, and no failed sidebar.
-  const refused = async () => { throw new Error('no project folder at or above /p; run aidrian init'); };
-  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 2, refused), []);
-  // Nothing to ask about, and nothing to ask with, are the same answer.
-  assert.deepEqual(await knowledgeDocs('/bin/a', undefined, 0, read), []);
-  assert.deepEqual(await knowledgeDocs(undefined, '/p', 0, read), []);
+  // A reader that rejects outright leaves the total unknown rather than failing the sidebar.
+  const broken = async () => { throw new Error('no such file'); };
+  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 2, broken), { docs: [], unavailable: true });
+  // Nothing to ask about, and nothing to ask with, are the same answer: no knowledge, no complaint.
+  assert.deepEqual(await knowledgeDocs('/bin/a', undefined, 0, read), { docs: [] });
+  assert.deepEqual(await knowledgeDocs(undefined, '/p', 0, read), { docs: [] });
+});
+
+test('the no-project refusal the knowledge reader tells apart is the one the plugin prints', () => {
+  // Matched by its text, so this pins the message the reader branches on. Calling noProjectMessage
+  // would read the checkout with git, which this file spends no process on.
+  const source = readFileSync(new URL('../plugins/aidrian/lib/project.mjs', import.meta.url), 'utf8');
+  assert.match(source, /export function noProjectMessage\(start\) \{\n {2}const where = `no project folder at or above \$\{start\}`;/u);
+  assert.match(source, new RegExp(`\`${noProject} \\$\\{start\\}\``, 'u'));
 });
 
 test('a late reading cannot restore the breakdown the view stopped wanting', async () => {

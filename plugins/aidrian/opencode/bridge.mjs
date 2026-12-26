@@ -341,8 +341,10 @@ function idleSteps(runner, hook) {
         runner.reviewTurns.set(sessionID, dispatch.turn);
         review.review_evidence = dispatch.evidence;
       }
-      // The brief this root issued, for the Stop hook to record in the continuation store, which outlives this process.
-      // It is supplied on every settled root idle: the record, not this map, keeps the session from hearing it twice.
+      // The briefs this root issued, oldest first, for the Stop hook to record in the continuation store, which
+      // outlives this process. Every one the bridge still holds is supplied on every settled root idle, because two
+      // dispatches may fall before a single idle and the later one does not retire the earlier one's work: the record,
+      // not this map, keeps the session from hearing any of them twice.
       const launch = measure ? launchOf(runner, sessionID) : null;
       if (launch) review.dispatch_evidence = launch;
       if (!Array.isArray(background)) background = [];

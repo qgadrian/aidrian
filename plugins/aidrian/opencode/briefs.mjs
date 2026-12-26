@@ -38,11 +38,20 @@ export function briefFor(runner, who) {
   return { handoff_request: { markers: entry.markers, started_at: entry.created } };
 }
 
-// Keeps the dispatch a root session just made until its next idle, as { child, marker }: the child session and the
-// absolute handoff file its brief named, which the Stop hook records in the continuation store so it outlives this
-// process (lib/continuation.mjs). One entry a root, the latest, in a map cleared whole once it holds `cap` roots, so a
-// root whose idle never comes costs a bounded amount. It is kept whether or not the child-idle routes are on: the
-// record is the root's own, and parses the prompt the dispatcher wrote, never the child's report.
+// How many dispatches a root the bridge keeps. It is the continuation record's own cap (lib/handoff-markers.mjs
+// DISPATCH_CAP), declared again because the bridge never loads the marker store: carrying more than the record can hold
+// would name a brief the record then drops, and the session would hear it again. A test holds the two equal.
+export const LAUNCH_CAP = 8;
+
+// Keeps the dispatches a root session made until its next idle, each as { child, marker }: the child session and the
+// absolute handoff file its brief named, which the Stop hook records in the continuation store so they outlive this
+// process (lib/continuation.mjs). Several a root, oldest first, since a root that dispatched twice before one idle has
+// to retire the work the newer brief superseded, which needs both named; the list is deduplicated at each dispatch's
+// last mention and capped at LAUNCH_CAP, in a map cleared whole once it holds `cap` roots, so a root whose idle never
+// comes costs a bounded amount. Nothing is removed at an idle: the record, not this map, keeps a brief from being named
+// twice, so a send-back an earlier check preempted still names it at the next idle. The entries are kept whether or not
+// the child-idle routes are on: the record is the root's own, and parses the prompt the dispatcher wrote, never the
+// child's report.
 export function noteLaunch(runner, { event, root, agent }, cap) {
   const { input, result, sessionID } = event;
   if (!sessionId(root) || !sessionId(sessionID) || !input || Object.hasOwn(input, 'sessionID') ||
@@ -52,11 +61,15 @@ export function noteLaunch(runner, { event, root, agent }, cap) {
   const marker = child ? handoffMarkers(input.prompt).find((each) => each.startsWith('/')) : null;
   if (!marker || !runner.launched) return;
   if (runner.launched.size >= cap && !runner.launched.has(root)) runner.launched.clear();
-  runner.launched.set(root, { child, marker });
+  const kept = (runner.launched.get(root) ?? []).filter((each) => each.child !== child || each.marker !== marker);
+  runner.launched.set(root, [...kept, { child, marker }].slice(-LAUNCH_CAP));
 }
 
-// The dispatch of the root session `id` the bridge still holds, or null.
-export const launchOf = (runner, id) => runner.launched?.get(id) ?? null;
+// The dispatches of the root session `id` the bridge still holds, oldest first, or null when it holds none.
+export const launchOf = (runner, id) => {
+  const kept = runner.launched?.get(id);
+  return kept?.length ? kept : null;
+};
 
 export function dropBriefs(runner, id) {
   runner.launched?.delete(id);

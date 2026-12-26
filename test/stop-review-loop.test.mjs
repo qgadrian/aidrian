@@ -146,21 +146,27 @@ test('a split review reminder expires with the current successful step', () => {
   // named with the ones it may supersede, oldest first (lib/continuation.mjs earlierDispatches).
   const sent = { child: 'ses_child', marker: '/state/dispatch/one.json' };
   const earlier = { child: 'ses_old', marker: '/state/dispatch/old.json' };
+  const also = { child: 'ses_other', marker: '/state/dispatch/other.json' };
   const told = [];
-  const issued = (dispatch, dispatches = []) => reviewLoopOwed({ review_evidence, stop_hook_active: false }, null,
-    { reviewLoop: 'auto', dispatch, dispatches, announcedDispatch: (each) => told.push(each) });
-  assert.equal(issued(null), owed(turn), 'no dispatch names nothing and records nothing');
-  const one = issued(sent);
+  const issued = (dispatches, earlierOnes = []) => reviewLoopOwed({ review_evidence, stop_hook_active: false }, null,
+    { reviewLoop: 'auto', dispatches, earlier: earlierOnes, announcedDispatch: (each) => told.push(each) });
+  for (const none of [[], null, undefined]) {
+    assert.equal(issued(none), owed(turn), 'no dispatch names nothing and records nothing');
+  }
+  const one = issued([sent]);
   assert.ok(one.startsWith(owed(turn)), 'the obligation of this payload is still named first, unchanged');
   assert.match(one, /dispatched ses_child \(\/state\/dispatch\/one\.json\)\. Read the handoff file of it/u);
-  assert.match(issued(sent, [earlier]),
+  assert.match(issued([sent], [earlier]),
     /dispatched ses_old \(\/state\/dispatch\/old\.json\) and ses_child \(\/state\/dispatch\/one\.json\)\./u);
-  // Only the newest dispatch is recorded: the earlier ones are in the record already.
-  assert.deepEqual(told, [sent, sent]);
+  // Two dispatches made before one idle are both named, in the order they were made, after the ones they may supersede.
+  assert.match(issued([sent, also], [earlier]),
+    /dispatched ses_old \([^)]+\), ses_child \([^)]+\) and ses_other \(\/state\/dispatch\/other\.json\)\. Read the handoff file of each/u);
+  // Every dispatch this send-back named is recorded, and no dispatch it did not: the earlier ones are already there.
+  assert.deepEqual(told, [[sent], [sent], [sent, also]]);
   // A transcript step reads the whole turn, so it names no dispatch and records none.
   assert.equal(reviewLoopOwed({ stop_hook_active: false }, turnActions(jsonl(...turn)),
-    { reviewLoop: 'auto', dispatch: sent, announcedDispatch: () => told.push(sent) }), owed(turn));
-  assert.equal(told.length, 2);
+    { reviewLoop: 'auto', dispatches: [sent], announcedDispatch: () => told.push([sent]) }), owed(turn));
+  assert.equal(told.length, 3);
   assert.equal(owed(turn, true), null);
   assert.equal(owed([...loop, result('r', step, true), DONE]), null);
   for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {

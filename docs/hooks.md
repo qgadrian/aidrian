@@ -2764,15 +2764,18 @@ review-loop check that names it, so a send-back by a check before it leaves the 
 record the hook cannot read, a refused store and a write the disk refuses each name the dispatch again rather than
 hiding it, and cost no other check its send-back. Nothing is read or recorded on a stop a hook caused, on a stop whose
 payload names no review step, or with `github.reviewLoop` off: the sentence rides the send-back that step earns and
-raises none of its own. The sentence names the newest dispatch and every earlier one of another child, one entry a
-child, as the session was last told of it, oldest first, and asks the session to read each file and retire the work a
-newer brief superseded. Only the newest is recorded; the earlier ones are in the record already. Nothing but those two
-fields reaches the store: no prompt, role, repository or report text.
+raises none of its own. The sentence names every dispatch of the payload the session has not been told of, and every
+earlier one of a child none of them names, one entry a child, as the session was last told of it, oldest first, and
+asks the session to read each file and retire the work a newer brief superseded. A session may dispatch twice before it
+settles, and the later brief does not retire the earlier one's work, so a payload names as many dispatches as the
+session made and one send-back names them all. Only the dispatches that payload brought are recorded; the earlier ones
+are in the record already. Nothing but those two fields reaches the store: no prompt, role, repository or report text.
 
-On OpenCode the bridge parses the `Handoff file:` marker out of the prompt the dispatcher itself wrote, keeps the latest
-dispatch of each root session, and supplies it on that root's next settled idle as `dispatch_evidence`
-([provider page](providers/opencode.md#hooks)). That map is kept whether or not the session guards are on, since the
-record is the root's own.
+On OpenCode the bridge parses the `Handoff file:` marker out of the prompt the dispatcher itself wrote, keeps the
+dispatches of each root session, oldest first, at most the eight the record holds, and supplies them on that root's next
+settled idle as `dispatch_evidence` ([provider page](providers/opencode.md#hooks)). It removes none of them at an idle:
+the record, not that map, keeps a brief from being named twice, so one a send-back never reached is still named at the
+next idle. The map is kept whether or not the session guards are on, since the record is the root's own.
 
 A parent's receipt of a child's report needs no record: the child's own stop names it. On OpenCode that stop reaches
 `hook-subagent-stop.mjs` with the root as `session_id` and the child as `agent_id`, but only where

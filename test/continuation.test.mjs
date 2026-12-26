@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { blockedSiblings, DISPATCH_CAP, dispatchOf, earlierDispatches, OBLIGATION_CAP, obligationOf, pendingDispatch,
-  pendingObligation, recordDispatch, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
+import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, OBLIGATION_CAP, obligationOf,
+  pendingDispatches, pendingObligation, recordDispatches, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
 import { MARKER_CAP, openStore, readDispatchNote, readReviewNote } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -148,12 +148,12 @@ test('an unusable record never suppresses an obligation', (t) => {
   assert.equal(take(state, '../escape', evidence), evidence);
 });
 
-// What the hook does when the review-loop check names the dispatch in a send-back. Each call opens the store afresh,
+// What the hook does when the review-loop check names the dispatches in a send-back. Each call opens the store afresh,
 // as a fresh host process does.
 function tell(state, session, evidence) {
   const open = store(state);
-  const pending = pendingDispatch(open, session, evidence);
-  if (pending) recordDispatch(open, session, pending);
+  const pending = pendingDispatches(open, session, evidence);
+  if (pending.length) recordDispatches(open, session, pending);
   return pending;
 }
 
@@ -171,28 +171,67 @@ test('a dispatch is read from the child session and the handoff file alone', () 
   assert.deepEqual(dispatchOf({ ...SENT, prompt: 'the whole brief', role: 'harness-mechanic' }), SENT);
 });
 
+const SECOND = { child: 'ses_second', marker: '/state/dispatch/587-two.json' };
+
+test('a payload names as many dispatches as the session made before the idle', () => {
+  // One dispatch reaches the payload as the object itself, several as the list the bridge kept, oldest mention first.
+  assert.deepEqual(dispatchesOf(SENT), [SENT]);
+  assert.deepEqual(dispatchesOf([SENT, SECOND]), [SENT, SECOND]);
+  for (const evidence of [null, undefined, [], [null], 'ses_child', [{ child: 'ses_child' }], { marker: SENT.marker }]) {
+    assert.deepEqual(dispatchesOf(evidence), [], JSON.stringify(evidence) ?? String(evidence));
+  }
+  // A member the record could not hold drops out alone: the dispatches beside it are still named.
+  assert.deepEqual(dispatchesOf([SENT, { child: 'ses_x', marker: 'relative.json' }, SECOND]), [SENT, SECOND]);
+  // A dispatch mentioned twice in one payload is one dispatch, at its last mention.
+  assert.deepEqual(dispatchesOf([SENT, SECOND, { ...SENT }]), [SECOND, SENT]);
+  // No payload may carry more than the record holds: the newest survive, so the list cannot outgrow the note.
+  const many = Array.from({ length: DISPATCH_CAP + 3 }, (each, at) => ({ child: `ses_c${at}`, marker: `/d/${at}.json` }));
+  assert.deepEqual(dispatchesOf(many).map((each) => each.child), many.slice(3).map((each) => each.child));
+});
+
 test('the same dispatch is told of once, and a fresh store still refuses it', (t) => {
   const state = base(t, 'aidrian-continuation-dispatch-');
-  assert.deepEqual(tell(state, 'ses_root', SENT), SENT);
+  assert.deepEqual(tell(state, 'ses_root', SENT), [SENT]);
   // A new store, as the next host process opens one: the record on disk, not the bridge's launch map, refuses it.
-  assert.equal(tell(state, 'ses_root', { ...SENT }), null);
+  assert.deepEqual(tell(state, 'ses_root', { ...SENT }), []);
   // Another child, or the same child with another handoff file, is its own dispatch.
   for (const next of [{ ...SENT, child: 'ses_other' }, { ...SENT, marker: '/state/dispatch/587-two.json' }]) {
-    assert.deepEqual(tell(state, 'ses_root', next), next);
-    assert.equal(tell(state, 'ses_root', next), null);
+    assert.deepEqual(tell(state, 'ses_root', next), [next]);
+    assert.deepEqual(tell(state, 'ses_root', next), []);
   }
   // Another root session has its own dispatches.
-  assert.deepEqual(tell(state, 'ses_second', SENT), SENT);
-  assert.equal(tell(state, 'ses_root', SENT), null);
+  assert.deepEqual(tell(state, 'ses_second', SENT), [SENT]);
+  assert.deepEqual(tell(state, 'ses_root', SENT), []);
+});
+
+test('several dispatches before one idle are all recorded, and only the ones not told of yet', (t) => {
+  const state = base(t, 'aidrian-continuation-dispatch-many-');
+  // Two dispatches with one idle between them: both are pending, and one write records both, oldest first.
+  assert.deepEqual(tell(state, 'ses_root', [SENT, SECOND]), [SENT, SECOND]);
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND]);
+  // The host supplies both again, as its launch map still holds them: neither is named a second time.
+  assert.deepEqual(tell(state, 'ses_root', [SENT, SECOND]), []);
+  // A third dispatch arrives beside the two already recorded: only it is named, and only it is added.
+  const third = { child: 'ses_third', marker: '/state/dispatch/587-three.json' };
+  assert.deepEqual(tell(state, 'ses_root', [SENT, SECOND, third]), [third]);
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND, third]);
+  // The briefs issued before a payload's dispatches exclude every child that payload names, not just the newest.
+  const earlier = (dispatches) => earlierDispatches(store(state), 'ses_root', dispatches).map((each) => each.child);
+  assert.deepEqual(earlier([SECOND, third]), ['ses_child']);
+  assert.deepEqual(earlier([SENT, SECOND, third]), []);
+  // Reading records nothing, and no dispatch, a refused store and another session's record name nothing.
+  assert.deepEqual(pendingDispatches(store(state), 'ses_root', [third, SENT]), []);
+  assert.deepEqual(earlier([]), []);
+  assert.deepEqual(earlierDispatches({ refused: true }, 'ses_root', [third]), []);
 });
 
 test('reading a dispatch records nothing, and the briefs issued before it come back in order', (t) => {
   const state = base(t, 'aidrian-continuation-issued-');
   for (let at = 0; at < 3; at += 1) {
-    assert.deepEqual(pendingDispatch(store(state), 'ses_root', SENT), SENT);
+    assert.deepEqual(pendingDispatches(store(state), 'ses_root', SENT), [SENT]);
     assert.equal(readDispatchNote(store(state), 'ses_root'), null);
   }
-  const earlier = (dispatch) => earlierDispatches(store(state), 'ses_root', dispatch).map((each) => each.child);
+  const earlier = (dispatch) => earlierDispatches(store(state), 'ses_root', [dispatch]).map((each) => each.child);
   // The first dispatch of a session has no brief before it.
   assert.deepEqual(earlier(SENT), []);
   tell(state, 'ses_root', SENT);
@@ -204,12 +243,12 @@ test('reading a dispatch records nothing, and the briefs issued before it come b
   // A newer brief for the same child supersedes the entry before it: one entry a child, at the place it was told.
   tell(state, 'ses_root', { ...SENT, marker: '/state/dispatch/again.json' });
   assert.deepEqual(earlier(third), ['ses_two', 'ses_child']);
-  assert.deepEqual(earlierDispatches(store(state), 'ses_root', third).at(-1),
+  assert.deepEqual(earlierDispatches(store(state), 'ses_root', [third]).at(-1),
     { child: 'ses_child', marker: '/state/dispatch/again.json' });
   // No dispatch, another session's record, a refused store and a record the hook cannot read name nothing.
-  assert.deepEqual(earlier(null), []);
-  assert.deepEqual(earlierDispatches(store(state), 'ses_other', third), []);
-  assert.deepEqual(earlierDispatches({ refused: true }, 'ses_root', third), []);
+  assert.deepEqual(earlierDispatches(store(state), 'ses_root', null), []);
+  assert.deepEqual(earlierDispatches(store(state), 'ses_other', [third]), []);
+  assert.deepEqual(earlierDispatches({ refused: true }, 'ses_root', [third]), []);
 });
 
 test('the dispatch record stays bounded and never grows past its cap', (t) => {
@@ -217,8 +256,8 @@ test('the dispatch record stays bounded and never grows past its cap', (t) => {
   const file = path.join(state, 'handoffs', '.continue', 'dispatch-ses_root.json');
   for (let at = 1; at <= DISPATCH_CAP + 2; at += 1) {
     const sent = { child: `ses_child${at}`, marker: `/state/dispatch/${at}.json` };
-    assert.deepEqual(tell(state, 'ses_root', sent), sent);
-    assert.equal(tell(state, 'ses_root', sent), null);
+    assert.deepEqual(tell(state, 'ses_root', sent), [sent]);
+    assert.deepEqual(tell(state, 'ses_root', sent), []);
   }
   const note = readDispatchNote(store(state), 'ses_root');
   assert.equal(note.sent.length, DISPATCH_CAP);
@@ -227,7 +266,11 @@ test('the dispatch record stays bounded and never grows past its cap', (t) => {
   assert.ok(readFileSync(file, 'utf8').length < MARKER_CAP, 'the note stays readable under the marker cap');
   // The oldest dispatch left the record, so it is named again rather than remembered for ever.
   const gone = { child: 'ses_child1', marker: '/state/dispatch/1.json' };
-  assert.deepEqual(tell(state, 'ses_root', gone), gone);
+  assert.deepEqual(tell(state, 'ses_root', gone), [gone]);
+  // A whole payload of fresh dispatches cannot push the note past its cap either.
+  const many = Array.from({ length: DISPATCH_CAP + 2 }, (each, at) => ({ child: `ses_fresh${at}`, marker: `/d/${at}.json` }));
+  tell(state, 'ses_root', many);
+  assert.equal(readDispatchNote(store(state), 'ses_root').sent.length, DISPATCH_CAP);
 });
 
 test('an unusable dispatch record never hides a brief', (t) => {
@@ -239,12 +282,12 @@ test('an unusable dispatch record never hides a brief', (t) => {
     JSON.stringify({ sent: [SENT] }), JSON.stringify({ sent: [{ child: 'ses_child' }], at: Date.now() }),
     JSON.stringify({ sent: [SENT], at: Date.now() - 3 * 24 * 60 * 60 * 1000 })]) {
     writeFileSync(file, text);
-    assert.deepEqual(tell(state, 'ses_root', SENT), SENT, text);
+    assert.deepEqual(tell(state, 'ses_root', [SENT, SECOND]), [SENT, SECOND], text);
     rmSync(file, { force: true });
   }
   // A refused store and a session the store cannot name keep the dispatch pending too.
-  assert.deepEqual(pendingDispatch({ refused: true }, 'ses_root', SENT), SENT);
-  assert.deepEqual(tell(state, '../escape', SENT), SENT);
+  assert.deepEqual(pendingDispatches({ refused: true }, 'ses_root', [SENT, SECOND]), [SENT, SECOND]);
+  assert.deepEqual(tell(state, '../escape', SENT), [SENT]);
 });
 
 // The payload an OpenCode root idle sends: no transcript to read, so the review step comes from the evidence alone.
@@ -377,13 +420,37 @@ test('the Stop hook names the brief a session issued, once, across compaction an
   assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent.map((each) => each.child), ['ses_child', 'ses_second']);
 });
 
+test('two briefs issued before one idle are both named and both recorded', async (t) => {
+  const { stop, state } = project(t);
+  const evidence = { kind: 'running', pr: 42, head: HEAD };
+  // The session dispatched twice before this idle. Retiring the work a newer brief superseded is exactly the case
+  // where more than one brief exists, so a send-back that named only the later one would name the wrong set.
+  const both = await stop(evidence, { dispatch_evidence: [SENT, SECOND] });
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, new RegExp(`dispatched ses_child \\(${SENT.marker}\\) and ses_second \\(${SECOND.marker}\\)`, 'u'));
+  assert.match(both.stderr, /Read the handoff file of each/u);
+  // Both were named, so both are recorded by that one send-back, and neither comes back at the next idle.
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND]);
+  const again = await stop({ ...evidence, pr: 43 }, { dispatch_evidence: [SENT, SECOND] });
+  assert.equal(again.status, 2);
+  assert.doesNotMatch(again.stderr, /dispatched ses_/u);
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND]);
+  // A third brief beside the two already told of names all three, oldest mention first, and records only itself.
+  const third = { child: 'ses_third', marker: '/state/dispatch/587-three.json' };
+  const more = await stop({ ...evidence, pr: 44 }, { dispatch_evidence: [SENT, SECOND, third] });
+  assert.equal(more.status, 2);
+  assert.match(more.stderr, new RegExp(`dispatched ses_child \\(${SENT.marker}\\), ses_second \\(${SECOND.marker}\\) and ses_third \\(${third.marker}\\)`, 'u'));
+  assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT, SECOND, third]);
+});
+
 test('a dispatch is recorded only by the send-back that names it', async (t) => {
   const { stop, state } = project(t);
   const evidence = { kind: 'running', pr: 42, head: HEAD };
-  // The announce check comes before the review-loop check, so this turn's send-back names no brief.
-  const announced = await stop(evidence, { dispatch_evidence: SENT, last_assistant_message: 'I will start the review loop now.' });
+  // The announce check comes before the review-loop check, so this turn's send-back names no brief, whether the
+  // session issued one or several: not one of them may be consumed by a send-back that never mentioned it.
+  const announced = await stop(evidence, { dispatch_evidence: [SENT, SECOND], last_assistant_message: 'I will start the review loop now.' });
   assert.equal(announced.status, 2);
-  assert.doesNotMatch(announced.stderr, /dispatched ses_child/u);
+  assert.doesNotMatch(announced.stderr, /dispatched ses_/u);
   assert.equal(readDispatchNote(store(state), 'ses_root'), null);
   // A stop with no review step earns no send-back at all, so it records no dispatch either.
   const quiet = await stop(undefined, { dispatch_evidence: SENT });

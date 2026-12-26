@@ -14,9 +14,10 @@
 //   supplies the turn's review step as `review_evidence` instead, and the continuation object (lib/continuation.mjs)
 //   records each obligation this check names, so the same evidence after the host's process restarted sends the turn
 //   back no second time. A check before this one in the order ends the turn without consuming the obligation.
-//   Such a host also supplies the dispatch it made as `dispatch_evidence`, the child session and the handoff file its
-//   brief named, and the same send-back names it and the briefs issued before it, so a session whose compaction or
-//   whose host's restart dropped the dispatch can still read each file and retire the work a newer brief superseded.
+//   Such a host also supplies the dispatches it made as `dispatch_evidence`, each the child session and the handoff
+//   file its brief named, and the same send-back names them and the briefs issued before them, so a session whose
+//   compaction or whose host's restart dropped the dispatches can still read each file and retire the work a newer
+//   brief superseded. Several reach one idle, because a session may dispatch twice before it settles.
 // - The merge hand-back check (lib/stop-handback.mjs mergeHandBack): an `aidrian pr auto-merge` run in the same turn
 //   refused a pull request because it changes a path the gate never merges, no merge of it ran after, and no report of
 //   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It comes fourth: before the hand-back
@@ -143,30 +144,31 @@ if (isMain(import.meta.url)) await runHook(handle);
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
 async function obligations(project, config, input) {
-  const none = { input, announced: null, siblings: [], dispatch: null, dispatches: [], announcedDispatch: null };
+  const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null };
   if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return none;
   const { projectStore } = await import('../lib/handoff-continue.mjs');
-  const { blockedSiblings, earlierDispatches, pendingDispatch, pendingObligation, recordDispatch, recordObligation } =
+  const { blockedSiblings, earlierDispatches, pendingDispatches, pendingObligation, recordDispatches, recordObligation } =
     await import('../lib/continuation.mjs');
   const store = projectStore(project, config);
   const review_evidence = pendingObligation(store, input.session_id, input.review_evidence);
-  // The dispatch record of the same store: the brief this session issued, which only the send-back that names it
-  // records. It rides the same send-back, so a payload with no review step reads and records nothing.
-  const dispatch = pendingDispatch(store, input.session_id, input.dispatch_evidence);
+  // The dispatch record of the same store: the briefs this session issued and has not been told of, which only the
+  // send-back that names them records. They ride the same send-back, so a payload with no review step reads and
+  // records nothing.
+  const dispatches = pendingDispatches(store, input.session_id, input.dispatch_evidence);
   return {
     input: review_evidence === input.review_evidence ? input : { ...input, review_evidence },
     announced: (step) => recordObligation(store, input.session_id, step),
     // Read before the check runs, as the record is, so the reason names what the record held before this obligation.
     siblings: blockedSiblings(store, input.session_id, review_evidence),
-    dispatch,
-    dispatches: earlierDispatches(store, input.session_id, dispatch),
-    announcedDispatch: (sent) => recordDispatch(store, input.session_id, sent),
+    dispatches,
+    earlier: earlierDispatches(store, input.session_id, dispatches),
+    announcedDispatch: (sent) => recordDispatches(store, input.session_id, sent),
   };
 }
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is null on a host whose transcripts lib/transcript.mjs cannot read.
-function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatch: null, dispatches: [] }) {
+function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [] }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -189,7 +191,7 @@ function checkReason(input, transcript, config, host, review = { announced: null
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, transcript, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
-      siblings: review.siblings, dispatch: review.dispatch, dispatches: review.dispatches, announcedDispatch: review.announcedDispatch })],
+      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, transcript, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, transcript, { human: names.human }) ?? (unread() ? inboxOwed(input, transcript, { human: names.human }) : null)],
   ];

@@ -77,6 +77,15 @@ const opencodeRunner = (env, cwd) => (...args) => {
   return run('opencode', args, env, cwd);
 };
 
+// The trace lines of `trace`, oldest first, or none when the file is not there or holds a line this cannot parse.
+const linesIn = (trace) => {
+  try {
+    return readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    return [];
+  }
+};
+
 function opencodeModels(env, cwd, trace) {
   env.AIDRIAN_OPENCODE_TRACE = trace;
   try {
@@ -364,13 +373,6 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   const config = path.join(env.OPENCODE_CONFIG_DIR, 'opencode.json');
   writeFileSync(config, JSON.stringify({ plugins: [PLUGIN] }));
   const opencode = opencodeRunner(env, cwd);
-  const linesIn = (trace) => {
-    try {
-      return readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    } catch {
-      return [];
-    }
-  };
   const setupsIn = (trace) => linesIn(trace).filter(({ step }) => step === 'setup');
 
   // The only config OpenCode reads is this test's.
@@ -410,4 +412,31 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   // anything else would be a receipt vouching for guards that never registered here (lib/guard-receipt.mjs).
   assert.deepEqual(lines.filter(({ step }) => step === 'receipt').map(({ status }) => status), ['unregistered'],
     'the setup said once whether it published what a guard receipt is read against');
+});
+
+// The guard receipt's publishing path on a real OpenCode, which the test above proves the refusing half of: the same
+// isolated home, with `sessionGuards: true` in the plugin entry's options, so the bridge routes the blocking tool hook
+// and publishes this setup's identifier to its guards and its shells. A setup that stopped publishing - a refused
+// blocking hook, a refused shell callback, or a published claim short of a merge-guard script - would say
+// `unregistered` here while the default install still said `unregistered` too, and nothing else on the machine records
+// the fact (lib/guard-receipt.mjs, opencode/bridge.mjs registerAll). No model runs: listing models loads the plugin,
+// and the trace line is written by the setup, not by a judged call.
+test('OpenCode publishes the guard receipt\'s setup when the install asks for session guards', { skip: skipUnless('opencode') }, (t) => {
+  const env = hostEnv(t, 'opencode');
+  const cwd = path.join(env.HOME, 'work');
+  mkdirSync(cwd);
+  writeFileSync(path.join(env.OPENCODE_CONFIG_DIR, 'opencode.json'),
+    JSON.stringify({ plugins: [{ package: PLUGIN, options: { sessionGuards: true } }] }));
+  // As above: OpenCode's own 5-second plugin.list wait can end before the bridge's setup does, so the call is made up
+  // to 3 times, each with its own trace file, while none wrote a setup line.
+  const ATTEMPTS = 3;
+  let lines = [];
+  for (let attempt = 1; attempt <= ATTEMPTS && !lines.some(({ step }) => step === 'setup'); attempt += 1) {
+    // process-proof: only a real OpenCode decides whether its blocking tool hook and shell callback took this setup's callbacks.
+    opencodeModels(env, cwd, path.join(env.HOME, `guards-trace-${attempt}.jsonl`));
+    lines = linesIn(path.join(env.HOME, `guards-trace-${attempt}.jsonl`));
+  }
+  assert.ok(lines.some(({ step }) => step === 'setup'), `no models --standalone of ${ATTEMPTS} ran the bridge's setup within OpenCode's plugin.list wait`);
+  assert.deepEqual(lines.filter(({ step }) => step === 'receipt').map(({ status }) => status), ['registered'],
+    'the opt-in install published once what a guard receipt is read against');
 });

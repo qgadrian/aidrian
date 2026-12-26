@@ -125,7 +125,9 @@ An exit code cannot tell: it is the whole line's, so `aidrian pr review 12; test
 and `false && aidrian pr review 12` fails with none. The command's own text, which a refusal quotes, is never read as its output.
 A call with no result, as in a session cut off mid-call, counts nowhere.
 A slash command has no tool result, because the host runs it before the turn, so it always counts.
-A session whose transcript holds no API usage writes no row.
+A session whose transcript holds no API usage writes no row, and so does a session on a host that keeps no transcript
+the harness can read: the row needs a `transcript_path` the worker can read once the session has closed, and such a host
+sends none. The sessions view names those hosts rather than reporting their sessions as none ([Sessions](#sessions)).
 A resumed session that ends again writes another row over its whole transcript; the report counts the one that ended last.
 The session-end hook does not write the row itself: it hands the payload to a detached worker, `session-row.mjs`, and exits,
 because Claude Code cancels a SessionEnd hook after a short time and reading a long session's transcripts takes longer.
@@ -317,6 +319,7 @@ pairs; and `kept_logged` counts the `rows` that could not be priced again, with 
 ```console
 $ aidrian report sessions --since 7d
 Sessions, from /home/you/.local/state/aidrian/projects/notes-1a2b3c4d/dispatch-log.jsonl, since 7d; costs at today's list prices
+Not measured: a session on Codex and OpenCode writes no row, because its host keeps no transcript the harness can read; every figure here is of Claude Code sessions alone.
 3 sessions, $10.50 estimated; 1 ended more than once, counted at the last end
 Main conversation: $8.00 (80%), 2.0M tokens, 1.20 tool calls per request that made one
 Subagents: $2.00 (20%), 1.1M tokens, 1.50 tool calls per request that made one
@@ -337,6 +340,14 @@ Most costly sessions, top 3:
       $0.50  2026-10-29 11:00  9c44e1b8-2f6a-4d09-b7e3-5a8c1d3e6f27
 ```
 
+- **Not measured** names the hosts whose sessions no figure here is of: a host that keeps no transcript the harness can read
+  (`capabilities.transcripts`) writes no `session` row at all, so its sessions are missing from every count,
+  and missing is not a measured zero. The line comes before any figure, and `No sessions yet.` never stands alone,
+  because on such a host it would read as "this project ran none". It goes when every host writes a row.
+  `--json` carries the same fact in `measured_hosts` and `unmeasured_hosts`, by host name.
+  A session on such a host still writes `stop` rows for its subagents, marked `usage_missing`
+  ([When the report is incomplete](#when-the-report-is-incomplete)), and its own usage is only on the host's own
+  surfaces, such as the [OpenCode cockpit](providers/opencode.md#what-measures-a-session-on-opencode).
 - **ended more than once**: a resumed session writes a row at each end; only its last row counts.
 - **tool calls per request that made one**: 1.00 means every turn made one tool call at a time;
   a higher number means the agent batched independent calls into one turn, which saves a round trip each.

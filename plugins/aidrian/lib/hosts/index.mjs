@@ -291,6 +291,16 @@ export const projectFolders = (kind) => HOSTS.flatMap((host) => host.projectFold
 // `models` in config.json, per host: { <key>: { model, effort } }.
 export const modelChoices = () => Object.fromEntries(HOSTS.map((host) => [host.modelsKey, host.modelChoices]));
 
+// The names of the hosts that keep no transcript the harness can read (`capabilities.transcripts` false), and so write
+// no `session` row in the dispatch log: a session on one of them is absent from every figure `aidrian report sessions`
+// gives, and absent is not zero (docs/dispatch-log.md#sessions). Names, because a reader of the view is a person.
+export const hostsWithoutSessionUsage = (hosts = HOSTS) =>
+  hosts.filter((host) => host.capabilities.transcripts === false).map((host) => host.name);
+
+// The names of the hosts whose sessions that view does measure: the rest.
+export const hostsWithSessionUsage = (hosts = HOSTS) =>
+  hosts.filter((host) => host.capabilities.transcripts !== false).map((host) => host.name);
+
 // Every host's model prices, as { host, models, rows }: the data lib/model-prices.mjs reads. A host with none has no rows.
 export const priceTables = (hosts = HOSTS) => hosts.map((host) => ({ host: host.id, models: host.modelPrices?.models ?? [], rows: host.modelPrices?.rows ?? [] }));
 

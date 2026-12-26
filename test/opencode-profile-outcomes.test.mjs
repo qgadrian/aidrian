@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { profileOutcomes, usage } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
+import { profileOutcomes, unpricedCost, usage } from '../plugins/aidrian-opencode-mod/profile-outcomes.mjs';
 import { launchPlan } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const model = { providerID: 'local', id: 'probe', variant: 'low' };
@@ -13,6 +13,16 @@ test('session totals require all five safe counters and a safe sum', () => {
     assert.equal(usage({ tokens: { ...tokens, reasoning: bad } }).tokens, null);
     assert.equal(usage({ tokens: { ...tokens, cache: { read: 1, write: bad } } }).tokens, null);
   }
+});
+
+// The host distinguishes a reported zero from an absent cost, and the reader keeps both shapes: the live counters proof
+// (scripts/opencode-tui-history-proof.mjs verifyCounters) pins the zero its unpriced loopback model reported. What the
+// host does not distinguish is that zero from a run that cost nothing, so `unpricedCost` marks it for every consumer.
+test('the session counters keep a reported zero apart from an absent cost, and mark the zero unpriced', () => {
+  assert.deepEqual(usage({ tokens, cost: 0 }), { tokens: 21, cost: 0 });
+  assert.equal(usage({ tokens, cost: 0.02 }).cost, 0.02);
+  for (const bad of [-1, undefined, null, NaN, Infinity, '0.02']) assert.equal(usage({ tokens, cost: bad }).cost, null, String(bad));
+  assert.deepEqual([0, 0.02, null].map(unpricedCost), [true, false, false]);
 });
 const agent = 'aidrian-explorer';
 const metadata = { coordinatorProfile: 'example', aidrianModels: { [agent]: { model: 'local/probe', effort: 'low' } } };
@@ -34,7 +44,10 @@ test('named profiles group root outcomes separately from direct child observatio
   assert.equal(reports[1].outcomes.unknown, 1);
   const { root, children } = reports[0].runs[0];
   assert.equal(children.length, 1);
+  // The root reported cost 0: the figure stands, and `costPartial` says it is no amount, since the host reports zero
+  // for an unpriced model too. A priced child carries the mark nowhere.
   assert.deepEqual([root.tokens, root.cost, children[0].tokens, children[0].cost], [21, 0, null, 0.02]);
+  assert.deepEqual([root.costPartial, Object.hasOwn(children[0], 'costPartial')], [true, false]);
   assert.equal(children[0].outcome, 'interrupted');
   assert.deepEqual(children[0].requested, model);
   assert.deepEqual(children[0].observed, [

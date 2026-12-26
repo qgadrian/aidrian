@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { publish, recent, windows } from '../aidrian/lib/subscription-cache.mjs';
-import { usage } from './profile-outcomes.mjs';
+import { unpricedCost, usage } from './profile-outcomes.mjs';
 import { atLaunchDirectory } from './snapshot.mjs';
 
 export const usageThresholds = [40, 60, 85];
@@ -43,8 +43,8 @@ function accumulate(totals, messages, boundary) {
     const id = model.providerID;
     const row = totals.get(id) ?? { id };
     add(row, 'tokens', tokens, Number.isSafeInteger);
-    // OpenCode also reports zero when the model has no price.
-    add(row, 'cost', cost || null, Number.isFinite);
+    // A zero buys no comparison here either (profile-outcomes.mjs unpricedCost): it leaves the sum and marks it partial.
+    add(row, 'cost', unpricedCost(cost) ? null : cost, Number.isFinite);
     totals.set(id, row);
   }
 }

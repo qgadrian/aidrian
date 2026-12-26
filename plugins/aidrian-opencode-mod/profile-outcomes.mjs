@@ -51,9 +51,17 @@ function compare(expected, observed, metadata, agent) {
 }
 
 // Use Session.Info counters once, independently of how many messages the caller loaded.
+// The counters as the host gave them: a reported zero stays zero and an absent or unusable cost is null, two shapes the
+// host does distinguish. It does not distinguish an unpriced model from a run that cost nothing, since both report zero
+// and neither the session nor the reply carries a price; only the model catalog does, and no reader here holds it. So a
+// zero is a reported figure and no priced amount, which `unpricedCost` says and each caller marks for its own view.
 export function usage({ tokens, cost }) {
   return { tokens: sessionTokenTotal(tokens), cost: Number.isFinite(cost) && cost >= 0 ? cost : null };
 }
+
+// Whether a cost `usage` gave is a zero that buys no comparison: the host reports zero for an unpriced model and for a
+// free run alike, so summing it or showing it as money would read as "this cost nothing".
+export const unpricedCost = (cost) => cost === 0;
 
 function describe(root, { session, messages }) {
   const expected = requested(root, session);
@@ -77,8 +85,12 @@ function describe(root, { session, messages }) {
     observations.set(key, row);
   }
   const outcome = ['succeeded', 'failed', 'interrupted'].includes(session.outcome) ? session.outcome : null;
+  const counters = usage(session);
   return {
-    agent: label(session.agent), outcome, ...usage(session), requested: expected,
+    agent: label(session.agent), outcome, ...counters,
+    // The same mark the cockpit's provider usage carries for such a total: the figure stands, and it is no amount.
+    ...(unpricedCost(counters.cost) ? { costPartial: true } : {}),
+    requested: expected,
     observed: [...observations.values()], unidentified: available ? unidentified : null,
   };
 }

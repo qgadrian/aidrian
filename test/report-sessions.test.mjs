@@ -7,13 +7,16 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { parseSince } from '../plugins/aidrian/lib/report.mjs';
-import { formatSessions, summarizeSessions } from '../plugins/aidrian/lib/report-sessions.mjs';
+import { formatSessions, reachLines, summarizeSessions } from '../plugins/aidrian/lib/report-sessions.mjs';
 import { tokensByModel } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { estimateCostUsd, sumTokens } from '../plugins/aidrian/lib/transcript.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'plugins/aidrian/bin/aidrian');
 const NOW = Date.parse('2026-10-29T12:00:00Z');
+// Every view says whose sessions it measures none of: Codex and OpenCode keep no transcript the harness can read.
+const REACH = 'Not measured: a session on Codex and OpenCode writes no row, because its host keeps no transcript ' +
+  'the harness can read; every figure here is of Claude Code sessions alone.';
 
 const tokens = (input, cache1h = 0, cache5m = 0) => ({
   input, output: 0, cache_read: 0, cache_write: cache1h + cache5m, cache_write_5m: cache5m, cache_write_1h: cache1h,
@@ -79,6 +82,7 @@ test('formatSessions prints the totals, the sides, cache writes, per day, model,
   assert.equal(formatSessions(summary, { file: '/s/dispatch-log.jsonl', since: '7d', skipped: 0, notes: ['Telemetry is off.'] }), [
     'Sessions, from /s/dispatch-log.jsonl, since 7d; costs at today\'s list prices',
     'Telemetry is off.',
+    REACH,
     'Partial: 1 of 3 sessions were logged before the main and subagent split; the main, subagent, cache-write, and per-model lines leave them out.',
     'Partial: the main and subagent lines keep the logged cost, $8.00, of 1 session logged without the tokens to price each side again.',
     '3 sessions, $10.50 estimated; 1 ended more than once, counted at the last end',
@@ -100,7 +104,25 @@ test('formatSessions prints the totals, the sides, cache writes, per day, model,
     '      $2.00  2026-10-29 10:00  s2  medium, 20 min; main $2.00, subagents $0.00',
     '      $0.50  2026-10-29 11:00  s3',
   ].join('\n'));
-  assert.equal(formatSessions(summarizeSessions([]), { file: 'f', since: '7d', skipped: 2 }), 'Sessions, from f, since 7d (2 unreadable rows skipped); costs at today\'s list prices\nNo sessions yet.');
+  assert.equal(formatSessions(summarizeSessions([]), { file: 'f', since: '7d', skipped: 2 }),
+    `Sessions, from f, since 7d (2 unreadable rows skipped); costs at today's list prices\n${REACH}\nNo sessions yet.`);
+});
+
+// A host that keeps no transcript writes no `session` row at all (lib/hosts/index.mjs hostsWithoutSessionUsage), so on
+// such a host every figure here is empty. Empty is not a measured zero: the view names those hosts before any figure,
+// and `No sessions yet.` never stands alone where it would read as "this project ran none".
+test('the sessions view names the hosts whose sessions no figure measures, with or without rows', () => {
+  const summary = summarizeSessions([]);
+  assert.deepEqual([summary.measured_hosts, summary.unmeasured_hosts], [['Claude Code'], ['Codex', 'OpenCode']]);
+  for (const rows of [[], SESSION_ROWS]) {
+    const lines = formatSessions(summarizeSessions(rows, { sinceMs: parseSince('7d', NOW) }), { file: 'f', since: '7d', skipped: 0 }).split('\n');
+    // Right under the header, so a reader meets the limit before any figure.
+    assert.equal(lines[1], REACH, lines.join('\n'));
+  }
+  // Every host writing a row leaves no line to print.
+  assert.deepEqual(reachLines({ measured_hosts: ['Claude Code'], unmeasured_hosts: [] }), []);
+  assert.deepEqual(reachLines({ measured_hosts: [], unmeasured_hosts: ['Codex'] }),
+    ['Not measured: a session on Codex writes no row, because its host keeps no transcript the harness can read; no figure here measures any session.']);
 });
 
 test('aidrian report sessions prints the view, --json all of it, and refuses --prs', (t) => {
@@ -111,7 +133,8 @@ test('aidrian report sessions prints the view, --json all of it, and refuses --p
   for (const entry of ['.aidrian', 'docs', '.gitignore']) cpSync(path.join(ROOT, 'examples/consumer', entry), path.join(dir, entry), { recursive: true });
   const env = { ...process.env, XDG_STATE_HOME: path.join(base, 'state') };
   const report = (args) => spawnSync(CLI, ['report', 'sessions', ...args], { cwd: dir, env, encoding: 'utf8' });
-  assert.match(report([]).stdout, /^Sessions, from .*dispatch-log\.jsonl, since 7d; costs at today's list prices\nNo sessions yet\.\n$/);
+  // process-proof: the installed view must name the unmeasured hosts between its header and `No sessions yet.`, the line an empty log would otherwise show alone.
+  assert.match(report([]).stdout, /^Sessions, from .*dispatch-log\.jsonl, since 7d; costs at today's list prices\nNot measured: a session on Codex and OpenCode writes no row, because its host keeps no transcript the harness can read; every figure here is of Claude Code sessions alone\.\nNo sessions yet\.\n$/);
   const state = spawnSync(CLI, ['state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
   mkdirSync(state, { recursive: true });
   const recent = SESSION_ROWS.map((row, i) => ({ ...row, ts: new Date(Date.now() - (10 - i) * 60_000).toISOString() }));
@@ -121,7 +144,8 @@ test('aidrian report sessions prints the view, --json all of it, and refuses --p
   assert.match(text.stdout, /\n4 sessions, \$110\.50 estimated; 1 ended more than once/);
   const json = JSON.parse(report(['--json']).stdout);
   assert.deepEqual(Object.keys(json), [
-    'file', 'rotated', 'since', 'skipped', 'coverage', 'count', 'ended_more_than_once', 'without_split', 'cost_usd', 'cost_logged_usd',
+    'file', 'rotated', 'since', 'skipped', 'coverage', 'count', 'measured_hosts', 'unmeasured_hosts',
+    'ended_more_than_once', 'without_split', 'cost_usd', 'cost_logged_usd',
     'kept_logged', 'sides_kept_logged', 'main', 'subagents', 'by_day', 'unknown_models', 'by_model', 'by_effort', 'top',
   ]);
   assert.deepEqual(json.top.map((session) => [session.cost_usd, session.cost_logged_usd]).slice(0, 2), [[100, 100], [8, 8]]);

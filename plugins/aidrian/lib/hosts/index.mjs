@@ -296,6 +296,17 @@ export const projectAgentFolders = (hosts = HOSTS) => hosts
   .filter((host) => typeof host.projectFolders.agents === 'string')
   .map((host) => ({ host: host.id, folder: host.projectFolders.agents, models: host.modelChoices }));
 
+// Whether `host`'s own probe of its config files, `capabilities.setUp({ env, root })`, finds it set up to run this
+// plugin for the project at `root`. A host without one, or one that throws, is not found so. The probe reads files
+// alone, so a check gives one answer whichever host's shell runs it.
+export function probedSetUp(host, ask) {
+  try {
+    return host.capabilities?.setUp?.(ask) === true;
+  } catch {
+    return false;
+  }
+}
+
 // `models` in config.json, per host: { <key>: { model, effort } }.
 export const modelChoices = () => Object.fromEntries(HOSTS.map((host) => [host.modelsKey, host.modelChoices]));
 

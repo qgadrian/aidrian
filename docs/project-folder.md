@@ -120,6 +120,10 @@ It writes nothing at all when a symlink would take a write outside the project, 
   cannot say, has its value ignored and the same error: [Product feedback](config.md#product-feedback).
   A key the plugin does not read, such as one a newer release adds, top-level or a field inside a setting, is a warning,
   and the check passes; the key is ignored, and the rest of the file applies: [Plugin version](config.md#plugin-version).
+- The project's own agents, where a host that reads another folder than they live in is set up here, by that host's own
+  setup probe: check warns with the count, the IDs, each refused source and its reason, and
+  `aidrian agents sync --opencode`, the one command that fixes it ([A project's own agents](#a-projects-own-agents)).
+  It is a warning: the exit code does not change for it, and a project no host's probe answers for gets no line.
 - `.gitignore`: git ignores `.aidrian.local.json`, and the worktrees and state folders when they are inside the repository.
 - This checkout's `core.hooksPath`, when one is set: the folder it names is there. Git resolves a relative one against
   the top of the working tree and never follows a `.git` file's gitdir pointer, so `.git/hooks` names nothing in a linked

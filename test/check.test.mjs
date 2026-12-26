@@ -285,6 +285,42 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
   assert.match(stderr, /^warning: tracker\.enabled: coverage of all tracker writes on OpenCode is unverified, so writes may pass unchecked: the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup$/mu);
 });
 
+// The gap a session would otherwise find mid-task: a project's own agents work on the host whose folder they live in,
+// and are invisible on one that reads another folder. The check names it only where that host's own setup probe
+// answers for this project, and the exit code never changes for it.
+test('check names the project agents a host it is set up for cannot dispatch', async (t) => {
+  const dir = exampleRepo(t);
+  const agent = (id, head = '') => {
+    mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+    writeFileSync(path.join(dir, `.claude/agents/${id}.md`), `---\nname: ${id}\ndescription: Reviews a change.\n${head}---\n\nReview it.\n`);
+  };
+  agent('local-reviewer');
+  agent('local-editor', 'permissionMode: acceptEdits\n');
+  const unset = await run(['check'], dir);
+  assert.deepEqual([unset.status, unset.stderr], [0, ''], 'no host setup probe answers');
+
+  writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const warned = await run(['check'], dir);
+  assert.equal(warned.status, 0, warned.stderr);
+  const line = warned.stderr.split('\n').find((each) => each.includes('aidrian agents sync'));
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder they live in, and 1 is refused by the translation\./u);
+  assert.match(line ?? '', / Not registered: local-reviewer\./u);
+  assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
+  assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+
+  const synced = await run(['agents', 'sync', '--opencode'], dir);
+  assert.equal(synced.status, 1, synced.stderr);
+  const after = await run(['check'], dir);
+  assert.equal(after.status, 0, after.stderr);
+  const left = after.stderr.split('\n').find((each) => each.includes('aidrian agents sync'));
+  assert.match(left ?? '', /^warning: OpenCode is set up here, and 1 is refused by the translation\. Refused: local-editor \(/u);
+  assert.doesNotMatch(left ?? '', /Not registered/u);
+
+  rmSync(path.join(dir, '.claude/agents/local-editor.md'));
+  const clean = await run(['check'], dir);
+  assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+});
+
 // Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is
 // what the install itself asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs
 // sessionGuardsOption), so this pattern matches every state and the assertions below read each state's own clause.

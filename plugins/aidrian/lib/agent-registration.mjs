@@ -11,6 +11,7 @@ import { stat } from './checkout-writes.mjs';
 import { decodeScalar, definitionFields, frontmatter, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
+import { HOSTS, probedSetUp } from './hosts/index.mjs';
 import {
   DISCOVERY_FOLDERS, TARGET_FOLDER, declaredSkills, generatedByUs, permissionsFor, renderDefinition, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
@@ -214,6 +215,39 @@ function configAgents(root) {
   }
   return { ids, problem: null };
 }
+
+// The lines `aidrian check` prints where a host this project is set up for cannot dispatch the agents it keeps: one
+// per such host, naming the sources it has no definition for, each refused source with its reason, and the one command
+// that fixes it. A project no host's own setup probe answers for adds nothing, and so does one with every source
+// registered, kept by hand, or left to a config entry. The gap is a warning: the check's exit code does not change.
+export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
+  const targets = hosts.filter((host) => host.projectFolders.agents === TARGET_FOLDER && probedSetUp(host, { env, root }));
+  if (!targets.length) return [];
+  const { stop, roles, removals } = registration(root);
+  if (stop) return targets.map((host) => `${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`);
+  const missing = roles.filter((role) => role.state === 'unregistered').map((role) => role.id);
+  const refused = roles.filter((role) => role.state === 'refused');
+  if (!missing.length && !refused.length && !removals.length) return [];
+  return targets.map((host) => [
+    `${host.name} is set up here, and ${counted(missing, refused, removals)}.`,
+    ...(missing.length ? [` Not registered: ${named(missing)}.`] : []),
+    ...refused.map((role) => ` Refused: ${role.id} (${role.reason}).`),
+    ...(removals.length ? [` Generated with no source left: ${named(removals.map((each) => each.id))}.`] : []),
+    ' Run aidrian agents sync --opencode to bring them in line',
+  ].join(''));
+}
+
+// What the first sentence counts, so a refused source is never counted as merely unregistered.
+function counted(missing, refused, removals) {
+  const parts = [];
+  if (missing.length) parts.push(`${missing.length} of its own agents ${missing.length === 1 ? 'is' : 'are'} registered for no host but the one whose folder they live in`);
+  if (refused.length) parts.push(`${refused.length} ${refused.length === 1 ? 'is' : 'are'} refused by the translation`);
+  if (removals.length) parts.push(`${removals.length} generated definition${removals.length === 1 ? ' has' : 's have'} no source left`);
+  return parts.join(', and ');
+}
+
+// At most ten IDs, so one folder of agents cannot fill the check's output.
+const named = (ids) => (ids.length > 10 ? `${ids.slice(0, 10).join(', ')} and ${ids.length - 10} more` : ids.join(', '));
 
 function parsed(text) {
   try {

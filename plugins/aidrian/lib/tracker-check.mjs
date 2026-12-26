@@ -11,7 +11,7 @@
 // (laterPluginWarnings).
 
 import { nameMatches } from './agent-gates.mjs';
-import { detectHost, HOSTS, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
+import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
 
@@ -110,16 +110,6 @@ export function unwatchedLine(tracker, host, trackers = TRACKERS) {
   const servers = unwatchedOn(tracker, adapter, host).map(({ server }) => server);
   if (!servers.length) return null;
   return `Tracker guard: on ${host.name}, tracker.writeTools leaves out ${adapter.name} tools on ${servers.join(', ')}, so a write through them passes unchecked. Tell the Human; aidrian check says the fix, and do not edit the key.`;
-}
-
-// Whether `host`'s own probe of its config files, `capabilities.setUp({ env, root })`, finds it set up to run this plugin
-// for the project at `root`. A host without one, or one that throws, is not found so.
-function probedSetUp(host, ask) {
-  try {
-    return host.capabilities?.setUp?.(ask) === true;
-  } catch {
-    return false;
-  }
 }
 
 // The clause the unguarded warning adds for what `host`'s own install asks of those guards, from its reader of its

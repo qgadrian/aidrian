@@ -3598,7 +3598,9 @@ and the fast-forward ones.
 `--no-verify` and a `core.hooksPath` override skip it; from agents the [git hook bypass](#bash-rules) rule denies both.
 It does not cover a relative install either: a relative `core.hooksPath`, such as `.githooks` or husky's `.husky/_`,
 is read against the commit's work tree, so a commit routed through `GIT_DIR` or `--git-dir` from another folder runs
-no hook at all.
+no hook at all. A relative one that names nothing in the checkout it is read in, as `.git/hooks` does in a linked
+worktree, where `.git` is a file git never follows to the gitdir it points at, runs no hook there at all either, and git
+says nothing about it: [`aidrian check`](project-folder.md#setting-up-and-checking) names that path and fails.
 
 To install it, put the lines in `.git/hooks`, or in a folder an absolute `core.hooksPath` names
 (`git config core.hooksPath "$PWD/.githooks"`, run once per clone by the Human in the main checkout).

@@ -1212,6 +1212,14 @@ const heldMark = (session, options = {}) => readUnattendedMark(session, options)
 const NO_PROJECT = 'Blocked: no Human attends this session, and this merges a pull request, but the project its unattended mark names cannot be read, ' +
   'so the merge guard cannot tell whose review and policy hold it. Or the Human merges in their own shell.';
 
+// The note for a session a Human attends whose only project read failed: it reads as no project, so this rule judged
+// the merge against nothing, and until now said nothing either. It refuses nothing — a hook lets the action run when it
+// cannot read its input (docs/working-agreement.md), and a Human is present to see the note — and it names the folder
+// whose read failed and nothing else: the rule never read a record, a policy, or a head, so whether it would have
+// refused is not something it can say. A session no Human attends gets no note: there the mark's own projects decide,
+// and one of those the guard cannot read refuses with NO_PROJECT.
+const unreadableProject = (folder) => `Note: the merge guard could not read the project at ${folder}, so it did not judge this merge.`;
+
 // fromProject's `spelled` for the guard: B's name as GitHub spells it, read off the review trail of pull request `pr`,
 // asked only when B's lower-case state folder holds no record of it. The trail is kept in `memo` for unattendedProblem,
 // which reads it no second time. A read that fails or runs out of the hook's time gives no spelling: B's lower-case
@@ -1255,11 +1263,13 @@ const runsInside = (home, folder) => {
 // `trustForge` (a test's). Each record file is parsed once a call (withRecordMemo). `source` gives the repository the
 // session's project run is pinned to when it is that run's driver (review/from-projects.mjs driverSource), asked only
 // for a merge a session no Human attends makes of another repository than its own (fromProject).
-export function check(command, { cwd = process.cwd(), env = process.env, input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}) } = {}) {
-  return withRecordMemo(() => checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source }));
+// `note` takes a non-blocking line for the session, such as unreadableProject's: the hook prints what it collects as the
+// call's additional context, so a host that shows the agent none loses the note alone and never a refusal.
+export function check(command, { cwd = process.cwd(), env = process.env, input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}), note = () => {} } = {}) {
+  return withRecordMemo(() => checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }));
 }
 
-function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source }) {
+function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }) {
   // The project at the folder the call runs in, read ahead of the loop and so outside every try this rule has: a git
   // call that cannot start left the rule altogether, before it read the mark at all, and hook-bash.mjs's
   // `catch { continue; }` let the merge through that rule alone. A read that cannot answer reads as no project here,
@@ -1267,9 +1277,15 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
   // (markProjects), and an unreadable one of those still refuses with NO_PROJECT — and an attended call outside a
   // project was never this rule's, as one in a folder with no project is not.
   let found = null;
+  // Whether that read failed, rather than answering that the folder holds no project: for a session a Human attends the
+  // two decide alike and the note tells them apart, so it is still set for the merge this call turns out to hold.
+  let unreadable = false;
   try {
     found = findProject(cwd);
-  } catch { /* a folder whose project cannot be read is no project here; the mark, if there is one, still holds the call. */ }
+  } catch {
+    // A folder whose project cannot be read is no project here; the mark, if there is one, still holds the call.
+    unreadable = true;
+  }
   let answers = null;
   let held;
   const markOf = () => (held ??= { mark: unattendedMark() }).mark;
@@ -1295,7 +1311,15 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     const places = mark ? markProjects(mark) : null;
     if (mark && !places) return NO_PROJECT;
     const project = places?.project ?? found;
-    if (!project) continue;
+    if (!project) {
+      // A Human attends, and the one project read this call had failed: the merge runs, and the session is told which
+      // folder went unread. Once a call, however many merges the command holds: the folder is the same for each.
+      if (!mark && unreadable) {
+        unreadable = false;
+        note(unreadableProject(cwd));
+      }
+      continue;
+    }
     if (merge.outright) return CURL_REASON;
     if (merge.graphql && !mark) return graphqlReason(merge.unreadable);
     if (mark && (merge.graphql || merge.auto || merge.api)) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, startedAt, now });
@@ -1322,11 +1346,11 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
 // the head is the call's `sha`, as a host's connector maps it, or `expectedHeadSha`, the GitHub MCP server's own name for
 // the head it passes to GitHub's merge. A session no Human attends meets unattendedProblem too, held to the projects its
 // mark names, as in check.
-export function checkMcp(toolInput, { cwd = process.cwd(), input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}) } = {}) {
-  return withRecordMemo(() => checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source }));
+export function checkMcp(toolInput, { cwd = process.cwd(), input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}), note = () => {} } = {}) {
+  return withRecordMemo(() => checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }));
 }
 
-function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source }) {
+function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }) {
   const mark = unattendedMark();
   const places = mark ? markProjects(mark) : null;
   if (mark && !places) return NO_PROJECT;
@@ -1339,17 +1363,26 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   // this rule by that decision rather than by a throw out of checkMcp and hook-mcp-github.mjs's handle().
   let folderRead = false;
   let folder = null;
+  // Whether that read failed rather than answering, as checkCommand's `unreadable`.
+  let unreadable = false;
   const at = () => {
     if (!folderRead) {
       folderRead = true;
       try {
         folder = findProject(cwd);
-      } catch { /* a folder whose project cannot be read is no project here, as in checkCommand. */ }
+      } catch {
+        // A folder whose project cannot be read is no project here, as in checkCommand.
+        unreadable = true;
+      }
     }
     return folder;
   };
   const project = places?.project ?? at();
-  if (!project) return null;
+  if (!project) {
+    // As in checkCommand: a Human attends, the one project read this call had failed, and the merge tool's call runs.
+    if (!mark && unreadable) note(unreadableProject(cwd));
+    return null;
+  }
   const n = Number(toolInput?.pullNumber);
   const repo = typeof toolInput?.owner === 'string' && typeof toolInput?.repo === 'string' ? `${toolInput.owner}/${toolInput.repo}` : null;
   const given = [toolInput?.sha, toolInput?.expectedHeadSha].find((each) => typeof each === 'string' && each !== '');

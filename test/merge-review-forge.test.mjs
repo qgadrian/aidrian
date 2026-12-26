@@ -87,10 +87,10 @@ const guardForge = (config, trail, calls = [], head = config, compare = { behind
   },
 });
 const viewer = () => ({ number: 7, headRefOid: HEAD });
-const merge = (r, command, { mark = { root: r.dir }, trail = trailOf(r.text), calls = [], input = { session_id: 'unattended-1' }, cwd = r.dir, head = r.text, compare, headMode, headTree } = {}) =>
-  check(command, { cwd, env: {}, input, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail, calls, head, compare, headMode, headTree) });
-const mcp = (r, toolInput, { mark = { root: r.dir }, trail = trailOf(r.text), cwd = r.dir } = {}) =>
-  checkMcp(toolInput, { cwd, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail) });
+const merge = (r, command, { mark = { root: r.dir }, trail = trailOf(r.text), calls = [], input = { session_id: 'unattended-1' }, cwd = r.dir, head = r.text, compare, headMode, headTree, note } = {}) =>
+  check(command, { cwd, env: {}, input, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail, calls, head, compare, headMode, headTree), ...(note ? { note } : {}) });
+const mcp = (r, toolInput, { mark = { root: r.dir }, trail = trailOf(r.text), cwd = r.dir, note } = {}) =>
+  checkMcp(toolInput, { cwd, input: { session_id: 'unattended-1' }, viewPr: viewer, unattendedMark: () => mark, trustForge: guardForge(r.text, trail), ...(note ? { note } : {}) });
 // A session no Human attends names the host and repository in the merge's own words (merge-review.mjs unattendedProblem).
 const MERGE = `gh pr merge https://github.com/acme/notes/pull/7 --squash --match-head-commit ${HEAD}`;
 const WIDGETS_MERGE = `gh pr merge https://github.com/acme/widgets/pull/7 --squash --match-head-commit ${HEAD}`;
@@ -658,14 +658,55 @@ test('a read of the project at the folder a call runs in that throws reads as no
   const unnamed = { ...MCP_MERGE, pullNumber: null };
   assert.match(mcp(r, unnamed, { mark: null, cwd: clone }) ?? '', /could not read which one, or its head commit/u);
   stubGitSpawn(failingGitIn(realpathSync(clone)));
-  assert.match(merge(r, MERGE, { cwd: clone, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
+  // The notes of every call below, in the order the rule gives them: a session no Human attends gets none, since the
+  // mark's own projects decide there and an unreadable one of those refuses on its own.
+  const notes = [];
+  const noted = (text) => notes.push(text);
+  assert.match(merge(r, MERGE, { cwd: clone, trail: noBot(r), note: noted }) ?? '', /has not passed head abcdef1/u);
   // And the merge the guard allows is still allowed: the failing read adds no refusal of its own.
-  assert.equal(merge(r, MERGE, { cwd: clone }), null);
+  assert.equal(merge(r, MERGE, { cwd: clone, note: noted }), null);
+  assert.deepEqual(notes, [], 'the unattended path says nothing: its refusal names the project it cannot read');
   // The same read for an unmarked call, where `checkTool` makes it lazily and it is the only project such a call has.
   // With it failing, that call must reach the rule's own no-project decision instead of leaving `checkMcp` and
   // hook-mcp-github.mjs's `handle()` by a throw, which would skip any rule the hook comes to run after this one; the
   // same call refused above, so this null is the failing read answering as no project and nothing else.
   assert.equal(mcp(r, unnamed, { mark: null, cwd: clone }), null);
+});
+
+test('for a session a Human attends, a project read that failed is noted by the folder it read, and refuses nothing (#1210)', async (t) => {
+  // security-engineer's second finding of the #1210 round: a failed project read reads as no project, so for a session
+  // a Human attends the guard's own checks never run on a merge it would otherwise judge, and the session was told
+  // nothing. The fall-through stays — a hook lets the action run when it cannot read its input
+  // (docs/working-agreement.md), and a Human is present — and the note names the folder whose read failed. It says
+  // nothing about whether the guard would have refused, which it never read enough to know.
+  // process-proof: the clone the call runs in is copied from a real checkout, so the read that fails is of a project git would otherwise answer for, and the note below stands on that read and not on a folder that held no project.
+  const r = repo(t);
+  r.record(forged());
+  t.after(() => stubGitSpawn());
+  const clone = path.join(r.root, 'attended-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  const notes = [];
+  const noted = (text) => notes.push(text);
+  // With the clone's read answering, the folder's own project is the one the guard judges this merge against, and it
+  // passes every check: so the note below comes from the failing read and the silence here is not the rule's own.
+  assert.equal(merge(r, MERGE, { mark: null, cwd: clone, note: noted }), null);
+  assert.deepEqual(notes, [], 'a read that answers notes nothing');
+  stubGitSpawn(failingGitIn(realpathSync(clone)));
+  const said = `Note: the merge guard could not read the project at ${clone}, so it did not judge this merge.`;
+  assert.equal(merge(r, MERGE, { mark: null, cwd: clone, note: noted }), null, 'the note refuses nothing');
+  // And once for a command that holds two merges: the folder is the call's, and the session needs it said once.
+  assert.equal(merge(r, `${MERGE} && ${MERGE}`, { mark: null, cwd: clone, note: noted }), null);
+  // The same read in `checkTool`, where it is made lazily and is the only project an unmarked call has.
+  assert.equal(mcp(r, MCP_MERGE, { mark: null, cwd: clone, note: noted }), null);
+  assert.deepEqual(notes, [said, said, said]);
+  // And the note reaches the session: the GitHub MCP hook, which runs this one rule for the merge tool, prints what the
+  // rule collected as the call's own additional context and lets the call run. A note the rule never made prints
+  // nothing, so a hook that always printed an object would pass nothing of this.
+  const context = `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: said } })}\n`;
+  const hook = (script, payload, cwd) => hookCall(path.resolve(import.meta.dirname, `../plugins/aidrian/scripts/${script}`), { input: JSON.stringify({ ...payload, cwd }), cwd });
+  assert.deepEqual(await hook('hook-mcp-github.mjs', { tool_name: 'mcp__github__merge_pull_request', tool_input: MCP_MERGE }, clone), { status: 0, stderr: '', stdout: context });
+  // The Bash hook prints the rules' notes the same way, once every rule has run.
+  assert.deepEqual(await hook('hook-bash.mjs', { tool_name: 'Bash', tool_input: { command: MERGE } }, clone), { status: 0, stderr: '', stdout: context });
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {

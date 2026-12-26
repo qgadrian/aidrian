@@ -1312,6 +1312,12 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 Each section fails open: one that fails is null, or keeps what it read, as `worktrees` and `tickets` do, with its name
 in `errors`, and the command exits 0 whenever its arguments parse, so a status line never breaks.
 In a folder with no project every section but `session` is null, `errors` is empty, and nothing is written.
+In a folder whose project is not the answer for it, every section but `session` is null and `errors` names them all:
+the folder itself is gone, so the project is the nearest one above it, as a removed worktree's parent checkout, or
+`.aidrian.json` or `.aidrian.local.json` is there but could not be read, so the default folder and the committed config
+stand in for what the project chose, which may name another state folder and so another ledger
+([Location](project-folder.md#location)). A location change refreshes what the folder answers for, or shows it
+as unavailable; it never reports the layer below as the folder's own.
 Without `--session`, `handoff`, `prs`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does not name
 them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
 A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `worktrees`, and `links` in `errors`.

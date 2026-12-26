@@ -163,6 +163,7 @@ function gate(r, ask = {}) {
 }
 
 test('a host that declares no merge guard merges on a judged call of this session, and refuses in every other state', (t) => {
+  // process-proof: the permitting state has to pass every other row of a real project's committed config, record and origin, or a fixture's missing field would be doing the refusing instead of the receipt.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
@@ -189,8 +190,7 @@ test('a host that declares no merge guard merges on a judged call of this sessio
 });
 
 test('the row reads the receipt on disk, not a claim of the process asking', (t) => {
-  // process-proof: the whole path has to be one piece here - a guard's write, the record on disk, and the gate's read
-  // of it - because the seam the cases above use is exactly what a wrong read would make invisible.
+  // process-proof: a guard's write, the record on disk and the gate's own read of it must be one piece here, because the seam the cases above hand the state through is exactly what a wrong read would make invisible.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };
@@ -221,6 +221,7 @@ test('the row reads the receipt on disk, not a claim of the process asking', (t)
 });
 
 test('a host that declares neither keeps its own sentence, and one that declares a receipt with no readable id is refused for the id', (t) => {
+  // process-proof: each registered host's own capabilities meet the gate over a real project, so a sentence is read for the host it belongs to rather than for one a stub arranged.
   const r = repo(t);
   r.record((state) => {
     state.outcome = { status: 'received', head: HEAD, at: '2026-11-03T14:00:00.000Z' };

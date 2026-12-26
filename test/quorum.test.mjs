@@ -9,6 +9,7 @@ import { CODEX_TIMEOUT_SEC, GROUNDS, LEDGER_SCHEMA, LEDGER_SCHEMAS, MAX_MODE_OBJ
 import { slug } from '../plugins/aidrian/lib/review/flows.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { FINDINGS_SCHEMA, runCodex, runExec } from '../plugins/aidrian/lib/review/reviewers.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { temp, write, project, cite, objection, ledger, legacy, PASSING, planLedger, verdicts, accepts, rejects, concede, fakeCodex, codexRun, ruling, RULED, ANSWER, REBUTTALS, SKILL, skillTexts, ASKED, stand, answer, tested, decision, decideLedger, decideProject } from './quorum-fixture.mjs';
 
 // Ids as the ledger writes them, at most 5 per adversary: A1 to A5, then B1 on.
@@ -318,7 +319,7 @@ test('check: a ref with a NUL or another control character is not a relative pat
   assert.ok(malformed.lines.includes('objection A3.citations[0] (plan Appr\\u0000oach): "Appr\\u0000oach" is not #anchor'), malformed.stdout);
 });
 
-test('check: a code or doc citation to a FIFO fails as missing instead of hanging', { skip: process.platform === 'win32' }, async (t) => {
+test('check: a code or doc citation to a FIFO fails as missing instead of hanging', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, async (t) => {
   const p = project(t);
   for (const name of ['src/pipe.js', 'docs/pipe.md']) assert.equal(spawnSync('mkfifo', [path.join(p.root, name)]).status, 0);
   // A process run: were the read to hang, spawnSync's timeout ends it, where a call in the test's process would hang the file.

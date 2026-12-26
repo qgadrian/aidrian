@@ -29,6 +29,7 @@ import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
 import { END_DELAY, endAfterTurn, terminalFolder } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { CONTINUATION_LEAD } from '../plugins/aidrian/lib/transcript.mjs';
 import { liftAttended, markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -256,7 +257,7 @@ test('an issue session arms no clear: neither the clear fallback nor --route cle
 
 // A mark that is there but cannot be read cannot say whether the session works an issue of a project run, so the gate
 // fails closed on it as on an issue's: no clear is armed on any route. No mark at all is an ordinary session's.
-test('a session whose unattended mark cannot be read arms no clear on any route; one with no mark does', { skip: process.getuid?.() === 0 && 'root lists any folder' }, (t) => {
+test('a session whose unattended mark cannot be read arms no clear on any route; one with no mark does', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root lists any folder` }, (t) => {
   const unreadable = [
     ['a folder in the mark\'s place', (folder) => mkdirSync(path.join(folder, `${SESSION}.json`))],
     ['a mark of 64 KiB or more', (folder) => writeFileSync(path.join(folder, `${SESSION}.json`), JSON.stringify({ root: '/x', pad: 'x'.repeat(64 * 1024) }), { mode: 0o600 })],
@@ -980,7 +981,7 @@ else console.log('backgrounded · abcd1234 · ' + args[args.indexOf('--name') + 
   mkdirSync(nodeOnly);
   symlinkSync(process.execPath, path.join(nodeOnly, 'node'));
   const system = ['/usr/bin', '/bin'];
-  if (system.some((dir) => existsSync(path.join(dir, 'claude')))) return t.skip('a claude in a system folder');
+  if (system.some((dir) => existsSync(path.join(dir, 'claude')))) return t.skip(`${SKIP_REQUIRES}no claude in a system folder`);
   writeFileSync(setting.file, brief(0).replace('Ship it.', 'Ship it again.'));
   assert.equal(run('check', setting.file).status, 0);
   const missing = gate(setting, { env: { ...setting.env, PATH: [nodeOnly, ...system].join(path.delimiter) } });
@@ -2795,6 +2796,6 @@ test('`aidrian handoff owner` follows a stale say line\'s id to the session that
 
 // Last in the file: no test above left a folder named `~` in the folder the tests run from, as a `~` taken as a plain
 // folder name once did. A folder an earlier run left there is not this run's, so the check holds only when none was.
-test('no test in this file leaves a folder named ~ in the working folder', { skip: TILDE_BEFORE && 'a folder named ~ was there before this file ran' }, () => {
+test('no test in this file leaves a folder named ~ in the working folder', { skip: TILDE_BEFORE && `${SKIP_REQUIRES}no folder named with a tilde in the working folder` }, () => {
   assert.equal(existsSync(path.join(process.cwd(), '~')), false);
 });

@@ -10,6 +10,7 @@ import test from 'node:test';
 import { consequenceLines, judgeResiduals, pairResiduals, residualItems, supersededAdr } from '../plugins/aidrian/lib/decisions.mjs';
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { markKept, recordHash, residualHash, saveVerdicts, VERDICTS_FILE, withKept } from '../plugins/aidrian/lib/residual-verdicts.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -389,7 +390,7 @@ function adrOnly(t, options) {
   writeFileSync(path.join(made.dir, 'records/0001-offer-window.md'), ADR);
   return { ...made, file: made.write('body.md', body()) };
 }
-const asRoot = { skip: process.getuid?.() === 0 ? 'root reads every file' : false };
+const asRoot = { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root reads every file` };
 
 test('an ADR that does not read leaves the record partial, never nothing on record', asRoot, (t) => {
   const { dir, file } = adrOnly(t);

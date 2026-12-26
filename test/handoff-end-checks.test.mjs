@@ -18,6 +18,7 @@ import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
 import { END_LINE, END_SAY, lastHopCheck, ranLastHop } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const claudeCode = HOSTS.find((host) => host.id === 'claude-code');
@@ -56,7 +57,7 @@ test('the last hop\'s end counts only from the call\'s first word as written, ne
   assert.equal(counts(`${AIDRIAN} handoff end`), true, 'the bare call, by its absolute path');
 });
 
-test('a request claim the disk refuses holds, as a request that may stand there, and stops nothing', { skip: process.getuid?.() === 0 && 'root renames in any folder' }, (t) => {
+test('a request claim the disk refuses holds, as a request that may stand there, and stops nothing', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root renames in any folder` }, (t) => {
   const store = openStore(folder(t, 'aidrian-end-claim-'), { maxChain: 3 });
   // No request there: nothing to act on, and nothing held.
   let held = 0;

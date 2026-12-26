@@ -16,10 +16,12 @@ import { createdWorktrees, isWorktreeRow, printedResults, recordLinks, worktreeC
 import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { remoteRepos } from '../plugins/aidrian/lib/session-prs.mjs';
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-session-links-')));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 const FOLDS = foldCase('A') === 'a';
 const LIB = path.resolve(import.meta.dirname, '../plugins/aidrian/lib');
 let states = 0;
@@ -186,7 +188,7 @@ function readerOf(state, own, chain, { remotes = () => REMOTES, read } = {}) {
   return rowReader({ own, files: FILES, chain: () => chain, remotes, state, checkouts: [], now: NOW, ...(read ? { read } : {}) });
 }
 
-test('an ancestor`s rows are those at or before its hop, from its last 64 KB; a missing folder gives none and creates none', { skip: !POSIX }, () => {
+test('an ancestor`s rows are those at or before its hop, from its last 64 KB; a missing folder gives none and creates none', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const own = sessionWith(state, 'kid-1', []);
   const hopAt = NOW - 5 * 60_000;
@@ -206,7 +208,7 @@ test('an ancestor`s rows are those at or before its hop, from its last 64 KB; a 
   assert.ok(rows.length < 1500 && rows.length > 100 && rows.at(-1).branch === 'b-1499', 'the last 64 KB alone');
 });
 
-test('a refused ancestor folder, or a named pipe at its file, ends the walk: the ancestor after it is not read', { skip: !POSIX }, () => {
+test('a refused ancestor folder, or a named pipe at its file, ends the walk: the ancestor after it is not read', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const own = sessionWith(state, 'kid-2', []);
   const open = sessionWith(state, 'open-2', [ledgerRow({})]);
@@ -224,7 +226,7 @@ test('a refused ancestor folder, or a named pipe at its file, ends the walk: the
   assert.deepEqual(reads, ['pipe-2'], 'the ancestor after the pipe is not read');
 });
 
-test('an ancestor hands down created, pushed, and worktree rows on the project`s repositories alone; remotes that fail hand down none', { skip: !POSIX }, () => {
+test('an ancestor hands down created, pushed, and worktree rows on the project`s repositories alone; remotes that fail hand down none', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const own = sessionWith(state, 'kid-3', [ledgerRow({ kind: 'touched', host: 'github.com', path: 'outsider/x' }), ledgerRow({ at: new Date(NOW + 365 * 86_400_000).toISOString() }), ledgerRow({ at: new Date(NOW + 30_000).toISOString(), branch: 'soon' })]);
   sessionWith(state, 'mom-3', [
@@ -250,7 +252,7 @@ test('an ancestor hands down created, pushed, and worktree rows on the project`s
   assert.equal(none, 0, 'no ancestor: no remotes read');
 });
 
-test('in a checkout whose origin is a fork and whose upstream its parent, a parent`s created ref on either is handed down', { skip: !POSIX }, () => {
+test('in a checkout whose origin is a fork and whose upstream its parent, a parent`s created ref on either is handed down', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `fork-${states}`);
   mkdirSync(repo);
@@ -285,7 +287,7 @@ test('keyOfBranch gives the configured prefix in ASCII capitals: a lookalike let
   assert.equal(keyOfBranch('feat/kEy-12-x', prefixList('ABC|key')), 'KEY-12', 'the matching prefix, not the first');
 });
 
-test('ticketsOf: a zero-padded branch number and the closing reference of the same issue take one place; a number of zeros gives none', { skip: !POSIX }, () => {
+test('ticketsOf: a zero-padded branch number and the closing reference of the same issue take one place; a number of zeros gives none', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-padded-${states}`);
   mkdirSync(repo);
@@ -303,7 +305,7 @@ const keysOf = ({ tickets, unread }) => ({ keys: tickets.map(({ key, source }) =
 // The current folder's origin, as ticketsOf asks for it: the repository the fixtures' rows record.
 const ORIGIN = () => ({ host: 'github.com', path: 'acme/notes' });
 
-test('ticketsOf: the current branch first, then every own row with a key newest first, then the nearest ancestor`s as cut', { skip: !POSIX }, () => {
+test('ticketsOf: the current branch first, then every own row with a key newest first, then the nearest ancestor`s as cut', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-${states}`);
   mkdirSync(repo);
@@ -333,7 +335,7 @@ test('ticketsOf: the current branch first, then every own row with a key newest 
   assert.throws(() => ticketsOf(repo, '1AB'), 'a bad prefix list');
 });
 
-test('ticketsOf: a ledger branch`s #N counts only from a row on origin`s repository, or one that records none; a tracker key from any', { skip: !POSIX }, () => {
+test('ticketsOf: a ledger branch`s #N counts only from a row on origin`s repository, or one that records none; a tracker key from any', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-origin-${states}`);
   mkdirSync(repo);
@@ -354,7 +356,7 @@ test('ticketsOf: a ledger branch`s #N counts only from a row on origin`s reposit
   assert.equal(asked, 0, 'origin is asked only for a #N of a row that records a repository');
 });
 
-test('ticketsOf: pull requests give their closing references, then their title`s keys; own before inherited; 10 keys at most; a repeat once', { skip: !POSIX }, () => {
+test('ticketsOf: pull requests give their closing references, then their title`s keys; own before inherited; 10 keys at most; a repeat once', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-prs-${states}`);
   mkdirSync(repo);
@@ -398,7 +400,7 @@ test('ticketsOf: a pull request of another repository gives no #N from its closi
   assert.deepEqual(keysOf(ticketsOf(repo, 'ABC', { changes })).keys, ['ABC-9 pr'], 'no origin: no #N of a pull request');
 });
 
-test('ticketsOf: one pull request adds at most 3 keys, its closing references and title together, so an earlier session`s key still shows', { skip: !POSIX }, () => {
+test('ticketsOf: one pull request adds at most 3 keys, its closing references and title together, so an earlier session`s key still shows', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-cap-${states}`);
   mkdirSync(repo);
@@ -516,7 +518,7 @@ test('worktreeRows writes a row only for a worktree the call created: git`s path
   assert.deepEqual(worktreeRows({ branches: ['feat/x'], created, main: '/repo', origin: null, list: () => { throw new Error('git'); } }), [], 'a list that fails');
 });
 
-test('the links section: the newest row of each key whose cwd git still lists, own first, then the parent`s as cut', { skip: !POSIX }, () => {
+test('the links section: the newest row of each key whose cwd git still lists, own first, then the parent`s as cut', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const own = linksWith(state, 'kid-6', [linkRow({ branch: 'feat/a', cwd: '/w/a' }, 20), linkRow({ branch: 'feat/a', cwd: '/w/a-moved' }, 10), linkRow({ branch: 'feat/b', cwd: '/w/b' }, 15)]);
   assert.deepEqual(linksOf(linkReader(state, own, []), listOf('/w/a', '/w/b')), { branch: 'feat/b', worktree: '/w/b', source: 'own' }, 'the newer row of feat/a names a path git does not list');
@@ -540,7 +542,7 @@ test('the links section: the newest row of each key whose cwd git still lists, o
   assert.equal(linksOf(linkReader(state, dropped, []), listOf('relative', '/w/x')), null);
 });
 
-test('the tickets read both files: a worktree row gives one, and of one at, the links row comes first', { skip: !POSIX }, () => {
+test('the tickets read both files: a worktree row gives one, and of one at, the links row comes first', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `repo-links-${states}`);
   mkdirSync(repo);
@@ -555,7 +557,7 @@ test('the tickets read both files: a worktree row gives one, and of one at, the 
   assert.deepEqual(ticketsOf(repo, '', { rows: linkReader(state, path.join(state, 'sessions', 'kid-9'), [{ id: 'mom-9', hopAt: NOW }]), origin: ORIGIN }).tickets, [{ key: '#8', source: 'ledger' }], 'a parent`s worktree row on another repository gives none');
 });
 
-test('recordLinks appends every row with no key, and none that fails the row checks', { skip: !POSIX }, () => {
+test('recordLinks appends every row with no key, and none that fails the row checks', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const folder = sessionFolder(state, 'rec-1', { checkouts: [] });
   assert.equal(recordLinks(folder, [linkRow({}), linkRow({})]), true);

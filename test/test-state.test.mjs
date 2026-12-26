@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { SKIP_OFF, SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+
 const SETUP = path.join(import.meta.dirname, '../scripts/test-state.mjs');
 // With AIDRIAN_TEST_GIT=real, as CI's Node 22 job runs, no call is answered in process.
-const QUICK = { skip: process.env.AIDRIAN_TEST_GIT === 'real' || process.platform === 'win32' };
+const QUICK = { skip: process.env.AIDRIAN_TEST_GIT === 'real' ? `${SKIP_OFF}AIDRIAN_TEST_GIT=real`
+  : process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
 
 // The variables a Claude session or a git hook sets around `npm test`. Every one changes what some test sees:
 // the agent name ends up in the hook_deny rows, and GIT_DIR sends a test's `git init --separate-git-dir` to the

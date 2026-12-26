@@ -29,6 +29,7 @@ import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { placeHolders } from '../plugins/aidrian/lib/project-start.mjs';
 import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { factReads, gitLog, READING_MARK, tally } from './git-call-log.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -1523,7 +1524,7 @@ test('a call in an attempt clone whose .git points at another git folder is refu
   assert.match(cloneConfigProblem(work) ?? '', /is not a pointer file to its own git folder/u);
 });
 
-test('a clone`s config that includes a file which never ends is refused at once, wherever the process is', { skip: process.platform === 'win32' }, (t) => {
+test('a clone`s config that includes a file which never ends is refused at once, wherever the process is', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
   const root = tempRoot(t, 'aidrian-include-');
   const { attempt, work } = clone({ state: path.join(root, 'state'), main: path.join(root, 'main') });
   // process-proof: node has no call that makes a named pipe, the one file whose read never ends
@@ -2131,7 +2132,7 @@ test('a job folder grants its tmp only by a plain state file of the host\'s that
   assert.ok(ask(bash(`mkdir -p ${path.dirname(tmp)}/other`)));
 });
 
-test('a job record another user owns grants no folder', { skip: typeof process.getuid !== 'function' }, (t) => {
+test('a job record another user owns grants no folder', { skip: typeof process.getuid !== 'function' && `${SKIP_REQUIRES}POSIX user ids` }, (t) => {
   const fx = fixture(t);
   const { tmp } = jobFolder(fx, OWN_JOB);
   const ask = jobAsk(fx);

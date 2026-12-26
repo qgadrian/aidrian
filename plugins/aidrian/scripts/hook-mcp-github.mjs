@@ -13,7 +13,7 @@
 // Anything else this hook cannot read lets the call run.
 
 import { loadConfig } from '../lib/config.mjs';
-import { block, isMain, runHook } from '../lib/hook-io.mjs';
+import { block, isMain, print, runHook } from '../lib/hook-io.mjs';
 import { githubCall } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
 import { asksForReview, judgeRequests, markersIn } from '../lib/review-gate.mjs';
@@ -37,9 +37,13 @@ const READY_TOOLS = new Set(['mcp__github__update_pull_request', 'mcp__github__u
 export async function handle(input, { start = 0 } = {}) {
   const { tool, given: toolInput } = githubCall(input.tool_name, input.tool_input ?? {});
   if (tool === 'mcp__github__merge_pull_request') {
-    // `startedAt`: the merge guard bounds the unattended waiver's reads by the hook's own time.
-    const reason = checkMcp(toolInput, { cwd: typeof input.cwd === 'string' ? input.cwd : process.cwd(), input, startedAt: performance.timeOrigin + start });
+    // `startedAt`: the merge guard bounds the unattended waiver's reads by the hook's own time. `note` takes its
+    // non-blocking lines, such as the one for a project read that failed in a session a Human attends; they are printed
+    // as this call's additional context only when nothing blocked it.
+    const notes = [];
+    const reason = checkMcp(toolInput, { cwd: typeof input.cwd === 'string' ? input.cwd : process.cwd(), input, startedAt: performance.timeOrigin + start, note: (text) => notes.push(text) });
     if (reason) await block(input, 'merge-review', reason);
+    if (notes.length) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notes.join('\n') } }));
     return;
   }
   if (READY_TOOLS.has(tool)) {

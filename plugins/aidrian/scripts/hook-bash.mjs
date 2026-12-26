@@ -5,7 +5,7 @@
 // session again and again. Anything this hook cannot read lets the command run: rules deny only what they positively identify.
 
 import { anchorClones } from '../lib/attempt-clone.mjs';
-import { block, isMain, runHook } from '../lib/hook-io.mjs';
+import { block, isMain, print, runHook } from '../lib/hook-io.mjs';
 import * as attribution from '../lib/rules/attribution.mjs';
 import * as decisionsSet from '../lib/rules/decisions-set.mjs';
 import * as findingsFiled from '../lib/rules/findings-filed.mjs';
@@ -98,7 +98,11 @@ export async function handle(input, { start = 0 } = {}) {
   anchorClones({ session: input.session_id });
   // `startedAt`: when this call began, its process's start under a host, for a rule that bounds its network calls by the hook's own time (merge-review's
   // unattended waiver, ready-hold).
-  const context = { cwd: typeof input.cwd === 'string' ? input.cwd : process.cwd(), env: process.env, input, startedAt: performance.timeOrigin + start };
+  // The non-blocking lines the rules have for the session, such as the merge guard's for a project read that failed.
+  // They are printed together once every rule has run, so a later rule's block is the only thing the agent reads then,
+  // and a rule that throws loses its own note alone.
+  const notes = [];
+  const context = { cwd: typeof input.cwd === 'string' ? input.cwd : process.cwd(), env: process.env, input, startedAt: performance.timeOrigin + start, note: (text) => notes.push(text) };
   for (const [name, rule] of RULES) {
     // A rule that throws lets the command through that rule alone: the later rules still run.
     let reason = null;
@@ -109,6 +113,7 @@ export async function handle(input, { start = 0 } = {}) {
     }
     if (reason) await block(input, name, reason);
   }
+  if (notes.length) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notes.join('\n') } }));
 }
 
 if (isMain(import.meta.url)) await runHook(handle);

@@ -815,6 +815,17 @@ gets no compare of `state.dir` or the project folder from a merge naming its num
 `git remote set-head origin --auto` sets that ref.
 With a read that fails, or no time left, it goes on.
 
+A session a Human attends is judged in the project at the folder its call runs in. A read of that project that cannot
+answer, such as a git call that cannot start, reads as no project, so this rule judges the merge against nothing and
+lets it run, as every hook lets an action run when it cannot read its input. It hands the session one non-blocking note
+instead, naming the folder whose read failed: "Note: the merge guard could not read the project at `<folder>`, so it did
+not judge this merge." The Bash hook and the GitHub MCP hook print it as the call's additional context, the route the
+[terms rule](#terms)'s `warn` lines take; a host that shows the agent none loses the note alone and never a refusal.
+The note refuses nothing, is given once a call however many merges the command holds, and says
+nothing of what the guard would have decided: it never read enough to know. A session no Human attends
+gets no note, since there the projects its mark names decide, and one of those the guard cannot read refuses the merge
+(below).
+
 It reads only this machine's [review record](review.md#the-record), and decides in this order:
 
 1. An owed review, one `aidrian pr request` recorded and no answer has marked since, refuses the merge, whatever the

@@ -1,0 +1,20 @@
+# Code owners for the validation chain, the commands the required checks run.
+#
+# docs/config.md's github.autoMerge.includeGuardedPaths row states the gap: workflow and action
+# paths stay refused whatever the key says, since they emit the check conclusions the auto-merge
+# gate's verdict is read from, but a change to the repository root's package.json or scripts/
+# passes the paths check with the key on or off. Those files define what `npm run check` and
+# `npm test` execute, so neither setting protects them.
+#
+# This file alone is advisory. GitHub requires an owner's review only once a branch protection
+# rule or a ruleset on the default branch requires a Code Owners review, which is forge-side
+# administration no session can apply. Nothing requires it here today: the repository's one
+# ruleset, protect-main, is active with an empty rule list, so the default branch enforces
+# nothing at all (#1277). Until that is set, this file records who owns the paths and no more.
+
+/package.json @qgadrian
+/package-lock.json @qgadrian
+/scripts/ @qgadrian
+
+# The file itself, so a change to the ownership above needs the same review as the paths it names.
+/.github/CODEOWNERS @qgadrian

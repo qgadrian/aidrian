@@ -155,6 +155,13 @@ A test that does not test the deadline itself gives the code the time the test s
   `node --import test/fixtures/slow-start.mjs <hook>` with `SLOW_START_MS` blocks a hook's start for that long, which is
   how a loaded machine's slow start is reproduced; it spends no processor time, so a processor-time bound measures the
   same work with it as without.
+- A kill far out is still the clock: a 120 second one killed a hook whose work costs 600 ms on a machine running ten
+  suites at once. A case that bounds the work a command costs the guards runs in this process instead, with the clock
+  held at their start, so no kill and no wall time takes part and the guards read the whole command however loaded the
+  machine is (the chain and glob cases in `test/guard-budget.test.mjs`). Keep a real process for what only a program
+  shows, such as a delayed start. On the real clock such a case also stops measuring what it names: under load the
+  budget cuts the guards off, the hook refuses the call for the load, and a case that asserts no answer counts that
+  refusal as a pass. Assert the answer the case claims, which the held clock makes load-independent.
 
 A test of the deadline itself keeps the real clock, and no production deadline changes for a test.
 A hook's own answer time is wall clock, so no test bounds it: what says a hook answers inside the host's timeout is its

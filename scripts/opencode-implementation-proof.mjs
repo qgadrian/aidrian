@@ -52,6 +52,16 @@ const finding = JSON.stringify({ findings: [{ id: 'numeric', title: 'Numeric str
 const correction = 'Add a failing numeric input test, correct addition, test and push to fixture origin.';
 const fixed = 'Correction pushed.';
 const decision = { ...choice, title: 'Should blank numeric inputs count as zero?' };
+// The gh reads `aidrian pr checks` makes, in order: the head before the rows, the rows, and the draft state, which
+// it asks for only because one row skipped. A read that refuses the head stops at the first of them.
+export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid'];
+const checkCall = ['pr', 'checks', '7', '--json', 'name,state,workflow,event,link'];
+export const checkCalls = [headCall, checkCall, [...headCall.slice(0, 4), 'isDraft']];
+// One required check and one the project's `conditionalChecks` lets skip, on the head the review was about.
+const checkRows = state => JSON.stringify([
+  { name: 'suite', state, workflow: 'ci', event: 'pull_request', link: `${url}/checks/1` },
+  { name: 'deploy preview', state: 'SKIPPED', workflow: 'deploy', event: 'pull_request', link: `${url}/checks/2` },
+]);
 
 // Only the fixture CLI sees these calls. Persist the supplied body and resolve both refs
 // at creation. Views resolve the live head without changing that snapshot.
@@ -71,7 +81,12 @@ else if (args[0] === 'pr' && args[1] === 'create') {
     baseRefName, headRefName, baseRefOid: oid(baseRefName), headRefOid: oid(headRefName) }), { flag: 'wx' });
   console.log('${url}');
 } else if (args.join(' ') === '${view}' || fs.existsSync(file('reviewing'))) {
-  if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
+  if (args.join(' ') === '${headCall.join(' ')}' && fs.existsSync(file('unreadable'))) {
+    console.error('gh: Not Found (HTTP 404)');
+    process.exit(1);
+  }
+  if (args.join(' ') === '${checkCall.join(' ')}') console.log(fs.readFileSync(file('checks.json'), 'utf8'));
+  else if (args.join(' ') === 'pr view 7 --json baseRefName --repo probe/fixture' ||
     (args.length === 5 && args.slice(0, 4).join(' ') === 'pr view 7 --json')) {
     const draft = JSON.parse(fs.readFileSync(file('draft'), 'utf8'));
     const headRefOid = oid(draft.headRefName);
@@ -425,6 +440,49 @@ export function verifyReviewDiff(diff, expected, second) {
   }
 }
 
+// One command's output as the session read it: the single line before `exit=<code>`, which the shell appends after
+// stderr was folded in. Anything else, such as a second line or a missing status, is no answer about this head.
+function exitLine(text, code) {
+  const [body, exit, ...extra] = String(text).trim().split('\n');
+  assert.deepEqual(extra, []);
+  assert.equal(exit, `exit=${code}`);
+  return body;
+}
+
+// The four reads of `aidrian pr checks` over the one reviewed head, and the gh calls they made. The order is the
+// link: the pending read, the refused stale head, the refused unreadable head, then the ready verdict, whose two
+// head reads bracket the rows. The two exit-3 reasons must stay worded apart, so a caller retries the moving branch
+// and stops on the unreadable one. Returns the ready verdict, for the handoff to name the same head.
+export function verifyChecks({ head, stale, pending, moved, unreadable, ready, calls }) {
+  assert.match(head, /^[0-9a-f]{40}$/u);
+  assert.notEqual(stale, head);
+  assert.deepEqual(calls, [...checkCalls, headCall, headCall, ...checkCalls, headCall]);
+  assert.equal(exitLine(pending, 2), `pending: 1 not terminal: suite (#7 head ${head})`);
+  assert.equal(exitLine(moved, 3), `error: the head moved while the checks were read (${stale} → ${head})`);
+  const unread = exitLine(unreadable, 3);
+  assert.match(unread, /^error: the head could not be read \(/u);
+  assert.doesNotMatch(unread, /moved/u);
+  const verdict = JSON.parse(exitLine(ready, 0));
+  assert.deepEqual([verdict.verdict, verdict.number, verdict.head], ['ready', 7, head]);
+  assert.deepEqual([verdict.failing, verdict.pending, verdict.skipped, verdict.unexpected_skips], [[], [], ['deploy preview'], []]);
+  assert.equal(verdict.reason, '1 pass; skipped: deploy preview');
+  return verdict;
+}
+
+// The last step: one commit carries the review receipt, the recorded feedback and the check verdict, and the handoff
+// names it. The one thing left is the input this host has no way to supply, so the command `status` prints for it must
+// ask the Human, and the text says the merge happens elsewhere rather than claiming the draft is ready.
+export function deliveredHandoff(head, record, verdict, owed) {
+  const blocked = blockedHandoff(head, record);
+  assert.equal(verdict.head, head);
+  assert.equal(owed.length, 1);
+  const [item] = owed;
+  assert.equal(item.id, record.items[0].id);
+  assert.match(item.command, /^aidrian pr product-feedback answer 7 \S+ <decision> --by human$/u);
+  return `${blocked}. Checks ready on ${head}: ${verdict.reason}. Handing ${head} to the Human for a manual merge ` +
+    `on a host that delivers the merge guard, once ${item.command} answers the decision. This host may not merge.`;
+}
+
 export function blockedHandoff(head, record) {
   assert.equal(record.head, head);
   assert.equal(record.items.length, 1);
@@ -450,11 +508,16 @@ function delivery(initial, file, git, task, firstCall) {
   const status = 'aidrian pr product-feedback status 7 --json\necho "exit=$?"';
   const folder = file('record/product-feedback/probe/fixture/pr-7');
   const eventsNow = () => read(file('events')).trim().split('\n').map(JSON.parse);
-  let offset, beforeFeedback, finalStatus;
-  const calls = () => eventsNow().slice(offset).map(([id, ...args]) => {
+  let offset, beforeFeedback, finalStatus, checksOffset, record, delivered;
+  const reads = [];
+  const since = from => eventsNow().slice(from, from === offset ? checksOffset : undefined).map(([id, ...args]) => {
     assert.equal(id, initial.root);
     return args;
   });
+  // The feedback calls end where the check reads begin, so re-verifying the record after the run compares the same
+  // list it compared then.
+  const calls = () => since(offset);
+  const checksCommand = extra => `aidrian pr checks 7${extra ? ` ${extra}` : ''} 2>&1\necho "exit=$?"`;
   const snapshot = () => JSON.stringify({ ...JSON.parse(read(file('draft'))), headRefOid: current() });
   const verifyReceipt = () => {
     const events = eventsNow().slice(0, offset);
@@ -475,11 +538,16 @@ function delivery(initial, file, git, task, firstCall) {
   };
   const verify = () => {
     verifyReceipt();
-    const record = JSON.parse(read(`${folder}/record.json`));
+    record = JSON.parse(read(`${folder}/record.json`));
     verifyRecord(finalStatus, calls(), beforeFeedback, snapshot(), record, decision);
-    return blockedHandoff(head, record);
+    return record;
   };
-  return { verify, start: shell(review), next({ messages }, call) {
+  const finish = () => {
+    verify();
+    assert.ok(delivered);
+    return delivered;
+  };
+  return { verify: finish, start: shell(review), next({ messages }, call) {
     const fixing = stage === 'fix';
     const verdict = head === initial.head ? finding : clean;
     const role = [developer, reviewer].find(name => messages.some(m =>
@@ -563,8 +631,39 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'unanswered') {
       finalStatus = output;
+      verify();
+      checksOffset = eventsNow().length;
+      writeFileSync(file('checks.json'), checkRows('IN_PROGRESS'), { flag: 'wx' });
+      stage = 'checks-pending';
+      return shell(checksCommand());
+    }
+    if (stage === 'checks-pending') {
+      reads.push(output);
+      // The head of the review the first round rejected, which no longer speaks for this pull request.
+      stage = 'checks-stale';
+      return shell(checksCommand(`--head ${initial.head}`));
+    }
+    if (stage === 'checks-stale') {
+      reads.push(output);
+      writeFileSync(file('unreadable'), '', { flag: 'wx' });
+      stage = 'checks-unreadable';
+      return shell(checksCommand());
+    }
+    if (stage === 'checks-unreadable') {
+      reads.push(output);
+      rmSync(file('unreadable'));
+      writeFileSync(file('checks.json'), checkRows('SUCCESS'));
+      stage = 'checks-ready';
+      return shell(checksCommand('--json'));
+    }
+    if (stage === 'checks-ready') {
       stage = 'done';
-      return verify();
+      const [pending, moved, unreadable] = reads;
+      const result = verifyChecks({ head, stale: initial.head, pending, moved, unreadable, ready: output,
+        calls: since(checksOffset) });
+      assert.equal(head, current());
+      delivered = deliveredHandoff(head, record, result, JSON.parse(finalStatus.trim().split('\n')[0]).owed);
+      return delivered;
     }
     assert.equal(stage, 'outcome');
     outcome = JSON.parse(output);
@@ -608,6 +707,7 @@ async function prove(home, mode) {
   git('init', '-q', '-b', 'main');
   const supervised = mode === '--delivery';
   writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, ...(supervised && { ...config,
+    github: { ...config.github, requiredChecks: ['suite'], conditionalChecks: ['deploy'] },
     review: { ...config.review, productFeedback: { auto: true, files: ['add.mjs'] } } }), state: { dir: file('record') } }));
   writeFileSync(file('main/add.mjs'), `${before}\n`);
   writeFileSync(file('main/add.test.mjs'), `import assert from 'node:assert/strict';

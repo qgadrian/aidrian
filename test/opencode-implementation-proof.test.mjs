@@ -5,8 +5,72 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { blockedHandoff, completed, createDraftCommand, plan, prepareChoice, recorder, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
+import { blockedHandoff, checkCalls, completed, createDraftCommand, deliveredHandoff, headCall, plan, prepareChoice, recorder, verifyChecks, verifyCycle, verifyDelivery, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
+
+const checked = (head, stale) => ({
+  head, stale,
+  calls: [...checkCalls, headCall, headCall, ...checkCalls, headCall],
+  pending: `pending: 1 not terminal: suite (#7 head ${head})\nexit=2`,
+  moved: `error: the head moved while the checks were read (${stale} → ${head})\nexit=3`,
+  unreadable: 'error: the head could not be read (gh: Not Found (HTTP 404))\nexit=3',
+  ready: `${JSON.stringify({ verdict: 'ready', reason: '1 pass; skipped: deploy preview', failing: [], pending: [],
+    skipped: ['deploy preview'], unexpected_skips: [], draft_skips: [], number: 7, head })}\nexit=0`,
+});
+
+test('the checks step must answer for the reviewed head alone, and keep both head refusals apart', () => {
+  const head = 'c'.repeat(40), stale = 'b'.repeat(40);
+  const reads = checked(head, stale);
+  assert.equal(verifyChecks(reads).head, head);
+  const swap = (key, from, to) => ({ [key]: reads[key].replaceAll(from, to) });
+  for (const change of [
+    // A verdict about the rejected head, or about no head a read established, is no answer about this commit.
+    swap('ready', head, stale), swap('pending', head, stale), { head: stale, stale: head },
+    { stale: head }, swap('ready', '"number":7', '"number":8'),
+    // The two exit-3 reasons must stay worded apart: the retryable one may not read as the final one.
+    { unreadable: reads.moved }, swap('moved', `${stale} → ${head}`, `${head} → ${stale}`),
+    swap('moved', 'moved while the checks were read', 'could not be read'),
+    // The verdict, its exit status, and the skip it is allowed to pass.
+    swap('ready', '"verdict":"ready"', '"verdict":"pending"'), swap('ready', 'exit=0', 'exit=1'),
+    swap('pending', 'exit=2', 'exit=0'), swap('moved', 'exit=3', 'exit=0'), swap('unreadable', 'exit=3', 'exit=2'),
+    swap('ready', '"skipped":["deploy preview"]', '"skipped":[]'),
+    swap('ready', '"unexpected_skips":[]', '"unexpected_skips":["deploy preview"]'),
+    swap('ready', '1 pass; skipped: deploy preview', '1 pass'),
+    // The ready verdict reads the head twice, and asks for the draft state because a row skipped.
+    { calls: reads.calls.slice(0, -1) }, { calls: [...reads.calls, headCall] },
+    { calls: reads.calls.filter(row => row.at(-1) !== 'isDraft') },
+    { calls: [...checkCalls, headCall, ...checkCalls, headCall] },
+    // A second line of output, or none, is no single answer.
+    { pending: reads.pending.replace('exit=2', 'ready: 1 pass (#7)\nexit=2') }, { ready: 'exit=0' },
+    { unreadable: reads.unreadable.replace('\nexit=3', '') },
+  ]) assert.throws(() => verifyChecks({ ...reads, ...change }), assert.AssertionError);
+});
+
+test('the handoff names one commit the review, the feedback and the checks all answered for', () => {
+  const head = 'c'.repeat(40), stale = 'b'.repeat(40);
+  const title = 'Should blank numeric inputs count as zero?';
+  const command = 'aidrian pr product-feedback answer 7 PF1 <decision> --by human';
+  const record = { head, items: [{ id: 'PF1', head, answer: null, title }] };
+  const verdict = JSON.parse(checked(head, stale).ready.split('\n')[0]);
+  const owed = [{ id: 'PF1', state: 'unanswered', command }];
+  const text = deliveredHandoff(head, record, verdict, owed);
+  assert.equal(text.split(head).length - 1, 3);
+  assert.ok(text.includes(`Checks ready on ${head}: ${verdict.reason}.`));
+  assert.ok(text.includes(command) && text.endsWith('This host may not merge.'));
+  for (const change of [
+    // A verdict about another commit, or an item recorded against another commit, cannot be handed off as this one.
+    () => deliveredHandoff(head, record, { ...verdict, head: stale }, owed),
+    () => deliveredHandoff(head, { ...record, head: stale }, verdict, owed),
+    () => deliveredHandoff(stale, record, verdict, owed),
+    // The input this host has no way to supply must still be named, exactly once, and asked of the Human.
+    () => deliveredHandoff(head, record, verdict, []),
+    () => deliveredHandoff(head, record, verdict, [...owed, owed[0]]),
+    () => deliveredHandoff(head, record, verdict, [{ ...owed[0], id: 'PF2' }]),
+    () => deliveredHandoff(head, record, verdict, [{ ...owed[0], command: command.replace('human', 'product-manager') }]),
+    () => deliveredHandoff(head, record, verdict, [{ ...owed[0], command: `${command} --reason x` }]),
+    () => deliveredHandoff(head, { ...record, items: [{ ...record.items[0], answer: 'yes' }] }, verdict, owed),
+  ]) assert.throws(change, assert.AssertionError);
+});
 
 test('a valid patch on disk cannot substitute for the parent receiving the full feedback diff', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'feedback-read-'));

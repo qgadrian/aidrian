@@ -1345,11 +1345,14 @@ Across the locations of criterion 16, what each answers for is read where it is 
 project, so one saved project default is in force in all three, and moving the project folder with `.aidrian.json`
 inside the same root keeps it. A project below the root and an unrelated checkout are other projects, so each falls
 back to the personal default. Model assignments and the cockpit's own settings are keyed by launch directory, not by
-identity, so a linked worktree inherits neither from the main checkout. Where the pointer or this machine's file is
-there but could not be read, the identity read refuses, and the [snapshot](../handoff.md#the-snapshot) names every
-section in `errors`, which the sidebar shows as `Unavailable or partial`, rather than reporting the default folder's
-ledger as the project's. A worktree removed under a running session reads the same way: the parent checkout's project is
-not that folder's answer. `atLaunchDirectory` already refuses a removed directory before the cockpit asks
+identity, so a linked worktree inherits neither from the main checkout. Where the pointer, `.aidrian.json`, or this
+machine's own `.aidrian.local.json` is there but could not be read, the identity read refuses for either, since a
+default saved for settings that are not in force is no project default. The
+[snapshot](../handoff.md#the-snapshot) goes by which file it was: for the pointer it names every section in `errors`,
+rather than reporting the default folder's ledger as the project's, and for this machine's file it names `decisions`
+alone, the one section that file feeds. The sidebar shows those names as `Unavailable or partial`. A worktree removed
+under a running session reads as the pointer does: the parent checkout's project is not that folder's answer.
+`atLaunchDirectory` already refuses a removed directory before the cockpit asks
 (`test/opencode-cockpit-location.test.mjs`); the snapshot refuses it for callers that do not, such as a status line.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against

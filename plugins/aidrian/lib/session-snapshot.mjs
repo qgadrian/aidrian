@@ -20,7 +20,7 @@ import { isDirectory } from './fs.mjs';
 import { GIT_TIMEOUT_MS, killingGit, mainRoot } from './git.mjs';
 import { latestBrief, MARKER_CAP, readArmed, readFrom, readOwnFile, SESSION_ID } from './handoff-markers.mjs';
 import { HIDDEN } from './hidden-text.mjs';
-import { findProject } from './project.mjs';
+import { findProject, unreadableKinds } from './project.mjs';
 import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
@@ -74,21 +74,38 @@ export const commands = {
 
 // The snapshot of the folder `cwd`, for the session `session` whose transcript is `transcript` (each null when not
 // given). In a folder with no project every section is null, `errors` is empty, and nothing is written. In one whose
-// project is not its own, because `cwd` is gone, or not in force, because a root file is there but could not be read,
-// every section is null and `errors` names them all. `io` is for a
+// project is not its own, the sections that file could have moved are null and `errors` names them
+// (unavailableSections). `io` is for a
 // test that counts the reads of lib/session-links.mjs sessionLinks, and of the change requests' cache (`cachedValue`).
 export const snapshot = (options) => killingGit(() => snapshotOf(options));
 
-// Whether the project `found` is no answer for the folder `cwd`, so every section of it is unavailable rather than one
-// layer under the answer. A `cwd` that is gone holds no project of its own: findProject answers with the nearest folder
-// above that does, as a removed worktree's parent checkout (scripts/hook-session-start.mjs startFolder names the same
-// case). A root file that is there but could not be read leaves the default folder and the committed config in its
-// place (project.mjs openProject), which may name another state folder, and so another ledger. The cockpit shows the
-// sections as "Unavailable or partial" (aidrian-opencode-mod/rows.mjs).
-const notItsOwn = (cwd, found) => found.unreadable.length > 0 || !isDirectory(cwd);
+// The only section this machine's own file feeds: `decisions` counts the markers of the indexed knowledge docs, and that
+// file both adds knowledge sources (project.mjs localSources) and sets the classes (config.mjs localDecisions). Read
+// with it out of force, the count silently leaves those sources' markers out.
+const LOCAL_FILE_SECTIONS = Object.freeze(['decisions']);
 
-// The runner of a section: `read`'s value in `out[name]`, or, when it throws, the name in `errors`.
-const sectionRunner = (out, errors) => (name, read) => {
+// The sections the project `found` is no answer for at the folder `cwd`, each unavailable rather than one layer under
+// the answer; empty when it answers for all of them. Which kind of root file could not be read decides how far that
+// reaches, as the per-cause rows of docs/handoff.md#the-snapshot do; project.mjs unreadableKinds tells the kinds apart,
+// since it alone spells the names:
+// - `cwd` gone holds no project of its own, since findProject answers with the nearest folder above that does, as a
+//   removed worktree's parent checkout (scripts/hook-session-start.mjs startFolder names the same case).
+// - An unreadable pointer leaves the default folder and the committed config in the project's place (project.mjs
+//   openProject), which may name another state folder, and so another ledger: every section.
+// - This machine's own file can move neither the state folder nor the project folder, so it reaches
+//   LOCAL_FILE_SECTIONS alone.
+// The cockpit shows the names as "Unavailable or partial" (aidrian-opencode-mod/rows.mjs).
+function unavailableSections(cwd, found) {
+  if (!isDirectory(cwd)) return SECTIONS;
+  const { pointer, local } = unreadableKinds(found);
+  if (pointer) return SECTIONS;
+  return local ? LOCAL_FILE_SECTIONS : [];
+}
+
+// The runner of a section: `read`'s value in `out[name]`, or, when it throws, the name in `errors`. A section in
+// `refused` is named in `errors` already and never read: its own input is the file that could not be read.
+const sectionRunner = (out, errors, refused) => (name, read) => {
+  if (refused.has(name)) return;
   try {
     out[name] = read();
   } catch {
@@ -96,21 +113,32 @@ const sectionRunner = (out, errors) => (name, read) => {
   }
 };
 
+// A snapshot of the folder alone, every section still null: what a folder with no project answers, and what the
+// sections fill in from there.
+const emptySnapshot = (cwd, session, transcript, validId) => ({
+  session: { id: validId ? session : null, transcript: transcript === null ? null : displayText(transcript, DISPLAY_CAPS.path), cwd: displayText(cwd, DISPLAY_CAPS.path) },
+  ...Object.fromEntries(SECTIONS.map((name) => [name, null])),
+  ticket: null,
+  errors: [],
+});
+
 function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '', budgetMs = FORGE_BUDGET_MS, io = {} }) {
   const validId = typeof session === 'string' && SESSION_ID.test(session);
-  const out = {
-    session: { id: validId ? session : null, transcript: transcript === null ? null : displayText(transcript, DISPLAY_CAPS.path), cwd: displayText(cwd, DISPLAY_CAPS.path) },
-    ...Object.fromEntries(SECTIONS.map((name) => [name, null])),
-    ticket: null,
-    errors: [],
-  };
+  const out = emptySnapshot(cwd, session, transcript, validId);
   const errors = new Set();
-  const section = sectionRunner(out, errors);
+  const refused = new Set();
+  const section = sectionRunner(out, errors, refused);
   let ctx;
   try {
     const found = findProject(cwd);
     if (!found) return out;
-    if (notItsOwn(cwd, found)) return { ...out, errors: [...SECTIONS] };
+    const unavailable = unavailableSections(cwd, found);
+    // Every section unavailable needs none of the reads below, so it answers before snapshotContext.
+    if (unavailable.length === SECTIONS.length) return { ...out, errors: [...SECTIONS] };
+    for (const name of unavailable) {
+      refused.add(name);
+      errors.add(name);
+    }
     ctx = snapshotContext(found, { session, transcript, validId }, errors);
   } catch {
     return { ...out, errors: [...SECTIONS] };

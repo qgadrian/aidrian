@@ -480,6 +480,16 @@ export function projectCheckouts(project, read) {
   return repository && [...new Set([...project.checkouts, ...repository])];
 }
 
+// Which kind of root file `project.unreadable` names, as `{ pointer, local }`: the pointer to the project folder, which
+// decides where the whole configuration is read from, and this machine's own git-ignored file, which only adds to it.
+// A caller that must act differently by kind asks here rather than reading the names, which this module alone spells:
+// the local file is named from the project root, or absolute when it is the main checkout's (readLocal), and either
+// form is the same kind. lib/session-snapshot.mjs asks, because only the pointer can move the state folder.
+export function unreadableKinds({ unreadable }) {
+  const local = unreadable.filter((file) => path.basename(file) === LOCAL);
+  return { pointer: local.length < unreadable.length, local: local.length > 0 };
+}
+
 const LOCAL_KEYS = ['sources', 'models', 'names', 'telemetry', 'agents', 'review', 'decisions', 'github', 'reviewApprovals', 'unattendedSignoff', 'handoff', 'projectRun', 'autonomy'];
 
 // `.aidrian.local.json`: { sources, models, names, telemetry, agents, review, decisions, autoMerge, unattendedWaiver, reviewApprovals, feedbackAuto }. A git worktree has no copy of that git-ignored

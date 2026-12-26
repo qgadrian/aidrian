@@ -5,6 +5,7 @@
 // session again and again. Anything this hook cannot read lets the command run: rules deny only what they positively identify.
 
 import { anchorClones } from '../lib/attempt-clone.mjs';
+import { noteGuardFiring } from '../lib/guard-receipt.mjs';
 import { block, isMain, print, runHook } from '../lib/hook-io.mjs';
 import * as attribution from '../lib/rules/attribution.mjs';
 import * as decisionsSet from '../lib/rules/decisions-set.mjs';
@@ -94,6 +95,11 @@ const RULES = [
 export async function handle(input, { start = 0 } = {}) {
   const command = input.tool_input?.command;
   if (input.tool_name !== 'Bash' || typeof command !== 'string' || command === '') return;
+  // This guard judged a call of the session the payload names, which is the root on every host, so a descendant's call
+  // refreshes the root's record (lib/guard-receipt.mjs). It carries the time and the setup's own identifier, nothing of
+  // its own: the guard never claims what registered, and never hashes itself. It writes nothing under a host whose
+  // setup published no identifier, and never reads a record, so no receipt can make this guard stand down.
+  noteGuardFiring(input.session_id);
   // An attempt clone is linked only for the session the payload names (lib/attempt-clone.mjs).
   anchorClones({ session: input.session_id });
   // `startedAt`: when this call began, its process's start under a host, for a rule that bounds its network calls by the hook's own time (merge-review's

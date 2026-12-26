@@ -1,0 +1,178 @@
+// The setup half of the guard receipt (plugins/aidrian/opencode/): what the bridge publishes about the setup it just
+// registered, to the processes it runs the guards as and to the session's own shells, and the one trace line that says
+// whether it published anything at all.
+//
+// The blocking finding this holds: a receipt keyed by the session alone survives a host restart into a setup where the
+// plugin never loaded. The identifier is minted once per setup and published only after both the blocking tool hook and
+// the shell callback registered, so a setup that registered neither publishes nothing, no receipt is written under it,
+// and no record of an earlier setup matches. The cases below are each half of that conjunction, plus the channel: a
+// shell the plugin could not put `bin/` on the PATH of, such as one on another machine, carries no identifier either,
+// because a reader that cannot run `aidrian` is no reader this channel reached.
+//
+// The bridge imports no module that is not a leaf of built-ins (test/opencode-bridge.test.mjs), so the variable names
+// and the script list exist on both sides; the first case holds them in step.
+
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { after } from 'node:test';
+
+import { GUARD_CLAIM_VAR, GUARD_SETUP_VAR, INSTALL_BASE, MERGE_GUARD_SCRIPTS, noteGuardFiring, readGuardReceipt, receiptFolder } from '../plugins/aidrian/lib/guard-receipt.mjs';
+import { setup as bridgeSetup } from '../plugins/aidrian/opencode/bridge.mjs';
+import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
+
+const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
+const BIN = path.join(PLUGIN, 'bin');
+const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-receipt-setup-')));
+after(() => rmSync(ROOT, { recursive: true, force: true }));
+const SESSION_DIR = path.join(ROOT, 'session-folder');
+mkdirSync(SESSION_DIR, { recursive: true });
+const ENV = Object.freeze({ PATH: '/usr/bin:/bin', HOME: ROOT });
+const APP = Object.freeze({ name: 'opencode', version: '2.6.6', channel: 'latest' });
+const SETUP_ID = /^[0-9a-f]{32}$/u;
+const digestOf = (name) => createHash('sha256').update(readFileSync(path.join(PLUGIN, 'scripts', name))).digest('hex');
+const DIGESTS = Object.fromEntries(MERGE_GUARD_SCRIPTS.map((name) => [name, digestOf(name)]));
+// The bridge routes the blocking hook only for a guard it admits, and the default guard list admits no tool guard at
+// all, so these cases set it up with the optional session guards.
+const BLOCKING = Object.freeze({ PreToolUse: 'execute.before' });
+
+// A fake OpenCode context recording each registration: `refuse` names the hooks whose registration rejects, and a null
+// `app` is a context that exposes no version of the host, as one of an older plugin interface would.
+function fakeContext({ app = APP, refuse = [] } = {}) {
+  const hooks = {};
+  const keep = async (name, callback) => {
+    if (refuse.includes(name)) throw new Error(`no ${name} here`);
+    hooks[name] = callback;
+  };
+  return {
+    ...(app === null ? {} : { app }),
+    location: { directory: ROOT },
+    tool: { hook: keep },
+    shell: { hook: keep },
+    event: { subscribe: () => ({ async *[Symbol.asyncIterator]() {} }) },
+    session: {
+      hook: keep,
+      context: async () => [],
+      get: async ({ sessionID }) => ({ id: sessionID, location: { directory: SESSION_DIR } }),
+    },
+    hooks,
+  };
+}
+
+// A fake spawn recording each call's options, with a child that closes with 0 once its payload is written.
+function fakeSpawn() {
+  const calls = [];
+  const spawn = (program, args, options) => {
+    const call = { args, options };
+    calls.push(call);
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = Object.assign(new EventEmitter(), { end: () => queueMicrotask(() => child.emit('close', 0, null)) });
+    child.kill = () => true;
+    return child;
+  };
+  return { spawn, calls };
+}
+
+const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+const receiptLine = (file) => traceLines(file).filter(({ step }) => step === 'receipt').map(({ status }) => status);
+
+// The bridge set up on a fake context and spawn, with the optional session guards unless `guards` says otherwise.
+async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, events = BLOCKING, ...seams } = {}) {
+  const trace = path.join(ROOT, `trace-${name}.jsonl`);
+  const notices = [];
+  const spawn = fakeSpawn();
+  assert.equal(await bridgeSetup(context, { spawn: spawn.spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+    node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams }), undefined);
+  return { context, calls: spawn.calls, notices, trace, receipt: () => receiptLine(trace) };
+}
+
+// The environment of a shell the bridge's create.before callback saw, or the event's own when it registered none.
+function shellEnv(context, env = { PATH: '/usr/local/bin:/usr/bin' }) {
+  const event = { command: 'ls', cwd: SESSION_DIR, env };
+  context.hooks['create.before']?.(event);
+  return event.env;
+}
+
+// The environment a guard's process was spawned with, from a Bash call the blocking hook judged.
+async function guardEnv({ context, calls }) {
+  await context.hooks['execute.before']({ tool: 'shell', sessionID: 'ses_main', id: 'call_b', input: { command: 'gh pr merge 7 --squash' } });
+  assert.ok(calls.length > 0, 'the blocking hook ran a guard');
+  return calls[0].options.env;
+}
+
+test('the two sides name the same variables and the same merge-guard scripts', () => {
+  const environment = readFileSync(path.join(PLUGIN, 'opencode/environment.mjs'), 'utf8');
+  for (const value of [GUARD_SETUP_VAR, GUARD_CLAIM_VAR, ...MERGE_GUARD_SCRIPTS]) {
+    assert.ok(environment.includes(`'${value}'`), `opencode/environment.mjs names ${value}, which lib/guard-receipt.mjs defines`);
+  }
+  assert.equal(INSTALL_BASE, PLUGIN, 'the store records the installed copy it runs from');
+});
+
+test('a setup that registered both the blocking hook and the shell callback publishes its identifier and its claim', async () => {
+  const run = await bridge('published');
+  assert.deepEqual(run.receipt(), ['registered']);
+  const shell = shellEnv(run.context);
+  assert.match(shell[GUARD_SETUP_VAR], SETUP_ID, 'the shell a reader runs in carries the identifier');
+  assert.equal(shell[GUARD_CLAIM_VAR], undefined, 'and not the claim, which is the bridge`s statement to its own guards');
+  assert.equal(shell.PATH, `${BIN}:/usr/local/bin:/usr/bin`, 'through the same event.env that puts bin on the PATH');
+  const guard = await guardEnv(run);
+  assert.equal(guard[GUARD_SETUP_VAR], shell[GUARD_SETUP_VAR], 'the guard writes the identifier the reader compares');
+  assert.deepEqual(JSON.parse(guard[GUARD_CLAIM_VAR]), { host: APP.version, scripts: DIGESTS },
+    'the claim is the host`s own version and the bytes of each merge-guard script as the bridge read them');
+  // Each setup is told from the one before it, which is the whole of what the identifier does.
+  const second = await bridge('published-again');
+  assert.notEqual(shellEnv(second.context)[GUARD_SETUP_VAR], shell[GUARD_SETUP_VAR]);
+});
+
+test('a setup that cannot say which host version it runs under writes unknown, never a guess', async () => {
+  const run = await bridge('no-version', { context: fakeContext({ app: null }) });
+  assert.deepEqual(run.receipt(), ['registered']);
+  assert.deepEqual(JSON.parse((await guardEnv(run))[GUARD_CLAIM_VAR]), { host: 'unknown', scripts: DIGESTS });
+});
+
+test('a setup whose blocking hook was refused publishes nothing, and says so', async () => {
+  const run = await bridge('no-guard', { context: fakeContext({ refuse: ['execute.before'] }) });
+  assert.deepEqual(run.receipt(), ['unregistered']);
+  assert.equal(shellEnv(run.context)[GUARD_SETUP_VAR], undefined, 'no shell carries an identifier no guard can match');
+});
+
+test('a setup whose shell callback was refused publishes nothing, so no receipt can be matched by any reader', async () => {
+  const run = await bridge('no-shell', { context: fakeContext({ refuse: ['create.before'] }) });
+  assert.deepEqual(run.receipt(), ['shell']);
+  const guard = await guardEnv(run);
+  assert.equal(guard[GUARD_SETUP_VAR], undefined, 'the guards get no identifier either');
+  assert.equal(guard[GUARD_CLAIM_VAR], undefined);
+  assert.match(run.notices.join('\n'), /create\.before hook/u);
+  // The store refuses the write for the same environment, so the failure leaves no receipt rather than one no shell
+  // could ever match.
+  const env = { ...guard, XDG_STATE_HOME: path.join(ROOT, 'no-shell-state') };
+  assert.equal(noteGuardFiring('ses_main', { env }), null);
+  assert.equal(existsSync(receiptFolder(env)), false);
+});
+
+test('a default install registers no tool guard, so it publishes no identifier at all', async () => {
+  const run = await bridge('default-guards', { guards: GUARDS, events: { PostToolUse: 'execute.after' } });
+  assert.deepEqual(run.receipt(), ['unregistered']);
+  assert.equal(shellEnv(run.context)[GUARD_SETUP_VAR], undefined);
+  const node = await bridge('no-node', { node: null });
+  assert.deepEqual(node.receipt(), ['unregistered'], 'nor does a setup that found no Node');
+});
+
+test('a shell the plugin could not reach, such as one on another machine, carries no identifier and stays refused', async () => {
+  const run = await bridge('remote-shell');
+  assert.deepEqual(run.receipt(), ['registered']);
+  // environment.mjs records that a shell on another machine reaches the callback with no PATH of its own: the server's
+  // PATH is not that machine's, so `aidrian` is not on it and no reader of this receipt can run there.
+  assert.deepEqual(shellEnv(run.context, { TERM: 'dumb' }), { TERM: 'dumb' }, 'left exactly as it came');
+  const state = { XDG_STATE_HOME: path.join(ROOT, 'remote-state') };
+  const guard = { ...await guardEnv(run), ...state };
+  assert.ok(noteGuardFiring('ses_remote', { env: guard }), 'the guard still wrote the session`s receipt');
+  assert.deepEqual(readGuardReceipt('ses_remote', { env: { TERM: 'dumb', ...state } }), { state: 'foreign', cause: 'no-setup', at: null },
+    'and that shell reads it as no receipt of its own, which is the carve-out nobody may make');
+});

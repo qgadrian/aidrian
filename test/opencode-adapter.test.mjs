@@ -10,7 +10,10 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { createHash } from 'node:crypto';
+
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
+import { GUARD_CLAIM_VAR, GUARD_SETUP_VAR, hostGuardReceipt, INSTALL_BASE, MERGE_GUARD_SCRIPTS, noteGuardFiring } from '../plugins/aidrian/lib/guard-receipt.mjs';
 import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -156,6 +159,42 @@ test('its capabilities: no transcripts, no handoff route, a push it cannot judge
   assert.equal(capabilities.mergeGuard, false);
   assert.match(capabilities.trackerGuard.evidence, /checking tracker writes requires sessionGuards: true and successful guard setup/u);
   assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }]);
+});
+
+// The claim a setup of this installed copy publishes: both merge-guard scripts, digested as they are on disk.
+const claimFor = () => JSON.stringify({ host: '2.6.6', scripts: Object.fromEntries(MERGE_GUARD_SCRIPTS
+  .map((name) => [name, createHash('sha256').update(readFileSync(path.join(INSTALL_BASE, 'scripts', name))).digest('hex')])) });
+
+// `mergeGuardReceipt` is the weaker claim this host can make where `mergeGuard` cannot be declared at all: not that
+// delivery is unconditional, which is what the fifteen readers of `mergeGuard` take it to mean, but that a guard of the
+// setup now running judged a call of this session lately. Nothing reads it yet.
+test('its guard receipt declaration answers one of the five states, never throws, and leaves mergeGuard false', () => {
+  const { capabilities } = opencode;
+  assert.equal(capabilities.mergeGuard, false, 'the stronger claim stays undeclared: a receipt is no unconditional delivery');
+  assert.equal(capabilities.mergeGuardReceipt, true);
+  const states = ['live', 'stale', 'foreign', 'absent', 'unreadable'];
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-receipt-capability-')));
+  try {
+    const env = { XDG_STATE_HOME: path.join(root, 'state'), [GUARD_SETUP_VAR]: 'd'.repeat(32) };
+    const stateOf = (ask) => hostGuardReceipt(opencode, ask).state;
+    assert.equal(stateOf({ env, session: 'ses_root' }), 'absent', 'no judged call, no receipt');
+    assert.ok(noteGuardFiring('ses_root', { env: { ...env, [GUARD_CLAIM_VAR]: claimFor() } }));
+    assert.equal(stateOf({ env, session: 'ses_root' }), 'live');
+    assert.equal(stateOf({ env: { ...env, [GUARD_SETUP_VAR]: 'e'.repeat(32) }, session: 'ses_root' }), 'foreign',
+      'a record of a setup that is gone is not read as this one`s');
+    // The hosts whose guards are unconditional declare no receipt, so the wrapper reads none for them, whatever is on
+    // disk: `mergeGuard` is their claim, and this one never stands in for it.
+    for (const host of [claudeCode, codex, UNKNOWN_HOST, {}, null]) {
+      assert.notEqual(host?.capabilities?.mergeGuardReceipt, true, host?.id ?? 'no host');
+      assert.equal(hostGuardReceipt(host, { env, session: 'ses_root' }).state, 'absent', host?.id ?? 'no host');
+    }
+    // It is asked in a merge path, so every shape it can be handed answers a state and none throws.
+    for (const ask of [{}, { env, session: null }, { env: null, session: 'ses_root' }, { session: 'ses_root' }, undefined]) {
+      assert.ok(states.includes(hostGuardReceipt(opencode, ask).state), JSON.stringify(ask ?? null));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('only completed shell results with text and a numeric exit status supply check evidence', () => {

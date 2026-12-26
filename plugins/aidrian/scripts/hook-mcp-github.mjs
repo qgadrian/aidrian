@@ -13,6 +13,7 @@
 // Anything else this hook cannot read lets the call run.
 
 import { loadConfig } from '../lib/config.mjs';
+import { noteGuardFiring } from '../lib/guard-receipt.mjs';
 import { block, isMain, print, runHook } from '../lib/hook-io.mjs';
 import { githubCall } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
@@ -36,6 +37,10 @@ const READY_TOOLS = new Set(['mcp__github__update_pull_request', 'mcp__github__u
 // callHook).
 export async function handle(input, { start = 0 } = {}) {
   const { tool, given: toolInput } = githubCall(input.tool_name, input.tool_input ?? {});
+  // A call of a tool this guard holds a rule for is a judged call, the other half of the ways a merge can be made, so
+  // it refreshes the session's guard receipt as the Bash rules do (lib/guard-receipt.mjs). A tool it holds no rule for
+  // is not judged and leaves no record.
+  if (tool === 'mcp__github__merge_pull_request' || READY_TOOLS.has(tool) || Object.hasOwn(PR_FIELD, tool)) noteGuardFiring(input.session_id);
   if (tool === 'mcp__github__merge_pull_request') {
     // `startedAt`: the merge guard bounds the unattended waiver's reads by the hook's own time. `note` takes its
     // non-blocking lines, such as the one for a project read that failed in a session a Human attends; they are printed

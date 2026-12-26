@@ -5,16 +5,9 @@ import path from 'node:path';
 
 import { VERSION } from './config-schema.mjs';
 
-const manifest = () => JSON.parse(readFileSync(path.join(import.meta.dirname, '../plugin.json'), 'utf8'));
-
-// The version of this plugin copy, from its manifest.
-export const pluginVersion = () => manifest().version;
-
-// The repository the plugin's manifest names, such as `https://github.com/<owner>/<repo>`, or null.
-export const pluginRepository = () => {
-  const { repository } = manifest();
-  return typeof repository === 'string' && repository.trim() ? repository.trim() : null;
-};
+// The manifest readers live in lib/plugin-manifest.mjs, a leaf of built-ins, so a host adapter's module can read the
+// version without loading the config schema. This file is where the rest of the plugin asks for them.
+export { pluginRepository, pluginVersion } from './plugin-manifest.mjs';
 
 // Whether semver `a` is older than `b`; both are x.y.z.
 export const older = (a, b) => {

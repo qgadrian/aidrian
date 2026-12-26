@@ -364,13 +364,14 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   const config = path.join(env.OPENCODE_CONFIG_DIR, 'opencode.json');
   writeFileSync(config, JSON.stringify({ plugins: [PLUGIN] }));
   const opencode = opencodeRunner(env, cwd);
-  const setupsIn = (trace) => {
+  const linesIn = (trace) => {
     try {
-      return readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ step }) => step === 'setup');
+      return readFileSync(trace, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     } catch {
       return [];
     }
   };
+  const setupsIn = (trace) => linesIn(trace).filter(({ step }) => step === 'setup');
 
   // The only config OpenCode reads is this test's.
   const sources = JSON.parse(opencode('debug', 'config', '--standalone'));
@@ -388,10 +389,12 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   // a later one loads from the cache the earlier filled. The attempt that wrote one must hold exactly one.
   const ATTEMPTS = 3;
   let found = [];
+  let lines = [];
   for (let attempt = 1; attempt <= ATTEMPTS && !found.length; attempt += 1) {
     const trace = path.join(home, `trace-${attempt}.jsonl`);
     // process-proof: a retry uses a fresh standalone server only if the previous attempt wrote no setup.
     opencodeModels(env, cwd, trace);
+    lines = linesIn(trace);
     found = setupsIn(trace);
   }
   assert.notEqual(found.length, 0, `no models --standalone of ${ATTEMPTS} ran the bridge's setup within OpenCode 2.4.0's 5-second plugin.list wait`);
@@ -402,4 +405,9 @@ test('OpenCode loads the plugin folder as a package from its config, and the bri
   const hooks = Object.values(EVENTS).filter((hook) => hook !== DELETED_EVENT);
   assert.ok(Object.values(EVENTS).includes(DELETED_EVENT) && hooks.length > 0, 'EVENTS names SessionEnd`s event and the hooks the count holds');
   assert.equal(found[0].status, new Set([...hooks, ...SESSION_HOOKS]).size, 'setup registered one hook for each OpenCode hook of EVENTS, and the session hooks');
+  // The guard receipt's own line, from a real OpenCode: this install asks for no session guards, so the bridge routes
+  // no blocking tool hook, publishes no setup identifier, and says `unregistered`. A default install that reported
+  // anything else would be a receipt vouching for guards that never registered here (lib/guard-receipt.mjs).
+  assert.deepEqual(lines.filter(({ step }) => step === 'receipt').map(({ status }) => status), ['unregistered'],
+    'the setup said once whether it published what a guard receipt is read against');
 });

@@ -27,7 +27,8 @@ export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || 
 const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? action.pr : null);
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
-export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [] } = {}) {
+export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [],
+  dispatch = null, dispatches = [], announcedDispatch = null } = {}) {
   if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
   const draft = draftReminder(actions, human);
   const fromTranscript = actions?.at(-1);
@@ -35,14 +36,17 @@ export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human'
   if (input.stop_hook_active !== false || !pullOf(step) || !['dispatch', 'running'].includes(step.kind) ||
       typeof step.head !== 'string' || !/^[a-f0-9]{40}$/u.test(step.head)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
+  // The dispatch record governs supplied evidence alone, as the siblings do, so a transcript step names neither.
+  const issued = fromTranscript ? '' : briefs(dispatch, dispatches);
   const reminder = `${lead}${step.pr}. Recheck scope, ownership and the current head against ${step.head}. ` +
     'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.' +
     // The siblings are the record's, which governs supplied evidence alone, so a transcript step names none: the turn
     // it reads is the whole evidence there.
-    (fromTranscript ? '' : besides(siblings, step.pr));
+    (fromTranscript ? '' : besides(siblings, step.pr)) + issued;
   // The reason is this payload's evidence, not the transcript's, so the caller may record the obligation it names: only
   // a reason this function returns reaches the session, and only this branch names the step (lib/continuation.mjs).
   if (!fromTranscript) announced?.(step);
+  if (issued) announcedDispatch?.(dispatch);
   return draft ? `${draft} ${reminder}` : reminder;
 }
 
@@ -59,6 +63,22 @@ function besides(siblings, pr) {
   return ` This session was told of ${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]} earlier` +
     ` and nothing says ${several ? 'any of them' : 'it'} finished, so check ${several ? 'each' : 'it'} the same way` +
     ' before you continue, and dispatch nothing again.';
+}
+
+// The sentence naming the briefs this session issued, or the empty string when the payload names no dispatch
+// (lib/continuation.mjs pendingDispatch gives it, and earlierDispatches the ones it does not supersede, oldest first).
+// Each is named by its child session and the handoff file its brief told it to write, so a parent whose compaction
+// dropped the dispatch, or whose host restarted, can read the file of each, tell which brief the newest one superseded,
+// and retire that work. It is part of a send-back the review step of `pr` already earned, so it adds no send-back of
+// its own, and only the newest dispatch is recorded: the earlier ones are in the record already.
+function briefs(dispatch, earlier) {
+  if (!dispatch) return '';
+  const all = [...earlier.filter((each) => each.child !== dispatch.child), dispatch];
+  const names = all.map((each) => `${each.child} (${each.marker})`);
+  const several = names.length > 1;
+  return ` This session dispatched ${several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}.` +
+    ` Read the handoff file of ${several ? 'each' : 'it'} before you dispatch again, and retire the work a newer brief` +
+    ' superseded instead of leaving it running. Dispatch nothing again for work a file there already reports.';
 }
 
 function draftReminder(actions, human) {

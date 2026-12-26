@@ -38,7 +38,28 @@ export function briefFor(runner, who) {
   return { handoff_request: { markers: entry.markers, started_at: entry.created } };
 }
 
+// Keeps the dispatch a root session just made until its next idle, as { child, marker }: the child session and the
+// absolute handoff file its brief named, which the Stop hook records in the continuation store so it outlives this
+// process (lib/continuation.mjs). One entry a root, the latest, in a map cleared whole once it holds `cap` roots, so a
+// root whose idle never comes costs a bounded amount. It is kept whether or not the child-idle routes are on: the
+// record is the root's own, and parses the prompt the dispatcher wrote, never the child's report.
+export function noteLaunch(runner, { event, root, agent }, cap) {
+  const { input, result, sessionID } = event;
+  if (!sessionId(root) || !sessionId(sessionID) || !input || Object.hasOwn(input, 'sessionID') ||
+      typeof input.prompt !== 'string' || input.prompt.length > 65536 || !input.agent ||
+      !dispatchRunning(result)) return;
+  const child = dispatchedChild(result, input, root, agent);
+  const marker = child ? handoffMarkers(input.prompt).find((each) => each.startsWith('/')) : null;
+  if (!marker || !runner.launched) return;
+  if (runner.launched.size >= cap && !runner.launched.has(root)) runner.launched.clear();
+  runner.launched.set(root, { child, marker });
+}
+
+// The dispatch of the root session `id` the bridge still holds, or null.
+export const launchOf = (runner, id) => runner.launched?.get(id) ?? null;
+
 export function dropBriefs(runner, id) {
+  runner.launched?.delete(id);
   runner.briefs?.delete(id);
   for (const [child, entry] of runner.briefs ?? []) {
     if (entry?.root === id || entry?.parent === id) runner.briefs.delete(child);

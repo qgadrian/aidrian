@@ -142,6 +142,25 @@ test('a split review reminder expires with the current successful step', () => {
   assert.match(beside, /told of #7 earlier/u);
   // The sibling of the same pull request is superseded by the step, and no sibling's own head is named.
   assert.doesNotMatch(beside, /#42 earlier|b{40}|c{40}/u);
+  // The brief this session issued rides the same send-back, is recorded only once that send-back is returned, and is
+  // named with the ones it may supersede, oldest first (lib/continuation.mjs earlierDispatches).
+  const sent = { child: 'ses_child', marker: '/state/dispatch/one.json' };
+  const earlier = { child: 'ses_old', marker: '/state/dispatch/old.json' };
+  const told = [];
+  const issued = (dispatch, dispatches = []) => reviewLoopOwed({ review_evidence, stop_hook_active: false }, null,
+    { reviewLoop: 'auto', dispatch, dispatches, announcedDispatch: (each) => told.push(each) });
+  assert.equal(issued(null), owed(turn), 'no dispatch names nothing and records nothing');
+  const one = issued(sent);
+  assert.ok(one.startsWith(owed(turn)), 'the obligation of this payload is still named first, unchanged');
+  assert.match(one, /dispatched ses_child \(\/state\/dispatch\/one\.json\)\. Read the handoff file of it/u);
+  assert.match(issued(sent, [earlier]),
+    /dispatched ses_old \(\/state\/dispatch\/old\.json\) and ses_child \(\/state\/dispatch\/one\.json\)\./u);
+  // Only the newest dispatch is recorded: the earlier ones are in the record already.
+  assert.deepEqual(told, [sent, sent]);
+  // A transcript step reads the whole turn, so it names no dispatch and records none.
+  assert.equal(reviewLoopOwed({ stop_hook_active: false }, turnActions(jsonl(...turn)),
+    { reviewLoop: 'auto', dispatch: sent, announcedDispatch: () => told.push(sent) }), owed(turn));
+  assert.equal(told.length, 2);
   assert.equal(owed(turn, true), null);
   assert.equal(owed([...loop, result('r', step, true), DONE]), null);
   for (const boundary of [human('pause'), call('a', 'Agent', {}), { subtype: 'compact_boundary' }, sentBack(owed(turn))]) {

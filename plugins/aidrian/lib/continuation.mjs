@@ -18,13 +18,25 @@
 // review-loop check (hook-stop.mjs) can end the turn first, and a send-back that never mentions the obligation must
 // leave it owed.
 //
+// The object carries one other record of the same shape, for the other thing a session forgets: the dispatches it
+// issued. A dispatch is `{ child, marker }`, the child session and the absolute path of the handoff file the brief told
+// it to write, and `dispatch-<session>.json` in the same store holds the ones the session was told about. Its whole job
+// is to name a brief the session can no longer see: compaction drops the dispatch out of the transcript, a restart
+// empties the host's own launch map, and the Stop payload carries no dispatch of its own, so a parent that compacted
+// knows that it dispatched and not what it issued. The record is read and written by exactly the same rules as the
+// obligation: it is written only by the branch of a check that names it in a send-back, a record it cannot read names
+// nothing rather than hiding one, and a refused store or a write the disk refuses leaves the dispatch pending.
+// The record never names a parent's receipt of a child's report: that is the child's own stop, which reaches a hook
+// only where a host turns its child-idle route on (docs/providers/opencode.md#limits), and there the payload names the
+// child and its root itself, so nothing has to be recorded for it.
+//
 // What the object does not do: it holds no owner. Discharging a review obligation needs an agent dispatch, and a
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
 // itself still has to reach a coordinator by hand. docs/hooks.md#review-loop-check describes the check that reads it.
 
-import { OBLIGATION_CAP, noteReview, readReviewNote } from './handoff-markers.mjs';
+import { DISPATCH_CAP, isSent, noteDispatch, noteReview, OBLIGATION_CAP, readDispatchNote, readReviewNote } from './handoff-markers.mjs';
 
-export { OBLIGATION_CAP };
+export { DISPATCH_CAP, OBLIGATION_CAP };
 
 // The obligation `evidence` names, as `{ kind, pr, head }`, or null when it names none. The fields are the Stop
 // payload's `review_evidence`, which the host adapter fills from a review step's own result.
@@ -82,6 +94,59 @@ export function recordObligation(store, session, evidence, { now = Date.now() } 
   if (seen.some((each) => same(each, obligation))) return null;
   try {
     return noteReview(store, session, [...seen, obligation], { now });
+  } catch {
+    return null;
+  }
+}
+
+// The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. The fields are the Stop payload's
+// `dispatch_evidence`, which the host adapter fills from a dispatch the session itself made.
+// Its two fields are checked by the store's own shape, so a dispatch this names is one the store can hold.
+export function dispatchOf(evidence) {
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return null;
+  const { child, marker } = evidence;
+  return isSent({ child, marker }) ? { child, marker } : null;
+}
+
+const sameSent = (a, b) => a.child === b.child && a.marker === b.marker;
+
+// The dispatches the record holds for `session`.
+const sentBy = (store, session, now) => readDispatchNote(store, session, { now })?.sent ?? [];
+
+// The dispatch `evidence` names when `session` has not been told about it yet, as `{ child, marker }`, and null when it
+// has, or when the evidence names none. Reads only: a dispatch is recorded by recordDispatch, once a check names it.
+export function pendingDispatch(store, session, evidence, { now = Date.now() } = {}) {
+  const dispatch = dispatchOf(evidence);
+  if (!dispatch) return null;
+  return sentBy(store, session, now).some((each) => sameSent(each, dispatch)) ? null : dispatch;
+}
+
+// The dispatches `session` was already told about that `dispatch` does not supersede: those of another child session,
+// one for each, as the session was last told of it. The order is the record's, which is append-ordered, at each child's
+// last entry, so the brief named longest ago comes first. A send-back that names a new dispatch names these beside it,
+// so a parent that compacted can tell which of its briefs the newest one superseded and retire that work rather than
+// leaving it running. Reads only, and an empty list wherever the record is empty, refused, unreadable or another
+// session's: an earlier dispatch is only ever named in a send-back a new one already earned.
+export function earlierDispatches(store, session, dispatch, { now = Date.now() } = {}) {
+  if (!dispatch) return [];
+  const byChild = new Map();
+  for (const each of sentBy(store, session, now)) {
+    if (each.child === dispatch.child) continue;
+    byChild.delete(each.child);
+    byChild.set(each.child, each);
+  }
+  return [...byChild.values()];
+}
+
+// Records `dispatch` as one `session` has now been told about, so no later idle names it again. Returns the file, or
+// null when it records nothing: no dispatch, one already recorded, a refused store, or a write the disk refuses, which
+// leaves the dispatch pending rather than costing the turn its send-back.
+export function recordDispatch(store, session, dispatch, { now = Date.now() } = {}) {
+  if (!dispatchOf(dispatch)) return null;
+  const sent = sentBy(store, session, now);
+  if (sent.some((each) => sameSent(each, dispatch))) return null;
+  try {
+    return noteDispatch(store, session, [...sent, dispatch], { now });
   } catch {
     return null;
   }

@@ -5,11 +5,12 @@ import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { PREFIX } from '../scripts/build.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
-import { verifyOffer } from '../scripts/opencode-project-specialists-proof.mjs';
+import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
 const review = 'Review permissions before installation: agent ask rules can override global denials.';
@@ -43,6 +44,36 @@ test('the reviewer sees discovery tools only and cannot load knowledge unattende
     }
   }
   for (const version of invalidVersions) assert.throws(() => check(version, rejected), assert.AssertionError);
+});
+
+// Resume is the clause the offer proof cannot cover: it is a second dispatch that must reach the child the
+// first one created, under the project's own name, so the check is on the host's recorded calls, not on the export.
+test('a resume reaches the first child under the original project name, carrying the role prompt again', () => {
+  const agent = 'synthetic-editor';
+  const [root, child] = ['ses_root', 'ses_child'];
+  const rows = version => [
+    { version, sessionID: root, parentID: null, tool: 'subagent', agent: 'build', target: agent, resumed: null },
+    { version, sessionID: child, parentID: root, tool: 'read', agent, target: null, resumed: null },
+    { version, sessionID: root, parentID: null, tool: 'subagent', agent: 'build', target: agent, resumed: child },
+    { version, sessionID: child, parentID: root, tool: 'read', agent, target: null, resumed: null },
+  ];
+  const carried = [false, true, false, true];
+  for (const version of releases) {
+    verifyResume(version, agent, rows(version), carried);
+    const second = rows(version).map((row, at) => at > 1 && row.sessionID === child ? { ...row, sessionID: 'ses_second' } : row);
+    assert.throws(() => verifyResume(version, agent, second, carried), 'a fresh second child must not pass as a resume');
+    const started = rows(version).map((row, at) => at === 2 ? { ...row, resumed: null } : row);
+    assert.throws(() => verifyResume(version, agent, started, carried), 'a resume without the child session ID must fail');
+    const prefixed = rows(version).map(row => ({ ...row, target: row.target && `${PREFIX}${agent}`,
+      agent: row.agent === agent ? `${PREFIX}${agent}` : row.agent }));
+    assert.throws(() => verifyResume(version, agent, prefixed, carried), 'a packaged prefix on the role name must fail');
+    assert.throws(() => verifyResume(version, agent, rows(version), [false, true, false, false]),
+      'the resumed turn must still carry the role prompt');
+    assert.throws(() => verifyResume(version, agent, rows(version).slice(0, 3), carried.slice(0, 3)), 'a missing resumed turn must fail');
+    const drifted = rows(version).map((row, at) => at === 3 ? { ...row, version: '2.0.0' } : row);
+    assert.throws(() => verifyResume(version, agent, drifted, carried), 'records must share one run version');
+  }
+  for (const version of invalidVersions) assert.throws(() => verifyResume(version, agent, rows(version), carried), assert.AssertionError);
 });
 
 function setup(t, fields = '', skills = 'sample:guide') {

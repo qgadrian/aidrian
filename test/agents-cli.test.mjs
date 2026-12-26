@@ -57,10 +57,12 @@ test('sync writes a definition OpenCode loads, reports it up to date, and rewrit
 
   const dry = await run('sync', '--opencode', '--dry-run');
   assert.equal(dry.status, 0);
+  assert.match(dry.stdout, /local-reviewer: would write \.opencode\/agents\/local-reviewer\.md/);
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 
   const written = await run('sync', '--opencode');
   assert.equal(written.status, 0, written.stderr);
+  assert.match(written.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
   const text = get(target('local-reviewer'));
   assert.equal(text.startsWith(`---\n${GENERATED_MARKER}\n`), true);
   assert.match(text, /\nmode: subagent\n/);
@@ -70,8 +72,13 @@ test('sync writes a definition OpenCode loads, reports it up to date, and rewrit
   assert.equal((await run('sync', '--opencode', '--check')).status, 0);
 
   source('local-reviewer', { extra: ['tools: Read'], body: 'Review only the diff.' });
-  assert.equal((await run('sync', '--opencode', '--check')).status, 1);
-  assert.equal((await run('sync', '--opencode')).status, 0);
+  const drifted = await run('sync', '--opencode', '--check');
+  assert.equal(drifted.status, 1);
+  assert.match(drifted.stdout, /local-reviewer: out of sync \(\.opencode\/agents\/local-reviewer\.md\)/);
+  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would rewrite/);
+  const again = await run('sync', '--opencode');
+  assert.equal(again.status, 0);
+  assert.match(again.stdout, /local-reviewer: rewrote/);
   assert.match(get(target('local-reviewer')), /Review only the diff\./);
   assert.doesNotMatch(get(target('local-reviewer')), /"action":"grep"/);
 });

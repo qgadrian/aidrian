@@ -57,25 +57,34 @@ function remove(root, { id, target, current }) {
 // The roles a sync would write: an unregistered one, and one whose generated definition no longer matches its source.
 const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'].includes(role.state));
 
+// What a run says it did or would do to a role it writes, so a dry run never reads as a write and a check never reads
+// as either: a state alone for `--check`, and the file for the other two.
+function wording(values) {
+  if (values.check) return (role) => `${WORDS[role.state]} (${role.target})`;
+  const verb = values['dry-run'] ? ['would write', 'would rewrite'] : ['wrote', 'rewrote'];
+  return (role) => `${role.state === 'unregistered' ? verb[0] : verb[1]} ${role.target}`;
+}
+
 function sync(root, values) {
   const { stop, roles, removals } = registration(root);
   if (stop) throw new Error(stop);
   const refused = roles.filter((role) => role.state === 'refused');
   const updates = changed(roles);
-  for (const role of roles) console.log(report(role).join('\n'));
-  if (values.check || values['dry-run']) {
-    for (const { id, target } of removals) console.log(`${id}: ${values.check ? 'generated with no source left' : 'would remove'} (${target})`);
-    if (!updates.length && !removals.length && !refused.length) console.log('Project agents are up to date for OpenCode');
-    const drift = updates.length + removals.length + refused.length;
-    return (values.check && drift) || refused.length ? 1 : 0;
+  const writing = !values.check && !values['dry-run'];
+  const said = wording(values);
+  for (const role of roles) {
+    if (updates.includes(role) && writing) {
+      writeText({ root, file: role.target, current: role.current, text: role.text, read: () => reread(root, role.target) });
+    }
+    console.log([updates.includes(role) ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)].join('\n'));
   }
-  for (const role of updates) {
-    writeText({ root, file: role.target, current: role.current, text: role.text, read: () => reread(root, role.target) });
-    console.log(`${role.id}: wrote ${role.target}`);
+  for (const removal of removals) {
+    if (writing) remove(root, removal);
+    else console.log(`${removal.id}: ${values.check ? 'generated with no source left' : 'would remove'} (${removal.target})`);
   }
-  for (const removal of removals) remove(root, removal);
-  if (!updates.length && !removals.length) console.log('Project agents are up to date for OpenCode');
-  return refused.length ? 1 : 0;
+  if (!updates.length && !removals.length && !(values.check && refused.length)) console.log('Project agents are up to date for OpenCode');
+  const drift = updates.length + removals.length + refused.length;
+  return (values.check && drift) || refused.length ? 1 : 0;
 }
 
 function run(args) {

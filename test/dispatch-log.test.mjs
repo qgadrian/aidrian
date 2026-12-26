@@ -608,7 +608,14 @@ test('a marked handoff file not named for the agent is never written, nor sent b
     }
   }
 
-  // From a subfolder, a path relative to the project's root names the marked file too.
+  // However a report spells the path, the file's name tells it: from the folder that holds the state folder, or cut at a
+  // space, as the claim reader cuts one in a state folder with a space.
+  for (const report of [path.join(path.basename(state()), 'dispatch', names[0]), `/a folder/state/dispatch/${names[0]}`]) {
+    const spelled = await stop('spelled', [names[0]], report);
+    assert.deepEqual([spelled.status, spelled.stderr], [0, ''], report);
+    assert.deepEqual(row(), chat, report);
+  }
+  // From a subfolder, relative to the project's root.
   mkdirSync(path.join(dir, 'packages/app'), { recursive: true });
   const nested = await stop('nested', [names[0]], path.relative(dir, at(names[0])), false, path.join(dir, 'packages/app'));
   assert.deepEqual([nested.status, nested.stderr], [0, '']);

@@ -131,12 +131,19 @@ const readTools = new Set(['read', 'grep']);
 // is the path the tool was given, so both sides are resolved to absolute paths, the title against the
 // session's directory and each doc against the root the index numbered it from. Nothing is matched by
 // suffix, so a copy of the same doc in a nested checkout or a parent project is not this one's.
-function knowledgeRead(part, { docs = [], directory, root } = {}) {
+function knowledgeRead(part, directory, docs) {
   if (part.category !== 'files' || part.role !== 'tool' || !readTools.has(part.ref?.toolName)) return false;
   const { title } = part;
-  if (typeof title !== 'string' || !title || !directory || !root) return false;
-  const full = resolve(directory, title);
-  return docs.some(doc => resolve(root, doc) === full);
+  if (typeof title !== 'string' || !title) return false;
+  return docs.has(resolve(directory, title));
+}
+
+// The index's docs as absolute paths, resolved once for the whole reading rather than once a part:
+// a project of a few hundred docs and a session of a few hundred reads multiply.
+function knowledgePaths({ docs = [], directory, root } = {}) {
+  if (!directory || !root) return;
+  const resolved = docs.filter(doc => typeof doc === 'string' && doc).map(doc => resolve(root, doc));
+  return resolved.length ? new Set(resolved) : undefined;
 }
 
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
@@ -147,10 +154,11 @@ function bucketTokens(raw, index) {
   const counted = parts.filter(part => Number.isFinite(part?.tokens) && part.tokens > 0);
   // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
   if (!counted.length) return;
+  const docs = knowledgePaths(index);
   const tokens = new Map();
   let total = 0;
   for (const part of counted) {
-    const id = knowledgeRead(part, index) ? 'knowledge' : part.category;
+    const id = docs && knowledgeRead(part, index.directory, docs) ? 'knowledge' : part.category;
     tokens.set(id, (tokens.get(id) ?? 0) + part.tokens);
     total += part.tokens;
   }
@@ -159,7 +167,7 @@ function bucketTokens(raw, index) {
 
 // Share of the context in use that each group fills, from the experimental raw context reading. Its
 // parts are OpenCode's own estimate and add up to the estimate of the whole prompt, which the
-// measured prompt of the Context gauge does not match, so a row is a share of that estimate and never
+// last measured turn of the Context gauge does not match, so a row is a share of that estimate and never
 // of the model window: free space belongs to the window and is on the token line instead. `Other` is
 // the remainder, so the rows always account for the whole estimate. A group with nothing in the
 // context is left out. `index` is { docs, directory, root }: the project's knowledge docs, the

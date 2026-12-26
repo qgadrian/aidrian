@@ -1250,7 +1250,7 @@ instruction documents the host loads, never the docs a route or a search brought
 
 The rows divide OpenCode's own estimate of what currently fills the context and are never shares of
 the model window, so free space has no row: it is on the token line instead, which names it whenever
-the window is known. The `Context` row alone stays the measured prompt against that window, and the
+the window is known. The `Context` row alone stays the last measured turn against that window, and the
 two readings differ, so the rows do not add up to it.
 
 They are two readings of two different things, and both differ from the bucketed reading the cockpit
@@ -1267,8 +1267,8 @@ drops only the `Context` gauge, as the plain meter already drops its bar.
 Turn the breakdown on with `"contextDetail": true` alongside `binary`, or with **Detailed context
 breakdown** in **Aidrian: Configure cockpit**, which overrides that default in either direction.
 The rows come from OpenCode's experimental raw context reading, which indexes every part of the
-prompt rather than the largest few of each bucket, so a share counts whole and a file read can be
-matched against the knowledge index. It is taken for the session a view shows after each measured
+recorded context rather than the largest few items of each bucket, so a share counts whole and a file
+read can be matched against the knowledge index. It is taken for the session a view shows after each measured
 reply, without the verbatim text; a server that lacks or refuses it leaves the plain gauge alone. That
 reading counts every stored turn and applies no revert boundary, so a staged revert withdraws the
 rows: the gauge steps back to the reply before the boundary and the rows cannot follow it. While it

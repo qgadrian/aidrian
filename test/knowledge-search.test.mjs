@@ -122,6 +122,13 @@ test('index prints every doc as path, comma-separated tags, and summary', () => 
   const index = JSON.parse(asJson.stdout);
   assert.equal(index.root, EXAMPLE);
   assert.deepEqual(index.docs, rows.map((row) => row[0]));
+
+  // The root is the project's, not the folder the command was pointed at: asked about a subfolder,
+  // from outside the project, it still names the root its paths are numbered from.
+  // process-proof: only the command itself resolves the project above the folder it was given.
+  const below = run(['index', '--json', '--project', path.join(EXAMPLE, 'docs')], ROOT);
+  assert.equal(below.status, 0, below.stderr);
+  assert.deepEqual(JSON.parse(below.stdout), index);
 });
 
 test('init and check count one doc and one bucket in the singular', (t) => {

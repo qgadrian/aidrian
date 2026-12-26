@@ -155,7 +155,7 @@ const reading = {
     part('codemode', 400, 'execute', 'execute'),
     part('mcp', 1000, 'mcp-guidance'), part('cm_catalog', 800, 'Tool definitions (12)'),
     part('baseline', 600, 'Model system prompt'), part('agents_local', 1000, '/p/AGENTS.md'),
-    part('agents', 700, 'Run WORKER', 'subagent'), part('agents_global', 1000, '/home/p/CLAUDE.md'),
+    part('agents', 700, 'Run WORKER', 'subagent'), part('agents_global', 1000, '/global/CLAUDE.md'),
     part('chat', 600, 'Make some changes'), part('reasoning', 100, 'Encrypted thinking'),
     part('notices', 100, 'notice'), part('a_later_release', 100, 'something new'),
   ],

@@ -647,8 +647,20 @@ The run's ledger keeps such an issue as parked, so issues that wait on it stay s
 
 ### Limits
 
-- Name every check that matters in `requiredChecks`. An unnamed check that starts only once a pull request is ready is not waited for.
-- A required check that runs only on ready pull requests keeps the caller's ready step from passing, so auto-merge will not fire for it.
+- Two residual cases sit in the verdict, and both are about a check no entry names.
+  A check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it: a named entry
+  with no row pends, which also keeps the caller's ready step from passing, while a check nothing names and nothing
+  reports is absent from the verdict altogether.
+  And while `conditionalChecks` is empty, any check no entry names may report `SKIPPED` or `NEUTRAL` and still read as
+  ready; name in `conditionalChecks` every check that may skip, and every other skip is unexpected and fails instead.
+  Every other row the forge reported is judged, named or not: a non-terminal row pends, and a row that is not `SUCCESS` fails.
+- Nothing reads the workflow files to judge whether the names cover what runs, and no reading of the contexts a forge
+  reported on past heads can establish that a list is complete, only that a context went unnamed.
+  What `aidrian pr auto-merge --check` states about the lists is their shape, from the configuration alone: that the
+  default branch names `requiredChecks` at all, and that the working copy's three lists match the default branch's.
+  <!-- aidrian:decision id=automerge-check-residuals status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=none -->
+  <!-- aidrian:decision-old id=automerge-check-residuals text="- Name every check that matters in `requiredChecks`. An unnamed check that starts only once a pull request is ready is not waited for.\n- A required check that runs only on ready pull requests keeps the caller's ready step from passing, so auto-merge will not fire for it." -->
+  <!-- aidrian:decision-new id=automerge-check-residuals text="- Two residual cases sit in the verdict, and both are about a check no entry names.\n  A check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it: a named entry\n  with no row pends, which also keeps the caller's ready step from passing, while a check nothing names and nothing\n  reports is absent from the verdict altogether.\n  And while `conditionalChecks` is empty, any check no entry names may report `SKIPPED` or `NEUTRAL` and still read as\n  ready; name in `conditionalChecks` every check that may skip, and every other skip is unexpected and fails instead.\n  Every other row the forge reported is judged, named or not: a non-terminal row pends, and a row that is not `SUCCESS` fails.\n- Nothing reads the workflow files to judge whether the names cover what runs, and no reading of the contexts a forge\n  reported on past heads can establish that a list is complete, only that a context went unnamed.\n  What `aidrian pr auto-merge --check` states about the lists is their shape, from the configuration alone: that the\n  default branch names `requiredChecks` at all, and that the working copy's three lists match the default branch's." -->
 - `deleteBranch` conflicts with a merge queue.
 - The `paths` list is fixed: in a project folder that `.aidrian.json` moves elsewhere, it refuses only the `config.json` the gate reads,
   not the knowledge beside it.

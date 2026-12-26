@@ -12,6 +12,7 @@ import { nameMatches } from '../plugins/aidrian/lib/agent-gates.mjs';
 import { expandTracker, TRACKERS } from '../plugins/aidrian/lib/trackers/index.mjs';
 import { fold } from '../plugins/aidrian/lib/lesson-inbox.mjs';
 import { bodyHash, judgeTrackerWrite, readsByName, readTrackerValue, runCallKind, runWriteRefusal, trackerOfEndpoint, trackerOfTool, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
 const MODULE = path.join(PLUGIN, 'lib/tracker-guard.mjs');
@@ -664,7 +665,7 @@ test('a session whose record cannot be saved skips the no-read rule and keeps th
   assert.match((await write({ id: 'OTHER-1' })).stderr, /tracker\.team\.key/);
 });
 
-test('a record folder that exists but is read-only skips the no-read rule and keeps the others', { skip: process.getuid?.() === 0 }, async (t) => {
+test('a record folder that exists but is read-only skips the no-read rule and keeps the others', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user` }, async (t) => {
   const { file, write } = project(t);
   const folder = path.dirname(file());
   mkdirSync(folder, { recursive: true });

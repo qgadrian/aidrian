@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { withHome } from '../scripts/opencode-attended-proof.mjs';
 import { concurrentTerminal, terminal, verify, verifyConcurrent } from '../scripts/opencode-running-agents-proof.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const agent = (title, extra = {}) => ({ title, status: 'running', owned: true,
   model: 'localprobe/probe', variant: null, ...extra });
@@ -51,9 +52,9 @@ test('requires the held child, completed delivery and both final idle events', (
 });
 
 test('only the exact cockpit heading and marked child title release the child',
-  { skip: process.platform !== 'darwin' }, async t => {
+  { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, async t => {
     if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0)
-      return t.skip('Requires python3 with termios.tcsetwinsize');
+      return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
     for (const [row, rendered] of [
       ['Running agents · 1 ◐ Run WORKER', true],
       ['Running agents · 1 Run WORKER', false],
@@ -73,10 +74,10 @@ test('only the exact cockpit heading and marked child title release the child',
   });
 
 test('only the exact two-agent heading with both child titles releases the first child',
-  { skip: process.platform !== 'darwin' }, async t => {
+  { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, async t => {
     // process-proof: this build of python3 must sit the forked terminal at the driver's own window size.
     if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0)
-      return t.skip('Requires python3 with termios.tcsetwinsize');
+      return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
     for (const [row, released] of [
       ['Running agents · 2 ◐ Run ALPHA ◐ Run BETA', true],
       ['Running agents · 2 ◐ Run ALPHA', false],

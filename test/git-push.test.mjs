@@ -9,6 +9,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { PUSH_WINDOW_MS, pushedRefs } from '../plugins/aidrian/lib/git-push.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-git-push-')));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -38,7 +39,7 @@ test('a ref counts only when its log`s last line is a push within the window', (
   assert.deepEqual(pushedRefs(common, HEAD, NOW), ['origin/feat/new']);
 });
 
-test('a symlinked log is never read', { skip: process.platform === 'win32' }, () => {
+test('a symlinked log is never read', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}symlinks` }, () => {
   const common = path.join(ROOT, 'symlink');
   const real = path.join(ROOT, 'elsewhere.log');
   writeFileSync(real, entry(NOW));

@@ -25,6 +25,7 @@ import { trackerWarnings, unreadWarnings, unwatchedLine } from '../plugins/aidri
 import { judgeTrackerWrite, readTrackerValue, serverPrefix, unlistedTool } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from '../plugins/aidrian/lib/trackers/index.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import fakeHost from './fixtures/adapters/fake-host.mjs';
 import fakePerCall from './fixtures/adapters/fake-per-call-tracker.mjs';
 import fakeTracker from './fixtures/adapters/fake-tracker.mjs';
@@ -1117,7 +1118,7 @@ function outputIn(fixture, printed) {
   return copy;
 }
 
-test('each host`s PostToolUse Bash payload of aidrian worktree new files a links row under the payload`s session', { skip: process.platform === 'win32' }, () => {
+test('each host`s PostToolUse Bash payload of aidrian worktree new files a links row under the payload`s session', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-links-hosts-')));
   const state = path.join(root, 'state');
   const env = { PATH: process.env.PATH, HOME: root, XDG_STATE_HOME: state, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
@@ -1492,7 +1493,7 @@ process.stdout.write(JSON.stringify(pushPermission({ repository: ${JSON.stringif
   assert.equal(JSON.parse(ran.stdout).answer, 'denied', 'a glob that matches no shell tool leaves the denial');
 });
 
-test('Claude Code answers unknown at once for a named pipe at its user settings, alone or behind a symlink', { skip: process.platform === 'win32' }, (t) => {
+test('Claude Code answers unknown at once for a named pipe at its user settings, alone or behind a symlink', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes and symlinks` }, (t) => {
   for (const linked of [false, true]) {
     const config = claudeSettings(t, undefined);
     const pipe = path.join(config, linked ? 'pipe' : 'settings.json');
@@ -1506,7 +1507,7 @@ process.stdout.write(JSON.stringify(pushPermission({ repository: ${JSON.stringif
   }
 });
 
-test('Claude Code reads no mode, at once, from a named pipe in a transcript\'s place', { skip: process.platform === 'win32' }, (t) => {
+test('Claude Code reads no mode, at once, from a named pipe in a transcript\'s place', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
   const config = claudeSettings(t, trusting(['Trusted repo: github.com/acme/other']));
   const cwd = path.join(config, 'work');
   const transcripts = path.join(config, 'projects', cwd.replace(/[^A-Za-z0-9]/gu, '-'));
@@ -1520,7 +1521,7 @@ process.stdout.write(JSON.stringify(pushPermission(host, { repository: ${JSON.st
   assert.deepEqual([ran.status, ran.signal, ran.stdout], [0, null, '{"answer":"unknown"}']);
 });
 
-test('Claude Code follows a symlink to its user settings', { skip: process.platform === 'win32' }, (t) => {
+test('Claude Code follows a symlink to its user settings', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}symlinks` }, (t) => {
   const config = claudeSettings(t, undefined);
   const real = path.join(config, 'real.json');
   writeFileSync(real, JSON.stringify(trusting(['Trusted repo: github.com/acme/other'])));
@@ -1831,7 +1832,7 @@ test('Claude Code held is unknown, never false, for a session no row names while
   }
 });
 
-test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a claude on PATH', { skip: process.platform === 'win32' }, (t) => {
+test('Claude Code\'s adapter answers backgroundList and backgroundHeld through a claude on PATH', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, (t) => {
   const bin = mkdtempSync(path.join(tmpdir(), 'aidrian-bg-'));
   t.after(() => rmSync(bin, { recursive: true, force: true }));
   writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 1\n');

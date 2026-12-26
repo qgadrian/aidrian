@@ -34,6 +34,7 @@ import { markDriver, markPending, markUnattended, PENDING_AGE, readDriverMark, r
 import { signoffFolder } from '../plugins/aidrian/lib/review/signoff-store.mjs';
 import { drivesRun, droveRun } from '../plugins/aidrian/lib/run-driver.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { gitLog } from './git-call-log.mjs';
 import { hookCall } from './hook-call.mjs';
 import { DRIVER, fakeClaude, FIXTURE_TOKEN, ISSUES, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
@@ -390,7 +391,7 @@ test('every session is refused a tracker\'s merge and ready calls, attended incl
   }
 });
 
-test('a session whose marks cannot be read is held, and refused every tracker write', { skip: process.getuid?.() === 0 }, async (t) => {
+test('a session whose marks cannot be read is held, and refused every tracker write', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user` }, async (t) => {
   const fx = started(t);
   const marks = path.join(fx.env.XDG_STATE_HOME, 'aidrian', 'unattended');
   chmodSync(marks, 0o000);

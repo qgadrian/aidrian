@@ -9,6 +9,7 @@ import { checkGuards } from '../scripts/opencode-evidence.mjs';
 import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
 import { childPlan, verifyChild, verifyCombined, verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const script = 'hook-mcp-github.mjs';
 const namespaces = ['github', 'plugin_github'];
@@ -39,7 +40,7 @@ test('each GitHub matcher has a distinct live pair with sanitized identifiers', 
 
 for (const namespace of namespaces) {
   test(`${namespace}: the real GitHub hook refuses a pending merge and permits an ordinary comment`,
-    { skip: process.platform === 'win32' }, (t) => {
+    { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, (t) => {
       const root = mkdtempSync(path.join(tmpdir(), 'github-hook-'));
       t.after(() => rmSync(root, { recursive: true, force: true }));
       const cwd = path.join(root, 'checkout');

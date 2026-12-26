@@ -10,6 +10,7 @@ import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { checkoutRoots, isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { bashTargets, bashWrites, canonical, check, checkTool } from '../plugins/aidrian/lib/rules/main-checkout.mjs';
 import { holdsMainDenial } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -996,7 +997,7 @@ test('on a disk that folds case, a target spelled in another case than git\'s ro
   const { repo } = fixture(t);
   const upper = path.join(path.dirname(repo), path.basename(repo).toUpperCase(), 'SRC', 'app.js');
   if (!existsSync(upper)) {
-    t.skip('only a disk that folds case spells one folder two ways');
+    t.skip(`${SKIP_REQUIRES}a disk that folds letter case`);
     return;
   }
   assert.match(edit(upper, repo, 'Write') ?? '', /^Blocked: this writes 'src\/app\.js'/u, upper);

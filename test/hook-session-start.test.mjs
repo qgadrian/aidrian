@@ -17,6 +17,7 @@ import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { shellWord } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -438,7 +439,7 @@ function spendBudget(folder, left, filler = (count) => Buffer.alloc(count, 'x'))
 const MATCH = '---\nname: reviewer\neffort: medium\n---\n';
 
 test('a file the hook cannot open spends none of the byte budget, however large, so a later definition that fits is read', async (t) => {
-  if (process.getuid?.() === 0) return t.skip('root opens a file of mode 000');
+  if (process.getuid?.() === 0) return t.skip(`${SKIP_REQUIRES}a non-root user, since root opens a file of mode 000`);
   const project = attributedProject(t, ['effort']);
   const folder = path.join(project, '.claude/agents');
   const left = spendBudget(folder, 8_000);

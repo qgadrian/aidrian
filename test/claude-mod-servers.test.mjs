@@ -17,6 +17,7 @@ import {
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ID = 'mod-1';
@@ -494,7 +495,7 @@ test('a case alias of a folder inside the session`s folder is no PATH entry, and
   const env = layout();
   const upper = path.join(env.base, 'PROJECT');
   if (!existsSync(upper)) {
-    t.skip('the temporary folder is case-sensitive');
+    t.skip(`${SKIP_REQUIRES}a temporary folder that folds letter case`);
     return;
   }
   write(path.join(env.project, 'tools/node'));

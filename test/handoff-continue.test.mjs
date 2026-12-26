@@ -31,6 +31,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { HOSTS, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { continuation, planApprovedContext, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -444,7 +445,7 @@ test('the gate takes only a regular brief right inside the handoffs folder, name
 test('a brief whose parent path is spelled in another letter case is stamped and armed on a disk that folds case', (t) => {
   const setting = setup(t);
   const spelled = path.join(setting.root, 'STATE', 'handoffs', path.basename(setting.file));
-  if (!existsSync(spelled)) return t.skip('this disk keeps letter case apart');
+  if (!existsSync(spelled)) return t.skip(`${SKIP_REQUIRES}a disk that folds letter case`);
   assert.ok(stampChecked(setting.store, spelled, SHA), 'the stamp is recorded');
   passCheck(setting, spelled);
   const result = gate(setting, { brief: spelled });
@@ -577,7 +578,7 @@ test('a store behind a symlink is refused: a linked .continue, or a handoffs fol
   assert.match(openStore(state, { checkouts: [setting.dir], maxChain: 3 }).refused, /is inside the checkout/u);
 });
 
-test('a store whose folder every user may write, or another user owns, is refused; a marker or brief of another user is never read', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'no user ids, or root owns anything' }, (t) => {
+test('a store whose folder every user may write, or another user owns, is refused; a marker or brief of another user is never read', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
   const setting = setup(t);
   const uid = process.getuid();
   mkdirSync(storePath(setting.state), { recursive: true });
@@ -609,7 +610,7 @@ test('a store whose folder every user may write, or another user owns, is refuse
 });
 
 // On Windows Node reports every writable folder with the other-write bit, and the process has no user id.
-test('a store opened with no user id is never refused for the mode of its folders', { skip: process.platform === 'win32' && 'chmod sets no other-write bit here' }, (t) => {
+test('a store opened with no user id is never refused for the mode of its folders', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX file modes, since chmod sets no other-write bit here` }, (t) => {
   const setting = setup(t);
   mkdirSync(storePath(setting.state), { recursive: true });
   for (const dir of [setting.state, setting.handoffs, storePath(setting.state)]) chmodSync(dir, 0o777);
@@ -618,7 +619,7 @@ test('a store opened with no user id is never refused for the mode of its folder
   assert.ok(arm(store, marker(setting)), 'the store keeps its markers');
 });
 
-test('a store spelled in another letter case is still inside its checkout', { skip: !['darwin', 'win32'].includes(process.platform) && 'the disk does not fold case' }, (t) => {
+test('a store spelled in another letter case is still inside its checkout', { skip: !['darwin', 'win32'].includes(process.platform) && `${SKIP_REQUIRES}a disk that folds letter case` }, (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const checkout = path.join(root, 'CaseRepo');
@@ -639,7 +640,7 @@ test('the sweep deletes only the file names the store writes', (t) => {
   assert.deepEqual(readdirSync(store.dir).sort(), [...foreign, '.launch-claims.lock.1', '.launch-claims.lock.1.released'].sort());
 });
 
-test('a store the disk will not write exits 2 with the error code, not a stack trace', { skip: process.getuid?.() === 0 && 'root writes anywhere' }, (t) => {
+test('a store the disk will not write exits 2 with the error code, not a stack trace', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user, since root writes anywhere` }, (t) => {
   const setting = setup(t);
   passCheck(setting);
   chmodSync(setting.store.dir, 0o500);

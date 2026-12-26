@@ -24,6 +24,7 @@ import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone
 import { markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { runFixture } from './project-start-fixture.mjs';
 import { check, checkMcp, UNREAD_REASON } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
 
@@ -1104,7 +1105,7 @@ test('a project run counts the pull requests it merged on a verdict: at WAIVED_M
 // a repository-relative state.dir, read in the clone, names a folder beside the clone that holds no ledger.
 test('the waiver gate of a confined issue session reads its run\'s ledger beside its attempt, under a relative state.dir', async (t) => {
   if (process.getuid?.() === 0) {
-    t.skip('root reads a folder whatever its mode');
+    t.skip(`${SKIP_REQUIRES}a non-root user, since root reads a folder whatever its mode`);
     return;
   }
   // The team's committed state.dir is relative: in the main checkout it names the run's state folder.

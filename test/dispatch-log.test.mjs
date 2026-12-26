@@ -18,6 +18,7 @@ import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { endedSessions } from '../plugins/aidrian/lib/jsonl.mjs';
 import { rowCostUsd } from '../plugins/aidrian/lib/model-prices.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 import { commandCall } from './command-call.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -850,7 +851,7 @@ test('telemetry.docReads false: stop and session rows record docs_read null, and
   assert.deepEqual(rows.map((row) => [row.event, row.docs_read, row.tokens?.input ?? row.tokens_by_model['claude-opus-5-5'].input]), [['stop', null, 10], ['session', null, 10]]);
 });
 
-test('the session-end hook exits while its worker still reads the transcript, and the row lands once the worker finishes', { skip: process.platform === 'win32' }, async (t) => {
+test('the session-end hook exits while its worker still reads the transcript, and the row lands once the worker finishes', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` }, async (t) => {
   const { base, dir, log, hookProcess, logged } = project(t);
   // A FIFO the test has not written yet: reading it blocks until the test writes, however fast the machine parses.
   // Before the worker, the hook read the transcript itself, so it could not exit before the test wrote it.

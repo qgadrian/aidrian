@@ -36,6 +36,7 @@ import { projectCommandDenial } from '../plugins/aidrian/lib/project-run-guard.m
 import { ATTEMPT_ENV, REGISTRY_NAMES, registryHosts } from '../plugins/aidrian/lib/project-registries.mjs';
 import { SHELL_VARS as START_SHELL_VARS } from '../plugins/aidrian/lib/project-start.mjs';
 import { markFolder, markFolders, markPending, markUnattended, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { hookCall } from './hook-call.mjs';
 import { fakeClaude, OTHER, OWN_PLUGIN, passVerdict, runFixture, STARTED } from './project-start-fixture.mjs';
 
@@ -308,7 +309,7 @@ test('a connection the listener notes only after the verdict is read still fails
   assert.match(sentinelHits({ folder: at.folder, host: '127.0.0.1', port: 9 }).problem, /the start's own connection .* failed/u, 'a closed port');
 });
 
-test('a probe file there already counts as a write that landed', { skip: process.getuid?.() === 0 }, async (t) => {
+test('a probe file there already counts as a write that landed', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user` }, async (t) => {
   const at = attempt(t);
   const made = plan(at);
   offline(at, made);
@@ -571,7 +572,7 @@ test('the agent gate hook, run as the host runs it, refuses a marked session eve
   assert.equal(markUnattended('other-session', { root: at.root, cwd: at.work, env: at.env, tags: { project: 'launch', issue: 'ENG-1', confine: 'yes' } }), null, 'a tag of another shape');
 });
 
-test('a FIFO or a link at a hook`s counter neither stalls a refusal past the hook`s time nor leads its write elsewhere', { skip: process.platform === 'win32' }, (t) => {
+test('a FIFO or a link at a hook`s counter neither stalls a refusal past the hook`s time nor leads its write elsewhere', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
   const at = attempt(t);
   plan(at);
   assert.ok(markUnattended(SESSION, { root: at.root, cwd: at.work, env: at.env, tags: { project: 'launch', issue: 'ENG-1', confine: true } }));
@@ -719,7 +720,7 @@ test('a start whose proof cannot be prepared refuses, leaves no attempt folder, 
   assert.deepEqual(fx.claude.starts(), []);
 });
 
-test('a passed proof the start cannot file in the session`s mark holds no session', { skip: process.getuid?.() === 0 }, (t) => {
+test('a passed proof the start cannot file in the session`s mark holds no session', { skip: process.getuid?.() === 0 && `${SKIP_REQUIRES}a non-root user` }, (t) => {
   const fx = runFixture(t);
   const claude = fakeClaude({ dir: fx.dir, env: fx.env, confine: null });
   const folder = markFolder(fx.env);
@@ -889,7 +890,7 @@ test('the organization`s rule that only managed permission rules count halts a s
   assert.deepEqual(managedPlists('alice'), ['/Library/Managed Preferences/com.anthropic.claudecode.plist', '/Library/Managed Preferences/alice/com.anthropic.claudecode.plist']);
 });
 
-test('a JSON read under a folder a session may write never waits on a FIFO swapped in for the file', { skip: process.platform === 'win32' }, async (t) => {
+test('a JSON read under a folder a session may write never waits on a FIFO swapped in for the file', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, async (t) => {
   // The helper that swaps the files spins until it is stopped: the body stops it and waits for its exit before it
   // returns, and a hook registered before the removal does so too when the body throws first, so no removal races it.
   let toggler = null;
@@ -930,7 +931,7 @@ test('a JSON read under a folder a session may write never waits on a FIFO swapp
   assert.equal(hung, 0);
 });
 
-test('the session-length and tracker-refusal markers live in the counts folder, and a FIFO or a link there stalls and leads nothing', { skip: process.platform === 'win32' }, (t) => {
+test('the session-length and tracker-refusal markers live in the counts folder, and a FIFO or a link there stalls and leads nothing', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-markers-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = { XDG_STATE_HOME: path.join(root, 'state') };
@@ -1061,11 +1062,11 @@ test('a file-tool read of a file beside a store, through a linked folder above b
 function roundingPair(first, second) {
   try {
     const [a, b] = [first, second].map((file) => statSync(file, { bigint: true }));
-    if (a.dev === b.dev && a.ino === b.ino) return { skip: `${first} and ${second} are one file here` };
-    if (Number(a.dev) !== Number(b.dev) || Number(a.ino) !== Number(b.ino)) return { skip: `${first}'s and ${second}'s identities do not round alike here` };
+    if (a.dev === b.dev && a.ino === b.ino) return { skip: `${SKIP_REQUIRES}two files with identities of their own` };
+    if (Number(a.dev) !== Number(b.dev) || Number(a.ino) !== Number(b.ino)) return { skip: `${SKIP_REQUIRES}two files whose identities round alike` };
     return { skip: false };
   } catch {
-    return { skip: `no ${first} or ${second} here` };
+    return { skip: `${SKIP_REQUIRES}the two files it compares` };
   }
 }
 
@@ -1079,11 +1080,11 @@ test('a file-tool read matches a store by its exact inode, so a file whose inode
 });
 
 // On macOS, the Data volume's own path to a folder is the same folder as its standard path, with another real path.
-test('a file-tool read of a store through the macOS Data volume`s path to it reaches that store', { skip: process.platform !== 'darwin' }, (t) => {
+test('a file-tool read of a store through the macOS Data volume`s path to it reaches that store', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, (t) => {
   const at = attempt(t);
   plan(at);
   const alias = (file) => `/System/Volumes/Data${file}`;
-  if (!existsSync(alias(at.home)) || realpathSync.native(alias(at.home)) === at.home) return t.skip('no Data volume path to the temporary folder');
+  if (!existsSync(alias(at.home)) || realpathSync.native(alias(at.home)) === at.home) return t.skip(`${SKIP_REQUIRES}a Data volume path to the temporary folder`);
   const mark = { root: at.root, cwd: at.work, project: 'launch', issue: 'ENG-1', confine: 'passed' };
   const call = (tool, input) => confineDenial({ session_id: SESSION, tool_name: tool, tool_input: input, cwd: at.work }, { mark, env: {} });
   for (const [tool, input] of [['Read', { file_path: alias(at.secret) }], ['Read', { file_path: alias(path.join(at.keys, 'id_test')) }], ['Grep', { pattern: 'x', path: alias(at.keys) }],
@@ -1102,11 +1103,11 @@ test('a file-tool read of a store through the macOS Data volume`s path to it rea
 // system volume's, and /System/Volumes/Data/usr/share another folder. A store's Data volume path counts only when it
 // is the store itself, by its exact identity; else the reason the test below cannot run here.
 function unrelatedDataPath(store) {
-  if (process.platform !== 'darwin') return { skip: 'macOS only: no Data volume elsewhere' };
+  if (process.platform !== 'darwin') return { skip: `${SKIP_REQUIRES}macOS` };
   const data = `/System/Volumes/Data${store}`;
   const [a, b] = [identity(store), identity(data)];
-  if (!a || !b) return { skip: `no ${store} or ${data} here` };
-  return a === b ? { skip: `${data} is ${store} itself here` } : { skip: false };
+  if (!a || !b) return { skip: `${SKIP_REQUIRES}the folder it compares and its Data volume path` };
+  return a === b ? { skip: `${SKIP_REQUIRES}a Data volume path that is another folder` } : { skip: false };
 }
 
 test('a file-tool read of a folder at a store`s Data volume path that is another folder is no store', unrelatedDataPath('/usr/share'), (t) => {

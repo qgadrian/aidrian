@@ -15,10 +15,12 @@ import {
   appendLedger, changesSummary, isChangeRow, LEDGER_MAX_BYTES, MAX_REFS, readLedger, resolveChanges, sessionRefs, SUMMARY_BUDGET,
 } from '../plugins/aidrian/lib/session-prs.mjs';
 import { readSessionTail, sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const ROOT = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-session-prs-')));
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 const POSIX = process.platform !== 'win32';
+const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes and links`;
 const STATE = path.join(ROOT, 'state');
 mkdirSync(STATE, { mode: 0o700 });
 let sessions = 0;
@@ -32,7 +34,7 @@ const row = (fields, minute = 0) => ({
 });
 const lines = (rows) => rows.map((each) => `${JSON.stringify(each)}\n`).join('');
 
-test('readLedger reads the last 256 KB: a cut first line and a line still being written are dropped', { skip: !POSIX }, () => {
+test('readLedger reads the last 256 KB: a cut first line and a line still being written are dropped', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   assert.deepEqual(readLedger(folder), [], 'no ledger yet: no rows');
   const file = path.join(folder, 'prs.jsonl');
@@ -53,7 +55,7 @@ test('readLedger reads the last 256 KB: a cut first line and a line still being 
   assert.deepEqual(readLedger(folder).map((each) => each.branch), ['a', 'b'], 'a line that is no row object is skipped');
 });
 
-test('readSessionTail says the tail starts a line when the byte before it is a line feed', { skip: !POSIX }, () => {
+test('readSessionTail says the tail starts a line when the byte before it is a line feed', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   writeFileSync(path.join(folder, 'prs.jsonl'), 'abc\ndef\n', { mode: 0o600 });
   assert.deepEqual(readSessionTail(folder, 'prs.jsonl', { maxBytes: 4 }), { text: 'def\n', cut: false });
@@ -62,7 +64,7 @@ test('readSessionTail says the tail starts a line when the byte before it is a l
   assert.equal(readSessionTail(folder, 'usage.json', { maxBytes: 100 }), null, 'only the ledger');
 });
 
-test('readLedger refuses a named pipe, a symlink, a hard link, and a file others may read, without waiting', { skip: !POSIX }, () => {
+test('readLedger refuses a named pipe, a symlink, a hard link, and a file others may read, without waiting', { skip: WITHOUT_POSIX }, () => {
   const other = path.join(ROOT, 'elsewhere.jsonl');
   writeFileSync(other, lines([row({ branch: 'x' })]), { mode: 0o600 });
   const cases = {
@@ -80,7 +82,7 @@ test('readLedger refuses a named pipe, a symlink, a hard link, and a file others
   }
 });
 
-test('sessionRefs dedupes by repository and number, else by repository and branch, and orders by latest activity', { skip: !POSIX }, () => {
+test('sessionRefs dedupes by repository and number, else by repository and branch, and orders by latest activity', { skip: WITHOUT_POSIX }, () => {
   // Rows as the writer writes them: each goes through appendLedger, which takes it, and comes back through readLedger.
   const folder = folderOf();
   const other = path.join(ROOT, 'other');
@@ -103,7 +105,7 @@ test('sessionRefs dedupes by repository and number, else by repository and branc
   assert.deepEqual(unsupported, []);
 });
 
-test('a pull request acted on again is written with its new time, so it stays shown as newer ones come; a repeat within a minute adds no row', { skip: !POSIX }, () => {
+test('a pull request acted on again is written with its new time, so it stays shown as newer ones come; a repeat within a minute adds no row', { skip: WITHOUT_POSIX }, () => {
   const folder = folderOf();
   const touch = (number, minute) => appendLedger(folder, [row({ kind: 'touched', number }, minute)]);
   assert.equal(touch(1, 0), true);

@@ -1499,13 +1499,16 @@ test('a Linear write under a name a host ran together is judged under every verb
   }
 });
 
-test('Linear\'s authenticate asks for no lesson and is still a write to a project run\'s sessions', () => {
-  // `authenticate` changes the connection's authentication state and reads no workspace, so the run rule must keep
-  // refusing it, while the lesson that only asks for a list entry stays quiet.
+test('Linear\'s unnoted tools ask for no lesson and are still writes to a project run\'s sessions', () => {
+  // `authenticate` changes the connection's authentication state and reads no workspace, and nothing but its name says
+  // `RetrieveEntities` only reads, so the run rule must keep refusing both, while the lesson that only asks for a list
+  // entry stays quiet. Only the workspace read, which the adapter names, reads to those sessions.
   const call = (short) => runCallKind({ tool: `mcp__linear__${short}`, input: {}, strict: true })?.write ?? false;
-  assert.equal(call('authenticate'), true, 'authenticate is no read to the run rule');
-  assert.equal(unlistedTool(linearTracker(), 'mcp__linear__authenticate'), false, 'and it asks for no lesson');
-  for (const short of ['GetWorkspace', 'getworkspace', 'get_workspace', 'RetrieveEntities']) {
+  for (const short of ['authenticate', 'RetrieveEntities']) {
+    assert.equal(call(short), true, `${short} is no read to the run rule`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short} asks for no lesson`);
+  }
+  for (const short of ['GetWorkspace', 'getworkspace', 'get_workspace']) {
     assert.equal(call(short), false, `${short} reads`);
   }
 });

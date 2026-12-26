@@ -77,9 +77,12 @@ export default {
     { tool: 'ManagePullRequestAutopilot', field: 'action', values: ['engage', 'updateScopes'], unless: { field: 'scopes', only: ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers'] } },
   ],
   // Tools that only read, under a name the guard's first-word check does not know. Each matches in any case, so
-  // `extract_images` covers `ExtractImages` too.
-  readVerbs: ['extract_images', 'RetrieveEntities'],
-  // Tools that ask for no unlisted-tool lesson without being a read: `authenticate` connects the server, so it writes
-  // nothing to the workspace and reads none either. Every rule that enforces one still counts it a write.
-  unnotedVerbs: ['authenticate'],
+  // `extract_images` covers `ExtractImages` too. A tool here a project run's sessions may call, so a tool that is no
+  // verified read belongs in `unnotedVerbs` instead.
+  readVerbs: ['extract_images'],
+  // Tools that ask for no unlisted-tool lesson without counting as a read: `authenticate` connects the server, so it
+  // writes nothing to the workspace and reads none either, and nothing but its name says `RetrieveEntities` only reads,
+  // which no call has confirmed. Every rule that enforces one still counts both a write, and a run's sessions are
+  // refused them, as they are refused every other read of such a connection until the run block names its tools.
+  unnotedVerbs: ['authenticate', 'RetrieveEntities'],
 };

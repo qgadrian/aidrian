@@ -2799,10 +2799,12 @@ spelled in either case, so `ListIssues` reads as `list_issues` does. The word mu
 `GetPullRequestDiff` reads and `getaway` does not.
 That has two limits. A write tool named that way, such as `get_or_create_item`, is not noted
 (the [project run rule](#project-run) reads names stricter, and by a lower-case first word only).
-A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images` and `RetrieveEntities`.
-`unnotedVerbs` ends the lesson for a call that is no read either, such as Linear's `authenticate`, which connects the
-server and neither reads nor writes the workspace: only this note reads that list, so such a call stays a write to the
-[project run rule](#project-run) and to every other rule that enforces one. A tool that reads belongs in `readVerbs`.
+A read tool named otherwise is noted, unless `readVerbs` lists it; for Linear that is `extract_images`.
+`unnotedVerbs` ends the lesson for a call this project does not count a read: Linear lists `authenticate`, which connects
+the server and neither reads nor writes the workspace, and `RetrieveEntities`, which no call has confirmed only reads.
+Only this note reads that list, so such a call stays a write to the [project run rule](#project-run) and to every other
+rule that enforces one, where a tool in `readVerbs` is a read a run's sessions may call. So a tool whose reading is not
+established goes here, not there.
 A host that runs a name's words together, as Codex's app connector does, leaves `listissues` with no first word to read,
 so such a read is noted until `readVerbs` or a list names it whole.
 Rejecting a lesson ends it, since the same tool never reopens it.

@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { ShutdownUnconfirmed, withHome } from '../scripts/opencode-attended-proof.mjs';
 import { estimateTerminal, historyFailure, TerminalFailure, verifyCounters, watchRequests } from '../scripts/opencode-tui-history-proof.mjs';
 import { verify } from '../scripts/opencode-live-history-proof.mjs';
@@ -56,9 +57,9 @@ test('even title and unclassified requests fail the trial after history persiste
   }
 });
 
-test('estimate trial gates keyboard input and requires the rendered counts', { skip: process.platform !== 'darwin' }, async t => {
+test('estimate trial gates keyboard input and requires the rendered counts', { skip: process.platform !== 'darwin' && `${SKIP_REQUIRES}macOS` }, async t => {
   if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0) {
-    return t.skip('Requires python3 with termios.tcsetwinsize');
+    return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
   }
   const stub = String.raw`
 import os, select, time, tty
@@ -118,7 +119,7 @@ for label, marker in zip(labels, markers):
     wrong = screen.replace(label, label + (b"1" if label.endswith(b" 0") else b"0"))
     assert [m for m in markers if not m.search(wrong)] == [marker], wrong
 `], { encoding: 'utf8' });
-  if (result.error?.code === 'ENOENT') return t.skip('Requires python3 to check the terminal markers');
+  if (result.error?.code === 'ENOENT') return t.skip(`${SKIP_REQUIRES}python3 to check the terminal markers`);
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });

@@ -203,14 +203,29 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
   assert.equal(only([part('files', 10, doc, 'read')], docs), 10, 'the read this is measured against');
   assert.equal(only([part('files', 10, doc, 'edit')], docs), undefined, 'an edit is no read of the doc');
   assert.equal(only([part('files', 10, doc, 'write')], docs), undefined);
+  assert.equal(only([part('files', 10, doc, 'glob')], docs), undefined, 'a glob names a pattern, not a doc');
   assert.equal(only([part('files', 10, doc)], docs), undefined, 'nor is a part whose tool is unnamed');
   assert.equal(only([part('chat', 10, doc, 'read')], docs), undefined, 'nor a part of another category');
-  // An absolute path is this project's only inside the session's own directory.
-  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10);
-  assert.equal(only([part('files', 10, `/elsewhere/${doc}`, 'read')], docs), undefined);
-  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], { docs: paths }), undefined, 'with no directory, no anchor');
+
+  // The path is resolved against the session's directory, and the project root it leaves has to be
+  // that directory or an ancestor of it, which is where the knowledge index numbers its docs from.
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10, 'the project root itself');
+  assert.equal(only([part('files', 10, `/elsewhere/${doc}`, 'read')], docs), undefined, 'another tree');
+  assert.equal(only([part('files', 10, `/p/vendor/copy/${doc}`, 'read')], docs), undefined,
+    'a nested checkout of the same doc is another project\'s copy');
+  // A session opened in a subfolder of its project: the index still counts from the project root.
+  const nested = { docs: paths, directory: '/p/src' };
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], nested), 10);
+  assert.equal(only([part('files', 10, `../${doc}`, 'read')], nested), 10, 'and a path written from there');
+  assert.equal(only([part('files', 10, `./${doc}`, 'read')], { docs: paths, directory: '/p' }), 10);
+  // The session directory counts as a root too, since in all but a session opened below its project
+  // it is the root, and nothing in the reading names the root the index numbered its docs from.
+  assert.equal(only([part('files', 10, `/p/src/${doc}`, 'read')], nested), 10);
+  // With no directory to resolve against, only the index's own spelling can be matched.
+  assert.equal(only([part('files', 10, doc, 'read')], { docs: paths }), 10);
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], { docs: paths }), undefined);
   // A doc of a local source outside the project is listed by its absolute path and matched whole.
-  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')], { docs: ['/shared/rules.md'] }), 10);
+  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')], { docs: ['/shared/rules.md'], directory: '/p' }), 10);
 
   // A group with nothing in the context keeps no row, and a reading with no part at all has none.
   assert.deepEqual(contextBreakdown({ parts: [part('skills', 20_000, 'skill-guidance')] })

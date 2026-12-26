@@ -137,6 +137,9 @@ export default Plugin.define({
               <MeterRow label="Context" percent={total()!} width={width()} />
             </Show>
             <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
+            <Show when={rows().length && docs().unavailable}>
+              <text fg={context.theme.text.muted}>Project knowledge unread · counted in Work</text>
+            </Show>
             <Show when={usage()}>{value => <>
               <Show when={value().percent !== undefined && !rows().length}><Gauge percent={value().percent!} /></Show>
               <text fg={context.theme.text.muted}>{tokenLabel(value())}</text>
@@ -152,7 +155,7 @@ export default Plugin.define({
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
             <Show when={buckets().length}>
               <box flexDirection="column" marginTop={1}>
-                <text fg={context.theme.text.base}><b>Context sources</b></text>
+                <text fg={context.theme.text.base}><b>Context sources · recorded estimate</b></text>
                 <Show when={docs().unavailable}>
                   <text fg={context.theme.text.muted}>Project knowledge unread · counted as file reads</text>
                 </Show>

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { usage } from './profile-outcomes.mjs';
 
 function* replies(messages, boundary, stopAtCompaction = true) {
@@ -120,22 +121,30 @@ const bucketNames = {
   media: 'Media',
 };
 
-// The file tools whose part holds the text of the one file its title names. An edit, a write, or a
-// batch whose title names one path while its result carries several, is not a read of that doc and
-// stays in `Work`, as does a part whose tool the reading does not name at all.
-const readTools = new Set(['read', 'grep', 'glob']);
+// The file tools whose part names one file and carries that file's own text. An edit or a write of
+// an indexed doc is no read of it, a glob's title is a pattern and its result a list of names, and a
+// part whose tool the reading does not name could be anything: each of those stays in `Work`.
+const readTools = new Set(['read', 'grep']);
 
-// Whether a part is a project knowledge doc this session read. A file part's title is the path the
-// tool was given: inside the project it is relative to the project root, which is what the knowledge
-// index lists, and an absolute one has to be under the session's own directory before the doc is
-// matched at its end, so a file of that name in another tree is not counted as this project's.
+// Whether a part is a read of one of this project's knowledge docs. A file part's title is the path
+// the tool was given, so it is resolved against the session's directory and the doc matched at its
+// end, with the rest of the path having to be the session's own directory or an ancestor of it: the
+// knowledge index names its docs from the project root, which sits at or above that directory, while
+// a nested checkout or another tree below it is a different project's copy and not counted here.
 function knowledgeRead(part, docs, directory) {
   if (part.category !== 'files' || !readTools.has(part.ref?.toolName)) return false;
   const { title } = part;
   if (typeof title !== 'string' || !title) return false;
-  if (docs.includes(title)) return true;
-  if (!title.startsWith('/') || !directory) return false;
-  return title.startsWith(`${directory}/`) && docs.some(doc => title.endsWith(`/${doc}`));
+  // With nowhere to resolve a relative path against, only the index's own spelling can be matched.
+  if (!directory) return docs.includes(title);
+  const full = resolve(directory, title);
+  // A local source's doc is listed by its absolute path, wherever it lives.
+  if (docs.includes(full) || docs.includes(title)) return true;
+  return docs.some(doc => {
+    if (!full.endsWith(`/${doc}`)) return false;
+    const root = full.slice(0, -doc.length - 1);
+    return root === directory || directory.startsWith(`${root}/`);
+  });
 }
 
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own

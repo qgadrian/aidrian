@@ -2657,6 +2657,11 @@ What such a connection's own input schemas settle, read from the tool list of a 
 - **A project** comes as `{ id }` and nothing else, and that id is a UUID by the connection's own schema. So on such a
   connection `tracker.project.values`, which holds names, judges nothing that can arrive: the project rule holds for a
   connection that names a project, and is dormant on one that does not. It still refuses a name passed there.
+  A project that sets `project.values` would otherwise believe it has project confinement and have none, so the adapter
+  names that field in `unguardedRoutes` and `aidrian check` warns of it once, where the key is written. The warning is
+  about the field's shape, not the tool names: a connection whose project field takes a name is judged as the key says,
+  and one that later accepts a name or a slug there makes the rule live again with no change to the plugin.
+  The team rule is untouched either way, since `{ key }` is in that schema on every connection.
 - **An item named by UUID** is the rest: an update, a comment (`target: { type, id }`, a field no list of `tracker.team`
   holds), and every pull request call name their item by UUID only. The documented limit, a write by UUID to another team
   passes, therefore covers most writes on such a connection, and the workspace rule is what judges them. It is accepted,
@@ -3724,8 +3729,10 @@ the run sets a string; moves labels with delta operations, where the run has two
 statuses at all. So the adapter names those tools in `run.otherNames`, each with the tool of the run block it stands in
 for, and a run's session is refused each of them with that gap named — `CreateIssue is this connection's name for the
 run's save_issue, which it does not offer` — and told what to do instead, in `run.otherHint`. The refusal that says a
-call is not a write the run's tools make stays for every other tool, and would otherwise send the agent to a tool its
-connection does not have. Both refusals fail closed; neither lets a call through. The driver runs with the user's own servers, not
+call is not a write the run's tools make stays for every other tool, and carries that same hint beside the run's own
+tool names, so no refusal leaves a session retrying a tool its connection does not offer. The hint is added to those
+names and never swapped in for them: one call's name does not say which connection sent it, and a session that does
+have the run's tools still needs them named. Both refusals fail closed; neither lets a call through. The driver runs with the user's own servers, not
 `projectRun.mcpServers` alone, so it is held so on every server no adapter maps that `projectRun.nonTrackerServers`
 does not name. `aidrian project preflight` notes each such server. When the base branch's config cannot be read, or the mark names no
 project, which servers reach a tracker cannot be told, so both are refused that on every server no adapter maps; a held

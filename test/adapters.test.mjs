@@ -780,6 +780,34 @@ test('the tracker reference reads tracker.provider before a key routes to Linear
   assert.ok(text.indexOf('tracker.provider') < text.indexOf('`ABC-123` or a `linear.app` URL is Linear'));
 });
 
+// The medium finding of the #1300 review: `tracker.project.values` holds names, and a connection whose live schema
+// takes a project only as a UUID can carry no name there, so the rule judges nothing that can arrive and a write lands
+// in any project of the workspace. Recording it in docs/config.md was right; the signal where a project configures the
+// key was what was missing, and `unguardedRoutes` is the place `aidrian check` already reads.
+test('Linear tells a project that its project list cannot fire where a connection names a project by UUID alone', () => {
+  const [linear] = TRACKERS;
+  const tracker = expandTracker({ enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'A' }, project: { values: ['Launch'] } }, linear);
+  const warnings = trackerWarnings(tracker, { env: {}, hosts: [] });
+  const line = warnings.find((each) => each.includes('passes unchecked'));
+  assert.match(line ?? '', /on Linear, a write through the project field of a connection that names a project by UUID alone passes unchecked/u);
+  assert.match(line ?? '', /tracker\.project\.values holds project names/u);
+  // Worded for the shape, not for the tracker: the same adapter serves a connection whose project field does take a
+  // name, where the rule works, so a schema that later accepts one makes it live again with no code change.
+  assert.match(line ?? '', /Where that field takes a name, the rule holds as the key says/u);
+  assert.doesNotMatch(line ?? '', /PascalCase/u, 'the shape is the field\'s, not one spelling of the tool names');
+  // The team rule is not swept up with it: `{ key }` is in that schema, so the team list still does real work.
+  assert.doesNotMatch(warnings.join('\n'), /team field/u);
+  assert.deepEqual(trackerWarnings({ ...tracker, enabled: false }, { env: {}, hosts: [] }), [], 'silent while the guard is off');
+});
+
+test('the tracker reference says its tool names come from the adapter and that a connection may spell them another way', () => {
+  // A session reads that table before it calls anything, so on the other spelling it is sent to tools that do not exist
+  // and learns otherwise only from the host's error. The guard's refusal names the gap, but only after the call.
+  const text = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/knowledge/references/tracker.md'), 'utf8');
+  assert.match(text, /spells its tools another way/u);
+  assert.ok(text.indexOf('spells its tools another way') < text.indexOf('| Step |'), 'said before the table it picks a tool from');
+});
+
 test('Linear\'s key keeps its read and its hint', () => {
   const [linear] = TRACKERS;
   const value = expandTracker({ enabled: true, workspace: { expect: 'https://linear.app/acme' }, team: { key: 'A' } }, linear);

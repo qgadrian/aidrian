@@ -19,6 +19,11 @@ In a project run, the guard holds an issue's session to its own issue, and the d
 whatever `tracker.enabled` says. No session merges or marks a pull request ready through a tracker's tool: use `gh pr merge`
 and `gh pr ready`.
 
+The Linear tool names below are the ones its adapter knows, and a connection spells its tools another way:
+the same step is `CreateIssue` or `UpdateIssue` where this table says `save_issue`, and `PostComment` where it says
+`save_comment`. Read the host's own tool list and use the names it offers; a name from this table that is not on it does
+not exist. A project run cannot write through a connection of that other spelling at all, and its refusal says so.
+
 | Step | Linear: the host's Linear tools | GitHub Issues: `gh` |
 | --- | --- | --- |
 | The key, `<key>` | `ABC-123`; from a URL, the key in it | the number, `123`; add `--repo owner/repo` for another repository |

@@ -1776,6 +1776,28 @@ test('a project run\'s session is refused Linear\'s other-style names with the n
   assert.match(linearJudge(linearChild, 'MergePullRequest', PULL) ?? '', /merges code through the tracker/u, 'and a code merge keeps its own refusal, ahead of the gap');
 });
 
+// The low finding of the #1300 review: `run.otherNames` fixed the misleading next step for five tools, and for every
+// other tool of that spelling the generic refusal still ended in `Write only through save_issue with id or save_comment
+// with issueId`, naming tools that connection does not offer. Each still refuses, so nothing passes; what was wrong was
+// the instruction.
+test('a run refusal for a tool outside otherNames says a connection of the other spelling offers none of the run\'s tools', () => {
+  for (const short of ['UpdateProject', 'SearchEntities', 'GetPullRequestDiff', 'CreateComment', 'updateproject']) {
+    for (const writer of [linearChild, driver]) {
+      const reason = linearJudge(writer, short, {});
+      assert.match(reason ?? '', /is not a write the run's tools make/u, `${writer.role}: ${short} still refuses`);
+      assert.match(reason ?? '', /offers none of the run's own tools/u, `${writer.role}: ${short} names the spelling that has neither`);
+    }
+  }
+  // The caveat is added to the run's own tool names, never swapped in for them: a connection that does spell its tools
+  // the run's way still needs them named, and the hint alone would send that session to a tool it does not have either.
+  const own = linearJudge(linearChild, 'delete_comment', { id: 'c1' });
+  assert.match(own ?? '', /Write only through save_issue with id or save_comment with issueId ENG-1/u, 'the run\'s own tools');
+  assert.match(own ?? '', /offers none of the run's own tools/u, 'and the caveat beside them');
+  // A tracker whose connections come in one spelling adds no caveat at all.
+  assert.match(runWriteRefusal({ writer: { role: 'child', run: 'launch', issue: 'TB-1' }, tool: 'mcp__ticketbox__put_board', input: { board: 'TB' }, trackers: [runTracker] })?.reason ?? '', /is not a write the run's tools make/u);
+  assert.doesNotMatch(runWriteRefusal({ writer: { role: 'child', run: 'launch', issue: 'TB-1' }, tool: 'mcp__ticketbox__put_board', input: { board: 'TB' }, trackers: [runTracker] })?.reason ?? '', /offers none of/u);
+});
+
 test('the shipped tracker\'s read-only tools a first word does not name pass for an issue\'s session', () => {
   const child = { role: 'child', run: 'launch', issue: 'ENG-1' };
   for (const tool of ['extract_images', 'get_attachment', 'list_comments']) assert.equal(runWriteRefusal({ writer: child, tool: `mcp__linear__${tool}`, input: {} }), null, tool);

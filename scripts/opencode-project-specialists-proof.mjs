@@ -14,13 +14,15 @@ const editor = 'synthetic-editor';
 const reviewer = 'synthetic-reviewer';
 const reference = 'synthetic-reference';
 const missing = 'synthetic-missing';
+const resumePrompt = 'Check the resumed project specialist';
+const markers = ['first.txt', 'second.txt'];
 const roles = {
   [editor]: 'Read, Glob, Grep, Edit, Write, Bash, Skill, AskUserQuestion',
   [reviewer]: 'Read, Glob, Grep, Bash, LSP',
   [reference]: 'Read, Glob, Grep',
 };
 
-function configure(dir, write) {
+function configure(dir, write, resume = false) {
   mkdirSync(join(dir, '.claude/agents'), { recursive: true });
   for (const [id, tools] of Object.entries(roles)) {
     writeFileSync(join(dir, `.claude/agents/${id}.md`), `---
@@ -52,13 +54,29 @@ Body-${id}-marker`);
     description: `Synthetic ${id}`, system: `{file:./.claude/agents/${id}.md}` }]));
   write('opencode.json', root);
   write('.opencode/opencode.json', { agents });
+  const events = JSON.stringify(join(dir, 'events'));
+  if (resume) {
+    for (const name of markers) writeFileSync(join(dir, name), 'ok');
+    writeFileSync(join(dir, 'server.mjs'), `
+      import { appendFileSync } from 'node:fs';
+      export default { id: 'identity-proof', async setup(ctx) {
+        await ctx.tool.hook('execute.before', async ({ sessionID, tool, agent, input }) => {
+          const session = await ctx.session.get({ sessionID });
+          const row = { version: ctx.app.version, sessionID, parentID: session.parentID ?? null,
+            tool, agent, target: input.agent ?? null, resumed: input.sessionID ?? null };
+          appendFileSync(${events}, JSON.stringify(row) + '\\n');
+        });
+      } };
+    `);
+    return;
+  }
   writeFileSync(join(dir, 'server.mjs'), `
     import { writeFileSync } from 'node:fs';
     export default { id: 'identity-proof', async setup(ctx) {
       await ctx.session.hook('prompt', async () => {
         const { data } = await ctx.agent.list({});
         const agents = data.filter(a => a.id.startsWith('synthetic-'));
-        writeFileSync(${JSON.stringify(join(dir, 'events'))}, JSON.stringify({ version: ctx.app.version, agents }));
+        writeFileSync(${events}, JSON.stringify({ version: ctx.app.version, agents }));
       });
     } };
   `);
@@ -81,6 +99,52 @@ export function verifyOffer(version, agent, offered, result) {
     assert.ok(offered.tools.includes(tool), `Missing ${tool}`);
   }
   assert.ok(!offered.tools.includes('subagent'));
+}
+
+// A resume must land in the child the first dispatch created, so the records carry the session the host
+// reopened, not the names the export produced. `carried` says which requests arrived with the role's own prompt.
+export function verifyResume(version, agent, records, carried) {
+  proofVersion(version);
+  const root = records[0]?.sessionID;
+  const child = records[1]?.sessionID;
+  for (const id of [root, child]) assert.match(String(id), /^ses_[a-zA-Z0-9]+$/u);
+  assert.notEqual(root, child);
+  const dispatched = resumed => ({ version, sessionID: root, parentID: null, tool: 'subagent', agent: 'build', target: agent, resumed });
+  const inspected = { version, sessionID: child, parentID: root, tool: 'read', agent, target: null, resumed: null };
+  assert.deepEqual(records, [dispatched(null), inspected, dispatched(child), inspected]);
+  assert.deepEqual(carried, [false, true, false, true]);
+}
+
+function resumeProbe(agent) {
+  const carried = [];
+  return {
+    configure: (dir, write) => configure(dir, write, true),
+    turn({ messages, tools }, rootPrompt) {
+      const at = messages.findLastIndex(m => m.role === 'user');
+      if (at < 0 || messages.slice(at + 1).some(m => m.role === 'tool')) return;
+      const text = messages[at].content;
+      const notice = JSON.stringify(text);
+      const has = name => tools?.some(t => t.function?.name === name);
+      const own = messages.some(m => m.role === 'system' && typeof m.content === 'string' && m.content.includes(`Role-${agent}`));
+      const index = carried.length;
+      if (index === 0 || index === 2) {
+        if (!has('subagent') || !notice.includes(index ? '<background-result' : rootPrompt)) return;
+        const sessionID = notice.match(/ses_[a-zA-Z0-9]+/u)?.[0];
+        if (index && !sessionID) return;
+        carried.push(own);
+        return ['subagent', index ? { ...dispatch, agent, sessionID, prompt: resumePrompt } : { ...dispatch, agent }, `call_${index}`];
+      }
+      if (index > 3 || !has('read') || typeof text !== 'string') return;
+      carried.push(own);
+      return ['read', { path: markers[index === 1 ? 0 : 1] }, `call_${index}`];
+    },
+    verify(_, records) {
+      const { version } = records[0];
+      verifyResume(version, agent, records, carried);
+      console.log(version, agent, 'resumed under its own project name; its prompt reached the same child on both turns');
+      return version;
+    },
+  };
 }
 
 async function trial(agent) {
@@ -134,4 +198,5 @@ async function trial(agent) {
 
 if (isProofEntry(import.meta)) {
   for (const agent of [editor, reviewer, reference]) await trial(agent);
+  await run(resumeProbe(editor));
 }

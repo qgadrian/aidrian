@@ -262,6 +262,14 @@ without returning the skill body.
 Removal [shares the `edit` permission](#limits). The probe checks the offer only:
 it neither authorizes nor requests removal.
 
+A project role is also reached by its original name on a **second** turn. On OpenCode 2.6.7 the probe's
+last trial dispatched the editor as `synthetic-editor`, then dispatched it again with the child session ID
+from the first turn's background result. The host reopened the same child session, with the root session as
+its parent both times, and the exported prompt reached the model on the dispatch and on the resume.
+No packaged prefix or alias was involved. Each run requires that pair of records: a fresh second child,
+a resume without the child session ID, a prefixed role name or a resumed turn that arrives without the
+role's own prompt all fail. The records come from the host's tool calls, not from the export.
+
 ### Convention scout on a fixed snapshot
 
 Run `node scripts/opencode-convention-scout-proof.mjs` with OpenCode 2.x and a private

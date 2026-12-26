@@ -1135,20 +1135,33 @@ at all. The guard receipt is the weaker evidence such a host can leave: on each 
 through judged, `hook-bash.mjs` and `hook-mcp-github.mjs`, the guard writes `<state root>/guard-receipts/<root session
 id>.json`, owner-only, swept after 7 days. `hostGuardReceipt` in `lib/guard-receipt.mjs` reads it, for a host whose
 adapter declares [`capabilities.mergeGuardReceipt`](providers/adding-a-host.md#the-adapters-fields) and no other, and
-answers one of five states. Nothing reads it yet.
+answers one of five states. The declaration is read in that module and nowhere else, through `writesGuardReceipt`,
+because `mergeGuardReceipt: true` reads like "a receipt exists" where it means only "such a host's guards write one":
+a caller that took the weak declaration for the strong claim would be making the misreading this whole mechanism exists
+to answer. One reader acts on the state: the `host` row of `aidrian pr auto-merge`
+([merge trust](review.md#merge-trust)), for a host that cannot declare `capabilities.mergeGuard` at all. The guards
+themselves never read one — a guard that read a receipt to decide whether to enforce would be a self-referential off
+switch — and neither does the merge guard's own rule, the unattended mark, merge trust, the review record, the checks
+gate, the paths gate, or `fromProjects`.
 
 - The claim, and no more: a guard of this installed copy, registered by the setup now running, judged a call of this
   session or of a descendant whose ancestry walk finished, within ten minutes. A descendant's judged call refreshes the
   root's record, since a bridge files a call under the root; a call whose walk did not finish files under the calling
   session, where no reader of the root's receipt looks.
 - The record is bound to the setup that wrote it, not to the session alone. A bridge mints an identifier for each setup
-  and publishes it, with the host's version and the sha256 of each of those two scripts as it read them, to the
+  and publishes it, with the host's own version and the sha256 of each of those two scripts as it read them, to the
   processes it runs the guards as and to the session's own shells, and only once both the blocking tool hook and the
   shell callback registered. So a setup where the plugin never loaded publishes nothing, and a host restart leaves the
   resumed session's record matching no setup. Without that binding a record would outlive the setup it attests.
-- `live` is the only state that permits anything. `stale` is a record of this setup outside the window; `foreign` a
-  record this setup does not back, and its cause says which of four — no identifier in the asking process, another
-  setup's, another installed copy or plugin version, or a guard script whose bytes changed; `absent` no record, or one
+  What the reader compares is the identifier, the plugin's own version, the installed copy the record names, and both
+  digests, re-hashed from that copy's `scripts/` at the read. The host's version is evidence and not a check: it is
+  written so whoever reads a record knows which host wrote it, and no reader compares it with the host now running.
+- `live` is the only state that permits anything: a judged call in the last ten minutes, and never one dated ahead of
+  the reader's own clock, so the window has one edge rather than two. `stale` is a record of this setup outside it;
+  `foreign` a record this setup does not back, and its cause says which of four — no identifier in the asking process,
+  another setup's, another installed copy or plugin version, or a guard script whose bytes changed. The first of those
+  is read before the record, so a process carrying no identifier is told that whatever it would have met on disk, and
+  the common case of an install that routes no guard costs no file read; `absent` no record, or one
   whose claim does not name both scripts; `unreadable` a record this reader refuses, which says nothing about the
   guards and is never to be worded as guards being off. None of the four may ever be exempted.
 - It is a discipline boundary and not a security one: a host service and its shell tool run as one uid, so nothing

@@ -120,7 +120,7 @@ const PRECONDITIONS = [
   { id: 'product-feedback', what: 'no product feedback is owed on the head', cli: ['feedbackOwed'], hook: ['feedbackHold'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'from-projects', what: 'a merge from another project is listed by both branches', cli: ['fromProjectsProblems'], hook: ['fromProjectsProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'policy-link', what: 'the pinned policy link of a cross-project merge', cli: ['policyLinkProblem'], hook: ['policyLinkProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
-  { id: 'host-merge-guard', what: 'the session\'s host delivers the merge guard at all', cli: [/capabilities\?\.mergeGuard/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
+  { id: 'host-merge-guard', what: 'the session\'s host delivers the merge guard, unconditionally or by a guard of its setup having judged a call of this session', cli: [/capabilities\?\.mergeGuard/u, /writesGuardReceipt\(runHost\)/u], hook: [], routes: { cli: ['gateVerdict'], hook: ['check'] } },
   { id: 'record-readable', what: 'a review record the process cannot read denies rather than reading as none', cli: ['scopedReview'], hook: ['recordProblem'], routes: { cli: ['gateVerdict'], hook: ['check'] } },
 ];
 
@@ -154,8 +154,8 @@ const GAPS = {
     why: 'the hook requires the forge to have given every check of the head it names, and refuses a partial answer; the CLI verdict reads no check rows at all, so it has nothing to require completeness of, which is the same difference the checks-rows-judged gap records',
   },
   'host-merge-guard': {
-    side: 'hook', closedBy: 'mergeGuard', slice: 'S14',
-    why: 'the hook is the delivery path that capability names, so it cannot ask whether itself was delivered; the guard receipt is what makes that answerable, and until it lands a host that never ran the hook is caught by the CLI alone',
+    side: 'hook', closedBy: 'mergeGuard', slice: 'S5b',
+    why: 'the hook is the delivery path that capability names, so it cannot ask whether itself was delivered, and the guard receipt does not change that: a guard that read a receipt to decide whether to enforce would be a self-referential off switch, so this row is one the hook can never hold. What the receipt changed is the CLI side, which now asks a host whose guards are conditional for a judged call of this session rather than for a capability alone (pr-auto-merge.mjs writesGuardReceipt, lib/guard-receipt.mjs), so a host that never ran the hook is still caught by the CLI alone. What is left for a slice is the behavioural proof that this row refuses, which is the residual at the head of this file, not a hook-side check',
   },
 };
 

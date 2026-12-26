@@ -2124,9 +2124,37 @@ The same holds when a `team` or `paths` refusal is the primary one and this row'
 process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as
 a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust. The
 refusals above remove the accidental case - an absent or unreadable identity - and not a forged one, and the host
-capability says that such a host delivers the guard, never that the guard ran for this process. Closing that needs
-evidence the host writes itself, a per-session guard receipt the capability reads; until it exists this is a bounded,
-recorded residual rather than a closed hole.
+capability says that such a host delivers the guard, never that the guard ran for this process.
+
+**The guard receipt, and exactly what it narrows.** A host whose guards are unconditional declares
+`capabilities.mergeGuard` and this row reads nothing else of it. A host whose guards are optional cannot declare that at
+all, because delivery there turns on the install and on the setup that is running, so for such a host the row asks for
+the weaker evidence a guard leaves itself: the [guard receipt](hooks.md#the-guard-receipt), which its adapter declares
+with `capabilities.mergeGuardReceipt`. What a receipt claims, and nothing beyond it, is that a guard of this installed
+copy, registered by the setup now running, judged a call of this session - or of a descendant whose ancestry walk
+finished, since a bridge files such a call under the root session - within ten minutes. It does not claim the guards are
+still registered, that they will fire on the next call, or that every call of this session went through one. The row is
+answered by that read alone for such a host: only a judged call inside the window lets it pass, and the other four
+states - no record, a record of this setup outside the window, a record this setup does not back, and a record the
+reader refuses - each refuse, with a sentence of their own, and **none of them may ever be exempted**, however good the
+reason. A record this setup does not back says which of four causes applies, because a host restart, a shell opened
+before the plugin finished its setup, another setup's record and a guard script edited inside the session are four
+different things to fix.
+
+This narrows the host half of the residual above and does not close it: a session that can run a command can write that
+file too, since a host service and its shell tool run as one uid, so the receipt is a discipline boundary and not a
+security one (`plugins/aidrian/lib/guard-receipt.mjs` records why beside the write). What it buys is that a host whose
+guards are conditional must now show a judged call rather than a capability alone, so an install that routes no guard,
+a session resumed after a restart without the plugin, and a shell opened before the setup are each refused by evidence
+rather than trusted by declaration. What a forged record would buy is one row of this gate; the team's `allow` on both
+branches, this machine's own switch, merge trust, the review record, the checks gate, the paths gate and `fromProjects`
+each still stand on their own.
+
+Two rules hold that containment, and neither may be relaxed without a fresh security pass. The receipt has one reader,
+the row above, and nothing else in the harness reads one - not the guards that write it, not the unattended mark, not
+merge trust, not the review record. And no host declares `capabilities.judgeDispatch` beside a receipt: all three
+stand-in lifts at the round cap route through the judge's host check, which refuses a host that does not declare it, so
+declaring both would let one forged record recompose every stand-in at once, with nobody touching the receipt.
 
 A change under `.github/workflows` or `.github/actions`, at the repository root or the project root, never merges
 through `aidrian pr auto-merge` while [`github.autoMerge.includeGuardedPaths`](config.md#auto-merge) is on, whoever

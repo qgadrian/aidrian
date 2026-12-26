@@ -141,6 +141,7 @@ import path from 'node:path';
 
 import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
+import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
 import { resolvedPath, shownPath } from './fs.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
@@ -1101,6 +1102,41 @@ export const hostRefusalLine = (runHost, { standalone = false } = {}) => (unprov
 // other's, and no way to ask its host whether the guard ran for it.
 export const identityRefusalLine = (runHost) => `this process proves no session id, so the harness cannot tell which repository this session is authorized to merge in, nor whether ${runHost?.name ?? 'its host'} ran the merge guard for it. ${ANSWER_SCOPE}`;
 
+// Why a host whose guards are conditional has no judged call of this session to show, read from its guard receipt
+// (lib/guard-receipt.mjs hostGuardReceipt). Such a host cannot declare `capabilities.mergeGuard`, because delivery
+// there depends on the install and on the setup that is running; what it can say is the weaker fact this row then asks
+// for, that a guard of the setup now running judged a call of this session lately. Only that permits anything, and no
+// other state may be exempted.
+//
+// WHY A SENTENCE A STATE, AND A CLAUSE A CAUSE. A record this setup does not back has four causes, and they are four
+// different things to fix: a host restart, a shell opened before the plugin finished its setup, another setup's record,
+// an installed copy or plugin version that is no longer this one, and a guard script edited inside the session. A
+// sentence that named none of them would send whoever reads it to the wrong one, and the record this reader refuses
+// must never read as "guards are off on this host": it is the one state that says nothing at all about the guards, so
+// wording it that way reports the layer below in words.
+//
+// NO SENTENCE HERE CARRIES A WORD OF THE READER'S STATE MACHINE. Those five words are machine state, and this answer is
+// quoted: a session puts a gate's refusal into a pull request body, where `stale`, `foreign` or `unreadable` would be
+// published as if it were a finding about the host rather than the one narrow fact this row has.
+// `test/merge-receipt-row.test.mjs` holds every sentence this builder can make to both rules.
+const RECEIPT_CAUSE = {
+  'no-setup': 'this process carries none of its own, which is what a session resumed after the host restarted without the plugin has, and what a shell opened before the plugin finished its setup has',
+  'other-setup': 'it was written under another setup of this host',
+  install: 'it names another installed copy of the plugin, or another version of it, which an upgrade inside this session also leaves behind until a guard judges the next call',
+  digest: 'a guard script that setup read has other bytes on disk now',
+};
+const RECEIPT_WHY = {
+  absent: (name) => `no tool guard of ${name} has judged a call of this session, so nothing attests that the merge guard ran for it`,
+  stale: (name) => `the last call of this session a tool guard of ${name} judged is older than the window a judged call vouches for, so nothing attests that one ran for this merge`,
+  foreign: (name, cause) => `the record of this session was not written under the setup of ${name} now running: ${RECEIPT_CAUSE[cause] ?? 'this process cannot tell which setup wrote it'}`,
+  unreadable: (name) => `this process found a record for this session and refuses it, which says nothing either way about whether ${name}'s guards are running: a record it cannot trust is no evidence`,
+};
+export const receiptRefusalLine = (runHost, { state, cause = null } = {}) => {
+  const name = runHost?.name ?? 'the session host';
+  const why = RECEIPT_WHY[state] ?? RECEIPT_WHY.absent;
+  return `${why(name, cause)}. ${ANSWER_SCOPE}`;
+};
+
 // What refuses beside `given`, the sentences the verdict gives, as [{ reason, why }], each sentence once, from `checks`,
 // [reason, check] pairs in the gate's order. A check gives a sentence, a list of them, or null, and reads no forge. One that
 // throws cannot tell and is left out: what it would say never changes the verdict. They read each git fact once.
@@ -1133,8 +1169,11 @@ function otherRefusals(given, checks) {
 // set on there, not this checkout's. `held`
 // gives the session's hold, its unattended mark or the one its driver mark stands for, whose main checkout the route's
 // run must be, as in the merge guard; with no route, the pull request must be of the repository it works in
-// (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge.
-export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => mergeHoldOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), out = console } = {}) {
+// (merge-review.mjs heldElsewhere), or the gate refuses it as the guard refuses its merge. `receipt` gives the state of
+// this session's guard receipt (guard-receipt.mjs hostGuardReceipt), for the host row's second delivery path; it is
+// asked only for a host that declares `capabilities.mergeGuardReceipt` and a caller that proves a session id, and `env`
+// is the environment its setup identifier is read from.
+export function gateVerdict(argv, project, { forge = forgeFor(project.root), session = sessionIdentity(process.env).session, home, held = () => mergeHoldOf(session, home ? { home } : {}), unattended = () => held() !== null, mark = markOnce(session, home ? { home } : {}), run = () => (mark().unreadable ? null : runOf(mark().mark)), runHost = detectHost(), runIssue = () => closingContextOf(mark(), home ? { home } : {}), source = () => driverSource(session, home ? { home } : {}), env = process.env, receipt = () => hostGuardReceipt(runHost, { env, session }), out = console } = {}) {
   const fail = (message) => {
     out.error(onOneLine(`aidrian pr auto-merge: ${message}`));
     return { code: 3 };
@@ -1208,18 +1247,41 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // harness unable to tell which repository the session is authorized to merge in, whatever its host. `--standalone`
   // says the caller is no agent session; it changes the sentence and nothing else, since such a caller proves no
   // session id either and no local grant exists yet to stand for one (S9 of the full-auto plan).
-  // RESIDUAL, open: neither check establishes that the host itself supplied what it reads. Both the host's mark and the
-  // session id come from this process's environment, which a session controls, so an id of the right shape with no mark
-  // filed under it reads as a session a Human attends on a host that declares the guard, and an attended merge asks for
-  // no merge trust. What these two refusals remove is the accidental case, an absent or unreadable identity; they do
-  // not remove a forged one, and nothing here should be read as proof that the guard ran. Only evidence the host writes
-  // itself, a per-session guard receipt that `capabilities.mergeGuard` reads, tells the two apart; until that exists
-  // this is a bounded residual, not a closed hole (docs/review.md#merge-trust).
-  const hostDelivers = runHost?.capabilities?.mergeGuard === true;
+  // RESIDUAL, recorded and narrowed rather than closed: neither check establishes that the host itself supplied what it
+  // reads. Both the host's mark and the session id come from this process's environment, which a session controls, so an
+  // id of the right shape with no mark filed under it reads as a session a Human attends on a host that declares the
+  // guard, and an attended merge asks for no merge trust. What these two refusals remove is the accidental case, an
+  // absent or unreadable identity; they do not remove a forged one. The guard receipt below is the evidence a guard
+  // writes itself, and it narrows the host half of this: a host whose guards are conditional now has to show a judged
+  // call rather than a capability alone. It does not close the residual either, because a session that can run a command
+  // can write that file too - lib/guard-receipt.mjs records why beside the write, and why it is still worth having
+  // (docs/review.md#merge-trust).
+  //
+  // Two ways a host delivers the merge guard for this session, never one standing in for the other:
+  //   - `capabilities.mergeGuard`, the unconditional claim: every session of that host runs the guard, whatever the
+  //     install. Claude Code and Codex make it, and nothing about this session is read for them.
+  //   - a guard receipt reading as a judged call, for a host that cannot make the unconditional claim at all because
+  //     delivery there turns on the install and on the setup that is running (`capabilities.mergeGuardReceipt`). A
+  //     declaration of it says only that such a host's guards write one; whether one ran for *this* session is what the
+  //     read answers, and every state but a judged call inside the window refuses, none of them exemptable.
+  // The receipt is read once, and only where it can answer: a host that declares the unconditional claim has nothing to
+  // gain from it, and a caller that proves no session id has no session to look one up under, so for both the read is
+  // skipped and the sentence the row gives is the one that names what is actually missing.
+  // The declaration itself is read in lib/guard-receipt.mjs and nowhere else, this row included: `mergeGuardReceipt:
+  // true` reads like "a receipt exists", and a gate that read it for itself would be one edit away from taking that for
+  // the strong claim. What the gate asks is whether such a host writes one at all, and the state comes from the reader.
+  const receiptHost = writesGuardReceipt(runHost);
+  const receiptState = receiptHost && !unprovenSession ? receipt() : null;
+  const hostDelivers = runHost?.capabilities?.mergeGuard === true || receiptState?.state === 'live';
   // The row refuses for either reason, and says the one that applies: a host that delivers no guard is named as such,
   // and otherwise an unprovable session id is. One row, one sentence, in the verdict and among the others alike.
   const rowRefuses = !hostDelivers || unprovenSession;
-  const rowLine = () => (hostDelivers ? identityRefusalLine(runHost) : hostRefusalLine(runHost, { standalone }));
+  const rowLine = () => {
+    // Delivery holds and the id does not, or a receipt host whose id cannot be read at all: the identity sentence names
+    // the missing thing in both, since a receipt is filed under a session and without one there is nothing to look for.
+    if (hostDelivers || (receiptHost && unprovenSession)) return identityRefusalLine(runHost);
+    return receiptState === null ? hostRefusalLine(runHost, { standalone }) : receiptRefusalLine(runHost, receiptState);
+  };
   // Whether no Human attends this caller, for the rows that are stricter without one. Read once, since a hold read
   // costs a file read and two rows ask it; and fail-closed, since a hold the reader cannot give is no proof of a Human,
   // so a throw reads unattended, the strictest answer, exactly as the host and identity rows read an absent identity

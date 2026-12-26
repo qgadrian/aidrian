@@ -50,11 +50,16 @@ export default {
   },
   // Tools that merge code, refused on a tracker server to every session: a merge goes through `gh pr merge`, which the
   // merge guard judges, and for a session no Human attends only through pr-auto-merge. A name that matches on any other
-  // server is refused to a session no Human attends.
-  mergeVerbs: ['merge_*'],
+  // server is refused to a session no Human attends. Some connections name their tools in PascalCase. Those names are
+  // listed whole, since `MergeIssueLabels` merges labels, not code, and stay out of `writeVerbs`, as `UpdatePullRequest`
+  // below does: such a connection shows no `get_workspace`, so the workspace rule would refuse every use.
+  mergeVerbs: ['merge_*', 'MergePullRequest', 'EnablePullRequestAutoMerge'],
   // Calls that mark a pull request ready for review, refused as a merge is: `gh pr ready` is the route the ready hold
   // judges.
-  readyCalls: [{ tool: 'update_diff', field: 'statusAction', values: ['markReadyForReview'] }],
+  readyCalls: [
+    { tool: 'update_diff', field: 'statusAction', values: ['markReadyForReview'] },
+    { tool: 'UpdatePullRequest', field: 'statusAction', values: ['markReadyForReview'] },
+  ],
   // Tools that only read, under a name the guard's first-word check does not know.
   readVerbs: ['extract_images'],
 };

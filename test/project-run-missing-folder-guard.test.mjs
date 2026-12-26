@@ -96,6 +96,12 @@ test('a released driver mark lifts the tracker hold alone: a merge-named call on
   const merge = await hook('mcp__anything__merge_pr', { pr: 12 });
   assert.equal(merge.status, 2, 'a merge-named tool on a server no tracker maps is still refused');
   assert.match(merge.stderr, /merge_pr is named like a tool that merges, and a session no Human attends never calls one, on any server/u);
+  // Linear's PascalCase names, on its own server and on one no tracker maps.
+  for (const tool of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
+    assert.match((await hook(`mcp__linear__${tool}`, {})).stderr, /merges code through the tracker.*pr-auto-merge skill/u, tool);
+    assert.match((await hook(`mcp__anything__${tool}`, {})).stderr, /is named like a tool that merges, and a session no Human attends never calls one, on any server/u, tool);
+  }
+  assert.equal((await hook('mcp__linear__MergeIssueLabels', {})).status, 0, 'a label merge merges no code');
 });
 
 test('a released driver mark keeps the ready hold on a tracker alias the base branch does not map, or cannot be read', async (t) => {
@@ -116,6 +122,7 @@ test('a released driver mark keeps the ready hold on a tracker alias the base br
   assert.match(alias.stderr, READY_HOLD);
   assert.equal((await hook('mcp__acme-linear__update_diff', { id: 'diff-1', statusAction: 'requestChanges' })).status, 0, 'another diff action through it runs');
   assert.equal((await hook('mcp__linear__save_comment', { issueId: 'ENG-1', body: 'x' })).status, 0, 'a tracker write through a known server runs');
+  assert.match((await hook('mcp__acme-linear__UpdatePullRequest', READY)).stderr, /UpdatePullRequest is called as a tracker's tool that marks a pull request ready/u, 'the same call by its PascalCase name');
   assert.match((await hook('mcp__linear__update_diff', READY)).stderr, /update_diff marks a pull request ready through the tracker, past the ready hold/u, 'a known server');
 
   // The base branch's config cannot be read: git names no base branch commit.

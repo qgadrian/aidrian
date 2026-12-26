@@ -2589,6 +2589,11 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   `update_*`, `merge_*`, `submit_*`, `resolve_diff_thread`, `retire_*`, `restore_*`, and `prepare_*`.
 - `url` as `workspace.field`, `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
+- The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, `update_diff` and
+  `UpdatePullRequest` with `statusAction` `markReadyForReview`, which are [refused to every session](#project-run), whatever `tracker.enabled` says.
+
+Some Linear connections name their tools in PascalCase, such as `CreateIssue`. Of those names the adapter knows only the merge
+and ready calls above: every other PascalCase write matches no pattern in `writeTools`, so outside a project run it passes unchecked.
 
 `mcp__<server>__<tool>` is the [standard format](working-agreement.md#rules-for-every-change) for naming an MCP tool in permissions and config.
 A server name, such as a plugin's `plugin_linear_linear` or a connector's `claude_ai_Linear`, is a host-specific value of `<server>`.

@@ -27,6 +27,7 @@ import { expandTracker, knownServers, readToolsOf, TRACKERS, writeToolsOf } from
 import fakeHost from './fixtures/adapters/fake-host.mjs';
 import fakePerCall from './fixtures/adapters/fake-per-call-tracker.mjs';
 import fakeTracker from './fixtures/adapters/fake-tracker.mjs';
+import { hookCall } from './hook-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HOOKS = JSON.parse(readFileSync(path.join(ROOT, 'plugins/aidrian/hooks/hooks.json'), 'utf8')).hooks;
@@ -1023,6 +1024,43 @@ for (const host of HOSTS.filter((each) => delivers(each, 'hook-tracker-pre.mjs')
     const refused = run('hook-tracker-pre.mjs', pre);
     assert.equal(refused.status, 2);
     assert.match(refused.stderr, /the connected workspace is "https:\/\/linear\.app\/another"/u);
+  });
+}
+
+// The names a Linear tool reaches the tracker hook by on each host, as its connections there spell them.
+const LINEAR_CALLS = {
+  'claude-code': (tool) => ['linear', 'plugin_linear_linear', 'claude_ai_Linear'].map((server) => ({ tool_name: `mcp__${server}__${tool}` })),
+  codex: (tool) => ['mcp__linear__', 'mcp__codex_apps__linear__', 'mcp__codex_apps__linear_'].map((prefix) => ({ tool_name: `${prefix}${tool}`, turn_id: 't' })),
+  opencode: (tool) => [{ tool_name: `linear_${tool}`, opencode: { version: '2.4.1', info: { name: tool, namespace: 'linear' } } }],
+};
+
+// OpenCode routes the hook only with its optional session guards, and its payload must read the same way there.
+for (const host of HOSTS) {
+  test(`host ${host.id}: Linear's code merges and ready call are refused through the real hook, in both name styles, tracker on or off`, async (t) => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-adapters-')));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(path.join(dir, '.aidrian'));
+    const env = { ...process.env, ...(delivers(host, 'hook-tracker-pre.mjs') ? recorded(host).env : {}), XDG_STATE_HOME: path.join(dir, 'state') };
+    const script = path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs');
+    const run = (call, input) => hookCall(script, { input: JSON.stringify({ hook_event_name: 'PreToolUse', ...call, tool_input: input, cwd: dir, session_id: `${host.id}-session` }), cwd: dir, env });
+    const ready = { statusAction: 'markReadyForReview' };
+    for (const enabled of [true, false]) {
+      const tracker = { enabled, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'NOTES' } };
+      writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, tracker }));
+      for (const [tool, input, reason] of [
+        ['merge_diff', {}, /merges code through the tracker/u], ['MergePullRequest', {}, /merges code through the tracker/u], ['EnablePullRequestAutoMerge', {}, /merges code through the tracker/u],
+        ['update_diff', ready, /past the ready hold/u], ['UpdatePullRequest', ready, /past the ready hold/u],
+      ]) {
+        for (const call of LINEAR_CALLS[host.id](tool)) {
+          const refused = await run(call, input);
+          assert.equal(refused.status, 2, `${call.tool_name} ran, with the tracker ${enabled ? 'on' : 'off'}`);
+          assert.match(refused.stderr, reason, call.tool_name);
+        }
+      }
+      for (const tool of ['UpdatePullRequest', 'MergeIssueLabels']) {
+        for (const call of LINEAR_CALLS[host.id](tool)) assert.equal((await run(call, { title: 'x' })).status, 0, `${call.tool_name} was refused`);
+      }
+    }
   });
 }
 

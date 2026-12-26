@@ -5,8 +5,9 @@
 // `tmp/`), the plugin and its skill folders (`references/tracker.md`, `skills/<name>/...`), the project and every worktree
 // of its repository, and any file the agent's own Read, Write, or Edit calls named, such as one in another project.
 // The check also reads the subagent's brief: a handoff file the brief names on a `Handoff file: <path>` line, an absolute
-// `<state>/dispatch/*.json` path whose name holds the agent's own, must exist when it stops. A handback can reach another
-// session than the one that dispatched it, or none once that one has ended, so the file is the record its dispatcher reads.
+// `<state>/dispatch/*.json` path whose name is this agent's or no known agent's, must exist when it stops. A handback
+// can reach another session than the one that dispatched it, or none once that one has ended, so the file is the record
+// its dispatcher reads.
 // Only a transcript can authorize a write. Markers supplied without one are checked for reporting alone.
 // When the agent stops without a transcript-requested file, with none of its own background tasks running, and is not sent back for another reason,
 // the stop hook writes its final report there (deliverHandoffs): a brief can name the file for an agent with no file tool or shell, or make it optional,
@@ -24,8 +25,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { checkoutRoots, repositoryCheckouts } from './git.mjs';
-import { pluginAgentName } from './hosts/index.mjs';
-import { loadConfig } from './config.mjs';
+import { pluginAgentName, projectFolders } from './hosts/index.mjs';
+import { loadConfig, pluginAgents } from './config.mjs';
 import { stateDir } from './project.mjs';
 import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { firstPrompt, readText, filesTouched, lastHandback } from './transcript.mjs';
@@ -95,7 +96,9 @@ function handedIn(file, since) {
 // The handoff files a subagent's brief asks it to write that it has not written (handedIn): each absolute
 // `<state>/dispatch/<name>.json` a `Handoff file:` marker of the transcript's first prompt names, whose `<name>` ends with
 // the agent's own name, such as `feat-12-S1-code-reviewer.json` or `S1-code-reviewer-result.json` for
-// `aidrian:code-reviewer`. A path anywhere else in the brief, such as a handoff it tells the agent to read, is never owed.
+// `aidrian:code-reviewer`, or carries no known agent's name, such as `closure-ruling.json` (namesOtherAgent). The second
+// kind is owed only while nothing is there: whose file it is cannot be told, so one that exists is never replaced.
+// A path anywhere else in the brief, such as a handoff it tells the agent to read, is never owed.
 // No brief, no marker, no agent name, or no state folder: none.
 export function unwrittenHandoffs(input, project, places = {}) {
   return briefHandoffs(input, project, places).owed;
@@ -106,7 +109,8 @@ export function unwrittenHandoffs(input, project, places = {}) {
 // did not write either, as { value, problem }: one that names no path, or a path that is not an absolute `.json` path in
 // the state folder's `dispatch/`. A rejected marker is a brief's mistake, such as a `<state>` left unexpanded, and is
 // reported, never skipped in silence. A dispatch file named for another agent is no mistake to report: it may be that
-// agent's handoff, for this one to read.
+// agent's handoff, for this one to read. Without a transcript, a file that names no agent is left alone too: the hook may
+// not write it, so owing it would only send the agent back.
 export function briefHandoffs(input, project, places = {}) {
   const role = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
   const agent = reportRequest(input) ? pluginAgentName(role) : role;
@@ -129,17 +133,36 @@ export function briefHandoffs(input, project, places = {}) {
     return wholePath.test(file) ? null : `is not an absolute \`.json\` path in \`${folder}/\``;
   };
   const owner = issueOwner(input, project, folder, places);
-  const agents = [...new Set(marked.filter((file) => wholePath.test(file) && word.test(path.basename(file))))];
+  const files = [...new Set(marked.filter((file) => wholePath.test(file)))];
+  const named = files.filter((file) => word.test(path.basename(file)));
+  const others = files.filter((file) => !named.includes(file));
+  const unnamed = transcript && others.length ? others.filter((file) => !namesOtherAgent(path.basename(file), agent, project)) : [];
   const cwd = typeof input.cwd === 'string' ? input.cwd : project.root;
   const since = handoffSince(input);
-  const refused = agents.filter((file) => !owner(path.basename(file)));
+  const refused = [...named, ...unnamed].filter((file) => !owner(path.basename(file)));
+  const unwritten = [...named.filter((file) => !handedIn(file, since)), ...unnamed.filter((file) => !lstatSync(file, { throwIfNoEntry: false }))];
   // A rejected path the agent wrote in this run, a regular file changed since it began (handedIn), is no mistake to
   // report; an earlier run's file, a link, or a folder there still is. With no start time to hold it to, any file there
   // could be an earlier run's, so the mistake is reported.
   const rejected = [...new Set(marked)]
     .map((value) => ({ value, problem: problemOf(value) }))
     .filter(({ value, problem }) => problem && !(value && since !== null && handedIn(path.resolve(cwd, value), since)));
-  return { owed: agents.filter((file) => !refused.includes(file) && !handedIn(file, since)), refused, rejected };
+  return { owed: unwritten.filter((file) => !refused.includes(file)), refused, rejected };
+}
+
+// Whether the handoff file name `name` carries, as a whole word, the name of an agent other than `agent` that the plugin
+// ships or the project keeps in its own agents folder. An agent defined elsewhere, such as a personal one, is not known.
+function namesOtherAgent(name, agent, project) {
+  const known = [...pluginAgents(), ...projectFolders('agents').flatMap((folder) => agentsIn(path.join(project.root, folder)))];
+  return known.some((other) => other !== agent && new RegExp(`(?<![a-z\\d])${escapeRegExp(other)}(?![a-z\\d])`, 'iu').test(name));
+}
+
+function agentsIn(folder) {
+  try {
+    return readdirSync(folder).filter((file) => file.endsWith('.md')).map((file) => file.slice(0, -'.md'.length));
+  } catch {
+    return [];
+  }
 }
 
 // Which handoff file names the session `input.session_id` may be handed, as the write guard rules them: any, for a

@@ -575,6 +575,67 @@ test('the stop hook writes only the handoff file its own run was briefed with, n
   assert.throws(() => readFileSync(short), /ENOENT/u, 'the shorter file is never written');
 });
 
+// A brief's marker that ends with no agent's name once owed nothing, so an agent with no file tool or shell that named the
+// path in its report was sent back for a file it could never write. Such a file is the run's own, filled only while
+// nothing is there; one that carries a known agent's name, the plugin's or the project's, may be that agent's to read.
+test('the stop hook fills a marked handoff file that names no agent, and touches no file that may be another run\'s', async (t) => {
+  const { base, dir, state, log, hook } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.claude/agents/ledger-auditor.md'), '');
+  mkdirSync(dispatch, { recursive: true });
+  // Each run begins after every file already there, so those files are an earlier run's.
+  const timestamp = new Date(Date.now() + 60_000).toISOString();
+  const stop = (id, names, reported = names[0]) => {
+    const transcript = path.join(base, `agent-${id}.jsonl`);
+    const brief = names.map((name) => `Handoff file: ${path.join(dispatch, name)}`).join('\n');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', timestamp, message: { role: 'user', content: brief } }));
+    return hook('hook-subagent-stop.mjs', {
+      cwd: dir, agent_id: id, agent_type: 'aidrian:product-manager', agent_transcript_path: transcript, stop_hook_active: false,
+      last_assistant_message: `Ruling: ${id}.\nHandoff: ${path.join(dispatch, reported)}`,
+    });
+  };
+  const reportOf = (name) => JSON.parse(readFileSync(path.join(dispatch, name), 'utf8')).report?.split('\n')[0];
+
+  for (const [id, name] of [['r1', 'quorum-closure-default-ruling.json'], ['r2', 'pf-recheck-6359-PF1.json'], ['r3', 'product-manager-notes-round-2.json']]) {
+    const ended = await stop(id, [name]);
+    assert.deepEqual([ended.status, ended.stderr], [0, ''], name);
+    assert.equal(reportOf(name), `Ruling: ${id}.`, name);
+  }
+
+  // Beside a marker with the agent's own name, both are filled.
+  const both = ['feat-1-S1-product-manager.json', 'feat-1-ruling.json'];
+  assert.equal((await stop('both', both)).status, 0);
+  assert.deepEqual(both.map(reportOf), ['Ruling: both.', 'Ruling: both.']);
+
+  // A name that carries another agent's: never written, wherever the name stands.
+  const mine = 'feat-1-S2-product-manager.json';
+  const others = ['feat-1-S2-code-reviewer.json', 'feat-1-critic-round-2.json', 'feat-1-S2-ledger-auditor.json'];
+  assert.equal((await stop('others', [mine, ...others])).status, 0);
+  assert.equal(reportOf(mine), 'Ruling: others.');
+  for (const name of others) assert.throws(() => lstatSync(path.join(dispatch, name)), { code: 'ENOENT' }, name);
+
+  // One that was there before the run is another run's, byte for byte, where a stale file of the agent's own name is replaced.
+  const earlier = ['feat-2-ruling.json', 'feat-2-S1-product-manager.json'];
+  for (const name of earlier) writeFileSync(path.join(dispatch, name), '{"by":"an earlier run"}');
+  const link = path.join(dispatch, 'feat-2-linked.json');
+  symlinkSync(path.join(base, 'gone.json'), link);
+  assert.equal((await stop('kept', [...earlier, path.basename(link)])).status, 0);
+  assert.equal(readFileSync(path.join(dispatch, earlier[0]), 'utf8'), '{"by":"an earlier run"}');
+  assert.equal(reportOf(earlier[1]), 'Ruling: kept.');
+  assert.ok(lstatSync(link).isSymbolicLink());
+
+  // Without a transcript the hook may write nothing, so the file is not owed either.
+  const unread = path.join(dispatch, 'feat-3-ruling.json');
+  const request = { cwd: dir, agent_id: 'request', agent_type: 'product-manager', stop_hook_active: false, last_assistant_message: 'Done.', handoff_request: { markers: [unread], started_at: 1 } };
+  assert.equal((await hook('hook-subagent-stop.mjs', request)).status, 0);
+  assert.throws(() => lstatSync(unread), { code: 'ENOENT' });
+
+  assert.deepEqual(log().map((row) => [row.agent_id, row.handoffs_written, row.sent_back]), [
+    ['r1', 1, false], ['r2', 1, false], ['r3', 1, false], ['both', 2, false], ['others', 1, false], ['kept', 1, false], ['request', 0, false],
+  ]);
+});
+
 // An orchestrator's brief, as a background continuation sends it: the marker mid-line after other instructions, or on
 // its own line. Each briefed file exists once the agent stops, written by the hook from its report. A brief whose
 // marker the hook cannot fill, such as one with `<state>` left unexpanded, sends the agent back once, with the reason, and

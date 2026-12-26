@@ -2438,11 +2438,17 @@ one named for its own issue's branch that no other issue of the run spells alike
 So one issue's report never replaces another issue's handoff.
 A file a marker names must exist when the agent stops: an absolute path in the state folder's `dispatch/` whose file name ends with the agent's name,
 or with it and one more word, such as `<state>/dispatch/feat-12-S1-code-reviewer.json` or `S1-code-reviewer-result.json`
-for `code-reviewer`. A branch name that holds the agent's name does not make another agent's file its own. When one does not,
-the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
-when no text follows it, else its last message. A report that is a JSON object, alone or as its one fenced block, is
+for `code-reviewer`. A branch name that holds the agent's name does not make another agent's file its own.
+A marked file in that folder whose name carries no known agent's name, such as `<state>/dispatch/closure-ruling.json`,
+is this agent's too, alone or beside one that ends with its name. The known agents are the plugin's and those in the
+project's own agents folder (`.claude/agents/` on Claude Code). A name that carries another known agent's, anywhere in
+it, may be that agent's file to read, so it is neither owed nor reported. The hook fills a file that names no agent only
+while nothing is there: whose file it is cannot be told, so one that exists, stale or a link, is left as it is.
+Without a transcript, the hook may write nothing, so such a file is not owed.
+When a file the agent owes does not exist, the hook writes the agent's final report there: the message of its last
+handback call (Claude Code's `SubagentHandback`) when no text follows it, else its last message. A report that is a JSON object, alone or as its one fenced block, is
 written as that object; any other report as `{ "written_by": "stop-hook", "report": "<text>" }`. A file that appeared
-in the meantime, such as one its dispatcher wrote, is kept. A file counts as written by this dispatch only when it is a
+in the meantime, such as one its dispatcher wrote, is kept. A file named for the agent counts as written by this dispatch only when it is a
 regular file changed at or after the subagent's transcript began, by the timestamp of its first entry: one an earlier
 dispatch of the same name left, a link, or a folder is stale and owed, and the hook replaces it with the report through
 a new temporary file renamed over it, so a link is replaced, never followed, and the file it named stays as it was; a

@@ -2449,8 +2449,13 @@ one named for its own issue's branch that no other issue of the run spells alike
 So one issue's report never replaces another issue's handoff.
 A file a marker names must exist when the agent stops: an absolute path in the state folder's `dispatch/` whose file name ends with the agent's name,
 or with it and one more word, such as `<state>/dispatch/feat-12-S1-code-reviewer.json` or `S1-code-reviewer-result.json`
-for `code-reviewer`. A branch name that holds the agent's name does not make another agent's file its own. When one does not,
-the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
+for `code-reviewer`. A branch name that holds the agent's name does not make another agent's file its own.
+A marked file in that folder with any other name, such as `<state>/dispatch/closure-ruling.json` or one that ends with another
+agent's name, is never owed and never written by the hook, which cannot tell whose file it is. While it does not exist, a report
+that names it, by any path that ends in `dispatch/` and its file name, neither sends the agent back nor files a lesson, and the stop row
+does not list it. Once it exists it counts as delivered like any other path. The trade-off: an agent that
+says it wrote such a file and did not is not sent back for it. A missing path the brief did not mark still is.
+When a file named for the agent does not exist, the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
 when no text follows it, else its last message. A report that is a JSON object, alone or as its one fenced block, is
 written as that object; any other report as `{ "written_by": "stop-hook", "report": "<text>" }`. A file that appeared
 in the meantime, such as one its dispatcher wrote, is kept. A file counts as written by this dispatch only when it is a
@@ -2476,7 +2481,9 @@ file then. A shell that never ends, such as a dev server, never wakes the agent 
 with that shell stopped. It writes the file only on a stop it lets end: a stop sent back, as for another missing path, has a report the agent will correct, and the file holds
 the corrected one. The file is the record its dispatcher reads:
 a subagent's handback can reach another session than the one that dispatched it, such as the main session for an agent
-a named teammate started, or none once that one has ended. A forked subagent's first prompt is its parent's, so the check finds nothing there.
+a named teammate started, or none once that one has ended.
+A forked subagent's first prompt is its parent's: a file that prompt marks for the parent is not named for the fork,
+so the fork owes none.
 [dispatch-log.md](dispatch-log.md) describes the rows and `aidrian report`.
 
 ## Send-back causes

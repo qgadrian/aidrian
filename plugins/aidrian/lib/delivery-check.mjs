@@ -48,7 +48,7 @@ const PLUGIN_FOLDER = path.resolve(import.meta.dirname, '..');
 // `since` is when the subagent's transcript began, or null (handoffSince).
 export function checkDelivery(input, project, places = {}) {
   const cwd = typeof input.cwd === 'string' ? input.cwd : project.root;
-  const { owed: unwritten, refused, rejected } = briefHandoffs(input, project, places);
+  const { owed: unwritten, refused, rejected, unnamed } = briefHandoffs(input, project, places);
   // A handoff the session may not write (issueOwner) is no file the agent owes, nor one it delivered: a claim of it
   // neither sends the agent back nor reads as a delivered file on the stop row.
   // Nor is a path the brief's rejected marker names: the hook told the agent to write nothing there and to name the
@@ -57,12 +57,16 @@ export function checkDelivery(input, project, places = {}) {
   const claims = claimedPaths(input.last_assistant_message).filter((claim) => !markedPaths.has(resolveClaim(cwd, claim)));
   const since = handoffSince(input);
   if (!claims.length) return { claims, missing: [], unwritten, rejected, since };
-  // A claim that exists nowhere but resolves, from the hook's folder or a root a claim is read from (deliveryRoots), to
-  // a handoff the session may not write is no file the agent owes: it sends nothing back.
-  const bases = refused.length ? [cwd, ...deliveryRoots(project, cwd)] : [];
-  const refusedClaim = (claim) => bases.some((base) => refused.includes(resolveClaim(base, claim)));
-  const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) }).filter((claim) => !refusedClaim(claim));
-  return { claims, missing, unwritten, rejected, since };
+  const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) });
+  // A claim that exists nowhere and ends in the folder and file name, `dispatch/<name>`, of a handoff the session may not
+  // write, or of a marked dispatch file not named for this agent, is neither missing nor a claim. That end decides, since
+  // a report spells the rest of the path in many ways. An agent with no file tool or shell cannot write the second, and the hook cannot tell whose file it is, so
+  // it never does. One that exists is a claim like any other. Accepted: an agent that claims such a file and did not
+  // write it is let end.
+  const end = (file) => resolveClaim(cwd, file).split(path.sep).slice(-2).join('/');
+  const notOwed = new Set([...refused, ...unnamed].map(end));
+  const kept = missing.filter((claim) => !notOwed.has(end(claim)));
+  return { claims: claims.filter((claim) => !missing.includes(claim) || kept.includes(claim)), missing: kept, unwritten, rejected, since };
 }
 
 // When the subagent's run began: the report-only request's start or the transcript's first timestamp.
@@ -102,23 +106,24 @@ export function unwrittenHandoffs(input, project, places = {}) {
 }
 
 // The `Handoff file:` markers of a subagent's brief: `owed`, unwrittenHandoffs's files; `refused`, those the session may
-// not be handed (issueOwner), which are never owed; and `rejected`, each marker the hook cannot fill whose path this run
-// did not write either, as { value, problem }: one that names no path, or a path that is not an absolute `.json` path in
-// the state folder's `dispatch/`. A rejected marker is a brief's mistake, such as a `<state>` left unexpanded, and is
-// reported, never skipped in silence. A dispatch file named for another agent is no mistake to report: it may be that
-// agent's handoff, for this one to read.
+// not be handed (issueOwner), which are never owed; `unnamed`, the dispatch files not named for this agent, never owed
+// either; and `rejected`, each marker the hook cannot fill whose path this run did not write either, as
+// { value, problem }: one that names no path, or a path that is not an absolute `.json` path in the state folder's
+// `dispatch/`. A rejected marker is a brief's mistake, such as a `<state>` left unexpanded, and is reported, never
+// skipped in silence. A dispatch file not named for this agent is no mistake to report: it may be another agent's
+// handoff, for this one to read.
 export function briefHandoffs(input, project, places = {}) {
   const role = typeof input.agent_type === 'string' ? input.agent_type.split(':').pop() : '';
   const agent = reportRequest(input) ? pluginAgentName(role) : role;
-  if (!agent.trim()) return { owed: [], refused: [], rejected: [] };
+  if (!agent.trim()) return { owed: [], refused: [], rejected: [], unnamed: [] };
   const transcript = typeof input.agent_transcript_path === 'string' ? readText(input.agent_transcript_path) : null;
   const marked = transcript ? handoffMarkers(firstPrompt(transcript)) : reportRequest(input)?.markers;
-  if (!marked?.length) return { owed: [], refused: [], rejected: [] };
+  if (!marked?.length) return { owed: [], refused: [], rejected: [], unnamed: [] };
   let folder;
   try {
     folder = path.join(stateDir(project), 'dispatch');
   } catch {
-    return { owed: [], refused: [], rejected: [] };
+    return { owed: [], refused: [], rejected: [], unnamed: [] };
   }
   const wholePath = new RegExp(`^${escapeRegExp(folder)}/[^/]+\\.json$`, 'u');
   // The agent's name as the file name's last word, or the one before a last word such as `result`: a branch that holds
@@ -129,7 +134,8 @@ export function briefHandoffs(input, project, places = {}) {
     return wholePath.test(file) ? null : `is not an absolute \`.json\` path in \`${folder}/\``;
   };
   const owner = issueOwner(input, project, folder, places);
-  const agents = [...new Set(marked.filter((file) => wholePath.test(file) && word.test(path.basename(file))))];
+  const files = [...new Set(marked.filter((file) => wholePath.test(file)))];
+  const agents = files.filter((file) => word.test(path.basename(file)));
   const cwd = typeof input.cwd === 'string' ? input.cwd : project.root;
   const since = handoffSince(input);
   const refused = agents.filter((file) => !owner(path.basename(file)));
@@ -139,7 +145,8 @@ export function briefHandoffs(input, project, places = {}) {
   const rejected = [...new Set(marked)]
     .map((value) => ({ value, problem: problemOf(value) }))
     .filter(({ value, problem }) => problem && !(value && since !== null && handedIn(path.resolve(cwd, value), since)));
-  return { owed: agents.filter((file) => !refused.includes(file) && !handedIn(file, since)), refused, rejected };
+  const unnamed = files.filter((file) => !agents.includes(file));
+  return { owed: agents.filter((file) => !refused.includes(file) && !handedIn(file, since)), refused, rejected, unnamed };
 }
 
 // Which handoff file names the session `input.session_id` may be handed, as the write guard rules them: any, for a

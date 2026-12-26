@@ -575,6 +575,85 @@ test('the stop hook writes only the handoff file its own run was briefed with, n
   assert.throws(() => readFileSync(short), /ENOENT/u, 'the shorter file is never written');
 });
 
+// An agent with no file tool or shell cannot write a marked file, and the hook writes only one named for the agent. A
+// report that named any other marked file once sent such an agent back for it.
+test('a marked handoff file not named for the agent is never written, nor sent back for while it does not exist', async (t) => {
+  const { base, dir, state, log, hook } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  const at = (name) => path.join(dispatch, name);
+  mkdirSync(dispatch, { recursive: true });
+  const stop = (id, names, report, request, cwd = dir) => {
+    const transcript = path.join(base, `agent-${id}.jsonl`);
+    const brief = names.map((name) => `Handoff file: ${at(name)}`).join('\n');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: brief } }));
+    return hook('hook-subagent-stop.mjs', {
+      cwd, agent_id: id, agent_type: 'aidrian:product-manager', stop_hook_active: false, last_assistant_message: `Ruling.\nHandoff: ${report}`,
+      ...(request ? { handoff_request: { markers: names.map(at), started_at: 1 } } : { agent_transcript_path: transcript }),
+    });
+  };
+  const absent = (name) => assert.throws(() => lstatSync(at(name)), { code: 'ENOENT' }, name);
+  const row = () => {
+    const { delivered, paths, handoffs_written: written, sent_back: sentBack } = log().at(-1);
+    return { delivered, paths, written, sentBack };
+  };
+  const chat = { delivered: 'chat', paths: [], written: 0, sentBack: false };
+
+  const names = ['quorum-closure-default-ruling.json', 'pf-recheck-6359-PF1.json', 'product-manager-notes-round-2.json', 'feat-1-S2-code-reviewer.json'];
+  for (const name of names) {
+    for (const [id, report, request] of [['absolute', at(name)], ['relative', `dispatch/${name}`], ['request', at(name), true]]) {
+      const ended = await stop(id, [name], report, request);
+      assert.deepEqual([ended.status, ended.stderr], [0, ''], `${name} ${id}`);
+      assert.deepEqual(row(), chat, `${name} ${id}`);
+      absent(name);
+    }
+  }
+
+  // However a report spells the path, the file's name tells it: from the folder that holds the state folder, or cut at a
+  // space, as the claim reader cuts one in a state folder with a space.
+  const spellings = [
+    [path.join(path.basename(state()), 'dispatch', names[0])], [`/a folder/state/dispatch/${names[0]}`],
+    [`${dispatch}/./${names[0]}`], [`${dispatch}//${names[0]}`], [`./${names[0]}`, dispatch],
+  ];
+  for (const [report, cwd] of spellings) {
+    const spelled = await stop('spelled', [names[0]], report, false, cwd);
+    assert.deepEqual([spelled.status, spelled.stderr], [0, ''], report);
+    assert.deepEqual(row(), chat, report);
+  }
+  // From a subfolder, relative to the project's root.
+  mkdirSync(path.join(dir, 'packages/app'), { recursive: true });
+  const nested = await stop('nested', [names[0]], path.relative(dir, at(names[0])), false, path.join(dir, 'packages/app'));
+  assert.deepEqual([nested.status, nested.stderr], [0, '']);
+  assert.deepEqual(row(), chat);
+
+  // One that exists is delivered, and kept byte for byte.
+  writeFileSync(at(names[0]), '{"by":"the agent"}');
+  assert.equal((await stop('exists', [names[0]], at(names[0]))).status, 0);
+  assert.deepEqual(row(), { ...chat, delivered: 'file', paths: [at(names[0])] });
+  assert.equal(readFileSync(at(names[0]), 'utf8'), '{"by":"the agent"}');
+
+  // A missing path the brief did not mark still sends the agent back, and names that path alone.
+  const sent = await stop('unmarked', [names[1]], `${at(names[1])} and ${at('unmarked.json')}`);
+  assert.equal(sent.status, 2);
+  assert.ok(sent.stderr.includes(at('unmarked.json')) && !sent.stderr.includes(at(names[1])), sent.stderr);
+
+  // So does a missing file of the marked one's name in another folder.
+  for (const elsewhere of [`artifacts/${names[1]}`, path.join(dir, 'artifacts', names[1])]) {
+    const collided = await stop('elsewhere', [names[1]], elsewhere);
+    assert.equal(collided.status, 2, elsewhere);
+    assert.ok(collided.stderr.includes(elsewhere), collided.stderr);
+  }
+
+  // The file named for the agent is filled beside one that is not, even one whose name is too long for any file.
+  for (const [id, other] of [['beside', names[1]], ['overlong', `${'x'.repeat(300)}.json`]]) {
+    const own = `feat-1-${id}-product-manager.json`;
+    const ended = await stop(id, [other, own], at(other));
+    assert.deepEqual([ended.status, ended.stderr], [0, ''], id);
+    assert.deepEqual(row(), { ...chat, written: 1 }, id);
+    assert.match(JSON.parse(readFileSync(at(own), 'utf8')).report, /^Ruling\./u, id);
+    assert.deepEqual(readdirSync(dispatch).filter((name) => name === other), [], id);
+  }
+});
+
 // An orchestrator's brief, as a background continuation sends it: the marker mid-line after other instructions, or on
 // its own line. Each briefed file exists once the agent stops, written by the hook from its report. A brief whose
 // marker the hook cannot fill, such as one with `<state>` left unexpanded, sends the agent back once, with the reason, and

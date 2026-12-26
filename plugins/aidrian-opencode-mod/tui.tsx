@@ -7,7 +7,7 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { codexEnabled, countdown, limitRefresh, readingState, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { codexEnabled, countdown, limitRefresh, providerGroups, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -197,22 +197,11 @@ export default Plugin.define({
       createEffect(() => {
         limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())
       })
-      const visibleGroups = createMemo(() => [
-        ...usage().map(row => ({ ...row, discovered: false })),
-        ...groups().filter(g => !usage().some(row => row.id === g.id))
-          .map(g => ({ id: g.id, tokens: 0, cost: 0, discovered: true })),
-      ].map(row => {
-        const group = groups().find(g => g.id === row.id)
-        const { limits, stale, age } = readingState(group?.limits, now())
-        const provider = context.data.location.provider.list(sessions.get(props.id)?.location)?.find(p => p.id === row.id)
-        const name = group ? group.name : provider?.name
-        const options = providerOptions()
-        const configured = row.id === "openai" && codexEnabled(options)
-          || row.id === "anthropic" && options.shareLimits
-          || row.id === "opencode-go" && options.goLimits !== false
-        const unavailable = loaded() && configured && !group
-        return { name: name ?? row.id, usage: usageLabel(row, prefs().showEmpty && !row.discovered), limits, unavailable, stale, age }
-      }).filter(group => group.usage || group.limits.length || group.unavailable || group.age))
+      const visibleGroups = createMemo(() => providerGroups({
+        usage: usage(), groups: groups(), options: providerOptions(),
+        providers: context.data.location.provider.list(sessions.get(props.id)?.location),
+        showEmpty: prefs().showEmpty, loaded: loaded(), now: now(),
+      }))
       return (
         <Show when={visibleGroups().length}>
           <box flexDirection="column">

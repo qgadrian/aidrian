@@ -1364,7 +1364,9 @@ A reading older than ten minutes stays on display and says how old it is, as `La
 under its meters, with the meters in muted text so a stale percentage is never read as the account's
 current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
-is the only thing that says the source ever answered.
+is the only thing that says the source ever answered. A reading crosses either line on screen rather
+than at the next read: the sidebar's own five-second clock re-dates every row without asking the
+account again.
 A refresh replaces the readings it got and keeps the ones it did not, so a source that failed or
 timed out keeps its last reading instead of blanking the row. A new location, limit setting or
 enabled source clears every reading, and a provider that leaves the read list loses its own, as
@@ -1377,9 +1379,14 @@ account identity, so it can predate a change of signed-in account: the next answ
 **Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
 differ from the selected model.
 
-In a session, open the command palette with Ctrl+P and search for `Aidrian` to toggle the section,
-refresh it or open the scrollable cockpit. The sidebar shows up to three open changes, with failures
-and known merge conflicts first. `⚠ conflict` is shown separately from the check counts.
+In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
+section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and
+**Aidrian: Open cockpit**, or `/cockpit`, opens the scrollable panel, which the sidebar section stands
+down for while it is open. Every cockpit action is one such command in one global keymap layer, so the
+keyboard alone reaches all of them. One **Refresh cockpit** restarts every read the cockpit makes — the
+limit reads, the snapshot read, the context breakdown read and the [knowledge index](#context-meter-and-provider-usage)
+behind the `Knowledge` row — so none of them is left behind on a stale answer.
+The sidebar shows up to three open changes, with failures and known merge conflicts first. `⚠ conflict` is shown separately from the check counts.
 Both views use the terminal theme to highlight the linked branch, ticket keys, running agents and check results.
 The state label uses green for open, blue for merged, and muted text for draft and closed.
 Check results are coloured separately and their symbols remain visible without colour. Stale results are muted.
@@ -1434,6 +1441,16 @@ remains, beside OpenCode's own `↓1 subagent` status. Whether the section comes
 narrow terminal is **not read**: after a resize to 140 the heading never reached the reader, and accumulated
 output cannot tell a section that did not return from one redrawn as the few cells that changed. Reading
 that needs a person at the terminal, or a reader of the rendered cells rather than the bytes written to them.
+
+The criterion's remaining clauses, beside those terminal widths and the concurrent children above:
+
+| Clause | Where the plugin holds it |
+|---|---|
+| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one, the same limit as the terminal widths above. That reading needs a person at the terminal or a reader of rendered cells. |
+| Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
+| Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
+| Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
+| Expired account information | `test/subscription-meters.test.mjs`. `readingState` decides when a reading is stale or has nothing left to meter; `providerGroups` holds what the row then shows. A stale reading keeps its row, dated and muted; a reading whose last window has reset keeps it on the age alone; only a source that has answered nothing at all, and only once its first read has finished, says `No account limit reading`, falling back to the catalogue's provider name. A provider with neither spending, a window nor an age leaves the sidebar instead of showing an empty group. |
 
 ### Built-in context caps
 

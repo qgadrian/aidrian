@@ -78,9 +78,19 @@ keys more.
 }
 ```
 
-No machine switch: [`solo`](config.md#solo) turns on each of the three that full autonomy names, the unattended
-waiver, `unattendedSignoff`, and `handoff.background`, on every machine whose local file leaves it unset.
-A local `"off"`, or a local file that git tracks or that has an error, still wins on that machine.
+Machine switch, in `.aidrian.local.json`:
+
+```json
+{ "github": { "autoMerge": { "enabled": true } } }
+```
+
+[`solo`](config.md#solo) turns on each of the three that full autonomy names, the unattended waiver,
+`unattendedSignoff`, and `handoff.background`, on every machine whose local file leaves it unset, so only auto-merge's
+switch is left to write: a merge no Human attends rests on this machine's own word, and no committed key, `solo` and
+`github.autoMerge.default` included, supplies it ([Merge trust](review.md#merge-trust)).
+A local `"off"`, or a local file that git tracks or that the plugin cannot read, still wins on that machine. An error
+the local file's own check finds turns those three off; an error only `aidrian check` finds leaves every switch as
+written ([Auto-merge](config.md#auto-merge) gives the places).
 
 The recipe leaves out [`autonomy.full.allow`](config.md#full-autonomy), the opt-in that lets a recorded check stand in
 for the Human at a floor; a team adds the key when it wants that. Without it, a domain whose unreviewed decisions reach
@@ -150,13 +160,15 @@ bodies, and the lesson inbox.
 Machine switches, in `.aidrian.local.json`:
 
 ```json
-{ "github": { "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }
+{ "github": { "autoMerge": { "enabled": true }, "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }
 ```
 
 What it turns on:
 
 - Pull requests are marked ready and merged with no one asking, once `aidrian pr checks` and the review pass
-  ([Auto-merge](config.md#auto-merge)). `default: "on"` needs no machine switch.
+  ([Auto-merge](config.md#auto-merge)). `default: "on"` opts a machine in only for an attended merge, so a merge
+  with no one asking needs this machine's own `github.autoMerge` switch above, and deleting the local file withdraws it
+  ([Merge trust](review.md#merge-trust)).
 - At the review round cap, a judge grants one more round (`extraRounds: "auto"`), and a judge's recorded verdict can
   stand in for the Human's answer to the merge guard ([Unattended waiver](config.md#unattended-waiver)) and close a
   disputed invariant ([unattended rulings](review.md#unattended-rulings)).
@@ -213,10 +225,10 @@ few points that keep them from drifting: a product call and a review that needs 
 }
 ```
 
-Machine switch, in `.aidrian.local.json`:
+Machine switches, in `.aidrian.local.json`:
 
 ```json
-{ "handoff": { "background": "on" } }
+{ "github": { "autoMerge": { "enabled": true } }, "handoff": { "background": "on" } }
 ```
 
 What it turns on, and where it stops:

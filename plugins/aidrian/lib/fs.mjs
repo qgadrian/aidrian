@@ -3,6 +3,7 @@
 // plugin, which has no node_modules.
 
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 // The largest JSON file readJson reads.
@@ -82,6 +83,18 @@ export const foldCase = (file) => (FOLDS ? file.toLowerCase() : file);
 // that refuses equal folds only holds more; a check that lets equal paths through never compares folds. Lower case
 // first, so two paths equal in lower case have one fold, the capital sharp s among them, whose upper case is itself.
 export const foldPath = (file) => file.normalize('NFD').toLowerCase().toUpperCase().toLowerCase();
+
+// Whether `file` is the folder `dir` or lies below it, by the paths as given: neither is resolved through symlinks.
+// A path as a message shows it: one under this account's home folder written `~/…`, and any other unchanged. A refusal
+// that names a file tells the session to report it onward, so the sentence should carry the file without carrying the
+// account's name; `~/…` still names exactly one file, and every reader of it expands the prefix the same way. The home
+// folder itself is `~`. It is display only: nothing reads a path back from a message.
+export function shownPath(file) {
+  if (typeof file !== 'string' || file === '') return file;
+  const home = homedir();
+  if (!home || home === path.parse(home).root) return file;
+  return file === home || isWithin(home, file) ? path.join('~', path.relative(home, file)) : file;
+}
 
 // Whether `file` is the folder `dir` or lies below it, by the paths as given: neither is resolved through symlinks.
 export function isWithin(dir, file) {

@@ -36,7 +36,10 @@ export function guardedMain(at) {
   if (project) {
     const { config } = loadConfig(project);
     const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-    if (roots && canonical(roots.current) === canonical(roots.main)) found = { project, config, roots };
+    // An attempt clone is none of these, linked or not, as in `judged` below, where the cost of that is written out.
+    // Only an unlinked clone ever reaches it here: a linked clone's main checkout is the run's, so the comparison
+    // beside it already passes over that clone.
+    if (roots && !roots.attempt && canonical(roots.current) === canonical(roots.main)) found = { project, config, roots };
   }
   guardedMains.set(at, found);
   return found;
@@ -77,6 +80,30 @@ function judged(file, failSafe, verb, leadFor) {
   if (!config.git.mainCheckout.guard) return null;
   const roots = checkoutRoots(folder);
   if (!roots || canonical(roots.current) !== canonical(roots.main)) return null;
+  // A project run's attempt clone is no shared main checkout, whether or not its run link could be confirmed. Its own
+  // folder is its main checkout as git sees it, so a clone whose link reads `unlinked` - a ledger that cannot be read,
+  // is past its cap, or has no start row for this attempt yet, a placeholder that cannot be checked, an anchor that
+  // does not answer - would otherwise read as the checkout every session shares, and this guard would refuse the
+  // session's own first edit of the file its issue is about, telling it to make a worktree inside a folder nobody
+  // shares. `unlinked` is the strict answer where a privilege is at stake, such as the machine switches a clone reads
+  // off (attempt-clone.mjs confinedMachine); here the strict answer is the wrong one, since the clone is per-attempt
+  // and disposable and no other session has work in it.
+  // What that costs: a checkout at `<state>/runs/<run>/attempts/<KEY>.<attempt>/work` is exempt with no run behind it,
+  // so a session that builds that path and clones into it grants itself an opt-out from this guard for its own clone.
+  // That stands because no key separates such a clone from the degraded real one above: the anchor read cannot tell a
+  // mark it failed to read from one that was never filed (attempt-clone.mjs anchoredBy), so a key strict enough to
+  // refuse the self-named clone refuses a real attempt clone whose anchor read failed, and a key that tolerates an
+  // unreadable anchor tolerates an absent one. What is given up is this guard's discipline over a checkout the session
+  // made itself, not its reach over the checkout sessions share: that checkout lies at no such path, a link put at one
+  // fails the clone's real-path check (attempt-clone.mjs attemptClone), and every other reader of `roots.attempt` reads
+  // it restrictively, so naming one's own checkout this way disarms only one's own switches (project.mjs cloneLocal,
+  // switchFileOf).
+  // Fewer checkouts reach this line than the path shape suggests: a plain clone into such a path leaves `work/.git` a
+  // folder, which the clone's own pointer check refuses, so no git call of the plugin answers there, `roots` is null,
+  // and the comparison above allows the write without this line being read. And this line answers only for an unlinked
+  // clone, as the one in `guardedMain` does: a linked clone's main checkout is the run's, so that comparison returns
+  // first.
+  if (roots.attempt) return null;
   const root = roots.main;
   const rel = path.relative(canonical(root), file);
   if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
@@ -108,7 +135,13 @@ export function holdsMainDenial(targets, cwd, verb) {
   if (!project || !targets.length) return null;
   const { config } = loadConfig(project);
   const roots = config.git.mainCheckout.guard ? checkoutRoots(folder) : null;
-  if (!roots) return null;
+  // The third reader of these roots, after `judged` and `guardedMain`, and the only one where an attempt clone changes
+  // an answer: there `main` and `current` already differ for a linked clone, so the exemption is a no-op, while here
+  // `roots.main` is the run's own main checkout. So only the unlinked clone is exempt, where `roots.main` is the clone
+  // itself and this refused a session clearing its own work or attempt folder. A linked clone keeps the refusal of
+  // `rm -rf <the run's main checkout>`, which is the checkout every session of the project shares, and loses nothing:
+  // neither its work folder nor its attempt folder lies inside that checkout.
+  if (!roots || (roots.attempt && roots.unlinked)) return null;
   const root = canonical(roots.main);
   for (const target of targets) {
     const system = systemPath(joinSpelled(cwd, target));

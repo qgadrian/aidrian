@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { commandConfig, VERSION, versionFloorProblem } from './config.mjs';
+import { autoMergeConsent } from './config-local.mjs';
 import { place, scanDecisions } from './decisions-cli.mjs';
 import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mjs';
 import { isWithin, linksOutside, readJson } from './fs.mjs';
@@ -77,6 +78,12 @@ function checkoutWarnings(project, config) {
   return warnings;
 }
 
+// The notes the check prints after its warnings: the knowledge tags' own, and this machine's consent to merging with
+// nobody watching, where a person reading their own machine sees it at all (config-local.mjs autoMergeConsent). That
+// one is a note and never a warning: a machine that opted in on purpose is not misconfigured, and only the silence was
+// the problem. The warning beside it is the different case of an opt-in under a team that does not allow it.
+const checkNotes = (project, tags) => [...tags.notes, autoMergeConsent(project)].filter((note) => note !== null);
+
 // The warning while `github.autoMerge.includePolicyFiles` is on in this checkout's config: a session may then change the
 // policy that reviews and merges its own pull request. The gate reads the key from GitHub, so this only names the risk.
 function policyFilesWarnings({ github: { autoMerge } }) {
@@ -117,8 +124,8 @@ export const commands = {
       // Only with no errors too: a `review.visual` with an error reads as unset, and its error already says what to fix.
       const screens = errors.length ? [] : [...unseenScreenWarnings(project, config, () => trackedFiles(project)), ...allWidthsWarnings(config)];
       const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unguardedWarnings({ root: project.root }), ...screens];
-      const shown = [...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`);
-      if (shown.length || tags.notes.length) console.error([...shown, ...tags.notes.map((note) => `note: ${note}`)].join('\n'));
+      const shown = [...[...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`), ...checkNotes(project, tags).map((note) => `note: ${note}`)];
+      if (shown.length) console.error(shown.join('\n'));
       if (errors.length) {
         console.error(errors.join('\n'));
         return 1;

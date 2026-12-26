@@ -177,6 +177,63 @@ test('.aidrian.local.json with an error reads "off", never "unset", so it cannot
   assert.equal(findProject(dir).localAutoMerge, 'off', 'unparsable');
 });
 
+test('.aidrian.local.json: which switches an error turns off depends on where the error is, one row a place', (t) => {
+  // The claim docs/review.md, Merge trust, and the table under Auto-merge make, pinned a place at a time. Three review
+  // rounds each found one more exception to a claim written as one guarantee for the whole file, because the test
+  // behind it probed one place. This covers every place the switches are read from, so a fourth exception fails here
+  // rather than reaching a reader: the `github` group, a switch's own value, anywhere else the local file's own check
+  // finds, and an error only loadConfig finds, which no switch sees at all.
+  const dir = tempDir(t);
+  // A repository of its own, since an on switch is kept only by git's answer that the file is untracked.
+  // process-proof: the switch reader asks real git whether the file is tracked, so only a real repository shows which errors leave an explicit switch standing
+  execFileSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' });
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), '{"version": 1}');
+  const ON = { github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: true } }, reviewApprovals: 'on', unattendedSignoff: 'on', handoff: { background: 'on' }, autonomy: { full: { enabled: true } } };
+  const read = (raw) => {
+    writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify(raw));
+    const project = findProject(dir);
+    const switches = [project.localAutoMerge, project.localReviewApprovals, project.localUnattendedWaiver, project.localUnattendedSignoff, project.localHandoffBackground, project.localFullAutonomy].join(' ');
+    return { switches, own: project.errors.length, checked: loadConfig(project).errors.length };
+  };
+  const ALL_ON = 'on on on on on on';
+  // [what it sets, the six switches as autoMerge reviewApprovals waiver signoff background fullAutonomy, errors the
+  // file's own check finds, errors only loadConfig finds]
+  // The same places again with `autoMerge` unset, since the shared effect turns an unset switch off and that is what
+  // stops an attended session following the team's default. Every row is the measured answer, not the documented one.
+  const UNSET = { ...ON, github: { unattendedWaiver: { enabled: true } } };
+  const places = [
+    ['explicit: no error at all', ON, ALL_ON, 0, 0],
+    ['explicit: an unknown key, which is no error', { ...ON, stray: 1 }, ALL_ON, 0, 0],
+    ['explicit: an error only loadConfig finds, which the switches resolve before', { ...ON, decisions: false }, ALL_ON, 0, 1],
+    ['explicit: an error outside the github group and outside a switch`s own value', { ...ON, unattendedSignoff: 'sometimes' }, 'on on off off off off', 1, 0],
+    ['explicit: an error in the github group, which takes both of its switches', { ...ON, github: { autoMerge: { enabled: true }, unattendedWaiver: { enabled: 'true' } } }, 'off on off off off off', 1, 0],
+    ['explicit: a bad value in this switch`s own group key', { ...ON, github: { autoMerge: { enabled: 'yes' }, unattendedWaiver: { enabled: true } } }, 'off on off off off off', 1, 0],
+    ['explicit: a bad value of reviewApprovals itself, which no error elsewhere reaches', { ...ON, reviewApprovals: 'maybe' }, 'on off off off off off', 1, 0],
+    ['unset: no error at all, so the team default is still followed', UNSET, 'unset on on on on on', 0, 0],
+    ['unset: an error only loadConfig finds leaves it unset, default still followed', { ...UNSET, decisions: false }, 'unset on on on on on', 0, 1],
+    ['unset: an error outside the github group takes it off, so no default is followed', { ...UNSET, unattendedSignoff: 'sometimes' }, 'off on off off off off', 1, 0],
+    ['unset: an error in the github group takes it off too', { ...UNSET, github: { unattendedWaiver: { enabled: 'true' } } }, 'off on off off off off', 1, 0],
+    ['unset: a bad reviewApprovals takes that switch and this one', { ...UNSET, reviewApprovals: 'maybe' }, 'off off off off off off', 1, 0],
+  ];
+  for (const [where, raw, switches, own, checked] of places) {
+    assert.deepEqual(read(raw), { switches, own, checked }, where);
+  }
+  // An unknown key is no error at all, so no place in the table reaches one: the opt-in stands as written, the switch
+  // the typo misspells is simply unset, and the only trace is a warning. This is the one claim docs/config.md still
+  // makes beneath the table, and a misspelling is the likeliest typo, so it is the one a reader most needs true.
+  for (const misspelt of [{ autoMerge: { enabled: true }, unattendedWavier: { enabled: true } }, { autoMerge: { enabled: true, enabeld: true } }]) {
+    writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ ...ON, github: misspelt }));
+    const project = findProject(dir);
+    assert.deepEqual([project.localAutoMerge, project.localUnattendedWaiver, project.errors.length], ['on', 'unset', 0], JSON.stringify(misspelt));
+    assert.equal(project.warnings.length, 1, JSON.stringify(project.warnings));
+  }
+  // Withdrawal holds from every place: no file, an explicit false, and a file git tracks.
+  assert.equal(read({ ...ON, github: { autoMerge: { enabled: false } } }).switches.split(' ')[0], 'off', 'an explicit false withdraws');
+  rmSync(path.join(dir, '.aidrian.local.json'));
+  assert.equal(findProject(dir).localAutoMerge, 'unset', 'and no file leaves nothing to follow but the team default, which no unattended merge follows');
+});
+
 test('.aidrian.local.json that git tracks: a branch could carry it, so its auto-merge switch reads "off" with an error', (t) => {
   const dir = tempDir(t);
   // A temporary repository of its own: never GIT_DIR, never a real repository.

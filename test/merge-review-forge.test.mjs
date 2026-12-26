@@ -1,18 +1,19 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { sandboxSettings } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { gateVerdict, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { gateVerdict, localFileOf, runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { activeRuns, appendToRun, initRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { currentDriver, driverHold, drivesRun, endedIn, runDriver } from '../plugins/aidrian/lib/project-run-guard.mjs';
 import { stateWorkFolders } from '../plugins/aidrian/lib/project-start.mjs';
@@ -55,13 +56,15 @@ const changing = (...paths) => ({ files: paths.map((each) => ({ path: each, chan
 // `held` follows `unattended`, as the guard's `mark` does: a session no Human attends stands under a hold that names
 // its main checkout. The gate reads an unprovable session id as a hold it cannot read (pr-auto-merge.mjs holdOf), which
 // refuses before every check below, so a case about those checks says which hold it means.
-function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), ...options } = {}) {
+// `project` defaults to the fixture's, read when the fixture was made; a case that writes or removes the local file
+// after that passes a project read since, as the gate's own run reads one at its start.
+function autoMerge(t, r, { unattended = true, held = () => (unattended ? { root: r.dir } : null), project = r.project, ...options } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   t.mock.method(console, 'error', () => {});
   const { forge, calls } = cliForge(r.text, options);
   // The host is named: the suite proves none, and the gate refuses a caller that proves no host (T7).
-  const code = runAutoMerge(['7', '--json'], r.project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
+  const code = runAutoMerge(['7', '--json'], project, { forge, unattended: () => unattended, held, runHost: codex, session: SESSION });
   t.mock.restoreAll();
   return { code, result: JSON.parse(out.join('\n')), calls };
 }
@@ -94,6 +97,21 @@ const WIDGETS_MERGE = `gh pr merge https://github.com/acme/widgets/pull/7 --squa
 // The deny of a merge that does not name its host and repository in its own words, the merge tool's included.
 const UNNAMED = /does not name its host and repository in its own words, so where gh or the merge tool sends it cannot be told/u;
 const noBot = (r) => trailOf(r.text, { comments: [] });
+
+// A git spawn that cannot start in the one folder `at`, as a machine out of processes answers a project read, and
+// answers every other folder from the real repository. The reads of a project this guard makes each run in the folder
+// they read (git.mjs checkoutRoots), so a stub keyed on the call's folder fails one read of one project and leaves the
+// rest of the rule running as it does in a session: without that, a stub would fail every read at once and no case
+// could say which read the refusal came from.
+const failingGitIn = (at) => (program, args, options) => {
+  let cwd = null;
+  try {
+    cwd = realpathSync(options?.cwd ?? process.cwd());
+  } catch { /* a folder that cannot be resolved is not the one this stub fails for. */ }
+  if (cwd === at) throw Object.assign(new Error('spawnSync git EAGAIN'), { code: 'EAGAIN' });
+  // process-proof: every git read but that one folder's answers from the real repository, so only the read under test fails and the guard's later checks run as they do in a session.
+  return spawnSync(program, args, options);
+};
 
 test('a forged review record with outcome received on the head, and no bot review of it on the forge, keeps auto-merge off and the merge guard denies an unattended merge', (t) => {
   const r = repo(t);
@@ -430,6 +448,155 @@ test('a session no Human attends is held to the projects its mark names, whereve
   assert.equal(merge(r, MERGE, { cwd: outside, mark: { root: r.dir, cwd: r.dir } }), null);
 });
 
+test('a session no Human attends reads the switch of the checkout its hold names, not of the clone it runs in', (t) => {
+  // The guard reads the main checkout the hold names (merge-review.mjs markProjects). A session that runs the command
+  // from a second clone of the same repository must read that same checkout, or deleting the local file there withdraws
+  // consent from the guard and not from the command, and the two authorities answer differently about one machine.
+  // process-proof: the two authorities read two real checkouts, so the mismatch shows only in a repository git answers for and a clone of it
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } }));
+  r.record(forged());
+  const clone = path.join(r.root, 'second-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  // The operator withdrew consent where the hold points; the clone they never touched still says "on".
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  const held = () => ({ root: r.dir });
+  const fromClone = autoMerge(t, r, { project: projectAt(clone), held });
+  assert.deepEqual([fromClone.code, fromClone.result.reason], [1, 'local'], JSON.stringify(fromClone.result));
+  // The refusal must name the file it read, by its full path: the clone this session runs in holds a file of the same
+  // name that says "on", so a bare name sends the operator to the one that is not the answer.
+  assert.ok(fromClone.result.why.includes(path.join(r.dir, '.aidrian.local.json')), fromClone.result.why);
+  // And the guard, asked about the same session, says the same, so neither authority is the looser one.
+  assert.match(merge(r, MERGE, { trail: trailOf(r.text) }) ?? '', /this machine has not opted in to auto-merge/u);
+  // Run from the clone, under a driver hold that names no start folder, which is the case neither authority's own
+  // project object can see: the guard reads the held checkout's file and must name it by its path, not by the bare
+  // name the operator would find beside them.
+  const heldFile = path.join(r.dir, '.aidrian.local.json');
+  for (const mark of [{ root: r.dir }, { root: r.dir, cwd: r.dir }]) {
+    assert.ok((merge(r, MERGE, { cwd: clone, mark, trail: trailOf(r.text) }) ?? '').includes(heldFile), `from the clone, mark ${JSON.stringify(mark)}`);
+  }
+  // The reciprocal: run from the held checkout itself, the bare name, whether or not the mark names a start folder.
+  // Two project objects of one checkout are still one checkout, so this is the half an identity test gets wrong.
+  for (const mark of [{ root: r.dir }, { root: r.dir, cwd: r.dir }]) {
+    const why = merge(r, MERGE, { mark, trail: trailOf(r.text) }) ?? '';
+    assert.doesNotMatch(why, /the main checkout this session's hold names/u, `from the held checkout, mark ${JSON.stringify(mark)}`);
+    assert.ok(!why.includes(heldFile), `from the held checkout, no full path, mark ${JSON.stringify(mark)}`);
+  }
+  // A call that starts in the held checkout and changes directory before merging runs in the clone, so the operator
+  // reading the refusal stands beside the clone's own file of the same name, which says "on". The folder the command
+  // really runs in is the one the sentence must be judged from, and the command walker tracks it already.
+  const movedIn = merge(r, `cd ${clone} && ${MERGE}`, { trail: trailOf(r.text) }) ?? '';
+  assert.ok(movedIn.includes(heldFile), `cd into the clone, then merge: ${movedIn}`);
+  // And the reciprocal of that: a call that starts in the clone and changes into the held checkout runs where the
+  // switch is, so the bare name is right there, and a directory change must not read as elsewhere by itself.
+  const movedBack = merge(r, `cd ${r.dir} && ${MERGE}`, { cwd: clone, trail: trailOf(r.text) }) ?? '';
+  assert.match(movedBack, /this machine has not opted in to auto-merge/u, movedBack);
+  assert.ok(!movedBack.includes(heldFile), `cd into the held checkout, then merge: ${movedBack}`);
+  // With the hold's own checkout opted in, both allow it again, whatever the clone says.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  writeFileSync(path.join(clone, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: false } } }));
+  assert.equal(autoMerge(t, r, { project: projectAt(clone), held }).code, 0, 'the hold`s checkout decides, not the clone');
+  assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+});
+
+test('a linked worktree of the held checkout is elsewhere: its own copy of the file never counts', (t) => {
+  // The case the two-clone fixture lacks. Its clone is a sibling of the main checkout, so any rule that asks "is this
+  // folder under the held checkout" answers the same for it either way. A linked worktree is the half that separates
+  // them: it sits inside the held checkout's own folder, in this project's layout at <main>/.worktrees/<task>, and is
+  // still a checkout of its own whose copy of the file turns nothing on or off. The operator reading the refusal there
+  // finds either no file beside them or one that decides nothing, so the sentence must give the held checkout's path.
+  // process-proof: a linked worktree is git's own structure, and the rule's answer depends on git really having made one
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } }));
+  r.record(forged());
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  const wt = path.join(r.dir, '.worktrees/task');
+  // process-proof: only git makes a linked worktree, whose `.git` file is the very thing this rule reads to tell it from a plain folder
+  r.git('worktree', 'add', '-q', '-b', 'task', wt);
+  const heldFile = path.join(r.dir, '.aidrian.local.json');
+  // Run from the worktree, and after a `cd` into it from the held checkout: both run where the held file is not.
+  for (const [how, why] of [
+    ['from the worktree', merge(r, MERGE, { cwd: wt, trail: trailOf(r.text) }) ?? ''],
+    ['cd into the worktree', merge(r, `cd ${wt} && ${MERGE}`, { cwd: r.dir, trail: trailOf(r.text) }) ?? ''],
+  ]) {
+    assert.match(why, /this machine has not opted in to auto-merge/u, how);
+    assert.ok(why.includes(heldFile), `${how}: ${why}`);
+    assert.match(why, /the main checkout this session's hold names/u, how);
+  }
+  // And the held checkout itself still gets the bare name, so this is not "every folder is elsewhere".
+  const atHeld = merge(r, MERGE, { trail: trailOf(r.text) }) ?? '';
+  assert.ok(!atHeld.includes(heldFile), atHeld);
+  // A plain folder inside the held checkout is the held checkout: no nested checkout, so the file is beside the reader.
+  const inside = path.join(r.dir, 'docs');
+  mkdirSync(inside, { recursive: true });
+  const atInside = merge(r, `cd ${inside} && ${MERGE}`, { cwd: r.dir, trail: trailOf(r.text) }) ?? '';
+  assert.ok(!atInside.includes(heldFile), atInside);
+});
+
+test('the refusal names the held checkout`s file without naming the account it is under', () => {
+  // The refusal that names a file by its full path is a sentence the same refusal tells the session to report onward,
+  // and a checkout under the account's home folder carries the account's name in it. It is written `~/…` there, which
+  // an operator can still paste. A checkout anywhere else, as every fixture here is, reads as it is.
+  const under = path.join(homedir(), 'work/notes');
+  const machine = { root: under, paths: { local: '.aidrian.local.json' } };
+  const said = localFileOf(machine, null, { elsewhere: true });
+  assert.ok(said.startsWith(`${path.join('~', 'work/notes', '.aidrian.local.json')},`), said);
+  assert.doesNotMatch(said, new RegExp(homedir().replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'), said);
+  // The same file read from the checkout the call runs in keeps its bare name, as before.
+  assert.equal(localFileOf({ ...machine, switchFile: '.aidrian.local.json' }, null), '.aidrian.local.json');
+  // And a path outside the home folder is untouched, so a checkout elsewhere still reads in full. A sibling of the home
+  // folder, never the temporary folder: `TMPDIR` is itself under `$HOME` on some machines, where a temporary path would
+  // be folded and this case would fail for the author's colleague and not the author.
+  const outside = path.join(path.dirname(homedir()), 'aidrian-elsewhere-repo');
+  assert.ok(localFileOf({ root: outside, paths: { local: '.aidrian.local.json' } }, null, { elsewhere: true })
+    .startsWith(`${path.join(outside, '.aidrian.local.json')},`), outside);
+});
+
+test('a marked GitHub MCP merge makes no project lookup of its own folder, since the mark supplies the project', (t) => {
+  // The refusal's sentence needs to know where the call runs (R4-12), and the project at that folder is the only thing
+  // that answers it, but a marked call already has its project from the mark. Reading it anyway costs a git child
+  // process, `rev-parse --path-format=absolute ...`, which quick-git declines because it carries four arguments, plus
+  // the config and local-file reads of openProject. So the lookup must stay what it was, the `??` fallback for a call
+  // with no mark. The behaviour is meant to be identical, so this counts the process rather than the answer.
+  // process-proof: the whole point is the child process git really starts, which no in-process answer stands in for
+  const r = repo(t);
+  r.record(forged());
+  const clone = path.join(r.root, 'mcp-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  const roots = [];
+  stubGitSpawn((program, args, options) => {
+    if (args.includes('--show-toplevel')) roots.push(options?.cwd);
+    // process-proof: the stub counts git's real calls and passes each through, so the guard answers from real git and the count is the production one
+    return spawnSync(program, args, options);
+  });
+  t.after(() => stubGitSpawn());
+  const tool = { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD };
+  mcp(r, tool, { cwd: clone, mark: { root: r.dir } });
+  assert.deepEqual(roots.filter((at) => at === clone), [], `the marked call read its own folder's project: ${JSON.stringify(roots)}`);
+  // And an unmarked call still reads it, since that is where its project comes from at all.
+  roots.length = 0;
+  mcp(r, tool, { cwd: clone, mark: null });
+  assert.ok(roots.includes(clone), `an unmarked call must still find its project: ${JSON.stringify(roots)}`);
+});
+
+test('an attended refusal of the machine`s switch explains the value that refused, not another', (t) => {
+  // The team refuses on `allow`, so the primary verdict reads the switch under a closed team and gets "unset"; the
+  // secondary check opens `allow`, which makes a tracked file read "off". The sentence must come from the value that
+  // row resolved, or an attended operator is told a merge no Human asks for needs the file set on.
+  // process-proof: a tracked local file is git's answer, and the primary and secondary switch values differ only for one
+  const r = repo(t, configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, allow: false, default: 'on' } } }));
+  r.record(forged());
+  // Tracked, with no switch set on: an on switch in a tracked file is an error, which would read the unset auto-merge
+  // switch as "off" for the primary verdict too and hide the mismatch this case is about.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ names: { ai: 'HAL9K' } }));
+  // process-proof: git must actually track the file, since the switch reader asks git and no fixture flag stands in for that answer
+  r.git('add', '-f', '.aidrian.local.json');
+  const attended = autoMerge(t, r, { unattended: false, project: projectAt(r.dir) });
+  assert.deepEqual([attended.code, attended.result.reason], [1, 'team'], JSON.stringify(attended.result));
+  const row = attended.result.others.find(({ reason }) => reason === 'local')?.why ?? '';
+  assert.match(row, /this machine has not opted in \(github\.autoMerge in /u, JSON.stringify(attended.result.others));
+  assert.doesNotMatch(row, /a merge no Human asks for needs set on/u, row);
+});
+
 test('a read of the project a mark names that throws reads as no project, and the merge guard denies (#1206)', (t) => {
   // process-proof: the mark names a real checkout the guard reads whole when its read answers, so the refusal below comes from the failing read and not from a fixture that was never a project.
   const r = repo(t);
@@ -438,31 +605,56 @@ test('a read of the project a mark names that throws reads as no project, and th
   // That read sits ahead of everything the rule does and outside its try, so a throw left the rule altogether and
   // hook-bash.mjs's `catch { continue; }` let the merge through that rule alone: a fail-open on the one rule that stops
   // an unattended merge. A read that cannot answer reads as no project, which is this refusal's own condition.
-  const failing = (at) => (program, args, options) => {
-    let cwd = null;
-    try {
-      cwd = realpathSync(options?.cwd ?? process.cwd());
-    } catch { /* a folder that cannot be resolved is not the one this stub fails for. */ }
-    if (cwd === at) throw Object.assign(new Error('spawnSync git EAGAIN'), { code: 'EAGAIN' });
-    // process-proof: every git read but that one folder's answers from the real repository, so only the read under test fails and the guard's later checks run as they do in a session.
-    return spawnSync(program, args, options);
-  };
   t.after(() => stubGitSpawn());
   // The call runs outside any project, as a session no Human attends may, so the only read of a project that fails is
   // the mark's own: the start folder the rule falls back to has no project folder above it and asks git nothing.
   const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-throws-'));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   const mark = { root: r.dir, cwd: r.dir };
-  stubGitSpawn(failing(realpathSync(r.dir)));
+  stubGitSpawn(failingGitIn(realpathSync(r.dir)));
   assert.match(merge(r, MERGE, { cwd: outside, mark }) ?? '', /the project its unattended mark names cannot be read/u);
   assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: outside, mark }) ?? '', /cannot be read/u);
-  // The catch covers that one read alone. `findProject(mark.cwd)` in markProjects (merge-review.mjs markProjects) reads
-  // another input, the folder the gate started the session in, whose safe answer is the mark's own project rather than a
-  // refusal, so a throw there still leaves the rule as before and no refusal stands on it.
+});
+
+test('a read of the start folder a mark names that throws refuses, rather than standing in the main checkout it never read (#1210)', (t) => {
+  // `findProject(mark.cwd)` in markProjects reads the folder the gate started the session in, and sat outside every
+  // try: a throw there left the whole rule and hook-bash.mjs's `catch { continue; }` let the unattended merge through,
+  // the same fail-open #1206 named one read earlier. A mark that names no start folder falls back to the main
+  // checkout's project, which is that mark's own safe answer; a read that failed leaves the folder unknown instead, so
+  // it is no such mark and the rule refuses with the project it cannot read, the answer every caller of markProjects
+  // already has for one.
+  // process-proof: the mark's own main checkout must still answer its read here, so the refusal below stands on the start folder's failing read and not on a root that was never a project.
+  const r = repo(t);
+  r.record(forged());
+  t.after(() => stubGitSpawn());
   const start = path.join(r.dir, 'start');
   mkdirSync(start);
-  stubGitSpawn(failing(realpathSync(start)));
-  assert.throws(() => merge(r, MERGE, { cwd: outside, mark: { root: r.dir, cwd: start } }), { code: 'EAGAIN' });
+  const outside = mkdtempSync(path.join(tmpdir(), 'aidrian-start-throws-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const mark = { root: r.dir, cwd: start };
+  // The mark's own root still reads, so the refusal below stands on the start folder's read alone.
+  assert.equal(merge(r, MERGE, { cwd: outside, mark }), null, 'with both reads answering, this merge passes every check');
+  stubGitSpawn(failingGitIn(realpathSync(start)));
+  assert.match(merge(r, MERGE, { cwd: outside, mark }) ?? '', /the project its unattended mark names cannot be read/u);
+  assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }, { cwd: outside, mark }) ?? '', /cannot be read/u);
+});
+
+test('a read of the project at the folder a call runs in that throws reads as no project, and a mark still holds the merge (#1210)', (t) => {
+  // `checkCommand`'s own `findProject(cwd)` sits ahead of the loop and outside every try, so a throw there left the
+  // rule before it read the mark at all, and the unattended merge went through that rule alone. The folder a call runs
+  // in decides nothing for a session no Human attends — the mark's projects do (markProjects) — so a read that cannot
+  // answer reads as no project and the guard judges the merge as it does from anywhere else.
+  // process-proof: the clone the call runs in is copied from a real checkout, so the read that fails is of a project git would otherwise answer for, and the forge refusal below shows the rule ran on rather than skipped the merge.
+  const r = repo(t);
+  r.record(forged());
+  t.after(() => stubGitSpawn());
+  // A second clone of the same repository, the folder the call runs in, whose own project read is the one that fails.
+  const clone = path.join(r.root, 'call-clone');
+  cpSync(r.dir, clone, { recursive: true, verbatimSymlinks: true });
+  stubGitSpawn(failingGitIn(realpathSync(clone)));
+  assert.match(merge(r, MERGE, { cwd: clone, trail: noBot(r) }) ?? '', /has not passed head abcdef1/u);
+  // And the merge the guard allows is still allowed: the failing read adds no refusal of its own.
+  assert.equal(merge(r, MERGE, { cwd: clone }), null);
 });
 
 test('for a session no Human attends, the merge guard asks auto-merge`s policy of the forge too', (t) => {
@@ -488,6 +680,41 @@ test('for a session no Human attends, the merge guard asks auto-merge`s policy o
   // The main checkout's own switch, off.
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: 'off' } }));
   off({}, /this machine has not opted in to auto-merge/u);
+});
+
+test('for a session no Human attends, a committed github.autoMerge.default of "on" is no consent from this machine', (t) => {
+  // The team commits the default that opts a machine in, and this machine holds no local file at all: before this, the
+  // absent file read as consent, so deleting it withdrew nothing. A merge no Human asks for needs this machine's word.
+  const config = configOf({ github: { ...CHECKS, autoMerge: { ...TEAM, default: 'on' } } });
+  // process-proof: the guard reads the machine's switch from the real local file in a real checkout, so the refusal needs a repository whose file this test removes
+  const r = repo(t, config);
+  r.record(forged());
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  const why = merge(r, MERGE, { trail: trailOf(r.text) }) ?? '';
+  assert.match(why, /this machine has not opted in to auto-merge \(github\.autoMerge in \.aidrian\.local\.json/u, why);
+  assert.match(why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, why);
+  // `aidrian pr auto-merge` must say the same of the same fixture, or a session is approved by the command and blocked
+  // by the guard, and project-stops.mjs acts on the approving answer. The two are asserted together for that reason.
+  const cli = autoMerge(t, r, { project: projectAt(r.dir) });
+  assert.deepEqual([cli.code, cli.result.reason], [1, 'local'], JSON.stringify(cli.result));
+  // The bare name, since the switch came from this very checkout: every reader of a project holds its own object, so a
+  // sameness test by object identity would call this "elsewhere" and print an absolute path nobody needed.
+  assert.match(cli.result.why, /this machine has not opted in \(github\.autoMerge in \.aidrian\.local\.json/u, cli.result.why);
+  assert.doesNotMatch(cli.result.why, /the main checkout this session's hold names/u, cli.result.why);
+  assert.match(cli.result.why, /the team's github\.autoMerge\.default of "on" is the team's permission/u, cli.result.why);
+  // A verdict stopped at an earlier row still reports this one as the merge would find it, so the secondary refusal in
+  // the `others` list reads the same attendance as the primary verdict; otherwise a reader of the list is told the
+  // machine opted in while `reason` says the team refused.
+  const stopped = autoMerge(t, r, { project: projectAt(r.dir), files: ['AGENTS.md'], trail: trailOf(r.text, changing('AGENTS.md')) });
+  assert.deepEqual([stopped.code, stopped.result.reason], [1, 'paths'], JSON.stringify(stopped.result));
+  assert.match(stopped.result.others.find(({ reason }) => reason === 'local')?.why ?? '', /this machine has not opted in \(github\.autoMerge in \.aidrian\.local\.json/u, JSON.stringify(stopped.result.others));
+  // A machine that opted in merges, so the refusal is the absent word and nothing else of this configuration.
+  writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ github: { autoMerge: { enabled: true } } }));
+  assert.equal(merge(r, MERGE, { trail: trailOf(r.text) }), null);
+  assert.equal(autoMerge(t, r, { project: projectAt(r.dir) }).code, 0, 'and the command agrees on that too');
+  // The Human's own attended run under the same team default and no local file is unchanged: the gate is on for it.
+  rmSync(path.join(r.dir, '.aidrian.local.json'));
+  assert.equal(autoMerge(t, r, { unattended: false, project: projectAt(r.dir) }).code, 0);
 });
 
 test('a project run`s issue session merges only in the repository its run pinned, read from the run`s ledger', (t) => {

@@ -977,7 +977,11 @@ session id, a pending or unreadable mark included, such as a project run's issue
 alone: a confined session can write the review records. The guard holds it to the projects its mark names, the gate's
 start folder, else its main checkout, wherever its call runs, so a git folder of its own makes no hole; a mark that
 names no project the guard can read refuses, and so does a main checkout that does not resolve to a project, whatever
-the start folder; the start folder gives only the project's folder in the repository and its record folders. A project
+the start folder; the start folder gives only the project's folder in the repository and its record folders. A mark
+that names no start folder is held to its main checkout's project, but a read of the start folder that cannot answer
+refuses too: the folder is unknown, and the guard judges no merge against record folders it never read. Every project
+read this guard makes answers as no project when it cannot answer, so a read that fails refuses the merge instead of
+leaving the rule and letting the merge past it. A project
 run's driver is held the same way, from its driver mark. Its `gh pr merge --auto`, read as the [Bash rules](#bash-rules) list
 says, and any `gh api` call whose `query`
 field names `mergePullRequest`, `enablePullRequestAutoMerge`, or `enqueuePullRequest`, at any endpoint, or a GraphQL call

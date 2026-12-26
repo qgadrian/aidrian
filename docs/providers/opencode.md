@@ -3103,6 +3103,16 @@ A store whose folder cannot be listed is not a store with no continuation: the s
 says so (see [the clear route](../handoff.md#the-clear-route)). On this host nothing claims from that store at a start,
 so the distinction matters only once the adapter lists a route.
 
+**A machine's merge consent is writable from here.** This host merges nothing, but the switch that opts a machine in,
+`github.autoMerge` in `.aidrian.local.json` ([auto-merge](../config.md#auto-merge)), is one file in the checkout, and
+with tool gates off it is a file like any other here. So an OpenCode session can write back a switch someone withdrew,
+and on a machine that also runs Claude Code or Codex those sessions then read it as this machine's consent and merge
+under it. A withdrawal on this machine holds only until some session rewrites that file, this host's included.
+There are two such inputs, not one: for a session no Human attends, the checkout whose file is read is the main
+checkout that session's [unattended mark](../handoff.md#the-background-route) names, so the mark decides *which* file
+counts and the file decides what it says. With tool gates off, both are writable here, and a withdrawal in one checkout
+settles nothing about a mark that names another.
+
 ### Supervised plan quorum
 
 Registering the shared `quorum` skill also makes it available inside `plan-review`. Before critique, step 3b

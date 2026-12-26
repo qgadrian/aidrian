@@ -39,8 +39,9 @@ import { humanMergeLines } from './project-human-merges.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
 import { continueRoutes, detectHost, hostName, mergePermission } from './hosts/index.mjs';
 import { isQuotaNotice } from './pr-await-review.mjs';
+import { autoMergeConsent } from './config-local.mjs';
 import { branchPolicies } from './pr-auto-merge.mjs';
-import { isPluginRepository, mayFollowTeamDefault, projectId } from './project.mjs';
+import { isPluginRepository, projectId } from './project.mjs';
 import { recordedDecision, shellQuoted } from './project-decision.mjs';
 import { fullAutoLines } from './project-full-auto.mjs';
 import { fullAutonomyLines } from './full-autonomy.mjs';
@@ -146,6 +147,11 @@ export function preflightCommand({ project, config, run = null, env = process.en
   lines.push(...tracker.lines);
   const merge = autoMergeRead({ project, repository, facade });
   check('auto-merge', merge.problem);
+  // What `ok auto-merge` does not say: that this machine's own switch is what permits the run's merges, and which file
+  // withdraws it. The check above reports only a problem, so with the switch on the report was silent about the consent
+  // it rests on (config-local.mjs autoMergeConsent). One note, blocking nothing, as `note full-autonomy:` is below.
+  const consent = autoMergeConsent(project);
+  if (consent) lines.push(`note auto-merge: ${consent}`);
   lines.push(...mergeNotes({ main, env }));
   const route = base.config?.session?.handoff?.continue;
   check('handoff', base.why ? `the base branch's config.json cannot be read (${base.why})` : route === 'background' ? null
@@ -324,12 +330,13 @@ function autoMergeRead({ project, repository, facade }) {
 // auto-merge, this machine's switch lets it, and it lists required checks, since a merge with none waits on no CI.
 function autoMergeProblem(project, policies) {
   const github = policies.policy.github ?? {};
-  // As `aidrian pr auto-merge` reads it: the machine's own word, or the team's default where a tracked file cannot say.
-  let local = project.localAutoMerge;
-  if (local === 'unset' && github.autoMerge?.default === 'on' && !mayFollowTeamDefault(project)) local = 'off';
-  const resolved = resolveAutoMerge(github, local);
+  // A run merges with no one there, so the machine's own word is the only one that counts: the team's
+  // `github.autoMerge.default` is its permission for every machine, never this machine's consent, and a file that can be
+  // absent and still read as consent cannot be withdrawn by deleting it (config-local.mjs resolveAutoMerge). So neither
+  // the default nor the tracked-file question reaches this answer, and the blocker names the file to write.
+  const resolved = resolveAutoMerge(github, project.localAutoMerge, { unattended: true });
   if (resolved.reason === 'team') return 'the default branch on the forge does not set github.autoMerge.allow, so no issue\'s pull request merges with no one there';
-  if (resolved.reason === 'local') return 'this machine has not turned auto-merge on: "github": { "autoMerge": "on" } in its git-ignored local file, or the team sets github.autoMerge.default to "on"';
+  if (resolved.reason === 'local') return 'this machine has not turned auto-merge on: "github": { "autoMerge": { "enabled": true } } in its git-ignored local file, which a run needs, since the team\'s github.autoMerge.default is the team\'s permission, not this machine\'s consent to merge with no one there';
   if (!Array.isArray(github.requiredChecks) || github.requiredChecks.length === 0) return 'the default branch lists no github.requiredChecks, so a pull request would merge with no CI run; merge a CI workflow and its checks in github.requiredChecks before the run';
   return null;
 }

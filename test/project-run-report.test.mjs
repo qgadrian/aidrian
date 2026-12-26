@@ -593,6 +593,13 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.deepEqual(mergeNote(ok.out).length, 1, 'one note, and it blocks nothing');
   assert.ok(mergeNote(ok.out)[0].includes(`the settings this check can read hold no rule or entry that names a merge (autoMode.allow in ${settings} among them); prose that names none may still cover one`), mergeNote(ok.out)[0]);
   assert.ok(mergeNote(ok.out)[0].endsWith(`may wait for the Human's merge; what to do about that is the Human's choice alone (setup: ${setupDocUrl()}#auto-merge-and-ci)`), mergeNote(ok.out)[0]);
+  // The consent itself, which no other line of this report states: `ok auto-merge` says the run may merge, never that
+  // this machine is what permits it, and the preflight is where someone sees it before a run starts. One note, blocking
+  // nothing, naming the file to delete, as `note full-autonomy:` does for the stronger consent.
+  const consentNote = (out) => out.filter((line) => line.startsWith('note auto-merge:'));
+  assert.deepEqual(consentNote(ok.out).length, 1, ok.out.join('\n'));
+  assert.ok(consentNote(ok.out)[0].includes('this machine consents to merging with no Human watching (github.autoMerge in '), consentNote(ok.out)[0]);
+  assert.ok(consentNote(ok.out)[0].endsWith('delete that file, or set "enabled": false in it, to withdraw it, for every later merge no Human asks for'), consentNote(ok.out)[0]);
   assert.equal(readFileSync(settings, 'utf8'), JSON.stringify({ autoContinueAtUsageLimit: true }), 'no host setting is written');
   // A setting that may cover a merge is unknown: no note, and no other line and no exit code differ.
   writeFileSync(settings, JSON.stringify({ autoContinueAtUsageLimit: true, autoMode: { allow: ['$defaults', 'Merging is fine'] } }));
@@ -621,7 +628,35 @@ test('preflight names every blocker at once, and starts nothing', (t) => {
   assert.match(blocked.out.find((line) => line.startsWith('blocker tracker')), /names no tracker the plugin knows/u);
   assert.match(blocked.out.find((line) => line.startsWith('blocker auto-merge')), /does not set github\.autoMerge\.allow/u);
   const local = runFixture(t, { init: false, ...READY, local: { handoff: { background: 'on' } } });
-  assert.match(local.cmd(['preflight']).out.find((line) => line.startsWith('blocker auto-merge')), /or the team sets github\.autoMerge\.default to "on"/u);
+  // The team's `default` stands in for nothing here: a run merges with no one there, so the machine's own switch is the
+  // only word that counts, and the blocker names the file to write rather than the key the team already set.
+  assert.match(local.cmd(['preflight']).out.find((line) => line.startsWith('blocker auto-merge')), /"github": \{ "autoMerge": \{ "enabled": true \} \} in its git-ignored local file, which a run needs, since the team's github\.autoMerge\.default is the team's permission, not this machine's consent to merge with no one there/u);
+});
+
+// The host setting a project run asks for, so `blocker usage-limit` does not stand beside the row a test is about and
+// leave its exit status unattributable.
+const settle = (fx) => writeFileSync(path.join(fx.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ autoContinueAtUsageLimit: true }));
+
+test('preflight blocks a machine with no auto-merge switch, whatever the team commits as its default', (t) => {
+  // A run merges with no one there. The team's committed `default` of "on" opts a machine in for a merge the Human asks
+  // for and stands in for nothing here: consent an absent file supplies cannot be withdrawn by deleting the file, so the
+  // machine's own switch is the only word that counts and the preflight names it before the run starts.
+  const config = { ...READY.config, github: { ...READY.config.github, autoMerge: { allow: true, default: 'on' } } };
+  // process-proof: the preflight blocker is the CLI's own exit status, read from a checkout whose local file names no auto-merge switch
+  const off = runFixture(t, { init: false, ...READY, config, local: { handoff: { background: 'on' } } });
+  settle(off);
+  const blocked = off.cmd(['preflight']);
+  // The exit status is what a caller acts on, and it is attributable only while the auto-merge row is the one blocker.
+  assert.deepEqual(blocked.out.filter((line) => line.startsWith('blocker ')).map((line) => line.split(':')[0]), ['blocker auto-merge'], blocked.out.join('\n'));
+  assert.equal(blocked.exitCode, 1, blocked.out.join('\n'));
+  assert.match(blocked.out.find((line) => line.startsWith('blocker auto-merge')) ?? '', /this machine has not turned auto-merge on/u, blocked.out.join('\n'));
+  // The same team default with the machine's switch written clears the row and the status, so the block is the absent word alone.
+  // process-proof: the same CLI exit status on the same team default with the switch written, which is what makes the block the absent switch alone
+  const on = runFixture(t, { init: false, ...READY, config });
+  settle(on);
+  const ready = on.cmd(['preflight']);
+  assert.ok(ready.out.includes('ok auto-merge'), ready.out.join('\n'));
+  assert.equal(ready.exitCode, 0, ready.out.join('\n'));
 });
 
 test('a host with no merge permission, or one that fails to answer, gives no note', () => {

@@ -25,7 +25,9 @@ also run whole tracker projects with no one watching? Two choices, in this order
 - **No** (recommended unless one person owns the project and its default branch is protected with no bypass): the
   `full-autonomy` recipe.
 - **Yes, solo** (`full-autonomy-solo`): full autonomy, and whole tracker projects run with the `project-autopilot`
-  skill. `solo: true` turns the machine switches on with no local file, on every machine that leaves them unset, and
+  skill. `solo: true` turns the unattended machine switches on, on every machine that leaves them unset, so only
+  auto-merge's switch is left for the local file, since a merge no Human attends rests on the machine's own word, and
+  the team's `default` opts a machine in for attended sessions alone; and
   `projectRun.allow` lets a run start. Only for a project whose default branch is protected with no bypass.
 
 ## Applying it, in the step 3 brief
@@ -59,9 +61,11 @@ also run whole tracker projects with no one watching? Two choices, in this order
 ## Machine switches
 
 Switches only `.aidrian.local.json` holds, so a pull request alone never turns them on: `solo`, committed on the
-default branch, turns the unset ones on, and only the Human merges the change that adds it.
+default branch, turns the unset ones on, and only the Human merges the change that adds it. It does not turn on
+`github.autoMerge`, and nor does `github.autoMerge.default`: every recipe that merges with no one asking names that
+switch below, so write it even under `solo`, or a project run stops at its preflight.
 
-- `full-autonomy`: `{ "github": { "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }`
-- `autopilot`: `{ "handoff": { "background": "on" } }`
+- `full-autonomy`: `{ "github": { "autoMerge": { "enabled": true }, "unattendedWaiver": { "enabled": true } }, "unattendedSignoff": "on", "handoff": { "background": "on" } }`
+- `autopilot`: `{ "github": { "autoMerge": { "enabled": true } }, "handoff": { "background": "on" } }`
 - `hands-on`: none.
-- `full-autonomy-solo`: none.
+- `full-autonomy-solo`: `{ "github": { "autoMerge": { "enabled": true } } }`

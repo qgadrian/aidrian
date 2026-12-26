@@ -1150,8 +1150,33 @@ invalid counters and totals outside the safe integer range hide the line.
 The Context section appears for a session total alone, even zero. A measured reply or positive
 spend can also show the section without a session total.
 
+**Detailed context breakdown** adds a row per source under the Context gauge, which then carries
+its own `Context` label instead of the section heading:
+
+```
+Context ━━━━━━────────── 37%
+Skills  ━━━───────────── 17%
+MCP     ━──────────────── 5%
+Harness ━━━━━━━───────── 44%
+367.1K / 1M tokens
+99.7% cached · TTL unknown
+```
+
+`Skills` is skill guidance and loaded skill bodies, `MCP` is MCP guidance and server tool
+definitions, and `Harness` is every instruction document the host loads for the session: the global
+and project `AGENTS.md` and `CLAUDE.md`, plus whatever a project adds through `instructions`, such
+as its knowledge docs. A source holding nothing in the context has no row, and none of the rows is
+a share of the model window: the rows divide OpenCode's own estimate of what currently fills the
+context, while the `Context` row stays the measured prompt against the window, so the two readings
+differ. Turn it on with `"contextDetail": true` alongside `binary`, or with **Detailed context
+breakdown** in **Aidrian: Configure cockpit**, which overrides that default in either direction.
+The rows come from OpenCode's experimental context-usage reading, taken for the sidebar's own
+session after each measured reply; a server that lacks or refuses it leaves the plain gauge alone.
+
 OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
-rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. If the
+rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. The reading
+shares a row with the cache percentage, as `99.7% cached · TTL unknown`, and with the context
+gauge in a running agent row. If the
 provider's policy is known, set `cacheTtlSeconds` alongside `binary`, with separate `root` and
 `child` maps keyed by OpenCode provider ID. For example, `"cacheTtlSeconds": {"root": {"anthropic":
 3600}, "child": {"anthropic": 300}}` sets estimates for a setup confirmed to use those lifetimes.

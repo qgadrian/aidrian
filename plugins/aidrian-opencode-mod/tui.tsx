@@ -5,7 +5,7 @@ import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, contextBreakdown, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -36,7 +36,9 @@ export default Plugin.define({
         value.b * 0.55 + ink.b * 0.45,
       )
     }
-    function CacheClock(props: { id: string }) {
+    // The clock shares a row with the reading it belongs to, so `prefix` joins it to that text.
+    // On its own it names itself instead.
+    function CacheClock(props: { id: string, prefix?: string }) {
       const cache = createMemo(() => promptCache(
         sessions.message.list(props.id), sessions.get(props.id), context.options.cacheTtlSeconds, now(),
       ))
@@ -49,7 +51,8 @@ export default Plugin.define({
         if (tone === "warm") return accent(context.theme.syntax.keyword)
         return accent(theme.feedback[tone].base)
       }
-      return <text fg={color()}>{cache() ? `Cache · est. ${cacheWords(cache()!.left, "", " left")}` : "Cache · TTL unknown"}</text>
+      const clock = () => cache() ? `est. ${cacheWords(cache()!.left, "", " left")}` : "TTL unknown"
+      return <text fg={color()}>{`${props.prefix ?? "Cache · "}${clock()}`}</text>
     }
     function Gauge(props: { percent: number, thresholds?: number[] }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
@@ -67,6 +70,14 @@ export default Plugin.define({
         </text>
       )
     }
+    function MeterRow(props: { label: string, percent: number, width: number }) {
+      return (
+        <box flexDirection="row">
+          <text fg={context.theme.text.base}>{`${props.label.padEnd(props.width)} `}</text>
+          <Gauge percent={props.percent} />
+        </box>
+      )
+    }
     function ContextMeter(props: { id: string }) {
       const session = () => sessions.get(props.id)
       const cost = () => sessions.cost(props.id)
@@ -75,17 +86,48 @@ export default Plugin.define({
       const usage = createMemo(() => contextUsage(
         sessions.message.list(props.id), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       ))
+      const [detail, setDetail] = createSignal<ReturnType<typeof contextBreakdown>>()
+      // Only the server can say what fills the context, so the breakdown is read once a reply has
+      // been measured and again whenever that measurement moves. A server without the experimental
+      // reading, or one that refuses it, leaves the plain Context rows in place.
+      let request = 0
+      createEffect(() => {
+        const read = context.client.experimental?.session?.contextUsage
+        const measured = usage()?.tokens
+        const id = props.id
+        revision()
+        if (!prefs().contextDetail || measured === undefined || !read) {
+          setDetail(undefined)
+          return
+        }
+        const pending = ++request
+        void read({ sessionID: id, topItems: "1" })
+          .then((info: Parameters<typeof contextBreakdown>[0]) => {
+            if (pending === request) setDetail(contextBreakdown(info))
+          })
+          .catch(() => {
+            if (pending === request) setDetail(undefined)
+          })
+      })
+      onCleanup(() => { request++ })
+      const rows = createMemo(() => usage()?.percent === undefined ? [] : detail() ?? [])
+      const width = createMemo(() => Math.max(...rows().map(row => row.label.length), "Context".length))
       return (
         <Show when={meterVisible(usage(), sessionTokens(), cost())}>
           <box flexDirection="column">
-            <text fg={context.theme.text.base}><b>Context</b></text>
+            <Show when={rows().length} fallback={<text fg={context.theme.text.base}><b>Context</b></text>}>
+              <MeterRow label="Context" percent={usage()!.percent!} width={width()} />
+              <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
+            </Show>
             <Show when={usage()}>{value => <>
-              <Show when={value().percent !== undefined}><Gauge percent={value().percent!} /></Show>
+              <Show when={value().percent !== undefined && !rows().length}><Gauge percent={value().percent!} /></Show>
               <text fg={context.theme.text.muted}>{tokenLabel(value())}</text>
-              <Show when={value().cached !== undefined}>
-                <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
+              <Show when={value().cached !== undefined} fallback={<CacheClock id={props.id} />}>
+                <box flexDirection="row" flexWrap="wrap">
+                  <text fg={context.theme.text.muted}>{value().cold ? "Cold start · 0% cached" : `${value().cached}% cached`}</text>
+                  <CacheClock id={props.id} prefix=" · " />
+                </box>
               </Show>
-              <CacheClock id={props.id} />
             </>}</Show>
             <Show when={sessionTokens()}>{label => <text fg={context.theme.text.muted}>{label()}</text>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
@@ -170,10 +212,12 @@ export default Plugin.define({
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
-        <Show when={percent() !== undefined} fallback={<text fg={context.theme.text.muted}>Context unknown</text>}>
-          <Gauge percent={percent()!} />
-        </Show>
-        <CacheClock id={props.id} />
+        <box flexDirection="row" flexWrap="wrap">
+          <Show when={percent() !== undefined} fallback={<text fg={context.theme.text.muted}>Context unknown</text>}>
+            <Gauge percent={percent()!} />
+          </Show>
+          <CacheClock id={props.id} prefix=" · " />
+        </box>
       </box>
     }
     function RunningAgents(props: { id: string, detail?: boolean }) {

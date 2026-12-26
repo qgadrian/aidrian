@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -127,6 +127,38 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
   assert.equal(meter(120).filled.length, 16);
   assert.equal(meter(120).label, '120%');
   assert.equal(meter(0).empty.length, 16);
+});
+
+test('the context breakdown shares the estimate between skills, MCP and the harness documents', () => {
+  // A reading as OpenCode's experimental context usage returns it, with the buckets the rows read
+  // and ones they fold into no row.
+  const info = {
+    estimatedTotal: 20_000,
+    buckets: [
+      { id: 'skills', tokens: 4000, count: 2, items: [] },
+      { id: 'mcp', tokens: 1000, count: 1, items: [] },
+      { id: 'agents_global', tokens: 2500, count: 1, items: [] },
+      { id: 'agents_local', tokens: 500, count: 1, items: [] },
+      { id: 'files', tokens: 8000, count: 3, items: [] },
+      { id: 'chat', tokens: 4000, count: 9, items: [] },
+    ],
+  };
+  assert.deepEqual(contextBreakdown(info), [
+    { label: 'Skills', tokens: 4000, percent: 20 },
+    { label: 'MCP', tokens: 1000, percent: 5 },
+    // Both instruction buckets are harness documents: the global and the project ones together.
+    { label: 'Harness', tokens: 3000, percent: 15 },
+  ]);
+
+  // A source with nothing in the context keeps no row, and a reading with no source at all has none.
+  const withoutMcp = info.buckets.filter(bucket => bucket.id !== 'mcp');
+  assert.deepEqual(contextBreakdown({ ...info, buckets: withoutMcp }).map(row => row.label), ['Skills', 'Harness']);
+  assert.equal(contextBreakdown({ ...info, buckets: [{ id: 'chat', tokens: 20_000, count: 1, items: [] }] }), undefined);
+
+  // Without an estimate to divide by there is no share to show, and the sidebar keeps its plain rows.
+  for (const estimatedTotal of [undefined, 0, -1, NaN]) assert.equal(contextBreakdown({ ...info, estimatedTotal }), undefined);
+  assert.equal(contextBreakdown(undefined), undefined);
+  assert.equal(contextBreakdown({ estimatedTotal: 20_000 }), undefined);
 });
 
 test('agent rows prefer the actual reply model and effort, with selection as a fallback', () => {

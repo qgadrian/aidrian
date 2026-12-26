@@ -93,6 +93,32 @@ export function contextUsage(messages, models, boundary) {
   }
 }
 
+// The sources the detailed Context rows name, each from OpenCode's own context buckets.
+// `harness` is every instruction document a host loads for the session: the global and project
+// `AGENTS.md` and `CLAUDE.md`, and whatever a project adds through `instructions`, such as its
+// knowledge docs. Skills and MCP cover their guidance and definitions.
+const detailSources = [
+  { label: 'Skills', buckets: ['skills'] },
+  { label: 'MCP', buckets: ['mcp'] },
+  { label: 'Harness', buckets: ['agents_global', 'agents_local'] },
+];
+
+// Share of the context in use that each source fills, from the experimental context-usage reading.
+// Those buckets are OpenCode's own estimate and add up to `estimatedTotal`, which the measured
+// prompt of the Context gauge does not match, so a row is a share of that estimate and never of the
+// model window. A source with nothing in the context is left out. Returns undefined when the
+// reading has no estimate to divide by, or when every source is empty.
+export function contextBreakdown(info) {
+  const total = info?.estimatedTotal;
+  if (!Number.isFinite(total) || total <= 0) return;
+  const tokens = new Map((info.buckets ?? []).map(bucket => [bucket.id, bucket.tokens]));
+  const rows = detailSources.map(({ label, buckets }) => {
+    const sum = buckets.reduce((count, id) => count + (tokens.get(id) ?? 0), 0);
+    return { label, tokens: sum, percent: sum * 100 / total };
+  }).filter(row => row.tokens > 0);
+  return rows.length ? rows : undefined;
+}
+
 export function meter(percent, thresholds = [20, 40, 70]) {
   const cells = Math.min(16, Math.max(0, Math.round(percent * 16 / 100)));
   const level = thresholds.filter(limit => percent >= limit).length;

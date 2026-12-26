@@ -20,7 +20,10 @@ export async function observer(ctx, record) {
   await ctx.tool.hook('execute.after', async ({ tool, sessionID, input, status, result }) => {
     if (tool === 'read') {
       const history = await ctx.session.context({ sessionID });
-      record({ sessionID, status, path: input.path, boundaries: history.filter(m => m.type === 'compaction').map(m => m.status) });
+      // Carry the bytes the read returned, not only the path it asked for. Both roots ask for a path
+      // shaped the same way, so only the content tells one brief's checkout from the other's.
+      record({ sessionID, status, path: input.path, content: result?.output?.content,
+        boundaries: history.filter(m => m.type === 'compaction').map(m => m.status) });
     }
     if (tool === 'subagent') record({ sessionID, status, target: input.agent, child: result.metadata.sessionID });
   });
@@ -28,6 +31,8 @@ export async function observer(ctx, record) {
 
 export function verify(mode, root, events, children, receipts, steps, markers = defaults) {
   const file = `${markers.join('-')}.txt`;
+  // The bytes this brief's own checkout holds. `prepare` writes them there and nowhere else.
+  const content = `READ_CONFIRMED:${file}`;
   assert.match(root, /^ses_\w+$/u);
   const ids = roles.map(role => children[role]);
   for (const id of ids) assert.match(id, /^ses_\w+$/u);
@@ -36,7 +41,7 @@ export function verify(mode, root, events, children, receipts, steps, markers = 
   const launches = events.slice(0, -1).sort((a, b) => roles.indexOf(a.target) - roles.indexOf(b.target));
   assert.deepEqual([...launches, events.at(-1)], [
     ...roles.map((target, i) => ({ sessionID: root, status: 'completed', target, child: ids[i] })),
-    { sessionID: root, status: 'completed', path: file, boundaries: ['completed'] },
+    { sessionID: root, status: 'completed', path: file, content, boundaries: ['completed'] },
   ]);
   assert.deepEqual(receipts, [1, 0].map(i => [ids[i], markers[i]]));
   assert.deepEqual(steps, [mode, 'receipt', 'summary', 'receipt', file, 'read-ok']);

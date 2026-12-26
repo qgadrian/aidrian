@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { verifyOverlap } from '../scripts/opencode-assignment-overlap-proof.mjs';
-import { compactionReceipt, delivery, trial, verify, summaryMarker } from '../scripts/opencode-assignment-proof.mjs';
+import { compactionReceipt, delivery, observer, trial, verify, summaryMarker } from '../scripts/opencode-assignment-proof.mjs';
 import { overlapGate } from '../scripts/opencode-root-correlation-proof.mjs';
 
 test('importing the embedded runner with its path in argv never starts a listener', () => {
@@ -67,10 +67,12 @@ test('reject mixed and duplicate receipts and tags in either order, even across 
 });
 
 const head = letter => letter.repeat(40);
+const markersFor = mode => mode === 'build' ? ['AMBER17', 'BLUE42'] : ['JADE23', 'RED81'];
 
 function sample() {
   const roots = [], events = [], probes = new Map();
-  for (const [mode, markers] of [['build', ['AMBER17', 'BLUE42']], ['aidrian-coordinator', ['JADE23', 'RED81']]]) {
+  for (const mode of ['build', 'aidrian-coordinator']) {
+    const markers = markersFor(mode);
     const id = `ses_root${roots.length}`;
     const directory = `/checkout/${roots.length}`;
     roots.push({ id, mode, correlation: mode, directory,
@@ -79,7 +81,7 @@ function sample() {
     const base = { sessionID: id, status: 'completed' };
     for (const [target, child] of Object.entries(children)) events.push({ ...base, target, child });
     const path = `${markers.join('-')}.txt`;
-    events.push({ ...base, path, boundaries: ['completed'] });
+    events.push({ ...base, path, content: `READ_CONFIRMED:${path}`, boundaries: ['completed'] });
     probes.set(mode, { check(rows) {
       verify(mode, id, rows, children, [[`${id}b`, markers[1]], [`${id}a`, markers[0]]],
         [mode, 'receipt', 'summary', 'receipt', path, 'read-ok'], markers);
@@ -118,6 +120,11 @@ test('one root cannot supply the other root’s overlap, child, compaction, or r
     ({ events }) => { events[5].boundaries = []; },
     ({ events }) => { events[5].path = events[2].path; },
     ({ events }) => { events[2].sessionID = events[5].sessionID; },
+    // The read's bytes belong to the brief that asked for them. A root whose read returned the
+    // competing root's confirmation is refused even though it asked for its own path.
+    ({ events }) => { events[5].content = events[2].content; },
+    ({ events }) => { events[2].content = events[5].content; },
+    ({ events }) => { delete events[5].content; },
   ]) {
     const result = sample();
     const check = () => verifyOverlap(result, ['aidrian-coordinator', 'build'], result.probes);
@@ -151,7 +158,7 @@ function refused(res) {
   assert.equal(res.read(), null);
 }
 
-async function deliver(probe, root, launch, misplaced, inside) {
+async function deliver(probe, root, launch, misplaced, inside, bytes) {
   const [explorer, reviewer] = delta(launch).tool_calls.map(call => JSON.parse(call.function.arguments).agent);
   const ask = (...args) => request(probe, root, ...args);
   const second = `${root.id}a`, first = `${root.id}b`;
@@ -177,9 +184,52 @@ async function deliver(probe, root, launch, misplaced, inside) {
   assert.equal(call.function.name, 'read');
   const { path } = JSON.parse(call.function.arguments);
   assert.equal(path, `${secondMarker}-${firstMarker}.txt`);
-  assert.equal(delta(await ask([delivered, { role: 'tool', content: `READ_CONFIRMED:${path}` }])).content, 'DONE');
+  const read = { role: 'tool', content: bytes ?? `READ_CONFIRMED:${path}` };
+  assert.equal(delta(await ask([delivered, read])).content, 'DONE');
   return path;
 }
+
+// Criterion 10. The two roots' confirmations are shaped alike, so only the bytes themselves tell the
+// briefs apart. Drive the observer that produces the read row into the verification that consumes it:
+// a row carrying the competing root's confirmation must be refused where the bytes are checked.
+test('the observer carries a read’s bytes into the verification that checks them', async () => {
+  const { roots, events, probes } = sample();
+  const reads = events.filter(e => e.path);
+  assert.equal(reads.length, roots.length);
+  for (const [index, row] of reads.entries()) {
+    const rows = [], hooks = {};
+    const hook = (name, fn) => { hooks[name] = fn; };
+    await observer({ session: { hook, context: async () => [{ type: 'compaction', status: 'completed' }] },
+      tool: { hook } }, entry => rows.push(entry));
+    await hooks['execute.after']({ tool: 'read', sessionID: row.sessionID, status: row.status,
+      input: { path: row.path }, result: { output: { content: row.content } } });
+    assert.deepEqual(rows, [row], 'The observer must record the bytes the read returned');
+    const launches = events.filter(e => e.sessionID === row.sessionID && e.child);
+    const check = content => probes.get(roots[index].mode).check([...launches, { ...rows[0], content }]);
+    check(row.content);
+    for (const content of [reads[1 - index].content, 'READ_CONFIRMED:', undefined]) {
+      assert.throws(() => check(content), assert.AssertionError);
+    }
+  }
+});
+
+// The same property at the provider: a root marks its read confirmed only for its own brief's bytes.
+test('a root confirms the read only for its own brief’s bytes', async () => {
+  const { roots, events } = sample();
+  for (const root of roots) {
+    const own = events.find(e => e.sessionID === root.id && e.path);
+    const other = events.find(e => e.sessionID !== root.id && e.path);
+    for (const content of [own.content, other.content, 'READ_CONFIRMED:']) {
+      const probe = trial(root.mode, markersFor(root.mode));
+      const launch = await request(probe, root, [probe.prompt]);
+      // The read still asks for the root's own path; only what came back differs.
+      assert.equal(await deliver(probe, root, launch, null, false, content), own.path);
+      const rows = events.filter(e => e.sessionID === root.id);
+      if (content === own.content) probe.check(rows);
+      else assert.throws(() => probe.check(rows), assert.AssertionError);
+    }
+  }
+});
 
 for (const overlap of [false, true]) {
   const mode = overlap ? 'overlapping' : 'ordinary';
@@ -197,8 +247,7 @@ for (const overlap of [false, true]) {
       const launches = [];
       for (const root of roots) {
         root.correlation = crypto.randomUUID();
-        const markers = root.mode === 'build' ? ['AMBER17', 'BLUE42'] : ['JADE23', 'RED81'];
-        const probe = trial(root.mode, markers, gate);
+        const probe = trial(root.mode, markersFor(root.mode), gate);
         launches.push({ root, probe, launch: await request(probe, root, [probe.prompt]) });
       }
       if (gate) assert.deepEqual(gate.evidence(), roots.map(r => r.correlation));

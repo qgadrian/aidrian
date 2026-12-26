@@ -1912,7 +1912,15 @@ The probe records each root's directory, branch and head at creation and rereads
 both roots idle. `verifyCheckouts` requires distinct directories, branches and heads, exactly the
 two checkouts in the reread, and the same branch and head at the reread as at creation. The second
 root is created after the first and still cannot stand in for it: the key is the root's own checkout
-and the head its brief was verified against, never which brief is newer. The same key holds the
+and the head its brief was verified against, never which brief is newer.
+
+Both roots ask for a path of the same shape, so the path alone does not tell the briefs apart; only the
+bytes do. The observer records what each read returned, not only the path it asked for, and `verify`
+compares those bytes with the confirmation that brief's own checkout holds. A root whose read returned
+the competing root's confirmation, a bare prefix, or nothing at all is refused where the bytes are
+checked, not merely where the brief was written. The provider applies the same rule at the read it
+confirms. A read whose result exposes no content records none, and the comparison then refuses rather
+than passing the path off as the answer. The same key holds the
 continuation record, which compares `{ kind, pr, head }` and never a timestamp
 (`plugins/aidrian/lib/continuation.mjs`); `blockedSiblings` uses record order only to pick each
 pull request's last entry, never to decide which pull request wins. This trial gives each root

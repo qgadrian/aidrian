@@ -124,7 +124,7 @@ if (isProofEntry(import.meta)) {
     return { program, agents: config.agents, limit: { context: 64000, output: 4096 },
       check(result) {
         verifyOverlap(result, gate.evidence(), probes);
-        console.log('SDK 2.6.6: overlapping root requests from two checkouts on two branches, four distinct children, each root reading only its own checkout, both heads unmoved at the reread, two successful final idles.');
+        console.log('SDK 2.6.6: overlapping root requests from two checkouts on two branches, four distinct children, each root reading only its own checkout and verifying only the bytes its own brief asked for, both heads unmoved at the reread, two successful final idles.');
       } };
   }, { provider }).finally(() => gate.close());
 }

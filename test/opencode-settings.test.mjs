@@ -79,6 +79,37 @@ test('only explicit consent on a stable route opens a different unreverted root'
   }
 });
 
+// Criterion 17, the busy root and the fresh coordinator: starting a session writes nothing to the
+// root on screen, so a working one is neither blocked nor disturbed. The route is only a stability
+// token here; the apply path, which does write, refuses a working session instead
+// (test/opencode-session-profile.test.mjs). Every write and send the cockpit could reach a session
+// with fails the test by name, so the empty history the live trial records has a unit counterpart.
+test('a working source root is never read or written and the fresh coordinator carries no prompt', async () => {
+  const plan = { agent: 'aidrian-coordinator', model: { providerID: 'p', id: 'm' }, metadata: {} };
+  const location = { directory: process.cwd() };
+  const route = { type: 'session', sessionID: 'ses_busy' };
+  const named = [];
+  const session = { create: async input => {
+    named.push(input.location.directory === location.directory ? 'create' : 'create:elsewhere');
+    return { id: 'ses_new' };
+  }, get: async ({ sessionID }) => {
+    named.push(`get:${sessionID}`);
+    return { ...plan, id: 'ses_new', location };
+  } };
+  for (const name of ['switchAgent', 'switchModel', 'update', 'prompt', 'chat', 'abort']) {
+    session[name] = async input => assert.fail(`${name} reached ${input?.sessionID} from the start path`);
+  }
+  const routes = [];
+  const context = { location, client: { session },
+    ui: { router: { current: () => route, navigate: target => routes.push(target.sessionID) },
+      dialog: { confirm: async () => true } },
+    data: { session: { status: () => assert.fail('the start path must not read session status') } } };
+  await confirmSession(context, plan, location, { roles: [] });
+  assert.deepEqual(named, ['create', 'get:ses_new']);
+  assert.deepEqual(routes, ['ses_new']);
+  assert.equal(route.sessionID, 'ses_busy');
+});
+
 test('switching terminal projects during confirmation prevents creation', async () => {
   const location = { directory: process.cwd() };
   let created = false;

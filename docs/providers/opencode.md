@@ -1044,14 +1044,22 @@ their stored models and their empty histories were exactly what they were before
 appeared, nothing was saved as the personal default, and the launch confirmation was never asked
 again. `verify` compares all six recordings as one value, so a navigation, an agent or model switch,
 an extra root, an added message or a save under the wrong scope fails the probe.
-This covers the plugin's own part of criterion 17. Ordinary Build and Plan startup is OpenCode's
-feature: the trial uses both as the starting root, so a host that broke them fails this probe as a
-precondition, but the plugin cannot hold that clause. Busy roots, children and cancellation of the
-picker are checked in `test/opencode-session-profile.test.mjs`, not here: applying a profile is
-refused while the session is working, a child root is never offered assignment, and a declined
-confirmation writes nothing. On a root that is already working when the picker opens, that refusal
-still arrives only after the assignments preview, and it reaches the user with the generic
-"Check the local bridge and orchestration profile" advice; no session is written either way.
+This covers the plugin's own part of criterion 17. The probe reads stored selections through the
+client, never the rendered picker, because
+[accumulated terminal output](#context-meter-and-provider-usage) cannot tell a section that did not
+return from one redrawn as the few cells that changed. Each clause of the criterion is held here:
+
+| Clause | Where the plugin holds it |
+|---|---|
+| Ordinary Build and Plan startup | A named limit, not the plugin's. The trial uses each of them as the starting root, so a host that broke either fails this probe as a precondition, but nothing in the plugin runs at an ordinary start. |
+| Switching between Build and coordinator | This trial. Confirmation opens a separate `aidrian-coordinator` root and leaves the Build or Plan root it came from with its own agent, model and empty history; the probe navigates back and compares both. |
+| Unsent selections | `test/opencode-session-profile.test.mjs`. A fresh coordinator launches on the model the prompt holds but has never sent, not on the open root's stored model, and the two are separated there because the trial itself cannot: in it the picker shows the root's own model. Applying a profile reads the session instead, and when the prompt still holds another choice it says so rather than letting the next send replace what it wrote. |
+| Busy roots | `test/opencode-session-profile.test.mjs` and `test/opencode-settings.test.mjs`. Applying a profile is refused while the session is working, including when it was already working as the picker opened: the refusal still arrives only after the assignments preview, with the generic "Check the local bridge and orchestration profile" advice, and nothing is written either way. Starting a session is not refused and does not need to be, because that path never reads or writes the root on screen at all; the route is only a stability token there. |
+| Children | `test/opencode-session-profile.test.mjs`. A child root on screen is shown with its profile and never offered assignment. |
+| Cancellation | This trial for the launch confirmation, after which only the original root remains, and `test/opencode-session-profile.test.mjs` for every abandonment point in the picker, each compared as one value against the defaults, the session and what the operator was told. |
+| Saving a default must not change the active session | This trial, in the last two of the six recordings. |
+| Explicit model overrides, unsupported variants, adaptive exclusions | `test/opencode-orchestration.test.mjs`, `test/opencode-model-profiles.test.mjs`, `test/opencode-adaptive-effort.test.mjs` and `test/opencode-adaptive-models.test.mjs`: a terminal override replaces the whole pair and reports itself as `terminal`, an effort no model offers refuses by name with the variants it does offer, and adaptive effort excludes pinned roles and models with fewer than two supported levels rather than inventing one. |
+| A fresh coordinator starts without submitting a prompt | This trial, which expects zero model requests through shutdown and empty histories in both roots, and `test/opencode-settings.test.mjs`, where every write and send the cockpit could reach a session with fails the start path by name. |
 
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.

@@ -365,6 +365,49 @@ test('the picker applies a profile to the open session and leaves the defaults a
   assert.deepEqual(saved, { projects: {}, cockpit: {}, personal: 'openai-low' });
 });
 
+// Criterion 17, the busy root: the scope menu still offers the working session, and the whole
+// preview runs before the refusal, so the message the operator sees is the generic settings alert.
+// Only the status differs from the idle case above, which writes.
+test('a root already working when the picker opens is refused after the preview and written to nowhere', async () => {
+  const state = fixture({ metadata: { other: 1 } });
+  const saved = { projects: {}, cockpit: {}, personal: 'openai-low' };
+  const before = structuredClone({ saved, session: state.stored });
+  state.status = 'running';
+  const { menus, run } = menu(state, saved, ['profiles', 'openai', 'session']);
+  await run();
+  assert.equal(menus.at(-1).options[0].title, 'Apply to this session');
+  assert.deepEqual(state.confirms.map(({ title }) => title), ['Assignments · openai']);
+  assert.deepEqual(state.alerts, [{ title: 'Aidrian settings', message:
+    'This session is working. Apply the profile when it is idle.\nCheck the local bridge and orchestration profile.' }]);
+  assert.deepEqual({ saved, session: state.stored }, before);
+  assert.deepEqual({ calls: state.calls, toasts: state.toasts }, { calls: [], toasts: [] });
+});
+
+// Criterion 17, unsent selections: the prompt can hold a model that was never sent, and under
+// native inheritance the fresh coordinator takes that one, not the model the open root is stored
+// with. The live trial cannot separate the two, because there the picker shows the root's own model.
+test('a fresh coordinator launches on the unsent prompt selection, not the open root model', async () => {
+  const stored = { providerID: astra.providerID, id: astra.id, variant: 'low' };
+  const picked = { providerID: astra.providerID, id: astra.id, variant: 'high' };
+  const state = fixture({ agent: coordinator, model: stored, prompt: picked });
+  const created = [];
+  const { session } = state.context.client;
+  session.create = async ({ agent, model, metadata, location }) => {
+    created.push({ agent, model, metadata, directory: location.directory });
+    return { id: 'ses_new', agent, model, metadata, location };
+  };
+  session.get = async ({ sessionID }) => sessionID === 'ses_new'
+    ? { id: 'ses_new', ...created.at(-1), location: { directory } }
+    : structuredClone(state.stored);
+  state.context.ui.router.navigate = target => { state.route = target; };
+  await menu(state, { projects: {}, cockpit: {} }, ['profiles', 'inherit', 'once']).run();
+  assert.deepEqual(state.alerts, []);
+  assert.deepEqual(created, [{ agent: coordinator, model: picked, metadata: { aidrianModels: {} }, directory }]);
+  assert.deepEqual(state.route, { type: 'session', sessionID: 'ses_new' });
+  assert.deepEqual(state.stored.model, stored);
+  assert.deepEqual(state.calls, []);
+});
+
 test('new session warns before consent and leaves a limited setup intact', async () => {
   const state = fixture();
   const saved = { projects: {}, cockpit: {} };

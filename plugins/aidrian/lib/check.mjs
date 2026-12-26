@@ -11,13 +11,14 @@ import { place, scanDecisions } from './decisions-cli.mjs';
 import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mjs';
 import { isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
+import { HOSTS } from './hosts/index.mjs';
 import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
 import { findProject, noProjectMessage, projectAt, stateDir, worktreesDir } from './project.mjs';
 import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
 import { unseenScreenWarnings } from './screen-check.mjs';
-import { trackerWarnings, unguardedWarnings } from './tracker-check.mjs';
+import { trackerWarnings, unguardedWarnings, unreadWarnings } from './tracker-check.mjs';
 import { loadTerms } from './terms.mjs';
 import { bannedFileProblems } from './banned-terms.mjs';
 
@@ -62,6 +63,18 @@ function quorumProductWarnings(project, { quorum: { product }, decisions }) {
 function allWidthsWarnings({ review }) {
   if (review.productFeedback.allWidths === null || review.visual?.viewports?.length) return [];
   return ['review.productFeedback.allWidths is set, but review.visual lists no viewports, so it has no effect'];
+}
+
+// The warnings for each host whose own config files this check could not read whole, where the tracker key does not
+// report them already: `trackerWarnings` reads nothing while the tracker is off, so off is where this read was missing.
+// A host's setup probe answers false for a config it cannot parse, the same false it answers where that host is not
+// installed, so without this the check falls silent on the install it understands least: one whose config names this
+// plugin, may well ask for every optional guard, and cannot be read by anybody. A reader that cannot read refuses
+// instead of reporting absence.
+function unreadHostWarnings(project, config) {
+  if (config.tracker?.enabled === true) return [];
+  const ask = { env: process.env, root: project.root };
+  return HOSTS.flatMap((host) => unreadWarnings(host, ask));
 }
 
 // The warnings about the checkout and this machine's switches.
@@ -128,7 +141,7 @@ export const commands = {
       const markers = errors.length ? [] : scanDecisions(project).problems.map((each) => `${place(each)}: ${each.problem}`);
       // Only with no errors too: a `review.visual` with an error reads as unset, and its error already says what to fix.
       const screens = errors.length ? [] : [...unseenScreenWarnings(project, config, () => trackedFiles(project)), ...allWidthsWarnings(config)];
-      const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unguardedWarnings({ root: project.root }), ...screens];
+      const decisions = [...decisionWarnings(config), ...quorumProductWarnings(project, config), ...untrackedDocs(project, config), ...markers, ...trackerWarnings(config.tracker, { root: project.root }), ...unreadHostWarnings(project, config), ...unguardedWarnings({ root: project.root }), ...screens];
       const shown = [...[...budgets.warnings, ...warnings, ...tags.warnings, ...decisions].map((warning) => `warning: ${warning}`), ...checkNotes(project, tags).map((note) => `note: ${note}`)];
       if (shown.length) console.error(shown.join('\n'));
       if (errors.length) {

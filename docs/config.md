@@ -244,7 +244,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `audits.triage.labels` | The labels every issue from the persona-audit triage gets: [Audit triage](#audit-triage). |
 | `tracker` | The workspace, team, and project MCP tracker writes belong to, off by default: [Tracker](#tracker). |
 | `projectRun` | The keys of a run that works through a tracker project, one issue or a few independent ones at a time: [Project run](#project-run). |
-<!-- aidrian:decision id=conditional-checks-closed status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=none -->
+<!-- aidrian:decision id=conditional-checks-closed status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=1281 -->
 <!-- aidrian:decision-old id=conditional-checks-closed text="| `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. |" -->
 <!-- aidrian:decision-new id=conditional-checks-closed text="| `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. A value here is the name of a skip the project accepts; the key names no value for \"no check may skip\", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |" -->
 

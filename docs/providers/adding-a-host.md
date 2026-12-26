@@ -256,9 +256,9 @@ file a subagent's grant record under that thread, where the grant hook does not 
 | `servers` | The server names a connection shows: `any` on every host, then one list per host id, as written. Each host's `serverSpelling` gives its own spelling. The conformance suite needs an entry for every shipped host, even an empty one, so each is looked at on a live connection |
 | `readTool`, `workspaceField` | The tool that reports the connected workspace, an exact name, and the field of its response that holds it |
 | `workspaceInput` | Instead of those two: the input field each write names its workspace in, judged on the call with no session read, for a tracker whose one read lists every workspace |
-| `writeVerbs` | Its write tools, as patterns after `mcp__<server>__` |
-| `readVerbs` | Optional: tools that only read under names the plugin's first-word check does not know, so no lesson asks about them |
-| `team` | `createFields`, the inputs that put a write in a team, and `keyFields`, the inputs that name an issue |
+| `writeVerbs` | Its write tools, as patterns after `mcp__<server>__`. A name with no `*` matches with case and underscores ignored, as a `mergeVerbs` name does, so one entry covers `CreateIssue`, `createissue`, and `create_issue`; a pattern that ends in `*` matches as written, so `Create*` covers no name whose words a host ran together. List whole the tools of a connection a host respells that way |
+| `readVerbs` | Optional: tools that only read under names the plugin's first-word check does not know, so no lesson asks about them, matched as a `writeVerbs` name. A run's sessions may call them |
+| `team` | `createFields`, the inputs that put a write in a team, and `keyFields`, the inputs that name an issue. A tool that passes one as an object is read for the object's `key`, else its `id` ([the value rules](../config.md#how-a-write-is-judged)) |
 | `project` | Optional: `field`, the input that names a project |
 | `idHint` | Optional: what a refused issue key tells the agent to do when the write is on something else |
 | `unguardedRoutes` | `[{ name, reason }]`: each way a write reaches no judgment, such as a tool whose arguments nest the real one. `aidrian check` warns of each |

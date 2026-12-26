@@ -14,10 +14,22 @@ export default {
   },
   readTool: 'get_workspace',
   // `prepare_*` counts: those tools are the step before file bytes reach the workspace. `mark_notification` stays out,
-  // since it changes only one person's inbox.
-  writeVerbs: ['save_*', 'create_*', 'delete_*', 'share_*', 'unshare_*', 'update_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*'],
+  // since it changes only one person's inbox. The PascalCase patterns are the same verbs as a connection that names its
+  // tools that way spells them. `Merge*` stays out: `MergeIssueLabels` merges labels, and `MergePullRequest` is a code
+  // merge, refused to every session by `mergeVerbs` below whatever the workspace rule says. The four whole names repeat
+  // what those patterns already cover on most hosts, for the one host that does not: a Codex app connector runs a tool's
+  // words together, and only a whole name matches a respelling (lib/tracker-guard.mjs namesCall). A write under a
+  // PascalCase name no entry here matches leaves an unlisted-tool lesson, which is how such a name is found.
+  // `UpdatePullRequest` is a write too; the ready rule below judges its `statusAction` first, whatever `enabled` says.
+  writeVerbs: [
+    'save_*', 'create_*', 'delete_*', 'share_*', 'unshare_*', 'update_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*',
+    'Create*', 'Update*', 'Delete*', 'Post*', 'Save*',
+    'CreateIssue', 'UpdateIssue', 'PostComment', 'DeleteIssue', 'UpdatePullRequest',
+  ],
   workspaceField: 'url',
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
+  // A PascalCase connection passes these as objects, `team: { key }` or `{ id }`, `project: { id }`, and
+  // `issue: { id }`; the guard reads the `key` or `id` such an object names (lib/tracker-guard.mjs namedValue).
   team: { createFields: ['team', 'addTeams', 'setTeams', 'leadTeam'], keyFields: ['id', 'issueId', 'issue'] },
   project: { field: 'project' },
   // A UUID names no team, so the team check skips it: a write by UUID to another team passes.
@@ -51,8 +63,7 @@ export default {
   // Tools that merge code, refused on a tracker server to every session: a merge goes through `gh pr merge`, which the
   // merge guard judges, and for a session no Human attends only through pr-auto-merge. A name that matches on any other
   // server is refused to a session no Human attends. Some connections name their tools in PascalCase. Those names are
-  // listed whole, since `MergeIssueLabels` merges labels, not code, and stay out of `writeVerbs`, as `UpdatePullRequest`
-  // below does: such a connection shows no `get_workspace`, so the workspace rule would refuse every use.
+  // listed whole, since `MergeIssueLabels` merges labels, not code.
   mergeVerbs: ['merge_*', 'MergePullRequest', 'EnablePullRequestAutoMerge'],
   // Calls that mark a pull request ready for review, refused as a merge is: `gh pr ready` is the route the ready hold
   // judges. Autopilot can mark a draft ready later, so turning it on or changing its tasks counts as one too, unless
@@ -63,6 +74,7 @@ export default {
     { tool: 'UpdatePullRequest', field: 'statusAction', values: ['markReadyForReview'] },
     { tool: 'ManagePullRequestAutopilot', field: 'action', values: ['engage', 'updateScopes'], unless: { field: 'scopes', only: ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers'] } },
   ],
-  // Tools that only read, under a name the guard's first-word check does not know.
-  readVerbs: ['extract_images'],
+  // Tools that only read, under a name the guard's first-word check does not know. Each matches in any case, so
+  // `extract_images` covers `ExtractImages` too. `authenticate` connects the server and writes nothing to the workspace.
+  readVerbs: ['extract_images', 'RetrieveEntities', 'authenticate'],
 };

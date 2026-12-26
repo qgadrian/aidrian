@@ -89,6 +89,36 @@ test('setting a service variable stops the service first', () => {
   }
 });
 
+// One bullet of a list, from its bold lead up to the next bullet's lead.
+function bullet(body, lead) {
+  const start = body.indexOf(`- **${lead}`);
+  assert.notEqual(start, -1, `missing bullet: ${lead}`);
+  const rest = body.slice(start + lead.length);
+  const next = rest.indexOf('\n- **');
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+test('an upgrade tells the reader what a session already open keeps', () => {
+  const remove = section('### Remove the plugin');
+  assert.match(remove, /already open/u,
+    'a session loaded before the swap keeps that copy, and the reader is not told which sessions an upgrade reaches');
+  assert.match(remove, /start after it/u,
+    'the reader is not told that the new copy reaches only the sessions started after the change');
+  assert.match(remove, /managed/u,
+    'the reading was taken from a managed-service session, and the section does not say which kind of session it holds for');
+});
+
+test('the mismatch and loaded-service results name the host each ran on', () => {
+  const trial = section('### Install trial outside a checkout');
+  const mismatch = bullet(trial, 'Mismatched versions.');
+  for (const host of ['Linux', 'macOS']) {
+    assert.ok(mismatch.includes(host), `the mismatch cases do not say they ran on ${host}`);
+  }
+  const loaded = bullet(trial, 'A loaded service after an upgrade.');
+  assert.match(loaded, /macOS \d+\.\d+\.\d+/u, 'the loaded-service result names no host version');
+  assert.match(loaded, /Node \d+\.\d+\.\d+/u, 'the loaded-service result names no Node version');
+});
+
 test('an install can be verified without a checkout of this repository', () => {
   const trial = section('### Install trial outside a checkout');
   const lines = commands(trial);

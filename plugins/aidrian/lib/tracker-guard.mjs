@@ -245,6 +245,17 @@ const declaredServer = (server, others) => others.some((name) => knownServers({ 
 const plainName = (name) => name.replaceAll('_', '').toLowerCase();
 const namesCall = (pattern, short) => (pattern.endsWith('*') ? nameMatches(pattern, short) : plainName(pattern) === plainName(short));
 
+// Whether the input's `field` is a list of one or more values, each in `only`. A list the guard cannot read is not.
+const listsOnly = ({ field, only }, given) => Array.isArray(given[field]) && given[field].length > 0 && given[field].every((value) => only.includes(value));
+
+// The row of the `readyCalls` of `trackers` that names the call of `short` with `input`, or undefined. A row's `unless`
+// lets past a call that lists only the values it names (listsOnly).
+function readyCallOf(trackers, short, input) {
+  const given = input && typeof input === 'object' ? input : {};
+  return trackers.flatMap((each) => each.readyCalls ?? [])
+    .find((call) => namesCall(call.tool, short) && call.values.includes(given[call.field]) && !(call.unless && listsOnly(call.unless, given)));
+}
+
 // What the run rule judges of the call of `tool` with `input`: { adapter, short, merge, ready, write, unscreened }, or
 // null for a call it lets run whoever calls. `merge` is a tool whose name an adapter's `mergeVerbs` match, on its
 // tracker's server (`tracker`), or on any server (`anywhere`); `ready` a call the adapter's `readyCalls` name, or, with
@@ -262,9 +273,7 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
   const short = server === null ? tool : tool.slice(server.length);
   const mergeNamed = trackers.some((each) => (each.mergeVerbs ?? []).some((verb) => namesCall(verb, short)));
   const merge = mergeNamed ? (adapter ? 'tracker' : 'anywhere') : null;
-  const given = input && typeof input === 'object' ? input : {};
-  const readyOf = (each) => (each.readyCalls ?? []).some((call) => namesCall(call.tool, short) && call.values.includes(given[call.field]));
-  const ready = (readyAnywhere ? trackers : adapter ? [adapter] : []).some(readyOf);
+  const ready = readyCallOf(readyAnywhere ? trackers : adapter ? [adapter] : [], short, input) !== undefined;
   const patterns = [...writeTools, ...(adapter ? writeToolsOf(adapter, [server.slice('mcp__'.length, -2)]) : [])];
   const unscreened = strict && adapter === null && server !== null && !strictReadName(short) && (blind || listedServer(server, mcpServers, otherServers) || (unlisted && !declaredServer(server, otherServers)));
   const write = patterns.some((pattern) => called.some((name) => nameMatches(pattern, name))) || (strict && adapter !== null && !readByName(adapter, short)) || unscreened;
@@ -315,6 +324,8 @@ export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, 
       : 'Merge with `gh pr merge <number>`, which the merge guard judges');
   }
   if (kind.ready) {
+    const { unless } = readyCallOf(writer ? trackers : [adapter], short, input);
+    if (unless) return laterReadyRefusal(short, unless, { mapped: adapter !== null, strict }, human);
     return refused(adapter
       ? `${short} marks a pull request ready through the tracker, past the ready hold`
       : `${short} is called as a tracker's tool that marks a pull request ready, and a session no Human attends never makes that call, on any server`, 'Mark it ready with `gh pr ready <number>`, which the ready hold judges');
@@ -326,6 +337,19 @@ export function runWriteRefusal({ writer, tool, rawTool, input, tracker = null, 
   if (writer.role === 'child') return childRefusal(writer, call, adapter, short, human);
   if (writer.role === 'driver') return driverRefusal(writer, call, adapter, short, human);
   return refused(`the run cannot tell what this session may write (${String(writer.role).slice(0, 20)})`, `Tell ${human}`);
+}
+
+// The refusal of a call that can have a pull request marked ready later, whose row lets the lists `unless` names past:
+// `mapped`, whether it goes to a tracker's server; `strict`, whether the session is one of STRICT_ROLES, whose writes
+// its run's rule decides, so its refusal names no list.
+function laterReadyRefusal(short, { field, only }, { mapped, strict }, human) {
+  const what = mapped
+    ? `${short} can have a pull request marked ready later through the tracker, past the ready hold`
+    : `${short} is called as a tracker's tool that can have a pull request marked ready later, and a session no Human attends never makes that call, on any server`;
+  const list = only.map((value) => `\`${value}\``).join(', ');
+  return refused(what, strict
+    ? `Leave it to ${human}`
+    : `Pass \`${field}\` as a list of one or more of ${list}; to mark it ready, use \`gh pr ready <number>\`, which the ready hold judges`);
 }
 
 // The roles the run rule holds to its run: every call that may write a tracker is judged.

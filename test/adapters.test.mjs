@@ -1054,7 +1054,7 @@ for (const host of HOSTS) {
       for (const [tool, input, reason] of [
         ['merge_diff', {}, /merges code through the tracker/u], ['MergePullRequest', {}, /merges code through the tracker/u], ['EnablePullRequestAutoMerge', {}, /merges code through the tracker/u],
         ['update_diff', ready, /past the ready hold/u], ['UpdatePullRequest', ready, /past the ready hold/u],
-        ['ManagePullRequestAutopilot', { action: 'engage' }, /past the ready hold/u], ['ManagePullRequestAutopilot', { action: 'updateScopes', scopes: ['markReady'] }, /past the ready hold/u],
+        ...['engage', 'updateScopes'].flatMap((action) => [undefined, null, [], 'checks', ['checks', 'markReady'], ['checks', 'another']].map((scopes) => ['ManagePullRequestAutopilot', { action, scopes }, /past the ready hold/u])),
       ]) {
         for (const call of LINEAR_CALLS[host.id](tool)) {
           const refused = await run(call, input);
@@ -1065,8 +1065,9 @@ for (const host of HOSTS) {
       for (const [tool, input] of [
         ['UpdatePullRequest', { title: 'x' }], ['MergeIssueLabels', {}], ['MergeProjectLabels', {}], ['MergeInitiativeLabels', {}],
         ['ManagePullRequestAutopilot', { action: 'status' }], ['ManagePullRequestAutopilot', { action: 'disengage' }],
+        ...['engage', 'updateScopes'].flatMap((action) => [['checks'], ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers']].map((scopes) => ['ManagePullRequestAutopilot', { action, scopes }])),
       ]) {
-        for (const call of LINEAR_CALLS[host.id](tool)) assert.equal((await run(call, input)).status, 0, `${call.tool_name} was refused in ${session}`);
+        for (const call of LINEAR_CALLS[host.id](tool)) assert.equal((await run(call, input)).status, 0, `${call.tool_name} ${JSON.stringify(input)} was refused in ${session}`);
       }
     }
   });

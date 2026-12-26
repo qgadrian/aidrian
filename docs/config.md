@@ -2592,7 +2592,8 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
   [refused to every session](#project-run) on a host that [runs the guard](hooks.md#where-the-tracker-guard-is-verified),
   whatever `tracker.enabled` says: `update_diff` and `UpdatePullRequest` with `statusAction` `markReadyForReview`,
-  and `ManagePullRequestAutopilot` with `action` `engage` or `updateScopes`.
+  and `ManagePullRequestAutopilot` with `action` `engage` or `updateScopes`, unless `scopes` is a list of one or more of
+  `checks`, `conflicts`, `agentComments`, `humanComments`, and `reviewers`, and nothing else. A list the guard cannot read is refused.
   A name here with no `*` matches with case and underscores ignored.
 
 Some Linear connections name their tools in PascalCase, such as `CreateIssue`, which Codex's app connector sends in lowercase, as `createissue`.

@@ -1339,6 +1339,11 @@ test('the shipped tracker declares the run tools, statuses, merge verbs, and rea
     const named = [...(each.mergeVerbs ?? []), ...(each.readyCalls ?? []).map((call) => call.tool)];
     const unwatched = named.filter((verb) => !each.writeVerbs.some((write) => nameMatches(write, verb.replace(/\*$/u, 'x'))));
     assert.deepEqual(unwatched, RULE_ONLY[each.id] ?? [], `${each.id}: every other merge verb and ready call is a write too`);
+    for (const { tool, unless } of (each.readyCalls ?? []).filter((call) => call.unless !== undefined)) {
+      assert.deepEqual(Object.keys(unless).sort(), ['field', 'only'], tool);
+      assert.equal(typeof unless.field, 'string', tool);
+      assert.ok(Array.isArray(unless.only) && unless.only.length > 0 && unless.only.every((value) => typeof value === 'string'), tool);
+    }
   }
 });
 
@@ -1373,14 +1378,40 @@ test('Linear\'s ready call is refused to every session under both name styles, a
   }
 });
 
-test('Linear\'s Autopilot is a ready call when it is turned on or its tasks change, and not when it is read or turned off', () => {
+// Autopilot's task lists: those that never mark a pull request ready, and those that may, or that the guard cannot read.
+const SAFE_SCOPES = [['checks'], ['humanComments', 'checks'], ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers']];
+const REFUSED_SCOPES = [undefined, null, [], 'checks', { 0: 'checks' }, ['markReady'], ['checks', 'markReady'], ['checks', 'Conflicts'], ['checks', null], [['checks']], ['checks', 'another']];
+
+test('Linear\'s Autopilot is a ready call unless its tasks are listed and none marks a pull request ready, or it is read or turned off', () => {
   for (const tool of ['ManagePullRequestAutopilot', 'managepullrequestautopilot']) {
-    for (const input of [{ ...PULL, action: 'engage' }, { ...PULL, action: 'updateScopes', scopes: ['checks', 'markReady'] }]) {
-      for (const writer of [null, ...MARKED]) assert.match(linearJudge(writer, tool, input) ?? '', /past the ready hold/u, `${writer?.role ?? 'attended'}: ${tool} ${input.action}`);
+    for (const action of ['engage', 'updateScopes']) {
+      for (const scopes of REFUSED_SCOPES) {
+        for (const writer of [null, ...MARKED]) assert.match(linearJudge(writer, tool, { ...PULL, action, scopes }) ?? '', /past the ready hold/u, `${writer?.role ?? 'attended'}: ${tool} ${action} ${JSON.stringify(scopes)}`);
+        assert.match(linearJudge({ role: 'unattended' }, tool, { ...PULL, action, scopes }, 'elsewhere') ?? '', /never makes that call, on any server/u);
+      }
+      for (const scopes of SAFE_SCOPES) {
+        for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, tool, { ...PULL, action, scopes }), null, `${tool} ${action} ${scopes}`);
+        for (const writer of [linearChild, driver]) assert.match(linearJudge(writer, tool, { ...PULL, action, scopes }) ?? '', /is not a write the run's tools make/u, `${writer.role} keeps its own refusal`);
+        assert.notEqual(linearJudge({ role: 'held', why: 'x' }, tool, { ...PULL, action, scopes }), null, 'a held session writes nothing');
+      }
     }
     for (const action of ['status', 'disengage']) {
       for (const writer of [null, { role: 'unattended' }]) assert.equal(linearJudge(writer, tool, { ...PULL, action }), null, `${tool} ${action}`);
     }
+  }
+});
+
+test('the refusal of an Autopilot call names the task list that passes, to a session that may pass one', () => {
+  const input = { ...PULL, action: 'updateScopes', scopes: ['checks', 'markReady'] };
+  for (const [writer, server] of [[null, 'linear'], [{ role: 'unattended' }, 'linear'], [{ role: 'unattended' }, 'elsewhere']]) {
+    const reason = linearJudge(writer, 'ManagePullRequestAutopilot', input, server);
+    const list = /`scopes` as a list of one or more of ([^;]+);/u.exec(reason)?.[1] ?? '';
+    const named = [...list.matchAll(/`(\w+)`/gu)].map(([, name]) => name);
+    assert.equal(linearJudge(writer, 'ManagePullRequestAutopilot', { ...input, scopes: named }, server), null, reason);
+    assert.doesNotMatch(reason, /\. Mark it ready/u);
+  }
+  for (const writer of MARKED.filter((each) => each.role !== 'unattended')) {
+    assert.doesNotMatch(linearJudge(writer, 'ManagePullRequestAutopilot', input), /`scopes`/u, `${writer.role}: no list passes for it`);
   }
 });
 

@@ -16,7 +16,8 @@ const json = (rel) => JSON.parse(readFileSync(path.join(ROOT, rel), 'utf8'));
 const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter((file) => file && existsSync(path.join(ROOT, file)));
 
 // The repository names no project it came from, no person, and no third-party skill. The owner's GitHub name
-// appears only in the license attribution and the repository slug where needed for installation.
+// appears only in the license attribution, the repository slug where needed for installation, and as the code owner of
+// the paths `.github/CODEOWNERS` names, which GitHub reads as `@<account>` and in no other form for a user's repository.
 // Private words (source projects, their tracker keys, people) are never written here, where they would be public:
 // they live in the git-ignored `.banned-terms.local`, one case-insensitive regular expression per line, `#` for a comment.
 // Without that file only the public patterns run (scripts/banned-terms.mjs). The owner comes from the manifest, so this
@@ -26,12 +27,26 @@ function outsideCopyright(file, text, owner) {
   return text.replace(`\n   Copyright 2026-present ${owner}\n`, '\n');
 }
 
+// `text` with the code-owner entries of `file` left out: in `.github/CODEOWNERS` alone, and only where the owner is
+// written as GitHub takes one, `@<account>`. The name on its own, anywhere else in that file or in any other, is a hit
+// as before, so this covers the file's entries and nothing it says in prose.
+function outsideCodeOwners(file, text, owner) {
+  if (file !== '.github/CODEOWNERS') return text;
+  return text.replaceAll(`@${owner}`, '');
+}
+
 test('only the single license attribution may name the repository owner', () => {
   const notice = '\n   Copyright 2026-present example\n';
   assert.equal(outsideCopyright('LICENSE', notice, 'example'), '\n');
   assert.equal(outsideCopyright('LICENSE', notice + notice, 'example'), '\n' + notice);
   assert.equal(outsideCopyright('README.md', notice, 'example'), notice);
   assert.equal(outsideCopyright('LICENSE', notice + 'example', 'example'), '\nexample');
+});
+
+test('only a code-owner entry of CODEOWNERS may name the repository owner there', () => {
+  assert.equal(outsideCodeOwners('.github/CODEOWNERS', '/package.json @example\n', 'example'), '/package.json \n');
+  assert.equal(outsideCodeOwners('.github/CODEOWNERS', '# example owns it\n', 'example'), '# example owns it\n', 'the name in prose is a hit');
+  assert.equal(outsideCodeOwners('docs/CODEOWNERS', '/package.json @example\n', 'example'), '/package.json @example\n', 'in that one file alone');
 });
 
 test('no tracked file names a source project, its tracker keys, a person, or a third-party skill', () => {
@@ -48,7 +63,7 @@ test('no tracked file names a source project, its tracker keys, a person, or a t
   for (const file of tracked) {
     const text = `${file}\n${readFileSync(path.join(ROOT, file), 'utf8')}`;
     for (const pattern of banned) if (pattern.test(text)) hits.push(`${file}: ${pattern}`);
-    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCopyright(file, text, owner);
+    const outsideInstall = installFiles.includes(file) ? text.replaceAll(slug, '') : outsideCodeOwners(file, outsideCopyright(file, text, owner), owner);
     if (outsideInstall.toLowerCase().includes(owner.toLowerCase())) hits.push(`${file}: the owner's GitHub name`);
   }
   assert.deepEqual(hits, []);

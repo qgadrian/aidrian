@@ -453,6 +453,11 @@ harness does today: the control that works is a forge-side rule over those paths
 owner no session or bot holds a token for, together with a required review. A local check of the validation entry
 points is a later change, and until it exists a pull request that rewrites what `npm run check` runs is still judged by
 conclusions its own changes produced.
+In this repository that entry is `.github/CODEOWNERS`, which names the owner of the root `package.json`, `package-lock.json`,
+and `scripts/`, and of itself. The file is advisory on its own: GitHub asks an owner for a review, and requires one only
+where a branch protection rule or a ruleset makes a Code Owners review required, which is forge-side administration no
+session applies. No rule requires it here today: the repository's one ruleset, `protect-main`, is active with an empty
+rule list, so nothing is enforced on the default branch at all (#1277).
 The lift still extends to the drivers of the project runs the repository lists in
 [`github.autoMerge.fromProjects`](#auto-merge), for the guarded paths it does release, never for a workflow or an
 action; the validation entry points above are outside the guarded set altogether, so that route merges them as this

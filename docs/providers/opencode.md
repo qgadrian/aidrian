@@ -909,7 +909,7 @@ loads the handoff commands' modules on first use. Restart the terminal after edi
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. The sidebar needs no transcript or automatic handoff support.
 
-On macOS with Python 3.11 or later and OpenCode 2.6.6, run
+On macOS with Python 3.11 or later and OpenCode 2.6.7, run
 `node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
 The proof checks the temporary directory and its parents. It refuses the test suite's automatic
 cleanup because an unconfirmed shutdown must leave the disposable home intact. The terminal
@@ -923,6 +923,22 @@ with the stored `localprobe/probe` selection rather than the configured `localpr
 The probe navigates back and checks both session IDs,
 the original stored agent and model, and both empty histories. It expects no model request
 through shutdown. This checks stored selections, not the rendered picker or a populated history.
+
+Back on the original root the same trial then opens **Model profiles → Native inheritance →
+Project default for new orchestrator sessions** and waits for the stored project selection.
+On 2.6.7 saving that default wrote terminal preferences only: the route, both roots, their agents,
+their stored models and their empty histories were exactly what they were before, no third root
+appeared, nothing was saved as the personal default, and the launch confirmation was never asked
+again. `verify` compares all six recordings as one value, so a navigation, an agent or model switch,
+an extra root, an added message or a save under the wrong scope fails the probe.
+This covers the plugin's own part of criterion 17. Ordinary Build and Plan startup is OpenCode's
+feature: the trial uses both as the starting root, so a host that broke them fails this probe as a
+precondition, but the plugin cannot hold that clause. Busy roots, children and cancellation of the
+picker are checked in `test/opencode-session-profile.test.mjs`, not here: applying a profile is
+refused while the session is working, a child root is never offered assignment, and a declined
+confirmation writes nothing. On a root that is already working when the picker opens, that refusal
+still arrives only after the assignments preview, and it reaches the user with the generic
+"Check the local bridge and orchestration profile" advice; no session is written either way.
 
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.
@@ -1720,7 +1736,7 @@ across restart, or permission to write handoffs.
 `nice -n 19 node scripts/opencode-busy-resume-proof.mjs` checked one child on the same
 standalone fixture. After the corrected initial answer reached the parent, the provider
 held the first resume response. With that request open and the first tool result in hand,
-the parent sent a second resume to the same ID. OpenCode 2.6.6 acknowledged it before
+the parent sent a second resume to the same ID. OpenCode 2.6.6 and 2.6.7 acknowledged it before
 release (8 s fallback release fails the proof). The next child request carried the first
 draft followed by the second prompt.
 Both resume prompts appeared in dispatch records. The single resumed correction named

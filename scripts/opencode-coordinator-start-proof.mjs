@@ -26,7 +26,10 @@ export function verify(agent, { version, rows }, requests) {
   const roots = [original, { id: fresh, agent: coordinator, model: stored, messages: 0 }];
   const snapshot = (sessionID, sessions) => ({ route: { type: 'session', sessionID }, sessions });
   const unchanged = snapshot(source, [original]);
-  assert.deepEqual(rows, [unchanged, unchanged, snapshot(fresh, roots), snapshot(source, roots)]);
+  // The last two rows come from saving a project default while the original root is on screen.
+  const returned = snapshot(source, roots);
+  assert.deepEqual(rows, [unchanged, unchanged, snapshot(fresh, roots), returned, returned,
+    { project: 'inherit', personal: null }]);
   return proofVersion(version);
 }
 
@@ -88,7 +91,15 @@ async function observe(ctx, agent, model, confirmations) {
     return route.type === 'session' && route.sessionID !== source.id;
   });
   if (confirmations.length !== 2 || !confirmations[1]) throw new Error('Expected confirmation');
-  return [before, cancel, await snapshot(), await back()];
+  const rows = [before, cancel, await snapshot(), await back()];
+  // Saving a default writes terminal preferences only. The root on screen must stay as it is.
+  const [saved] = ctx.storage.store('preferences', { initial: { cockpit: {}, projects: {} } });
+  if (saved.selections || saved.personal) throw new Error('Expected no saved default');
+  ctx.keymap.dispatch('aidrian.settings');
+  await until(() => saved.selections?.[location.directory] != null);
+  if (confirmations.length !== 2) throw new Error('Saving a default asked to start a session');
+  return [...rows, await snapshot(),
+    { project: saved.selections[location.directory], personal: saved.personal ?? null }];
 }
 
 export const terminal = driver(String.raw`[
@@ -96,6 +107,10 @@ export const terminal = driver(String.raw`[
   (b"Start a new orchestrator session", b"\x1b"),
   (b"Start orchestrator session", b"\x1b[B\x1b[B\x1b[B\r"),
   (b"Start a new orchestrator session", lambda: (time.sleep(.5),os.write(fd,b"\r"))),
+  (b"Model profiles", b"\x1b[B\x1b[B\r"),
+  (b"Model profiles \xc2\xb7 Default", b"\r"),
+  (b"Assignments \xc2\xb7 inherit", b"\r"),
+  (b"Use inherit", b"\x1b[B\x1b[B\r"),
   (b"TrialComplete", b"")]`);
 
 export function configure(dir, agent, port) {
@@ -164,7 +179,7 @@ if (isProofEntry(import.meta)) {
   for (const agent of ['build', 'plan']) {
     try {
       const version = await withHome(base, dir => trial(dir, agent));
-      console.log(`OpenCode ${version} ${agent}: cancellation, coordinator launch and return passed; zero model requests.`);
+      console.log(`OpenCode ${version} ${agent}: cancellation, coordinator launch, return and a saved project default passed; zero model requests.`);
     } catch (error) {
       const reason = error instanceof ShutdownUnconfirmed ? error.message : error.name;
       console.error(`${agent}: coordinator proof failed (${reason}).`);

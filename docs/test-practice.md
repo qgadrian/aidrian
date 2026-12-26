@@ -9,6 +9,18 @@ Assert the observable result: which paths changed, which operation was refused, 
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
 copies of the policy in the expected result and assertions that merely repeat the implementation.
 
+A test that holds a set compares the whole set or every matching row, never a pinned count: an unrelated
+addition on another branch breaks a count after both branches passed their checks alone.
+The [child-process budgets](test-processes.md#child-process-budget) cap cost and hold no set, so they stay counts.
+
+## Keep the evidence of a run
+
+- Keep a run's whole output in a file and filter the file, never the stream. `npm test -- <files> 2>&1 | tail -40`
+  shows the whole [run summary](contributing.md#build-and-check) but loses the failure's message and diff above it.
+- Read the command's own exit status, not the pipeline's: a failed command piped through `tail` exits 0.
+- After a write, a script that edits several files included, re-read what was written and check that it holds
+  what was intended before reporting it done.
+
 ## Spend processes on what they prove
 
 - Import `../scripts/test-state.mjs` first in a test file. Keep state, homes and repositories disposable.

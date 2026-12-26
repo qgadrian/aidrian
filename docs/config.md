@@ -2615,11 +2615,15 @@ This is what the `harness-setup` skill writes for Linear, with `project` only wh
   `add*`, `bulk*`, `edit*`, `pin*`, `prompt*`, `remove*`, `rerun*`, `resolve*`, `retry*`, `run*`, `set*`, `stop*`, and
   `upsert*`: they add or remove a team's members, fan one change across issues, edit a comment, pin a document, set a
   reminder, steer or stop a coding session, start a review, a check, or an automation, and write or create a draft.
+  `MergeIssueLabels`, `MergeProjectLabels`, and `MergeInitiativeLabels` are whole names there too: each deletes the
+  source label and moves every item carrying it to the target, so the workspace, team, and project rules judge all
+  three, while no pattern sweeps a code merge in with them.
 - The reads it names whole, so no first word has to carry them: `extract_images`, `AggregateProjects`,
-  `CheckTriageResponsibility`, and the four `Suggest` tools, which answer a field's autocomplete options.
-  `authenticate` and `RetrieveEntities` ask for no lesson without counting as reads.
-- `url` and `user.organization.url` as `workspace.field`, the places those two reads hold the workspace in: `get_workspace`
-  answers it in its own `url`, and `GetCurrentUser` under the current user's organization, which the call must select.
+  `CheckTriageResponsibility`, `RetrieveEntities`, and the four `Suggest` tools, which answer a field's autocomplete
+  options. `authenticate` asks for no lesson without counting as a read.
+- `user.organization.url` and `url` as `workspace.field`, the places those two reads hold the workspace in:
+  `GetCurrentUser` answers it under the current user's organization, which the call must select, and `get_workspace` in
+  its own `url`. The most specific path is first, since the first path that holds text wins.
   `project` as `project.field`, `team`, `addTeams`, `setTeams`, and `leadTeam` as `team.createFields`,
   and `id`, `issueId`, and `issue` as `team.keyFields`.
 - The merge tools `merge_*`, `MergePullRequest`, and `EnablePullRequestAutoMerge`, and the ready calls, which are
@@ -2638,6 +2642,9 @@ A pattern that ends in `*` matches as it is written: `Create*` covers `CreateIss
 `create_issue`, so a verb a host may respell needs a pattern per spelling. A write the patterns above match is judged for
 the connected workspace, team, and project whichever spelling it arrives in; one under a verb no pattern names still passes
 unchecked outside a project run, and leaves a `tracker-unlisted:<tool>` lesson that names it.
+A read the adapter does not name whole leaves that lesson too on a connector that runs a name's words together, since
+the first word check then sees no verb: 44 of a PascalCase connection's 151 tools, against 5 under the PascalCase
+spelling itself. Each is rejected once and never reopens, and none of them is a write that passed unjudged.
 A connection that names its tools in PascalCase shows no `get_workspace` in any spelling: its workspace read is
 `GetCurrentUser`, which the adapter also names, so rule 1 below asks for a read such a connection has. That read answers
 the workspace only under `user.organization.url`, and only when the call selects the user's organization, so a call that
@@ -2705,7 +2712,7 @@ a name under a file, is an absent config and no failed read.
 | `tracker.provider` | | The [tracker adapter](providers/adding-a-host.md#adding-a-tracker) that fills in what the file leaves out, such as `linear`. |
 | `tracker.servers` | `[]` | With `provider`: more server names, beside the ones the adapter knows, such as `acme-linear`. An error beside a file's `writeTools`, which replaces the list it adds to. |
 | `tracker.workspace.expect` | | The workspace a write must belong to, as `readTools` report it. |
-| `tracker.workspace.field` | the adapter's | Where a read's response holds that value: a field name, a path `a.b.c` into nested objects, or a non-empty list of those, tried in order, for a tracker whose reads hold it in different places. |
+| `tracker.workspace.field` | the adapter's | Where a read's response holds that value: a field name, a path `a.b.c` into nested objects, or a non-empty list of those, for a tracker whose reads hold it in different places. Each response object is tried against every path before the next, so the most direct object still wins; within one object the first path that holds text wins, so list the most specific path first or a broad one shadows the rest. |
 | `tracker.readTools` | the adapter's, or `[]` | The MCP tools that read the connected workspace, as exact tool names, with no `*`; at least one on each server in `writeTools`. Each covers its tool in every spelling, and the record a read lands follows the same match. A connection may offer only one of several, so a read of any of them on the write's server clears the rule. |
 | `tracker.writeTools` | the adapter's, or `[]` | The MCP tools that write to the tracker, as [tool patterns](#agents) that start with `mcp__`. |
 | `tracker.team.key` | | The team's issue key prefix, such as `NOTES` in `NOTES-12`, with no hyphen or whitespace. |

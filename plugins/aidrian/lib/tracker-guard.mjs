@@ -18,15 +18,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 // The value of `field` in a tool's `tool_response`, or null when it gives none, which is an unreadable read. `host` says
 // where its shape holds that value (lib/hosts/): its adapter lists the objects, the most direct first, and the first that
 // has the field answers. An unknown host, or none given, tries every adapter's way.
-// `field` is one field name, a path through nested objects written `a.b.c`, or a list of those tried in order, for a
-// tracker whose reads report the workspace in different places: a connection that answers a whole workspace holds it in a
-// field of its own, and one that answers the current user holds it under that user's organization. A path reaches only
-// where it points, so a field of its last name alone never meets it, and a read that stops short of text reports nothing.
+// `field` is one field name, a path through nested objects written `a.b.c`, or a list of those, for a tracker whose reads
+// report the workspace in different places: a connection that answers a whole workspace holds it in a field of its own,
+// and one that answers the current user holds it under that user's organization. A path reaches only where it points, so
+// a field of its last name alone never meets it, and a read that stops short of text reports nothing.
+// Each object is tried against every path before the next object, so the most direct object still wins over its blocks,
+// as lib/hosts/response.mjs gives them. Within one object the first path that holds text wins, so a broad path before a
+// specific one shadows it: a list runs most specific first.
 export function readTrackerValue(response, field, host = UNKNOWN_HOST) {
   const paths = (Array.isArray(field) ? field : [field]).filter((each) => typeof each === 'string');
-  const held = host.toolResponse(response);
-  for (const route of paths) {
-    for (const object of held) {
+  for (const object of host.toolResponse(response)) {
+    for (const route of paths) {
       const value = text(atPath(object, route));
       if (value !== null) return value;
     }

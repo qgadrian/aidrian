@@ -38,10 +38,16 @@ export default {
     'Save*', 'Create*', 'Delete*', 'Post*', 'Update*', 'Share*', 'Unshare*', 'Submit*', 'Retire*', 'Restore*', 'Prepare*',
     'add*', 'bulk*', 'edit*', 'pin*', 'prompt*', 'remove*', 'rerun*', 'resolve*', 'retry*', 'run*', 'set*', 'stop*', 'upsert*',
     'Add*', 'Bulk*', 'Edit*', 'Pin*', 'Prompt*', 'Remove*', 'Rerun*', 'Resolve*', 'Retry*', 'Run*', 'Set*', 'Stop*', 'Upsert*',
+    // The three label merges, whole names so that no pattern sweeps a code merge in with them. Each deletes the source
+    // label and moves every issue, project or initiative carrying it to the target, so each is a bulk write that the
+    // workspace, team, and project rules must judge. `merge_*` above already covers them on a connection that spells
+    // them with underscores; these reach the other two spellings, where no rule judged them at all.
+    'MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels',
   ],
-  // Where each of those reads holds the workspace, in order: `get_workspace` in its own `url`, `GetCurrentUser` under the
-  // current user's organization. A path reaches only where it points, so neither read can be cleared by the other's field.
-  workspaceField: ['url', 'user.organization.url'],
+  // Where each of those reads holds the workspace: `GetCurrentUser` under the current user's organization, `get_workspace`
+  // in its own `url`. A path reaches only where it points, so neither read can be cleared by the other's field. The most
+  // specific path comes first, since the first that holds text wins and a broad one before it would shadow the rest.
+  workspaceField: ['user.organization.url', 'url'],
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
   // A PascalCase connection passes these as objects, `team: { key }` or `{ id }`, `project: { id }`, and
   // `issue: { id }`; the guard judges every value such an object names, its `key` and its `id` both, since it cannot
@@ -96,13 +102,16 @@ export default {
   // promise about a tool the same verb names later.
   // The `Suggest*` four answer a field's autocomplete options, by `field`, `query`, `limit`, `skip`, and a scope they only
   // read; `AggregateProjects` answers a count, and `CheckTriageResponsibility` who holds a team's triage (#1276).
+  // `RetrieveEntities` takes 1 to 10 `{ type, id }` and a field selection, with no mutation argument of any kind, so it
+  // reads; it is also the only entity read a run's session can reach on a connection whose names the run rule's own read
+  // words, which are lower-case, do not match.
   readVerbs: [
-    'extract_images', 'AggregateProjects', 'CheckTriageResponsibility',
+    'extract_images', 'AggregateProjects', 'CheckTriageResponsibility', 'RetrieveEntities',
     'SuggestDocumentProperties', 'SuggestIconProperties', 'SuggestIssueProperties', 'SuggestProjectProperties',
   ],
   // Tools that ask for no unlisted-tool lesson without counting as a read: `authenticate` connects the server, so it
-  // writes nothing to the workspace and reads none either, and nothing but its name says `RetrieveEntities` only reads,
-  // which no call has confirmed. Every rule that enforces one still counts both a write, and a run's sessions are
-  // refused them, as they are refused every other read of such a connection until the run block names its tools.
-  unnotedVerbs: ['authenticate', 'RetrieveEntities'],
+  // writes nothing to the workspace and reads none either. Every rule that enforces one still counts it a write, and a
+  // run's sessions are refused it, as they are refused every other read of such a connection until the run block names
+  // its tools.
+  unnotedVerbs: ['authenticate'],
 };

@@ -182,7 +182,7 @@ test('what setup writes for Linear passes validation, with and without a project
     assert.deepEqual(errors, []);
     assert.equal(config.tracker.enabled, true);
     assert.equal(config.tracker.workspace.expect, answers.expect);
-    assert.deepEqual(config.tracker.workspace.field, ['url', 'user.organization.url']);
+    assert.deepEqual(config.tracker.workspace.field, ['user.organization.url', 'url']);
     assert.equal(config.tracker.team.key, answers.key);
     assert.deepEqual(config.tracker.team.values, [answers.name]);
     assert.deepEqual(config.tracker.project?.values, tracker.project?.values);

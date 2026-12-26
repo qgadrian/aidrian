@@ -1080,8 +1080,15 @@ for (const host of HOSTS) {
         assert.equal(update.status, enabled ? 2 : 0, `${call.tool_name} with the tracker ${enabled ? 'on' : 'off'}`);
         if (enabled) assert.match(update.stderr, /has not read the connected workspace/u, call.tool_name);
       }
+      // A label merge is a write, so with the tracker on it asks for the workspace read first, and with it off nothing says a word.
+      for (const tool of ['MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels']) {
+        for (const call of LINEAR_CALLS[host.id](tool)) {
+          const merge = await run(call, {});
+          assert.equal(merge.status, enabled ? 2 : 0, `${call.tool_name} with the tracker ${enabled ? 'on' : 'off'}`);
+          if (enabled) assert.match(merge.stderr, /has not read the connected workspace/u, call.tool_name);
+        }
+      }
       for (const [tool, input] of [
-        ['MergeIssueLabels', {}], ['MergeProjectLabels', {}], ['MergeInitiativeLabels', {}],
         ['ManagePullRequestAutopilot', { action: 'status' }], ['ManagePullRequestAutopilot', { action: 'disengage' }],
         ...['engage', 'updateScopes'].flatMap((action) => [['checks'], ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers']].map((scopes) => ['ManagePullRequestAutopilot', { action, scopes }])),
       ]) {
@@ -1100,6 +1107,8 @@ const LINEAR_LIVE = {
     'PostComment', 'PrepareFileUpload', 'PromptCodingSession', 'RemoveTeamMember', 'RerunPullRequestReview', 'ResolveComment',
     'RestoreIssue', 'RetireIssueLabel', 'RetryPullRequestCheck', 'RunAutomation', 'SaveReviewCriterion', 'SetReminder',
     'ShareDocument', 'StopCodingSession', 'SubmitPullRequestReview', 'UpdateIssue', 'UpsertProjectUpdateDraft',
+    // Each deletes the source label and moves every item carrying it to the target: no code merge, but a bulk write.
+    'MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels',
   ],
   read: [
     'AggregateProjects', 'CheckTriageResponsibility', 'DescribeEntityTypes', 'ExtractImages', 'GetCurrentUser', 'ListIssues',
@@ -1128,8 +1137,9 @@ test('every verb of Linear`s live tool list is classed: each write is judged in 
     // covered in every spelling and the rest leave a lesson on such a host: noise, never a write that passes unjudged.
     assert.equal(unlistedTool(settings.tracker, `mcp__linear__${name}`), false, `mcp__linear__${name} asks for a lesson`);
   }
-  // A label merge is neither: it stays out of the write patterns and out of the merge class, so it leaves a lesson instead.
-  for (const name of ['MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels']) {
+  // A code merge is the one live write the workspace rule asks no read for: the merge rule refuses it to every session
+  // ahead of this one, whatever `tracker.enabled` says.
+  for (const name of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
     const tool = `mcp__linear__${name}`;
     assert.equal(judgeTrackerWrite(settings, tool, {}, null), null, tool);
     assert.equal(unlistedTool(settings.tracker, tool), true, tool);
@@ -1143,6 +1153,7 @@ test('Linear`s reads are tools its live connection offers, and no write pattern 
   const key = expandTracker({ enabled: true, workspace: { expect: 'https://linear.app/acme' }, team: { key: 'NOTES', values: ['Notes'] } }, linear);
   for (const read of key.readTools) assert.ok(!key.writeTools.some((pattern) => nameMatches(pattern, read)), read);
   assert.deepEqual(key.workspace.field, linear.workspaceField, 'the key carries the paths the reads report the workspace at');
+  assert.deepEqual(linear.workspaceField, ['user.organization.url', 'url'], 'most specific first, so no broad path shadows another');
 });
 
 test('a Claude Code Monitor call that runs a shell command reads as the standard Bash, with its own name kept', () => {

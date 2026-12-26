@@ -128,12 +128,26 @@ test('a path that stops short of text reads as null, so such a read clears nothi
 });
 
 test('the reader takes the first of several field paths that holds text, so one key serves two reads', () => {
-  const fields = ['url', 'user.organization.url'];
+  const fields = ['user.organization.url', 'url'];
   assert.equal(readTrackerValue(CLAUDE_CODE_READ, fields), EXPECT, 'the flat read of get_workspace');
   assert.equal(readTrackerValue(CURRENT_USER, fields), EXPECT, 'the nested read of GetCurrentUser');
   assert.equal(readTrackerValue(CURRENT_USER_BARE, fields), null, 'and a read that reports neither');
-  assert.equal(readTrackerValue({ url: EXPECT, user: { organization: { url: 'https://other.example' } } }, fields), EXPECT, 'the first path wins');
   assert.equal(readTrackerValue(OK, []), null, 'a list with no path reads nothing');
+  // The first path that holds text wins, so a broad path listed first would shadow every specific one after it: the
+  // adapter's own list runs most specific first for that reason.
+  const both = { url: 'https://other.example', user: { organization: { url: EXPECT } } };
+  assert.equal(readTrackerValue(both, fields), EXPECT, 'the specific path, listed first');
+  assert.equal(readTrackerValue(both, ['url', 'user.organization.url']), 'https://other.example', 'and a broad one first shadows it');
+});
+
+test('a direct object still beats a content block, whichever path each holds the workspace at', () => {
+  // lib/hosts/response.mjs promises the most direct object first, and a path list never reorders that: the whole of one
+  // object is tried before the next, so a field of a block never beats a field of the response itself.
+  const fields = ['user.organization.url', 'url'];
+  const direct = { user: { organization: { url: EXPECT } }, content: [text(JSON.stringify({ url: 'https://other.example' }))] };
+  assert.equal(readTrackerValue(direct, fields), EXPECT, 'the direct object holds the nested path');
+  const flat = { url: EXPECT, content: [text(JSON.stringify({ user: { organization: { url: 'https://other.example' } } }))] };
+  assert.equal(readTrackerValue(flat, fields), EXPECT, 'and the direct object holds the broad one');
 });
 
 test('a tracker that is off, or a tool outside writeTools, passes', () => {
@@ -166,8 +180,8 @@ test('rule 1 names the field the read must report, so a read that selects its fi
   assert.match(judge({}, null), /url/, 'the plain field');
   const nested = config({ workspace: { expect: EXPECT, field: 'user.organization.url' } });
   assert.match(judge({}, null, { settings: nested }), /user\.organization\.url/);
-  const several = config({ workspace: { expect: EXPECT, field: ['url', 'user.organization.url'] } });
-  assert.match(judge({}, null, { settings: several }), /url or user\.organization\.url/);
+  const several = config({ workspace: { expect: EXPECT, field: ['user.organization.url', 'url'] } });
+  assert.match(judge({}, null, { settings: several }), /user\.organization\.url or url/);
 });
 
 // The defect #1276 reports: the adapter's read must be a tool the connection offers, and calling it must clear the rule.
@@ -1531,14 +1545,14 @@ test('Linear\'s PascalCase writes are judged for the connected workspace, and re
     'PrepareFileUpload', 'ShareDocument', 'UnshareDocument', 'SubmitReview', 'RetireProject', 'RestoreIssue', 'ResolveDiffThread',
   ]) {
     const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null);
-    assert.match(refusal?.reason ?? '', /has not read the connected workspace\. Call mcp__linear__get_workspace or mcp__linear__GetCurrentUser so it reports url or user\.organization\.url, then write again/u, `${short}: no read recorded`);
+    assert.match(refusal?.reason ?? '', /has not read the connected workspace\. Call mcp__linear__get_workspace or mcp__linear__GetCurrentUser so it reports user\.organization\.url or url, then write again/u, `${short}: no read recorded`);
     assert.equal(refusal?.routine, true, `${short}: the read is the routine first step`);
     assert.equal(linearWrite(short, PULL), null, `${short}: a matching read clears it`);
     assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short}: judged, so no lesson`);
   }
   // A read of another workspace, and one that returned nothing, each refuse: an unreadable input never passes.
   assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: 'https://linear.app/other' }) ?? '', /the connected workspace is "https:\/\/linear\.app\/other"/u);
-  assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: null, unreadable: true }) ?? '', /the read returned no url/u);
+  assert.match(linearWrite('CreateIssue', PULL, { ...linearRead, value: null, unreadable: true }) ?? '', /the read returned no user\.organization\.url or url/u);
 });
 
 test('a Linear write under a name a host ran together is judged under every verb, not only the ones listed whole', () => {
@@ -1554,19 +1568,28 @@ test('a Linear write under a name a host ran together is judged under every verb
     assert.match(refusal?.reason ?? '', /has not read the connected workspace/u, `${short}: judged`);
     assert.equal(unlistedTool(linearTracker(), `mcp__codex_apps_linear__${short}`), false, `${short}: judged, so no lesson`);
   }
-  // A label merge keeps its own spelling rule: `merge_*` never loses its underscore, so none of these is a write verb.
-  for (const short of ['mergeissuelabels', 'mergeprojectlabels']) {
+  // A label merge is named whole, so it is judged under the run-together spelling too, while `merge_*` still keeps its
+  // underscore: no pattern sweeps a code merge into the write class.
+  for (const short of ['mergeissuelabels', 'mergeprojectlabels', 'mergeinitiativelabels']) {
+    assert.match(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__codex_apps_linear__${short}`, PULL, null)?.reason ?? '', /has not read the connected workspace/u, short);
+  }
+  for (const short of ['mergepullrequest', 'enablepullrequestautomerge']) {
     assert.equal(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__codex_apps_linear__${short}`, PULL, null), null, short);
   }
 });
 
 test('Linear\'s unnoted tools ask for no lesson and are still writes to a project run\'s sessions', () => {
-  // `authenticate` changes the connection's authentication state and reads no workspace, and nothing but its name says
-  // `RetrieveEntities` only reads, so the run rule must keep refusing both, while the lesson that only asks for a list
-  // entry stays quiet. Only the workspace read, which the adapter names, reads to those sessions.
+  // `authenticate` changes the connection's authentication state and reads no workspace, so the run rule must keep
+  // refusing it, while the lesson that only asks for a list entry stays quiet.
   const call = (short) => runCallKind({ tool: `mcp__linear__${short}`, input: {}, strict: true })?.write ?? false;
-  for (const short of ['authenticate', 'RetrieveEntities']) {
+  for (const short of ['authenticate']) {
     assert.equal(call(short), true, `${short} is no read to the run rule`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short} asks for no lesson`);
+  }
+  // `RetrieveEntities` takes 1 to 10 `{ type, id }` and a field selection, with no mutation argument: a read, and on a
+  // connection whose names the run rule's own read words do not reach, the only way an issue's session reads an entity.
+  for (const short of ['RetrieveEntities', 'retrieveentities', 'retrieve_entities']) {
+    assert.equal(call(short), false, `${short} reads`);
     assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short} asks for no lesson`);
   }
   for (const short of ['GetWorkspace', 'getworkspace', 'get_workspace', 'GetCurrentUser', 'getcurrentuser', 'get_current_user']) {
@@ -1610,12 +1633,35 @@ test('a write pattern names one server, which no underscore of a tool\'s name st
   assert.equal(judgeTrackerWrite(settings, 'mcp__x__DeleteIssue', {}, null)?.routine, true, 'and the entry still covers its own tool respelled');
 });
 
-test('Linear\'s merge verbs stay out of the write rules, and a name no list knows is still noted', () => {
-  // A merge and an auto-merge are refused to every session by the merge rule, not by the workspace rule, and
-  // MergeIssueLabels merges labels: a name the lists have not caught up with keeps leaving its lesson.
-  for (const short of ['MergePullRequest', 'EnablePullRequestAutoMerge', 'MergeIssueLabels']) {
+test('Linear\'s code merges stay out of the write rules, and a name no list knows is still noted', () => {
+  // A merge and an auto-merge are refused to every session by the merge rule, not by the workspace rule, so the
+  // workspace rule asks for no read of them; a name the lists have not caught up with keeps leaving its lesson.
+  for (const short of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
     assert.equal(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null), null, `${short}: no workspace read is asked for`);
     assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), true, `${short}: still noted when it runs`);
+  }
+});
+
+test('a label merge is judged for the connected workspace, though it is no code merge', () => {
+  // Each of these deletes the source label and moves every item carrying it to the target: a bulk destructive write.
+  // Staying out of the merge class, which refuses a call to every session, is no reason to stay out of the workspace
+  // rule, and these were the live list's last writes that no rule judged.
+  // A snake_case connection's `merge_issue_labels` was always a write, under `merge_*`; the gap was the other two spellings.
+  for (const short of ['MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels', 'merge_issue_labels']) {
+    for (const spelled of [...new Set([short, short.toLowerCase()])]) {
+      const refusal = judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${spelled}`, PULL, null);
+      assert.match(refusal?.reason ?? '', /has not read the connected workspace/u, `${spelled}: judged`);
+      assert.equal(refusal?.routine, true, `${spelled}: the read is the routine first step`);
+    }
+    assert.equal(linearWrite(short, PULL), null, `${short}: a matching read clears it`);
+    assert.equal(unlistedTool(linearTracker(), `mcp__linear__${short}`), false, `${short}: judged, so no lesson`);
+    // The team and project rules reach it too, now that it is a write.
+    assert.match(linearWrite(short, { team: { key: 'OPS' } }) ?? '', /team is "OPS"/u, short);
+  }
+  // `merge_*` still keeps its underscore and its lone spelling, so no pattern turns a code merge into a write.
+  for (const short of ['MergePullRequest', 'mergepullrequest', 'EnablePullRequestAutoMerge', 'enablepullrequestautomerge']) {
+    assert.equal(judgeTrackerWrite({ tracker: linearTracker(), names: { human: 'the Human' } }, `mcp__linear__${short}`, PULL, null), null, short);
+    assert.equal(runCallKind({ tool: `mcp__linear__${short}`, input: {} })?.merge, 'tracker', `${short}: still the merge class`);
   }
 });
 

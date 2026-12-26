@@ -65,9 +65,12 @@ export default {
   // serves a connection whose project field takes a name, where the rule does its work, and one that later accepts a
   // name or a slug there makes it live again with no change here. The team rule is untouched, since `{ key }` is in
   // that schema on every connection.
+  // `needs` keeps it to the projects it is about: one that set no `project` rule asked for no project confinement, and
+  // hearing of a field it never configured would be noise in a check that is otherwise silent when nothing is wrong.
   unguardedRoutes: [{
     name: 'the project field of a connection that names a project by UUID alone',
     reason: 'tracker.project.values holds project names, and that field carries no name on such a connection, so every value it can carry is a UUID that names no project and the rule judges nothing: a write reaches any project of the workspace. Where that field takes a name, the rule holds as the key says',
+    needs: 'project',
   }],
   // The hosts of the endpoints a Linear MCP server answers on, so a server the team names otherwise in
   // projectRun.mcpServers still maps to this adapter (lib/tracker-guard.mjs trackerOfTool).

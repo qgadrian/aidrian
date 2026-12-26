@@ -648,7 +648,17 @@ for (const tracker of [...TRACKERS, fakeTracker, fakePerCall]) {
     assert.ok(tracker.team.createFields.length > 0 && tracker.team.keyFields.length > 0);
     if (tracker.project !== undefined) assert.ok(typeof tracker.project.field === 'string');
     assert.ok(Array.isArray(tracker.unguardedRoutes), 'it says which writes no hook reaches, even when none');
-    for (const route of tracker.unguardedRoutes) assert.ok(route.name && route.reason);
+    // A route's `needs` names the key of the loaded `tracker` it is about, and lib/tracker-check.mjs skips an entry
+    // whose key the project has no truthy value for. So a `needs` naming no key of that shape, or an empty one, warns
+    // nobody ever, and the failure is silence: no case fails, no check complains, and the operator keeps the belief the
+    // entry exists to correct. It is held here to a key a fully configured tracker of this adapter has, the same source
+    // the check reads, rather than to a list restated from the doc row.
+    const configured = expandTracker({ enabled: true, workspace: { expect: 'https://x.example/a' }, team: { key: 'ABC', values: ['A'] }, ...(tracker.project ? { project: { values: ['P'] } } : {}) }, tracker);
+    for (const route of tracker.unguardedRoutes) {
+      assert.ok(route.name && route.reason);
+      if (route.needs === undefined) continue;
+      assert.ok(typeof route.needs === 'string' && route.needs !== '' && configured[route.needs], `${tracker.id}: unguardedRoutes needs ${JSON.stringify(route.needs)}, which is no key a tracker of this adapter has, so its warning would reach nobody`);
+    }
     for (const verb of tracker.readVerbs ?? []) assert.ok(!tracker.writeVerbs.includes(verb), verb);
   });
 
@@ -798,6 +808,11 @@ test('Linear tells a project that its project list cannot fire where a connectio
   // The team rule is not swept up with it: `{ key }` is in that schema, so the team list still does real work.
   assert.doesNotMatch(warnings.join('\n'), /team field/u);
   assert.deepEqual(trackerWarnings({ ...tracker, enabled: false }, { env: {}, hosts: [] }), [], 'silent while the guard is off');
+  // And silent for a project that configured no project rule: it asked for no project confinement, so it is told
+  // nothing about a field it never set. `aidrian check` says nothing when nothing is wrong, which its own suite pins.
+  const noProject = expandTracker({ enabled: true, provider: 'linear', workspace: { expect: 'https://linear.app/acme' }, team: { key: 'A' } }, linear);
+  assert.deepEqual(trackerWarnings(noProject, { env: {}, hosts: [] }), [], 'no project key, no warning');
+  assert.deepEqual(trackerWarnings({ ...noProject, project: null }, { env: {}, hosts: [] }), [], 'and an explicit null is no project rule either');
 });
 
 test('the tracker reference says its tool names come from the adapter and that a connection may spell them another way', () => {

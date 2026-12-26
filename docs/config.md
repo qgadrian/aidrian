@@ -2658,7 +2658,9 @@ What such a connection's own input schemas settle, read from the tool list of a 
   connection `tracker.project.values`, which holds names, judges nothing that can arrive: the project rule holds for a
   connection that names a project, and is dormant on one that does not. It still refuses a name passed there.
   A project that sets `project.values` would otherwise believe it has project confinement and have none, so the adapter
-  names that field in `unguardedRoutes` and `aidrian check` warns of it once, where the key is written. The warning is
+  names that field in `unguardedRoutes` and `aidrian check` warns of it once, where the key is written. A project that
+  set no `project` rule hears nothing: it asked for no project confinement, and the check is silent where nothing is
+  wrong. The warning is
   about the field's shape, not the tool names: a connection whose project field takes a name is judged as the key says,
   and one that later accepts a name or a slug there makes the rule live again with no change to the plugin.
   The team rule is untouched either way, since `{ key }` is in that schema on every connection.

@@ -268,7 +268,13 @@ test('check passes a tracker that lists both spellings of a server for reads and
   };
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, tracker }));
   const { status, stderr } = await run(['check'], dir);
-  assert.deepEqual([status, stderr], [0, '']);
+  // It passes, with the one warning this key earns by setting a project rule: the tool names map it to Linear, whose
+  // project field carries no name on a connection that takes a UUID alone, so that rule can never fire there. Nothing
+  // about the two spellings it lists, which is what this case is about.
+  assert.equal(status, 0);
+  assert.match(stderr, /^warning: tracker\.enabled: on Linear, a write through the project field of a connection that names a project by UUID alone passes unchecked: /u);
+  assert.equal(stderr.trim().split('\n').length, 1, stderr);
+  assert.doesNotMatch(stderr, /writeTools|readTools|spell/u, 'and no complaint about either spelling');
 });
 
 // The project's own OpenCode config sets OpenCode up for it, whichever host's shell runs the check

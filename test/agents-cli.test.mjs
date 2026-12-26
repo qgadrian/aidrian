@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -197,6 +197,28 @@ test('a subfolder and a file that is not Markdown are left out of the sources', 
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stdout, /notes|nested/);
   assert.throws(() => get(target('nested')), { code: 'ENOENT' });
+});
+
+// A write that fails names the file it was for, and the roles written before it keep their lines, so the output says
+// what stands. Run as a real folder permission, not a stubbed call: the failure is the filesystem's.
+test('a write that fails names its file and leaves the roles already written standing', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('a-reviewer');
+  source('z-reviewer');
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  source('z-reviewer', { body: 'Review it again.' });
+  const folder = path.join(cwd, TARGET_FOLDER);
+  chmodSync(folder, 0o500);
+  let result;
+  try {
+    result = await run('sync', '--opencode');
+  } finally {
+    chmodSync(folder, 0o700);
+  }
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\.opencode\/agents\/z-reviewer\.md: not written \(EACCES\); rerun sync after resolving it/);
+  assert.match(result.stdout, /a-reviewer: up to date/);
+  assert.doesNotMatch(get(target('z-reviewer')), /Review it again\./);
 });
 
 test('a folder the scan cannot read whole stops the run and registers nothing', async (t) => {

@@ -48,6 +48,16 @@ function preview(root) {
 // Reads the file again before replacing or removing it, so a definition another writer changed is never overwritten.
 const reread = (root, file) => readRegularFile(path.join(root, file)) ?? undefined;
 
+// A failed write names the file it was for: the roles written before it keep their own lines above, so the output says
+// what stands and what did not.
+function write(root, { target, current, text }) {
+  try {
+    writeText({ root, file: target, current, text, read: () => reread(root, target) });
+  } catch (error) {
+    throw new Error(`${target}: not written (${error.code ?? error.message}); rerun sync after resolving it`);
+  }
+}
+
 function remove(root, { id, target, current }) {
   if (reread(root, target) !== current) throw new Error(`${target}: file changed during sync`);
   unlinkSync(path.join(root, target));
@@ -73,9 +83,7 @@ function sync(root, values) {
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
   for (const role of roles) {
-    if (updates.includes(role) && writing) {
-      writeText({ root, file: role.target, current: role.current, text: role.text, read: () => reread(root, role.target) });
-    }
+    if (updates.includes(role) && writing) write(root, role);
     console.log([updates.includes(role) ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)].join('\n'));
   }
   for (const removal of removals) {

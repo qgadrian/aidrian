@@ -15,6 +15,7 @@ import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode, { NO_SESSION } from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { readings, unwrapped } from '../plugins/aidrian/lib/package-runner.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { machineSwitchWriteDenial } from '../plugins/aidrian/lib/config-guard.mjs';
@@ -417,6 +418,62 @@ test('a config over 1 MiB is not read, so it counts as no setup, and one of exac
   assert.equal(setUp({ env, root: project }), true, 'exactly 1 MiB');
   writeFileSync(file, padded(1024 * 1024 + 1));
   assert.equal(setUp({ env, root: project }), false, 'one byte over');
+});
+
+// What the plugin entries ask of the session guards (lib/hosts/opencode-setup.mjs), which `capabilities.setUp` cannot
+// say: it answers only whether this plugin is listed, so a default install and an opted-in one read the same there.
+const GUARDED = { package: GIT, options: { sessionGuards: true } };
+
+test('the session guards option tells an opted-in install from a default one, which setUp alone cannot', (t) => {
+  const { config, project, env } = places(t);
+  const file = path.join(config, 'opencode.json');
+  writeFileSync(file, JSON.stringify({ plugins: [GIT] }));
+  assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'off', unread: [] }, 'a bare string asks nothing');
+  writeFileSync(file, JSON.stringify({ plugins: [GUARDED] }));
+  assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'on', unread: [] });
+  writeFileSync(file, JSON.stringify({ plugin: [GUARDED] }));
+  assert.equal(sessionGuardsOption({ env, root: project }).sessionGuards, 'on', 'the singular key too');
+  // Both states are one answer from setUp, so only the option names them apart.
+  assert.equal(setUp({ env, root: project }), true);
+  rmSync(file);
+  assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'off', unread: [] }, 'no config lists it');
+  for (const ask of [undefined, {}, { env: {}, root: 7 }, { env: { OPENCODE_CONFIG_DIR: 7, HOME: 7 } }]) {
+    assert.equal(typeof sessionGuardsOption(ask).sessionGuards, 'string', JSON.stringify(ask));
+  }
+});
+
+test('only sessionGuards true asks for the guards, the value the plugin itself consumes', (t) => {
+  const { config, project, env } = places(t);
+  const file = path.join(config, 'opencode.json');
+  for (const sessionGuards of [false, 'true', 1, {}, null]) {
+    writeFileSync(file, JSON.stringify({ plugins: [{ package: GIT, options: { sessionGuards } }] }));
+    assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'off', unread: [] }, JSON.stringify(sessionGuards));
+  }
+  writeFileSync(file, JSON.stringify({ plugins: [{ package: GIT, options: {} }, GIT, { package: 'oh-my-opencode', options: { sessionGuards: true } }] }));
+  assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'off', unread: [] }, 'another plugin asking for them is not this one');
+  writeFileSync(file, JSON.stringify({ plugins: [GIT, GUARDED] }));
+  assert.equal(sessionGuardsOption({ env, root: project }).sessionGuards, 'on', 'one entry that asks is enough');
+});
+
+test('a config or an entry it cannot read is unknown, never a default install', (t) => {
+  const { config, project, env } = places(t);
+  const file = path.join(project, 'opencode.json');
+  for (const text of ['{', `{ "plugins": ["${GIT}" }`, '/* open', 'null', '[]']) {
+    writeFileSync(file, text);
+    assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'unknown', unread: [{ file, why: 'it is no JSONC document' }] }, JSON.stringify(text));
+    assert.equal(setUp({ env, root: project }), false, `setUp reads it as no setup at all: ${JSON.stringify(text)}`);
+  }
+  const shapes = [{ package: GIT, options: 'sessionGuards' }, { package: GIT, options: [] }, { package: GIT, options: null }];
+  for (const entry of shapes) {
+    writeFileSync(file, JSON.stringify({ plugins: [entry] }));
+    assert.deepEqual(sessionGuardsOption({ env, root: project }), { sessionGuards: 'unknown', unread: [{ file, why: 'it lists this plugin with an "options" key that holds no object' }] }, JSON.stringify(entry));
+  }
+  // An unread file cannot take back an entry that asks for the guards: OpenCode installs the plugin for each entry.
+  writeFileSync(path.join(config, 'opencode.json'), JSON.stringify({ plugins: [GUARDED] }));
+  assert.deepEqual(sessionGuardsOption({ env, root: project }).sessionGuards, 'on', 'one file asks, another stayed unread');
+  rmSync(file);
+  mkdirSync(path.join(project, 'opencode.jsonc'));
+  assert.deepEqual(sessionGuardsOption({ env, root: project }).unread, [{ file: path.join(project, 'opencode.jsonc'), why: 'it is no regular file' }]);
 });
 
 // A payload as the bridge sends it for the OpenCode tool `tool`, before the adapter reads it.

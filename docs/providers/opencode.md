@@ -2937,13 +2937,37 @@ one consistent host version throughout each run.
   The local human name overrode the project value, the project AI name remained, and the same request
   included the required knowledge document path and a warning naming the main checkout's current branch.
 - On macOS, `nice -n 19 node scripts/opencode-checkout-discovery-proof.mjs` uses a fresh standalone
-  host and disposable local Git install for each start: the main checkout, `src/` in a linked worktree
-  using `.aidrian.json` to select `tools/aidrian`, and an unrelated repository. The loopback provider
-  scripts both reads, delegation and the reply. The host must deliver only the current checkout's
-  `always` reminder in the first tool-enabled system context of both root and project specialist.
-  Each reader's `read` call must name the exact file and return its fresh marker. The root must receive
-  the matching child completion. This checks delivery and access, not autonomous reading, understanding,
-  upgrades, switching checkouts in a running session or removal of its working directory.
+  host and disposable local Git install for each of five starts: the main checkout, a subdirectory of it,
+  the root of a linked worktree, `src/` in that worktree using `.aidrian.json` to select `tools/aidrian`,
+  and an unrelated repository. The loopback provider scripts both reads, delegation and the reply.
+  Each start proves all three of what a location supplies. **Knowledge:** the host must deliver only the
+  current checkout's `always` reminder in the first tool-enabled system context of both root and project
+  specialist, each reader's `read` call must name the exact file and return its fresh marker, and the root
+  must receive the matching child completion. **Branch:** the root's first context must name that
+  repository's main-checkout branch, labelled as the main checkout's; every checkout holds a different
+  branch, and a session in the linked worktree must never be handed the worktree's own branch in its place.
+  **Ledger:** after the run, the state root must hold exactly one project folder, that location's own, and
+  every session origin must name that one folder, so the subdirectory and the worktree share the main
+  checkout's ledger while the unrelated repository keeps its own. The state root sits outside every
+  checkout, since the session-folder writer refuses one inside a checkout of the same repository and then
+  records no origin at all (`lib/session-origins.mjs` `held`). On OpenCode 2.6.7 all five starts passed.
+  This checks delivery and access, not autonomous reading, understanding or upgrades.
+- **Not checked, and what each needs.** *Switching checkouts in a running session:* `opencode run` takes one
+  directory and no start route runs again after a native session move, so a moved session keeps the knowledge
+  and ledger of the directory it started in while its shell and the main-checkout rule follow the new one
+  (`scripts/opencode-move-proof.mjs` proves the shell and rule half). Closing it needs a
+  host event for a changed session directory, which 2.6.7 does not emit to a plugin. *Removal of the working
+  directory:* when the host still names the removed path the start lines come from the checkout above it, and
+  when the process's own directory is gone and the payload names none the hook prints nothing and exits 0;
+  neither says the working directory went away. Closing it needs the refusal below.
+- **A location whose knowledge or ledger cannot be read is not named.** Three reproductions, each run against
+  `plugins/aidrian/scripts/hook-session-start.mjs` with a disposable home: with the knowledge index
+  unreadable or malformed, the line reads `Project knowledge: 0 buckets, 0 docs` with the same problem count
+  as a healthy folder, so it cannot be told from a project that indexed nothing; with `.aidrian.json`
+  unreadable or malformed, the default `.aidrian/` folder's docs are delivered as the project's with nothing
+  marking them a fallback, which is the layer below standing in for the named folder; and with the state
+  folder unusable, a plain file or an unwritable parent, no line mentions the ledger at all. A read that
+  cannot answer has to refuse and say why. The fix belongs to the start hook, not to these probes.
 - A hook's context, `hook-markdown-wrap.mjs`'s line-length feedback among them, is appended to a completed call's
   result ([Hook context in a tool result](#hook-context-in-a-tool-result)). The scripted follow-up verifies
   delivery and correction, not whether a model independently chooses to act on the feedback.

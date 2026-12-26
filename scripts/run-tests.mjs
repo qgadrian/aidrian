@@ -20,8 +20,10 @@
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
 // With AIDRIAN_TEST_GIT=real, git answers every fixture call (quick-git.mjs), and no count is held to a budget.
 //
-// Summary: the last lines on stderr name each failing file's first failure, what the budget check found, and the exit
-// status (run-failures.mjs), so a run read through `tail` keeps why it failed.
+// Summary: the last lines on stderr name each failing file's first failure, what the budget check found, the cases the
+// run skipped, and the exit status (run-failures.mjs), so a run read through `tail` keeps why it failed and what it
+// never ran. A skipped case is counted by its class: one the run turned off, such as a host case under
+// AIDRIAN_SKIP_HOSTS=1, is told from one whose host is not installed.
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -198,13 +200,18 @@ function judge(lines, unreadable) {
   return [...lost, ...over];
 }
 
-// The failures the reporter wrote, or none when it wrote no file.
-function readFailures() {
+// The failures and the skipped cases the reporter wrote, or none of either when it wrote no file.
+function readReport() {
+  let lines = [];
   try {
-    return parseLines(readFileSync(report, 'utf8')).filter((failure) => typeof failure?.file === 'string' && typeof failure.kind === 'string');
+    lines = parseLines(readFileSync(report, 'utf8')).filter((line) => typeof line?.file === 'string');
   } catch {
-    return [];
+    // The reporter wrote no file: the run named its own, or it could not write.
   }
+  return {
+    failed: lines.filter((line) => typeof line.kind === 'string'),
+    skipped: lines.filter((line) => typeof line.why === 'string'),
+  };
 }
 
 runner.on('exit', (code, signal) => {
@@ -221,12 +228,12 @@ runner.on('exit', (code, signal) => {
     attempt('print the table of test files', () => process.stderr.write(formatTable(rows)));
     const problems = status === 0 ? judge(lines, unreadable) : [];
     if (problems.length) status = 1;
-    const failed = readFailures();
+    const { failed, skipped } = readReport();
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
     process.stderr.on('error', () => {});
-    process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems }), () => process.exit(status));
+    process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
   } catch {
     process.exit(status);
   }

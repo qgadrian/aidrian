@@ -28,6 +28,15 @@ Before recording success, `Tests (Node 24, 1/6)` also downloads the official Ope
 checks its SHA-256 before extraction and runs the package registration test separately, independent of file sharding.
 CI requires the named test's TAP success line without a skip or TODO directive. Node can count the file itself
 as a pass when no test matches, so the pass count alone cannot prove registration.
+No credential and no model turn is needed: the test loads the plugin as a package from an isolated config and reads the
+bridge's own setup trace. It is the only host case CI runs; the rest of the shards reach no host, since neither Claude
+Code nor Codex is installed in a job, and their cases report as a host that is not there, by the summary below.
+
+Every other run says what it did not run. The run summary ends with a `Skipped:` line that counts the skipped cases by
+class: one this run turned off, such as a host case under `AIDRIAN_SKIP_HOSTS=1`, apart from one whose host is not
+installed, and from any other reason. A skip reason carries its class's tag, `off:` or `unavailable:`
+(`scripts/run-failures.mjs`), so a run that skipped every host case never reads as host coverage. A run that skipped
+nothing prints no such line.
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
@@ -222,6 +231,8 @@ machine whose name does not resolve each clone, checkout, or commit waits about 
   and a skill with several modes keeps each mode in `modes/<mode>.md`, read once the mode is selected.
 
 Locally, `test/hosts.test.mjs` checks the real hosts available on PATH unless `AIDRIAN_SKIP_HOSTS=1`. No model runs.
+A case it skips names its class in the [run summary](#build-and-check), so the evidence a run holds is read from what
+ran, not from its exit status.
 
 - Claude Code validates the plugin and loads every agent, skill, and hook event.
 - OpenCode 2 or later loads the package in an isolated home with `--standalone` and registers the bridge hooks.

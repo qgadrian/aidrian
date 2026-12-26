@@ -1,7 +1,13 @@
-// What a run of scripts/run-tests.mjs says about its failures, in a few last lines that a `tail` keeps.
+// What a run of scripts/run-tests.mjs says about its failures and the cases it skipped, in a few last lines that a
+// `tail` keeps.
 //
-// The default export is a `node --test` reporter. It writes one JSON line a failing test, { file, at, source, kind }, and
-// the runner's own output stays as it is. `formatSummary` turns those lines, and what the run judged itself, into the summary.
+// The default export is a `node --test` reporter. It writes one JSON line a failing test, { file, at, source, kind },
+// one a skipped case, { file, why, reason }, and the runner's own output stays as it is. `formatSummary` turns those
+// lines, and what the run judged itself, into the summary.
+//
+// A skipped case is no pass. A case the run turned off, as AIDRIAN_SKIP_HOSTS=1 turns the host cases off, is a
+// different fact from one whose host is not installed, so a skip reason carries the tag of its class, SKIP_OFF or
+// SKIP_UNAVAILABLE, and the summary counts the classes apart. An untagged skip counts as `other` and keeps no words.
 //
 // An error's message is read for its cause and never written: it can hold a command's arguments, a tool's raw output, a
 // secret, or a private path. Only a name, a code, a number, a line of the repository's own test source, and the fixed
@@ -105,10 +111,30 @@ export function failureOf({ file, name, line, todo, details }, { root, printed =
   };
 }
 
+// The tag a skip reason starts with, and what the summary calls its class.
+export const SKIP_OFF = 'off: ';
+export const SKIP_UNAVAILABLE = 'unavailable: ';
+const SKIP_CLASSES = [[SKIP_OFF, 'off'], [SKIP_UNAVAILABLE, 'unavailable']];
+// The words a reason may carry out: a tag's own plain text, short, with no path separator of a private home in it.
+const SKIP_REASON = /^[\w .,=()[\]-]{1,80}$/u;
+
+// What the summary keeps of a skipped case, { file, why, reason }, or null for one that is no skip of its own: a case
+// that ran, and a todo. An untagged reason, or a tagged one whose words are not a reason's own, keeps no text.
+export function skipOf({ file, skip, todo }, { root }) {
+  if (!skip || (todo !== undefined && todo !== null && todo !== false)) return null;
+  const reason = typeof skip === 'string' ? skip : '';
+  const found = SKIP_CLASSES.find(([tag]) => reason.startsWith(tag));
+  const text = found ? reason.slice(found[0].length) : '';
+  const kept = Boolean(found) && SKIP_REASON.test(text);
+  return { file: shown(file ?? 'unknown', root), why: found ? found[1] : 'other', reason: kept ? text : '' };
+}
+
 export default async function* failures(events) {
   const root = process.cwd();
   const printed = new Map();
   for await (const { type, data } of events) {
+    const skipped = type === 'test:pass' ? skipOf(data, { root }) : null;
+    if (skipped) yield `${JSON.stringify(skipped)}\n`;
     // The error class alone of what a file printed, such as `SyntaxError` or `Error ERR_MODULE_NOT_FOUND`.
     const named = type === 'test:stderr' ? /^(\w{0,40}Error)\b(?: \[(ERR_[A-Z_]{1,60})\])?/mu.exec(data.message) : null;
     // Node names the file here as the run was given it, and by its full path in a failure.
@@ -147,15 +173,38 @@ function failureLines(failed) {
   return some(entries, MAX_FILES, (more) => `and ${more} more failing test file(s)`);
 }
 
+// What the summary calls each class, and what it names beside the count: a class with reasons names them, and `other`,
+// which keeps no words, names the files instead.
+const SKIP_SHOWN = [['off', 'turned off', 'reason'], ['unavailable', 'host unavailable', 'reason'], ['other', 'for another reason', 'file']];
+const MAX_SKIP_NAMES = 5;
+
+// The counts of `list` by `key`, most first, each as `<name>` or `<name> ×<count>`.
+function named(list, key) {
+  const counts = list.reduce((all, item) => all.set(item[key], (all.get(item[key]) ?? 0) + 1), new Map());
+  const entries = [...counts].filter(([name]) => name).sort(([, a], [, b]) => b - a);
+  return some(entries.map(([name, count]) => clip(count === 1 ? name : `${name} ×${count}`, 80)), MAX_SKIP_NAMES, (more) => `and ${more} more`);
+}
+
+// The one line for the cases the run skipped, or none when it skipped nothing. A class the run never saw is never named,
+// so the line reports an absence the run really has.
+function skipLines(skipped) {
+  const parts = SKIP_SHOWN.flatMap(([why, label, key]) => {
+    const own = skipped.filter((skip) => skip.why === why);
+    const names = own.length ? named(own, key) : [];
+    return own.length ? [`${own.length} ${label}${names.length ? ` (${names.join('; ')})` : ''}`] : [];
+  });
+  return parts.length ? [clip(`Skipped: ${parts.join(', ')}`, 240)] : [];
+}
+
 // The run's last lines: what failed, then the exit status on a line of its own. `problems` are the run's own findings,
 // such as a file over its budget; with the runner passed they count as one failure in the runner's own words, so a
 // reader of the counts alone never takes the run for a pass. `status` is what the process exits with, whatever is held here.
-export function formatSummary({ status, code, signal = null, ran = 0, failed = [], problems = [] }) {
+export function formatSummary({ status, code, signal = null, ran = 0, failed = [], problems = [], skipped = [] }) {
   const passed = code === 0;
   const reason = passed
     ? (status === 0 ? (ran ? 'the tests and the child-process budget passed' : 'no test file ran') : 'the tests passed and the child-process budget check failed')
     : signal ? `${signal} ended the test runner` : 'the test runner failed';
-  const lines = [...failureLines(failed), ...some(problems.map((line) => clip(line, 240)), MAX_PROBLEMS, (more) => `and ${more} more`)];
+  const lines = [...failureLines(failed), ...some(problems.map((line) => clip(line, 240)), MAX_PROBLEMS, (more) => `and ${more} more`), ...skipLines(skipped)];
   if (!passed && !failed.length) lines.push('No failing test file is named here: read the test runner\'s own output.');
   while (Buffer.byteLength(lines.join('\n')) > MAX_BYTES - 300) lines.splice(-1, 1);
   if (passed && status !== 0) lines.push('ℹ fail 1');

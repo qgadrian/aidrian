@@ -2,6 +2,7 @@
 // model, and effort, from the dispatch log's `session` rows. docs/dispatch-log.md#sessions describes the view.
 
 import { loggedCost, loggedNote, money } from './dispatch-log.mjs';
+import { hostsWithoutSessionUsage, hostsWithSessionUsage } from './hosts/index.mjs';
 import { endedSessions } from './jsonl.mjs';
 import { loggedByModel, priceFor, rowCostUsd, unpricedModels } from './model-prices.mjs';
 
@@ -88,6 +89,10 @@ export function summarizeSessions(rows, { sinceMs = 0 } = {}) {
   const total = (list, valueOf) => list.reduce((sum, item) => sum + valueOf(item), 0);
   return {
     count: sessions.length,
+    // Which hosts' sessions these figures are of, and which they are of none of (hosts/index.mjs): a host that keeps no
+    // transcript the harness can read writes no row at all, so its sessions are missing from the count, not free.
+    measured_hosts: hostsWithSessionUsage(),
+    unmeasured_hosts: hostsWithoutSessionUsage(),
     ended_more_than_once: [...ends.values()].filter((count) => count > 1).length,
     without_split: sessions.length - split.length,
     cost_usd: round(total(sessions, usd)),
@@ -127,9 +132,23 @@ const sideShare = (line, whole) => {
 };
 const perToolRequest = (side) => (side.tool_requests ? (side.tool_calls / side.tool_requests).toFixed(2) : '-');
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+// `A`, `A and B`, `A, B and C`.
+const and = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+// The line that says whose sessions the view cannot see, from the summary's `unmeasured_hosts` and `measured_hosts`, or
+// none when every host writes a row. A reader who runs the view on such a host would read `No sessions yet.` as "this
+// project ran none", so the view says the hosts it measures none of before it says any figure.
+export function reachLines({ measured_hosts: measured = [], unmeasured_hosts: unmeasured = [] }) {
+  if (!unmeasured.length) return [];
+  const covers = measured.length
+    ? `every figure here is of ${and(measured)} sessions alone`
+    : 'no figure here measures any session';
+  return [`Not measured: a session on ${and(unmeasured)} writes no row, because its host keeps no transcript the harness can read; ${covers}.`];
+}
 
 export function formatSessions(summary, { file, since, skipped, notes = [] }) {
-  const lines = [`Sessions, from ${file}, since ${since}${skipped ? ` (${skipped} unreadable rows skipped)` : ''}; costs at today's list prices`, ...notes];
+  const lines = [`Sessions, from ${file}, since ${since}${skipped ? ` (${skipped} unreadable rows skipped)` : ''}; costs at today's list prices`,
+    ...notes, ...reachLines(summary)];
   if (summary.without_split) {
     lines.push(`Partial: ${summary.without_split} of ${plural(summary.count, 'session')} were logged before the main and subagent split; ` +
       'the main, subagent, cache-write, and per-model lines leave them out.');

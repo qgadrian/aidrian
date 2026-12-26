@@ -694,7 +694,10 @@ change models independently, so a match establishes no dispatch intent.
 
 Cost and tokens come from each session's own reported counters (input, output,
 reasoning, cache reads and writes), independently of message coverage. Missing
-counters stay `null`. Only explicit session outcomes count; a stopped reply alone
+counters stay `null`. A reported cost of zero stays zero and carries `costPartial: true`,
+because on this host it is an unpriced model or a free run and the counters cannot tell which
+([What measures a session on OpenCode](#what-measures-a-session-on-opencode)).
+Only explicit session outcomes count; a stopped reply alone
 leaves the outcome unknown. Samples may be incomplete, profile definitions may
 change, and the figures establish neither savings nor work quality. Checked with
 OpenCode V2 fixtures only.
@@ -1049,7 +1052,9 @@ measured cache hit or write; it warns at 25%, turns red at 10% and shows cold at
 Provider usage counts loaded assistant replies before each session's revert boundary, including
 children in family mode. A token count needs all five counters: input, output, reasoning, cache
 reads and cache writes. Explicit zero tokens count. Only positive reported costs count because
-OpenCode can report zero for an unpriced model. Each total says `partial` when some replies lack
+OpenCode can report zero for an unpriced model, the one rule every reader of these counters applies
+through `unpricedCost` ([What measures a session on OpenCode](#what-measures-a-session-on-opencode)).
+Each total says `partial` when some replies lack
 a valid measurement, or `unavailable` when none qualify or the sum overflows. `No session usage`
 means a pinned provider had no matching replies. Account limits are separate. For example, DeepSeek
 shows tokens and reported cost without reading an API key or querying a prepaid balance.
@@ -1229,6 +1234,65 @@ Of 89 models, 20 had `context` exactly `input + output`, and the three outside t
 983,040, 1,048,576 and 160,000, none of them a ceiling. Whether the ChatGPT endpoint accepts more than Codex's
 ceilings is unverified, so nothing here removes the OpenAI plugin: lifting that cap without an empirical check risks
 hard request failures instead of earlier compaction.
+
+## What measures a session on OpenCode
+
+`aidrian report sessions` records **no row for an OpenCode session**, and two independent facts say so in code:
+
+- The `SessionEnd` payload the bridge sends carries `hook_event_name`, the mark, `session_id` and `cwd`, and no
+  `transcript_path` (`opencode/bridge.mjs` `endSteps`). `hook-session-end.mjs` returns before it starts the detached
+  worker without one, and `sessionRow` reads the whole session's usage from that path alone.
+- `SessionEnd` runs on `session.deleted` and on nothing else ([Session end](#session-end)), so a session that merely
+  ends reaches the worker never, deleted or not.
+
+The **missing input** is a per-session usage record the host keeps where a process can read it *after the session has
+closed*. OpenCode keeps one, but only behind its running server: `GET /api/session/{id}/message` and `Session.Info`,
+reachable from a loaded plugin that holds a client, not from a detached worker started by a hook once the session is
+gone. `capabilities.transcripts: false` on this host records exactly that absence, and is why no cost is estimated for
+its sessions and why its models carry no price table. The sessions view names the host rather than reporting its
+sessions as none ([Sessions](../dispatch-log.md#sessions)).
+
+So the figures that exist for an OpenCode session are the ones a loaded plugin reads, and they reconcile among
+themselves alone:
+
+| Figure | Source | Scope |
+| --- | --- | --- |
+| Cockpit **Session tokens** (`meter.mjs` `sessionTokenLabel`) | `Session.Info.tokens`, through `usage` (`profile-outcomes.mjs`) | One session's own replies, cumulative; no descendants |
+| **Profile outcomes** tokens and cost (`profile-outcomes.mjs` `describe`) | The same `usage`, on the same counters | One root or one direct child, per named profile |
+| Cockpit **Provider usage** (`subscriptions.mjs` `accumulate`) | The same `usage`, per loaded reply | Loaded replies before each revert boundary, the family in family mode |
+| Cockpit **Context** meter (`meter.mjs` `contextUsage`) | The message list's last measured reply | One turn: prompt plus output and reasoning, matching OpenCode's own meter |
+| **Aidrian: Estimate handoff cost** (`handoff-estimate.mjs`) | `GET …/message`, projected by `opencode-transcript.mjs`, then `aggregateUsage` and `sessionUsage` | One idle root; the readers `aidrian report` and the Stop hook use on a host with transcripts |
+| `aidrian report sessions` | The dispatch log's `session` rows | Nothing on this host |
+
+What must agree, and is pinned by a test: the three readers of `Session.Info` are one function, `usage`, and it keeps
+the shapes the host distinguishes. The host gives three cases, and tells only two of them apart:
+
+| Case | What the host reports | What the reader gives |
+| --- | --- | --- |
+| A model with no price | `cost: 0` | `cost: 0`, marked unpriced |
+| A cost field absent or unusable | `cost` undefined, or not a finite number | `cost: null`, unknown |
+| A run that genuinely cost nothing | `cost: 0` | `cost: 0`, marked unpriced |
+
+The first and the third are one shape. Neither the session nor the reply carries a price, and the model catalog that
+does is held by no reader of these counters, so the magnitude cannot tell them apart. A reported zero is therefore kept
+as a zero, because the host reported it, and marked by `unpricedCost`, because it buys no comparison: provider usage
+leaves it out of its sum and says `partial`, and a profile outcome carries `costPartial: true` beside it. Collapsing the
+zero into `null` would lose the distinction the live counters proof pins
+(`scripts/opencode-tui-history-proof.mjs` `verifyCounters`, whose unpriced loopback model reported exactly that zero);
+reporting it as money would read as a free run. Before this, provider usage applied the rule at its call site alone and
+profile outcomes reported the zero as a measured `$0`.
+
+What does not agree, by design, and is not a defect:
+
+- The Context meter counts output and reasoning on top of the prompt, because it mirrors OpenCode's own turn meter.
+  The handoff estimate's `Context tokens` counts the prompt alone, because that is what the next call pays for and what
+  the [session-length reminder](../handoff.md) and its ceiling are measured in. The same session shows two figures.
+- The handoff estimate's `Defaults:` line is the plugin's `BRIEF_CALLS` and `RESUME_TOKENS`, not the project's resolved
+  `session.handoff.resumeTokens`: the cockpit reads no project config, and `aidrian session snapshot` runs here without
+  `--transcript`, so its `handoff` section, which does resolve them, is null. A project that set its own B gets a ratio
+  and a break-even from the defaults; the line says `Defaults` for that reason.
+- `$X spent` and `$Y subagents` come from the host's own `sessions.cost`, a fourth source, and include reverted turns
+  that `Session tokens` and the Context meter leave out.
 
 ## Update
 

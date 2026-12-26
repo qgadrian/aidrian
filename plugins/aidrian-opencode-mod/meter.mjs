@@ -89,7 +89,7 @@ export function contextUsage(messages, models, boundary) {
       const rate = cache.read * 100 / prompt;
       cached = rate >= 99 ? Math.floor(rate * 10) / 10 : Math.round(rate);
     }
-    return { tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
+    return { id: message.id, tokens, capacity, percent, cached, cold: cached === 0 && cache.read === 0, capMatch: matchesContextCap(model) };
   }
 }
 
@@ -147,6 +147,23 @@ export function contextBreakdown(info) {
   const other = total - named;
   if (other > 0) rows.push({ label: 'Other', tokens: other, percent: other * 100 / total });
   return rows.length ? rows : undefined;
+}
+
+// What a view would read the breakdown at, or null when it must not read at all: the breakdown is
+// off, a revert is staged, or no reply has been measured. The key names the measured reply and its
+// total, because two replies can hold the same tokens and a view asking at the later one gets
+// different sources. A caller reads when the key changes and keeps no answer owed to an older one.
+export function contextRequestKey(usage, { enabled, reverted }) {
+  if (!enabled || reverted || usage?.tokens === undefined) return null;
+  return `${usage.id ?? ''}:${usage.tokens}`;
+}
+
+// One owner per mounted view. A read takes a ticket, and its answer counts only while that ticket is
+// still the newest: every later start, including the one a stopped read takes and the one disposal
+// takes, abandons the answer owed to the ticket before it.
+export function readingGate() {
+  let newest = 0;
+  return { start: () => ++newest, keep: ticket => ticket === newest };
 }
 
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the

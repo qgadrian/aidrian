@@ -5,7 +5,7 @@ import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextRequestKey, contextUsage, meter, meterVisible, promptCache, readingGate, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -92,33 +92,29 @@ export default Plugin.define({
       // reading, or one that refuses it, leaves the plain Context rows in place. The reading counts
       // every stored turn and applies no revert boundary, so a staged revert withdraws it: the
       // gauge steps back to the reply before the boundary and the rows cannot follow.
-      const measured = createMemo(() => usage()?.tokens)
-      const staged = createMemo(() => Boolean(session()?.revert))
-      const wanted = createMemo(() => prefs().contextDetail)
-      let request = 0
+      const key = createMemo(() => contextRequestKey(usage(), {
+        enabled: prefs().contextDetail, reverted: Boolean(session()?.revert),
+      }))
+      const gate = readingGate()
       createEffect(() => {
         const read = context.client.experimental?.session?.contextUsage
-        const at = measured()
-        const reverted = staged()
-        const on = wanted()
+        const at = key()
         const id = props.id
         revision()
-        // Each run abandons the answer owed to the one before it, so a reply that lands after the
-        // breakdown was switched off, or after a revert, cannot put it back.
-        const pending = ++request
-        if (!on || at === undefined || reverted || !read) {
+        const ticket = gate.start()
+        if (!at || !read) {
           setReading(undefined)
           return
         }
         void read({ sessionID: id, topItems: "1" })
           .then((info: Parameters<typeof contextBreakdown>[0]) => {
-            if (pending === request) setReading(() => info)
+            if (gate.keep(ticket)) setReading(() => info)
           })
           .catch(() => {
-            if (pending === request) setReading(undefined)
+            if (gate.keep(ticket)) setReading(undefined)
           })
       })
-      onCleanup(() => { request++ })
+      onCleanup(gate.start)
       const rows = createMemo(() => contextBreakdown(reading()) ?? [])
       const buckets = createMemo(() => props.detail ? contextBuckets(reading()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))

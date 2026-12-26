@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, readingGate, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -42,7 +42,8 @@ test('context or positive spend alone shows the meter without adding session tok
 
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);
-  assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: null });
+  assert.deepEqual(usage, { id: undefined, tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: null });
+  assert.equal(contextUsage([{ ...reply, id: 'measured' }], [model]).id, 'measured', 'the reading names the reply it measured');
   assert.equal(tokenLabel(usage), '1K / 10K tokens · 9K free');
   // A full or overrun window is the reading to show, so the line says `0 free` instead of dropping it.
   assert.equal(tokenLabel({ tokens: 10_000, capacity: 10_000 }), '10K / 10K tokens · 0 free');
@@ -177,6 +178,35 @@ test('the breakdown groups every bucket of the estimate, in one fixed order, wit
   }
   assert.equal(contextBreakdown(undefined), undefined);
   assert.equal(contextBreakdown({ estimatedTotal: 20_000 }), undefined);
+});
+
+test('a view reads the breakdown once per measured reply, and never behind a revert or a switch', () => {
+  const on = { enabled: true, reverted: false };
+  const first = contextUsage([{ ...reply, id: 'first' }], [model]);
+  // Two replies, the same total, different sources: the later one must still be read.
+  const spread = { input: 500, output: 20, reasoning: 3, cache: { read: 500, write: 0 } };
+  const later = contextUsage([{ ...reply, id: 'later', tokens: spread }], [model]);
+  assert.equal(first.tokens, later.tokens, 'the totals match, so a total alone cannot tell them apart');
+  assert.notEqual(contextRequestKey(first, on), contextRequestKey(later, on));
+  assert.equal(contextRequestKey(first, on), contextRequestKey(contextUsage([{ ...reply, id: 'first' }], []), on),
+    'the same reply is read once, whatever the window says');
+
+  // Nothing to read: the breakdown is off, a revert is staged, or no reply has been measured.
+  assert.equal(contextRequestKey(first, { enabled: false, reverted: false }), null);
+  assert.equal(contextRequestKey(first, { enabled: true, reverted: true }), null);
+  for (const absent of [undefined, contextUsage([], [])]) assert.equal(contextRequestKey(absent, on), null);
+
+  // Each start abandons the answer owed to the one before it, so a reply that lands after the view
+  // stopped wanting it, through a revert, a switch or disposal, cannot put the breakdown back.
+  const gate = readingGate();
+  const pending = gate.start();
+  assert.equal(gate.keep(pending), true);
+  const next = gate.start();
+  assert.equal(gate.keep(pending), false, 'the older read no longer owns the view');
+  assert.equal(gate.keep(next), true);
+  gate.start();
+  assert.equal(gate.keep(next), false, 'a run that reads nothing still abandons the answer owed');
+  assert.equal(readingGate().keep(pending), false, 'tickets never cross views');
 });
 
 test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {

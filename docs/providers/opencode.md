@@ -2199,7 +2199,8 @@ the call's hook context to that content as text parts, after the content as Open
 `output` and `metadata` as they were: first the call's `PreToolUse` context, then the merged `PostToolUse` context of
 its routes, in route order. It does so only after every after-route has run on the result as it came, so no route's
 payload holds another's context, and it replaces the result instead of changing it in place. An errored call's
-result is left as it was. A `PreToolUse` context, such as a `warn` hit, is the bounded stdout the reader read; the
+result is left as it was, and its error with it,
+except for [a cancelled question](#limits). A `PreToolUse` context, such as a `warn` hit, is the bounded stdout the reader read; the
 bridge keeps it from `execute.before`, once every before-route answered and none refused the call, under the calling
 session's id and the event's `id`, in one map cleared whole once it holds 256 calls (`CONTEXTS_MAX` in `bridge.mjs`),
 and takes it out on that call's `execute.after`, whatever its status. A `warn` hit reaches the agent with the call's
@@ -3038,6 +3039,28 @@ In the editor trial, OpenCode offered the tool, but the editor never requested r
 An offered tool is not an approval. At call time, OpenCode matches the action
 and resource: the file for an edit, the resolved worktree directory for removal. A blanket `edit` grant
 can allow both. Avoid blanket approvals. Before approving once, check the exact operation and target path.
+
+**An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the `question` tool
+whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,
+verbatim in the 2.6.7 binary:
+
+```
+This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.
+```
+
+The call then fails, so the model reads it as a tool error of type `tool.execution`.
+Unchanged, that hands every decision gate a licence to proceed: the step that had to ask argues itself open.
+It is a different path from the `permission.rejected` an unattended skill load returns.
+The bridge replaces that one message on that one call. Its `execute.after` callback gives the errored
+question the harness's words instead: the question reached no one, the Human decided nothing, an unanswered
+question is neither approval nor agreement nor a default, and a gate stops there and reports the one question
+the Human answers next (`UNANSWERED_QUESTION` in `plugins/aidrian/opencode/output.mjs`).
+A hook never breaks a session, so this is a message and never a refusal, and nothing else about the call changes.
+OpenCode reads an error with a string `message` and no `error` of its own as the tool error of that message,
+the shape the cancellation itself has, so the replacement imports none of OpenCode's classes.
+It needs the `execute.after` hook, which the installed routes register. A reworded OpenCode message that no
+longer says `cannot ask the user questions` would leave the original in place, so `test/opencode-bridge.test.mjs`
+pins this version's text. The replacement is unit-tested on the bridge's callback; no live run produced it.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|

@@ -39,6 +39,29 @@ export const CAPTURE_BYTES = 256 * 1024;
 export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so the call does not run.';
 export const CODEMODE_REFUSAL = 'No recorded OpenCode session shows aidrian\'s hooks reading a code-mode call as they read a direct one, so a code-mode call does not run.';
 
+// A question OpenCode cancelled because nothing attends the run. OpenCode 2.6.7 offers the question tool whoever is
+// there, and its unattended runner cancels each question with a message of its own, which ends "Continue without an
+// answer; make reasonable assumptions and state them", so a step that must ask is handed a licence to proceed instead
+// of being held. CANCELLED_QUESTION is the part of that message the bridge matches, and UNANSWERED_QUESTION is what it
+// says in its place, on that call alone: the fact, and what an absent decision is not. A refusal would break the
+// session, so this is a message, never a block (docs/providers/opencode.md#limits).
+export const CANCELLED_QUESTION = /cannot ask the user questions/;
+export const UNANSWERED_QUESTION = 'This OpenCode run has nobody attending, so the question reached no one and the Human decided nothing. An unanswered question is not an answer: it is neither approval nor agreement nor a default, and a step that must ask is not satisfied by assuming. Where this question was a decision gate, stop here and report what stayed undecided, the options weighed and what each costs, and the one question the Human answers next. Go on only where the choice is reversible and nothing else waits on it, and then name the assumption in the report as the session\'s own, unconfirmed by the Human.';
+
+// Replaces the error of the errored `AskUserQuestion` call OpenCode cancelled for want of anyone to ask, so the model
+// reads that nothing was decided where it would have read that licence; true when it did. `name` is the call's standard
+// tool name. OpenCode reads an error with a string `message` and no `error` of its own as the tool error of that
+// message (`Ag` and `Vf` in 2.6.7), the shape the cancellation itself reaches the model in, so the replacement is a
+// plain object and the bridge still imports nothing of OpenCode's. Any other call, the same tool's other failures
+// included, is left exactly as it came.
+export function sayUnanswered(event, name) {
+  if (name !== 'AskUserQuestion' || event?.status !== 'error') return false;
+  const message = event.error?.message;
+  if (typeof message !== 'string' || !CANCELLED_QUESTION.test(message)) return false;
+  event.error = { message: UNANSWERED_QUESTION };
+  return true;
+}
+
 // Whether `file` is a file on disk now.
 export const isFile = (file) => {
   try {

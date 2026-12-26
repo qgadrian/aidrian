@@ -57,7 +57,7 @@ import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
-import { appendContext, BLOCKING_HOOK, isFile, run, settle, transform } from './output.mjs';
+import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
 import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, noticeHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
@@ -177,14 +177,19 @@ function callbackOf(runner, hook) {
 // The execute.after callback. First it takes the call's kept PreToolUse context out of the map, whatever the call's
 // status and whether or not a route runs on it, then it runs the call's PostToolUse routes, each on the result as it
 // came, and only then, on a completed call, appends the kept context and the routes' merged context, in that order, to
-// the result (output.mjs appendContext). An errored call's result is left as it was. It never rejects.
+// the result (output.mjs appendContext). An errored call's result is left as it was, with one exception: a question
+// OpenCode cancelled because nothing attends the run gets the bridge's words for an absent decision in place of
+// OpenCode's licence to assume (output.mjs sayUnanswered). It never rejects.
 function afterCallback(runner, hook) {
   const given = new WeakMap();
   const routed = runner.routes.some((route) => runner.events[route.event] === hook) ? transform(hook, toolSteps(runner, hook, given)) : null;
   return settle(async (event) => {
     const kept = takeContext(runner, event);
     await routed?.(event);
-    if (event?.status !== 'completed') return;
+    if (event?.status !== 'completed') {
+      sayUnanswered(event, standardToolName(event?.tool, infoRead(event?.info)));
+      return;
+    }
     appendContext(event, [kept, given.get(event)]);
   });
 }

@@ -96,7 +96,7 @@ function sample(mode) {
   const root = { sessionID: 'ses_root', status: 'completed' };
   const events = Object.entries(children).map(([target, child]) => ({ ...root, target, child }));
   const path = 'AMBER17-BLUE42.txt';
-  events.push({ ...root, path, boundaries: ['completed'] });
+  events.push({ ...root, path, content: `READ_CONFIRMED:${path}`, boundaries: ['completed'] });
   return [mode, root.sessionID, events, children, [['ses_b', 'BLUE42'], ['ses_a', 'AMBER17']],
     [mode, 'receipt', 'summary', 'receipt', path, 'read-ok']];
 }
@@ -121,6 +121,11 @@ test('identity, receipt, completed compaction, both markers and read output are 
     args => { args[5][4] = 'AMBER17.txt'; },
     args => { args[2][2].path = 'BLUE42.txt'; },
     args => args[5].pop(),
+    // The bytes the read returned, not only the path it asked for: a confirmation naming another
+    // brief's file, a bare prefix, and an absent read result are each refused.
+    args => { args[2][2].content = 'READ_CONFIRMED:JADE23-RED81.txt'; },
+    args => { args[2][2].content = 'READ_CONFIRMED:'; },
+    args => { delete args[2][2].content; },
   ]) {
     const args = sample('build');
     change(args);

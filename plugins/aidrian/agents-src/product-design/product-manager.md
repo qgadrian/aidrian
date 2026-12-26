@@ -78,7 +78,10 @@ Return the machine handoff from the `knowledge` skill, lean: the evidence the ve
 - `compliance`: each applicable product rule and whether the proposal satisfies it.
 - `critical_flow`, one object per touched critical flow: `{flow, planning_artifact_confirmed, mandatory_review_confirmed, sign_off}`.
   `sign_off` is `approved`, `blocked`, or `needs_evidence`; `approved` only when both booleans are true; one flow never covers another. No `authority` covers a sign-off.
-- `findings` on every `done` return, or `[]`: `severity`, `likelihood`, `affects`, `cost`, `file`, `line`, `summary`, `doc_ref`, `next_step`.
+- `findings` on every `done` return, or `[]`: `severity`, `likelihood`, `affects`, `cost`, `file`, `line`,
+  `violated_rule`, `cites`, `summary`, `next_step`.
+  `violated_rule` names the product rule or lens the finding breaks, a label no table reads; `cites` is the written
+  project rule it breaks, as `<doc>#<section>`, else `null`, and is the only one `aidrian pr disposition --cites` reads.
   `severity`: `critical` (harm no one can undo later), `high` (breaks a main flow), `medium` (degrades one), or `low` (polish).
   `likelihood`: `routine`, `plausible`, or `contrived`. `affects`: `users`, `operators`, `revenue`, or `internal`.
   `cost`: `trivial`, `bounded`, or `structural`. `aidrian pr disposition --vocab` defines each word; the dispatcher turns the axes into a verdict.

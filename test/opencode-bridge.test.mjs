@@ -2790,6 +2790,50 @@ test('deletion during a launch read and conflicting launches discard markers', a
   }
 });
 
+// The dispatch record's source: the brief a root issued reaches its own settled idle as `dispatch_evidence`, which the
+// Stop hook records in the continuation store (lib/continuation.mjs). The parent's receipt of the child's report is the
+// child's own idle, which reaches a hook only where the child-stop guard is on.
+test('a root idle carries the brief it issued, and the child receipt needs the child-stop guard', async () => {
+  const location = { directory: SESSION_DIR };
+  const sessions = {
+    ses_root: { location, time: { created: 1 } },
+    ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' },
+  };
+  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+  const open = async (guards) => {
+    const context = fakeContext({ sessions });
+    const spawn = fakeSpawn(child => answers(child, { status: 0 }));
+    await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
+    return { context, spawn, last: () => sent(spawn.calls.at(-1)) };
+  };
+  const dispatch = (context, prompt) => {
+    const output = { sessionID: 'ses_child', status: 'running' };
+    return context.hooks['execute.after'](shellEvent({ tool: 'subagent', id: 'call_agent',
+      input: { agent: 'general', prompt }, result: { output, metadata: output } }));
+  };
+  // The default install: root Stop alone, so the bridge keeps no child brief, and the launch is still recorded.
+  const plain = await open(GUARDS);
+  await dispatch(plain.context, 'private prose\nHandoff file: /tmp/587-one.json');
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  assert.equal(plain.last().hook_event_name, 'Stop');
+  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-one.json' });
+  assert.equal(JSON.stringify(plain.last()).includes('private prose'), false, 'the prompt itself never travels');
+  // A later brief for the same root replaces the one before it, and a prompt with no marker records none.
+  await dispatch(plain.context, 'Handoff file: /tmp/587-two.json');
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
+  assert.deepEqual(plain.last().dispatch_evidence, { child: 'ses_child', marker: '/tmp/587-two.json' });
+  // A child's own idle runs its start lines and no stop route in a default install, so no receipt reaches a hook there.
+  await plain.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
+  assert.deepEqual(plain.spawn.calls.map((call) => sent(call).hook_event_name),
+    ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart']);
+  // With the child-stop guard on, the receipt names which child reported to which root: no record is needed for it.
+  const opted = await open([...GUARDS, guard]);
+  await opted.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
+  assert.equal(opted.last().hook_event_name, 'SubagentStop');
+  assert.deepEqual([opted.last().session_id, opted.last().agent_id], ['ses_root', 'ses_child']);
+  assert.equal(Object.hasOwn(opted.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
+});
+
 test('only the original dispatch supplies markers to its verified child after resume', async () => {
   const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
   const sessionID = 'ses_child';

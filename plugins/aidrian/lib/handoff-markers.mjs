@@ -29,6 +29,10 @@
 //   review-<session>.json      { seen, at }   the formal workflow obligations that session was already told about
 //                              (lib/continuation.mjs), so a host that supplies the same evidence again, after its own
 //                              process restarted, does not send the session back for the same obligation twice
+//   dispatch-<session>.json    { sent, at }   the dispatches that session was already told about (lib/continuation.mjs),
+//                              each the child session and the handoff file its brief named, so the brief a session
+//                              issued is still named after a compaction dropped it and after the host's process
+//                              restarted, and a newer dispatch's send-back names the ones it may supersede
 //   worktree-<session>.<hash>.json  { session, worktree, at }   a task worktree `aidrian worktree new` made in that
 //                              session (lib/worktree.mjs), one file each, named by the first 12 hex digits of the
 //                              sha256 of its path; a session no Human attends writes it as its own (lib/unattended-write.mjs)
@@ -79,8 +83,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY };
-const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, dispatch: DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|dispatch)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -95,7 +99,7 @@ const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
@@ -303,6 +307,32 @@ export const readReviewNote = (store, session, { now = Date.now() } = {}) =>
 export function noteReview(store, session, seen, { now = Date.now() } = {}) {
   const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
   return isReviewNote(value) ? writeMarker(store, sessionFile('review', session), value) : null;
+}
+
+// A dispatch note's records: the dispatches the session was already told about (lib/continuation.mjs). `sent` holds at
+// most DISPATCH_CAP of them, oldest first, and nothing but the two fields that name one: the child session, and the
+// absolute path of the handoff file the brief named, which the dispatcher wrote itself. No prompt, role, repository or
+// report text ever reaches the store. A path this long is already the most the brief parser reads (lib/brief-markers.mjs),
+// so the whole note stays well under MARKER_CAP.
+export const DISPATCH_CAP = 8;
+export const MARKER_PATH_CAP = 4096;
+export const isSent = (value) => isObject(value) && Object.keys(value).length === 2
+  && typeof value.child === 'string' && SESSION_ID.test(value.child)
+  && typeof value.marker === 'string' && value.marker.length > 0 && value.marker.length <= MARKER_PATH_CAP
+  && path.isAbsolute(value.marker) && !value.marker.includes('\0') && !hasControl(value.marker);
+const isDispatchNote = (value) => isObject(value) && Number.isFinite(value.at) && Array.isArray(value.sent)
+  && value.sent.length > 0 && value.sent.length <= DISPATCH_CAP && value.sent.every(isSent);
+
+// The dispatches `session` was already told about in the last day, as { sent, at }, or null when the store holds none
+// it can use (readMarker). A note that cannot be read names nothing: the dispatch is named again.
+export const readDispatchNote = (store, session, { now = Date.now() } = {}) =>
+  readMarker(store, sessionFile('dispatch', session), { now, field: 'at', shape: isDispatchNote });
+
+// Records `sent`, the dispatches `session` has been told about, over the note written before. Returns the file, or
+// null when the store is refused or a record has a wrong shape.
+export function noteDispatch(store, session, sent, { now = Date.now() } = {}) {
+  const value = { sent: sent.slice(-DISPATCH_CAP), at: now };
+  return isDispatchNote(value) ? writeMarker(store, sessionFile('dispatch', session), value) : null;
 }
 
 // The marker in the file `name` of the store, or null: when the store is refused, the file is missing, a symlink, no

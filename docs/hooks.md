@@ -2705,7 +2705,8 @@ once: the [continuation object](#the-continuation-object) records it in the proj
 evidence after the host's own process restarted, or after the session resumed, adds no second send-back. A changed
 commit, a changed stage or another pull request is its own obligation and is still named. That send-back also names
 the pull requests the session was told of earlier and this obligation does not supersede, by number, so one the session
-stopped working on is not left with the single reminder it got.
+stopped working on is not left with the single reminder it got, and the briefs the session issued, as the
+[dispatch record](#the-dispatch-record) holds them.
 
 ### The continuation object
 
@@ -2744,7 +2745,34 @@ obligation's send-back names the earlier ones again.
 The object holds no owner. Discharging a review obligation needs an agent dispatch, and a session cannot dispatch an
 agent inside its own cycle on every host, so an obligation such a session cannot discharge itself still reaches a
 coordinator by hand. Two behaviours stay out for want of evidence: a child's obligation, which needs a `SubagentStop`
-payload no host here supplies, and cancellation, which has no settlement signal to read.
+payload a default install supplies on no host here, and cancellation, which has no settlement signal to read.
+
+### The dispatch record
+
+`dispatch-<session>.json` in the same store holds the dispatches a session was already told about, at most eight, for a
+day, each `{ child, marker }`: the child session, and the absolute path of the handoff file the brief told it to write.
+It answers what the parent otherwise forgets. A compaction drops the dispatch out of the transcript, a restart empties
+the host's own launch map, and the Stop payload carries no dispatch of its own, so a session that compacted knows that
+it dispatched and not what it issued, and can neither read the file nor retire the work a newer brief superseded.
+
+The record is read and written by exactly the rules of the obligation above. It is written only by the branch of the
+review-loop check that names it, so a send-back by a check before it leaves the dispatch pending for the next idle; a
+record the hook cannot read, a refused store and a write the disk refuses each name the dispatch again rather than
+hiding it, and cost no other check its send-back. Nothing is read or recorded on a stop a hook caused, on a stop whose
+payload names no review step, or with `github.reviewLoop` off: the sentence rides the send-back that step earns and
+raises none of its own. The sentence names the newest dispatch and every earlier one of another child, one entry a
+child, as the session was last told of it, oldest first, and asks the session to read each file and retire the work a
+newer brief superseded. Only the newest is recorded; the earlier ones are in the record already. Nothing but those two
+fields reaches the store: no prompt, role, repository or report text.
+
+On OpenCode the bridge parses the `Handoff file:` marker out of the prompt the dispatcher itself wrote, keeps the latest
+dispatch of each root session, and supplies it on that root's next settled idle as `dispatch_evidence`
+([provider page](providers/opencode.md#hooks)). That map is kept whether or not the session guards are on, since the
+record is the root's own.
+
+A parent's receipt of a child's report needs no record: the child's own stop names it. On OpenCode that stop reaches
+`hook-subagent-stop.mjs` with the root as `session_id` and the child as `agent_id`, but only where
+[`sessionGuards`](providers/opencode.md#limits) is on, so a default install observes no receipt and an opt-in one does.
 
 A receipt, that the parent took in a given child's result, needs that same payload.
 `capabilities.wakesOnChildReport` ([the adapter's fields](providers/adding-a-host.md#the-adapters-fields)) says only that a report of

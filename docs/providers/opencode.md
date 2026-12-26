@@ -3316,7 +3316,7 @@ consequence when one does.
 On macOS, `nice -n 19 node scripts/opencode-installed-catalog-proof.mjs` runs OpenCode 2 (verified on 2.6.7)
 standalone with disposable plugin copies and a scripted loopback provider. It checks initial
 IDs and descriptions against the bridge tests' independent classification and the skill sources,
-checks that only 29 appear initially, loads all 37 offered skills by ID, checks the four notices and compares
+checks that only 29 appear initially, loads all 39 offered skills by ID, checks the six notices and compares
 shared bodies and base directories. For the two merge skills it compares the
 [replaced body](#attended-skills) instead, found by its own file name rather than from the installer's map, so
 the bytes the host returns are checked against the file on disk and not against the code that sent them.
@@ -3328,10 +3328,29 @@ and that neither the replacement nor the shared text of an attended skill appear
 the `@`-completion surface renders the description at all rests on a manual reading of the TUI at 2.6.7, not on
 this proof, and the installer's own delivery of it is checked in process by
 `test/opencode-merge-bodies.test.mjs` through the real `install()`.
-It reads the full code style reference and skill maintenance checklist.
-A second checkout overrides `knowledge` and all four restricted skills and checks that all three unavailable IDs fail to load.
+It reads the full code style reference and skill maintenance checklist, so a reference named inside a loaded skill is
+read back whole from the base directory that skill's own load reported, not merely counted.
+A second checkout overrides `knowledge` and all six restricted skills, seven in all, and checks that the one
+unavailable ID fails to load.
 Before the override calls, the CLI must report the same release as in the first checkout.
-The probe does not follow skill instructions or test model selection.
+That checkout also gives its `knowledge` copy a `references/code-style.md` of its own, deliberately unlike the packaged
+file at the same relative path, and reads it back through the host. This is what an override is verified to win: not
+only the listed description and the body, but the directory those references resolve from, so a session following the
+project's copy reads the project's references. Were the two files alike the read would prove nothing, which the proof
+asserts before making it.
+
+**A step that must ask.** The installed run calls the host's own `question` tool once. It is offered in the tool list
+with no one attending, and the result is recorded rather than assumed: the question is cancelled with a
+`tool.execution` error whose message tells the session to continue without an answer and make reasonable assumptions.
+The step is not held and nothing reaches a person, so a skill step whose purpose is a human decision is handed a
+prompt to proceed without one — the outcome such a step has to plan for on an unattended run here. The proof pins the
+message exactly, since a release that held the step instead, or dropped the instruction, would be a different
+behaviour for every skill step that must ask. This differs from the `permission.rejected` an unattended project role
+receives, which is another path and is checked elsewhere.
+The probe does not follow skill instructions or test model selection. Two of the four things a workflow is checked for
+remain unevidenced by it: a skill's *required* role is not verified to exist before its steps name it, because this
+run registers no plugin agent at all — its `subagent` list holds only the host's own `explore` and `general` — and a
+replaced description is still not observed as rendered.
 
 #### Workflow probes
 

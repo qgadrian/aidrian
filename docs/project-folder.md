@@ -329,7 +329,9 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   by its id or the hex of the name it was opened by, deleted when that program exits
   ([Replacing the terminal](handoff.md#replacing-the-terminal)), and
   `session-origins/`, the state folders each session started with, which the session-folder guard holds for its
-  subagents wherever they work ([hooks.md](hooks.md#agent-gates)), owner-only, kept 30 days.
+  subagents wherever they work ([hooks.md](hooks.md#agent-gates)), owner-only, kept 30 days, and
+  `guard-receipts/<root session id>.json`, what a guard of a host whose guards are optional leaves behind when it judged
+  a call ([The guard receipt](hooks.md#the-guard-receipt)), owner-only, kept 7 days.
 - The project folder's `sessions/<session id>/`, apart from the state root's `sessions/`, holds the caches of
   [`aidrian session snapshot`](handoff.md#the-snapshot), display data no hook, gate, skill, or agent decides from, and the
   [check-run record](hooks.md#check-runs) `checks.jsonl`, which the pull request body rule and the subagent stop hook read. Every write goes through `lib/session-folder.mjs`: the session id passes

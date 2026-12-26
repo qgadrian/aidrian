@@ -9,6 +9,39 @@ import path from 'node:path';
 // The largest JSON file readJson reads.
 const JSON_CAP = 16 * 1024 * 1024;
 
+// A session id as every host spells one, and the part of a store's file name built from it: lib/handoff-markers.mjs
+// re-exports `SESSION_ID`, which is where most of the plugin asks for it.
+export const SESSION_PART = String.raw`[\w-]{1,128}`;
+export const SESSION_ID = new RegExp(`^${SESSION_PART}$`, 'u');
+
+// No read follows a symlink, and none waits on a FIFO or a device that has no writer.
+export const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+// Whether a stat names a file of another user than `uid`; never where the system has no user ids.
+export const foreignFile = (stat, uid) => Number.isInteger(uid) && stat.uid !== uid;
+
+// The text of `file` and its stat, { text, stat }, or null when it is missing, a symlink, no regular file, owned by
+// another user than `uid`, or larger than `cap` bytes. It is opened no-follow and non-blocking, so no read follows a
+// symlink or waits on a FIFO, and at most the size fstat gave is read, so a file that grows meanwhile stays under the cap.
+// It is how every store of the plugin's own records reads one of its files.
+export function readOwnFile(file, { cap, uid = processUid() }) {
+  let fd;
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    fd = openSync(file, NO_FOLLOW);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || foreignFile(stat, uid) || stat.size > cap) return null;
+    const bytes = Buffer.alloc(stat.size);
+    let read = 0;
+    for (let n = 1; n > 0 && read < bytes.length; read += n) n = readSync(fd, bytes, read, bytes.length - read, read);
+    return { text: bytes.subarray(0, read).toString('utf8'), stat };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 // The parsed JSON object at `rel`, or null with the reason added to `errors`. `scope` names `root` in that reason. The
 // file is read from one open that never waits, as on a FIFO, checked as a regular file through that open (readOnce): a
 // session may swap the file between a check by path and a read by path.

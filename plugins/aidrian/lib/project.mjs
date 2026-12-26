@@ -15,6 +15,7 @@ import { localForgeTokenKeychain, splitUnknownKeys } from './config-local.mjs';
 import { foldPath, insidePath, isDirectory, isFile, isObject, isWithin, joinedInside, knownFields, quoteName, readJson } from './fs.mjs';
 import { checkoutRoots, mainRoot, readOriginUrl, readPrefix, readRemoteUrls, repositoryCheckouts, runGit } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
+import { stateRoot } from './state-root.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
 
 // The readers an attempt clone's link is anchored with (lib/attempt-clone.mjs): the session the host names, its
@@ -68,13 +69,13 @@ const GUARDED_LIB = [
   'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'continuation', 'deadline', 'decisions',
   'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
-  'git-push', 'glob-links', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
+  'git-push', 'glob-links', 'guard-receipt', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
   'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'linked-checkout', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
   'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-await-review', 'pr-checks', 'pr-diff', 'pr-product-feedback',
-  'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report', 'project-runners',
+  'plugin-manifest', 'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report', 'project-runners',
   'project-result', 'project-run', 'project-run-cli', 'project-run-gate', 'project-run-guard', 'project-setup-doc', 'project-start', 'project-stops', 'project-token', 'project-tree', 'project-trust', 'project-unattended-start', 'push-preflight',
   'readiness', 'remotes', 'resume-tokens', 'review-dispatch', 'review-gate', 'run-driver', 'session-folder', 'session-length', 'session-links', 'session-links-writer', 'session-origins',
-  'session-prs', 'session-rows', 'session-start-gate', 'shell-init', 'shell-lex', 'solo', 'stop-announce', 'stop-handback', 'stop-history', 'stop-review-loop',
+  'session-prs', 'session-rows', 'session-start-gate', 'shell-init', 'shell-lex', 'solo', 'state-root', 'stop-announce', 'stop-handback', 'stop-history', 'stop-review-loop',
   'summary-context', 'terminal-replace', 'terms', 'test-changed', 'test-run', 'tracker-check', 'tracker-guard', 'transcript', 'transcript-guard', 'unattended-mark', 'unattended-shell',
   'unattended-spelling', 'unattended-write', 'usage', 'wait-advice', 'worktree',
 ].join('|');
@@ -780,36 +781,15 @@ export function defaultStateDir(project, { config = loadConfig(project).config, 
 // holds them all ask here.
 export const recordsFolder = (state) => path.join(state, 'reviews');
 
-// `$XDG_STATE_HOME/aidrian`, with `~/.local/state` when that variable is unset or relative: the folder that holds every
-// project's state folder, and what no config.json can move (lib/gate-snapshot.mjs keeps its files there).
-// Under node's test runner (`NODE_TEST_CONTEXT`, which it sets for every test file and the processes it spawns), a root in
-// the user's real home folder, outside the temporary folder and the run's test state folder, is refused: a test that
-// reached it would write fixture lessons and state folders into the developer's own inbox. scripts/test-state.mjs gives
-// every test its own root.
-export function stateRoot(env = process.env) {
-  const base = path.isAbsolute(env.XDG_STATE_HOME ?? '') ? env.XDG_STATE_HOME : path.join(homedir(), '.local/state');
-  const root = path.join(base, 'aidrian');
-  const scratch = [tmpdir(), env.AIDRIAN_TEST_STATE].filter((folder) => typeof folder === 'string' && path.isAbsolute(folder));
-  if (env.NODE_TEST_CONTEXT && realHome(root) && !scratch.some((folder) => isWithin(path.resolve(folder), root))) {
-    throw new Error(`a test reached the real state root ${root}: run it with \`--import ./scripts/test-state.mjs\`, or set XDG_STATE_HOME`);
-  }
-  return root;
-}
+// The state root lives in lib/state-root.mjs, a leaf, so a store a host adapter reads can find its folder without
+// loading this module. This file is where the rest of the plugin asks for it.
+export { stateRoot };
 
 // The folder of the hooks' counts and markers: the block counts, a subagent's send-backs, the session-length marker, and
 // a tracker refusal's marker. It lies in the state root, which no sandbox of a session the plugin confines may write,
 // never in the temporary folder, which one may: a FIFO planted there would stall a hook past its time, after which the
 // host runs the call it was refusing, and a link would lead the hook's write outside the sandbox.
 export const hookCountsFolder = (env = process.env) => path.join(stateRoot(env), 'hook-counts');
-
-// Whether `folder` is in the home folder of the user this process runs as, which no HOME change moves.
-function realHome(folder) {
-  try {
-    return isWithin(path.resolve(userInfo().homedir), path.resolve(folder));
-  } catch {
-    return false;
-  }
-}
 
 // Task worktrees: config.json `git.worktrees.dir`, `.worktrees` at the repository root by default.
 export function worktreesDir(project, { config = loadConfig(project).config } = {}) {

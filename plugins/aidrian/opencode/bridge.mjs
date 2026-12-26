@@ -55,7 +55,7 @@ import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
-import { absolute, addBin, nodeOf, tracer } from './environment.mjs';
+import { absolute, addBin, addGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
@@ -130,13 +130,19 @@ async function registerAll(context, seams) {
   const scriptsOf = (hook) => [...new Set(routes.filter((route) => events[route.event] === hook).map((route) => route.script))];
   let registered = 0;
   const add = async (domain, hook, callback, what) => {
-    if (await register(() => domain.hook(hook, callback))) {
+    const accepted = await register(() => domain.hook(hook, callback));
+    if (accepted) {
       registered += 1;
       if (hook === IDLE_HOOK) listen(runner);
     } else {
       lost(trace, notices, hook, what === undefined ? scriptsOf(hook) : [], what);
     }
+    return accepted;
   };
+  // Whether the blocking tool hook took this setup's callback, the one fact about the guards that no file on the
+  // machine holds and only this process learns (register above). It is half of what the guard receipt rests on; the
+  // other half is the shell callback below, which carries the setup's identifier to the shell a reader runs in.
+  let guardHook = false;
   if (!absolute(node)) {
     trace('off', { status: 'node' });
     notices.push('aidrian found no Node program (Node 22 on the PATH of the OpenCode service, or AIDRIAN_NODE as an absolute path), so no aidrian hook runs in this session.');
@@ -144,10 +150,30 @@ async function registerAll(context, seams) {
     if (hooks.has('context') || hooks.has(DELETED_EVENT)) listen(runner);
     for (const hook of [...hooks].filter((each) => !dedicated.includes(each) && each !== DELETED_EVENT)) {
       const only = hook === AFTER_HOOK && scriptsOf(hook).length === 0 ? "the context aidrian's hooks give before a tool call does not reach the model" : undefined;
-      await add(TOOL_HOOKS.has(hook) ? context.tool : context.session, hook, callbackOf(runner, hook), only);
+      const accepted = await add(TOOL_HOOKS.has(hook) ? context.tool : context.session, hook, callbackOf(runner, hook), only);
+      if (hook === BLOCKING_HOOK) guardHook = accepted;
     }
   }
-  if (!await register(() => context.shell.hook('create.before', (event) => addBin(event, bin)))) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH");
+  const setup = newGuardSetup();
+  // The identifier reaches a shell only once this setup published it, below, so a callback registered before that is
+  // known hands out nothing in the meantime, and never anything for a setup that published nothing at all.
+  let published = false;
+  const shellHook = (event) => {
+    if (addBin(event, bin) && published) addGuardSetup(event, setup);
+  };
+  const injected = await register(() => context.shell.hook('create.before', shellHook));
+  if (!injected) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH, so no shell of this session can read a guard receipt as its own");
+  // The setup's identifier and claim go to the guards' processes only once both halves registered. A setup whose
+  // blocking hook was refused judges nothing, and one whose shell callback was refused reaches no reader, so either way
+  // the guards publish nothing, write no receipt, and no record of an earlier setup is read as this one's. The line is
+  // written on every setup, so its absence never has to be interpreted.
+  if (guardHook && injected) {
+    runner.env = withGuardSetup(env, setup, guardClaim(routes, context?.app?.version));
+    published = true;
+  }
+  const shellLost = guardHook && !injected;
+  const receipt = guardHook && injected ? 'registered' : 'unregistered';
+  trace('receipt', { status: shellLost ? 'shell' : receipt });
   // Even Stop alone listens for deletion and can lose the stream after setup.
   const start = absolute(node) && hooks.has('context');
   const compact = absolute(node) && hooks.has('compaction');

@@ -1,20 +1,11 @@
-// This plugin copy's manifest, and the error for a project folder of another version.
-
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+// The error for a project folder of another version, and where the rest of the plugin asks for this copy's manifest.
 
 import { VERSION } from './config-schema.mjs';
+// The manifest readers live in lib/plugin-manifest.mjs, a leaf of built-ins, so a host adapter's module can read the
+// version without loading the config schema. This file is where the rest of the plugin asks for them.
+import { pluginRepository, pluginVersion } from './plugin-manifest.mjs';
 
-const manifest = () => JSON.parse(readFileSync(path.join(import.meta.dirname, '../plugin.json'), 'utf8'));
-
-// The version of this plugin copy, from its manifest.
-export const pluginVersion = () => manifest().version;
-
-// The repository the plugin's manifest names, such as `https://github.com/<owner>/<repo>`, or null.
-export const pluginRepository = () => {
-  const { repository } = manifest();
-  return typeof repository === 'string' && repository.trim() ? repository.trim() : null;
-};
+export { pluginRepository, pluginVersion };
 
 // Whether semver `a` is older than `b`; both are x.y.z.
 export const older = (a, b) => {

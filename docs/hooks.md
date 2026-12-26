@@ -1127,6 +1127,34 @@ Limits:
   - The other way: `cat <<'EOF' | bash script.sh`, whose body only mentions `gh pr merge` or `gh pr ready`, is refused, as
     `echo '…' | bash script.sh` already is.
 
+## The guard receipt
+
+A host whose guards are unconditional says so with `capabilities.mergeGuard`, and nothing here runs for it. A host whose
+guards are optional cannot say that, and nothing on the machine otherwise records whether a session's guards registered
+at all. The guard receipt is the weaker evidence such a host can leave: on each call one of the two guards a merge passes
+through judged, `hook-bash.mjs` and `hook-mcp-github.mjs`, the guard writes `<state root>/guard-receipts/<root session
+id>.json`, owner-only, swept after 7 days. `hostGuardReceipt` in `lib/guard-receipt.mjs` reads it, for a host whose
+adapter declares [`capabilities.mergeGuardReceipt`](providers/adding-a-host.md#the-adapters-fields) and no other, and
+answers one of five states. Nothing reads it yet.
+
+- The claim, and no more: a guard of this installed copy, registered by the setup now running, judged a call of this
+  session or of a descendant whose ancestry walk finished, within ten minutes. A descendant's judged call refreshes the
+  root's record, since a bridge files a call under the root; a call whose walk did not finish files under the calling
+  session, where no reader of the root's receipt looks.
+- The record is bound to the setup that wrote it, not to the session alone. A bridge mints an identifier for each setup
+  and publishes it, with the host's version and the sha256 of each of those two scripts as it read them, to the
+  processes it runs the guards as and to the session's own shells, and only once both the blocking tool hook and the
+  shell callback registered. So a setup where the plugin never loaded publishes nothing, and a host restart leaves the
+  resumed session's record matching no setup. Without that binding a record would outlive the setup it attests.
+- `live` is the only state that permits anything. `stale` is a record of this setup outside the window; `foreign` a
+  record this setup does not back, and its cause says which of four — no identifier in the asking process, another
+  setup's, another installed copy or plugin version, or a guard script whose bytes changed; `absent` no record, or one
+  whose claim does not name both scripts; `unreadable` a record this reader refuses, which says nothing about the
+  guards and is never to be worded as guards being off. None of the four may ever be exempted.
+- It is a discipline boundary and not a security one: a host service and its shell tool run as one uid, so nothing
+  prevents the session from writing the file, no write guard is registered over the folder, and no token travels with
+  it. `lib/guard-receipt.mjs` records why, and what a forged receipt would and would not buy.
+
 ## Ready hold
 
 A session must not mark a draft ready while its [product feedback](config.md#product-feedback) is owed: the flows run

@@ -197,7 +197,10 @@ async function bridge({ context = fakeContext(), spawn = fakeSpawn(), env = ENV,
 const sent = (call) => JSON.parse(call.stdin);
 const APP = Object.freeze({ name: 'opencode', version: '2.4.0', channel: 'latest' });
 const ENOENT = () => Object.assign(new Error('spawn node ENOENT'), { code: 'ENOENT' });
-const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+// Every trace line but the setup's one `receipt` line, which says whether this setup published what a guard receipt is
+// read against: test/guard-receipt-bridge.test.mjs holds that line, its three statuses, and what each publishes, so the
+// assertions here stay about the routes and the runs.
+const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ step }) => step !== 'receipt') : []);
 
 test('only registered guards add callbacks to the nonblocking events', () => {
   assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }]);

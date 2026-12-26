@@ -47,16 +47,17 @@
 // No function throws on a missing folder; a read returns null for anything it cannot use.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { checkDeadline } from './deadline.mjs';
-import { checkoutHolding, foldCase, isObject, processUid, resolvedPath } from './fs.mjs';
+import { checkoutHolding, foldCase, foreignFile, isObject, NO_FOLLOW, processUid, readOwnFile, resolvedPath, SESSION_ID, SESSION_PART } from './fs.mjs';
 import { withLocks } from './jsonl.mjs';
 
-// A session id that may name a file.
-export const SESSION_ID = /^[\w-]{1,128}$/u;
+// A session id that may name a file, and the own-file reader, both in lib/fs.mjs, a leaf every store of the plugin's
+// own records can load; this module is where the rest of the plugin asks for them.
+export { readOwnFile, SESSION_ID };
 // The one slug pattern of every route, held at the gate and on every read.
 export const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
 // The name of a brief the gate takes: `<UTC date>-<slug>.md`.
@@ -97,15 +98,12 @@ export const PLAIN_NAME = /^[\w .@:\u00b7-]{1,100}$/u;
 // A permission mode a start record names: a word.
 const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
-const SESSION_PART = String.raw`[\w-]{1,128}`;
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
 const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 const TEMPORARY = /^\.(.+)\.\d+\.[0-9a-f]{12}\.tmp$/u;
-// No read follows a symlink, and none waits on a FIFO or a device that has no writer.
-const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 // `<state>/handoffs/.continue`: the folder of the store, as a subagent's writes are guarded against it.
 export const storePath = (state) => path.join(state, 'handoffs', '.continue');
@@ -145,9 +143,6 @@ export function openStore(state, { checkouts = [], maxChain, uid = processUid() 
   return Object.freeze({ dir: real ?? storePath(state), handoffs, maxChain: chainLimit(maxChain), uid, refused });
 }
 
-// Whether a stat names a file of another user than `uid`; never where the system has no user ids.
-const foreign = (stat, uid) => Number.isInteger(uid) && stat.uid !== uid;
-
 // Why the folder `dir` cannot hold the store, or null: another user than `uid` owns it, or every user may write it.
 // Both checks hold only where the system has user ids: Windows has none, and Node reports its writable folders with the
 // other-write bit set, so there the mode tells nothing.
@@ -162,7 +157,7 @@ export function looseFolder(dir, uid) {
   } catch {
     return null;
   }
-  if (foreign(stat, uid)) return `is owned by another user (uid ${stat.uid})`;
+  if (foreignFile(stat, uid)) return `is owned by another user (uid ${stat.uid})`;
   if ((stat.mode & 0o002) !== 0) return 'is writable by every user';
   return null;
 }
@@ -186,7 +181,7 @@ export function readContainedBrief({ handoffs, uid }, file) {
     fd = openSync(place.path, NO_FOLLOW);
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'is not a regular file' };
-    if (foreign(stat, uid)) return { problem: `is owned by another user (uid ${stat.uid}), and the gate reads no brief of another user` };
+    if (foreignFile(stat, uid)) return { problem: `is owned by another user (uid ${stat.uid}), and the gate reads no brief of another user` };
     if (stat.size >= BRIEF_CAP) return { problem: `is ${stat.size} bytes, and the gate reads no brief of ${BRIEF_CAP} bytes or more` };
     return { path: place.path, bytes: readFileSync(fd), mtimeMs: stat.mtimeMs };
   } catch (error) {
@@ -368,27 +363,6 @@ function absent(file) {
     return false;
   } catch (error) {
     return error?.code === 'ENOENT';
-  }
-}
-
-// The text of `file` and its stat, { text, stat }, or null when it is missing, a symlink, no regular file, owned by
-// another user than `uid`, or larger than `cap` bytes. It is opened no-follow and non-blocking, so no read follows a
-// symlink or waits on a FIFO, and at most the size fstat gave is read, so a file that grows meanwhile stays under the cap.
-export function readOwnFile(file, { cap, uid = processUid() }) {
-  let fd;
-  try {
-    if (!lstatSync(file).isFile()) return null;
-    fd = openSync(file, NO_FOLLOW);
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || foreign(stat, uid) || stat.size > cap) return null;
-    const bytes = Buffer.alloc(stat.size);
-    let read = 0;
-    for (let n = 1; n > 0 && read < bytes.length; read += n) n = readSync(fd, bytes, read, bytes.length - read, read);
-    return { text: bytes.subarray(0, read).toString('utf8'), stat };
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -795,7 +769,7 @@ function claimState(store, file, now, unread = false) {
   } catch (error) {
     return { busy: error.code === 'ENOENT' ? null : 'unknown' };
   }
-  if (!stat.isFile() || foreign(stat, store.uid)) return { busy: 'unknown' };
+  if (!stat.isFile() || foreignFile(stat, store.uid)) return { busy: 'unknown' };
   // A preflight can race a replacement. Never pair the previous owner's mtime with the new owner's bytes.
   const found = readOwnFile(file, { uid: store.uid, cap: MARKER_CAP - 1 });
   const age = now - Math.floor((found?.stat ?? stat).mtimeMs);
@@ -1100,7 +1074,7 @@ export function verifyKept(file, sha256, { uid = processUid(), requirePrivate = 
     fd = openSync(file, NO_FOLLOW);
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'is not a regular file' };
-    if (foreign(stat, uid)) return { problem: `is owned by another user (uid ${stat.uid})` };
+    if (foreignFile(stat, uid)) return { problem: `is owned by another user (uid ${stat.uid})` };
     if (requirePrivate && (stat.mode & 0o077) !== 0) return { problem: 'allows group or other access' };
     if (stat.size >= BRIEF_CAP) return { problem: `is ${stat.size} bytes, larger than any brief the gate keeps` };
     const bytes = readFileSync(fd);
@@ -1123,7 +1097,7 @@ export function latestBrief(store) {
     if (!BRIEF_FILE.test(name) || !SLUG.test(slugOf(name)) || hasControl(name)) continue;
     try {
       const stat = lstatSync(path.join(store.handoffs, name));
-      if (stat.isFile() && !foreign(stat, store.uid) && !(newest?.mtimeMs >= stat.mtimeMs)) newest = { name, slug: slugOf(name), mtimeMs: stat.mtimeMs };
+      if (stat.isFile() && !foreignFile(stat, store.uid) && !(newest?.mtimeMs >= stat.mtimeMs)) newest = { name, slug: slugOf(name), mtimeMs: stat.mtimeMs };
     } catch {
       // Gone meanwhile.
     }

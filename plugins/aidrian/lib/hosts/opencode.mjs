@@ -315,6 +315,16 @@ export default {
     foregroundFlag: () => false,
     transcripts: false,
     mergeGuard: false,
+    // This host's guards write a guard receipt, which is the weaker claim it can make where `mergeGuard` cannot be
+    // declared at all: not that delivery is unconditional, but that a guard of the setup now running judged a call of
+    // this session, or of a descendant whose ancestry walk finished, lately. `hostGuardReceipt` in lib/guard-receipt.mjs
+    // reads it and answers `live`, `stale`, `foreign`, `absent`, or `unreadable`, of which only `live` permits anything;
+    // that file says what each state means, why none of the other four may ever be exempted, and why the receipt is a
+    // discipline boundary and not a security one. The read is there and not here because an adapter may import only
+    // leaf modules of Node's built-ins. A guard writes a receipt only under a setup the bridge published, which it does
+    // only once the blocking tool hook and the shell callback both registered, so a default install, which routes no
+    // tool guard at all, leaves no receipt to read.
+    mergeGuardReceipt: true,
     trackerGuard: {
       verified: 'none',
       evidence: 'the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup',

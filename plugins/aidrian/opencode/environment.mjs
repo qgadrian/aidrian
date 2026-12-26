@@ -1,8 +1,10 @@
 // What the OpenCode bridge (bridge.mjs) reads and changes of its process's and a shell's environment: the Node program its
-// scripts run under, the trace file AIDRIAN_OPENCODE_TRACE names, and the PATH of a shell OpenCode starts. It imports
+// scripts run under, the trace file AIDRIAN_OPENCODE_TRACE names, the PATH of a shell OpenCode starts, and what this
+// setup publishes about itself for the guard receipt. It imports
 // node: built-ins and output.mjs's file check, so it loads in OpenCode's Bun and under `node --test` alike.
 
-import { accessSync, appendFileSync, constants } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { accessSync, appendFileSync, constants, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isFile } from './output.mjs';
@@ -51,18 +53,70 @@ export function nodeOf(env, execPath = process.execPath) {
 
 // The PATH hook: prepends `bin` to a shell's PATH unless the PATH holds it, and returns normally whatever fails inside
 // it. A `bin` that is not absolute, or that holds the delimiter, would add a relative entry or more than one, so it
-// changes nothing.
+// changes nothing. It answers whether this shell's PATH now holds `bin`, so the caller gives the setup identifier to a
+// shell that can run `aidrian` and to no other (addGuardSetup).
 export function addBin(event, bin) {
   try {
-    if (!absolute(bin) || bin.includes(path.delimiter)) return;
+    if (!absolute(bin) || bin.includes(path.delimiter)) return false;
     const vars = event?.env;
-    if (typeof vars !== 'object' || vars === null) return;
+    if (typeof vars !== 'object' || vars === null) return false;
     // A shell with no PATH of its own keeps none: bin alone would hide every system program. In OpenCode 2.4.0 the event
     // lacks a PATH only for a shell on another machine, where the server's own PATH is not that machine's.
     const current = vars.PATH;
-    if (typeof current !== 'string' || current === '' || current.split(path.delimiter).includes(bin)) return;
+    if (typeof current !== 'string' || current === '') return false;
+    if (current.split(path.delimiter).includes(bin)) return true;
     vars.PATH = `${bin}${path.delimiter}${current}`;
+    return true;
+  } catch {
+    // A shell whose environment cannot be changed starts as it would without the plugin.
+    return false;
+  }
+}
+
+// What this setup publishes about itself, for the guard receipt (lib/guard-receipt.mjs, which holds the same two names
+// and the same script list and says what each is for). The bridge imports no module that is not a leaf of built-ins, so
+// the names live on both sides and test/guard-receipt-bridge.test.mjs holds them in step.
+const GUARD_SETUP_VAR = 'AIDRIAN_GUARD_SETUP';
+const GUARD_CLAIM_VAR = 'AIDRIAN_GUARD_CLAIM';
+// The guard scripts a merge passes through: the Bash rules for a shell command, the GitHub hook for a connector's merge
+// call. A setup's claim must name both, or its receipt attests nothing.
+export const MERGE_GUARD_SCRIPTS = Object.freeze(['hook-bash.mjs', 'hook-mcp-github.mjs']);
+
+// An identifier for one setup: 16 random bytes as hex. It is NOT A SECRET and grants nothing. Its only job is telling
+// one setup from another, so that a record written under a setup that is gone, such as one before a restart, is not
+// read as a record of the setup now running. A reader that takes a match for integrity has misread it.
+export const newGuardSetup = () => randomBytes(16).toString('hex');
+
+// The claim of a setup that registered the blocking tool hook, `{ host, scripts }`: the host's own version, `unknown`
+// when the plugin context exposes none rather than a guess, and the sha256 of each merge-guard script among `routes` as
+// it is on disk now. It is the bridge's statement and never a guard's: a guard child that hashed itself would attest to
+// its own bytes, which proves nothing, so the digests are taken here, once a setup, and a guard only carries them.
+// A script it cannot read is left out, and a claim short of either script attests nothing to the reader.
+export function guardClaim(routes, version) {
+  const scripts = {};
+  for (const route of routes ?? []) {
+    if (!MERGE_GUARD_SCRIPTS.includes(route?.script) || Object.hasOwn(scripts, route.script)) continue;
+    try {
+      scripts[route.script] = createHash('sha256').update(readFileSync(route.file)).digest('hex');
+    } catch {
+      // A script not on disk at setup leaves its name out, and the reader finds the claim short.
+    }
+  }
+  return { host: typeof version === 'string' && version !== '' ? version : 'unknown', scripts };
+}
+
+// Gives a shell's environment the setup identifier `setup`, as addBin gives it the PATH, and returns normally whatever
+// fails inside it. A shell the plugin could not put `bin` on the PATH of is never given one: `aidrian` cannot run
+// there, so no reader of a receipt is reached, and such a shell must read the receipt as none of its own.
+export function addGuardSetup(event, setup) {
+  try {
+    const vars = event?.env;
+    if (typeof vars === 'object' && vars !== null && typeof setup === 'string' && setup !== '') vars[GUARD_SETUP_VAR] = setup;
   } catch {
     // A shell whose environment cannot be changed starts as it would without the plugin.
   }
 }
+
+// `env` with this setup's identifier and claim, the environment the bridge runs its guards with. Only the host process
+// writes it, which is what makes the claim the bridge's own.
+export const withGuardSetup = (env, setup, claim) => ({ ...env, [GUARD_SETUP_VAR]: setup, [GUARD_CLAIM_VAR]: JSON.stringify(claim) });

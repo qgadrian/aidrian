@@ -1,7 +1,9 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
+import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
 import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
@@ -134,55 +136,116 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
   assert.equal(meter(0).empty.length, 16);
 });
 
-// A reading as OpenCode's experimental context usage returns it, shaped on a real project session:
-// every bucket the sidebar groups, one it names in no group, and one no release has defined yet.
-const bucket = (id, tokens, count = 1) => ({ id, tokens, count, items: [] });
+// A reading as OpenCode's experimental raw context index returns it, shaped on a real project
+// session: every category the sidebar groups, one it names in no group, one no release has defined
+// yet, and the file reads a project's knowledge docs arrive as.
+const part = (category, tokens, title, toolName, role = 'tool') => ({
+  category, tokens, title, index: 0, slot: 'messages', wire: 'm0', role, chars: tokens * 4, offsetTokens: 0,
+  ...(toolName ? { ref: { kind: 'part', toolName } } : {}),
+});
 const reading = {
-  estimatedTotal: 20_000,
-  window: { measured: 19_000, limit: 100_000, lastOutput: 0, lastReasoning: 0 },
-  buckets: [
-    bucket('compaction', 6000), bucket('skills', 4000, 7), bucket('files', 2000, 15),
-    bucket('shell', 1600, 9), bucket('codemode', 400, 3), bucket('mcp', 1000),
-    bucket('cm_catalog', 800), bucket('baseline', 600, 5), bucket('agents_local', 1000),
-    bucket('agents', 700, 4), bucket('agents_global', 1000), bucket('chat', 600, 6),
-    bucket('reasoning', 100, 5), bucket('notices', 100), bucket('a_later_release', 100),
+  sessionID: 'ses_example', throughSeq: 9, source: 'estimated', measuredPrompt: 19_000,
+  parts: [
+    part('compaction', 6000), part('skills', 4000, 'skill-guidance', 'skill'),
+    part('files', 1200, 'docs/rules/core/invariants-card.md', 'read'),
+    part('files', 460, 'src/server.ts', 'read'),
+    part('files', 300, '/p/docs/rules/shared/pull-requests.md', 'grep'),
+    part('files', 40, 'docs/rules/core/invariants-card.md', 'read', 'assistant'),
+    part('shell', 1600, 'cat docs/rules/core/invariants-card.md', 'shell'),
+    part('codemode', 400, 'execute', 'execute'),
+    part('mcp', 1000, 'mcp-guidance'), part('cm_catalog', 800, 'Tool definitions (12)'),
+    part('baseline', 600, 'Model system prompt'), part('agents_local', 1000, '/p/AGENTS.md'),
+    part('agents', 700, 'Run WORKER', 'subagent'), part('agents_global', 1000, '/global/CLAUDE.md'),
+    part('chat', 600, 'Make some changes'), part('reasoning', 100, 'Encrypted thinking'),
+    part('notices', 100, 'notice'), part('a_later_release', 100, 'something new'),
   ],
 };
+// The project's knowledge index, as `aidrian-knowledge index` lists it: paths from the project root.
+const paths = ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md', 'docs/rules/unread.md'];
+const docs = { docs: paths, directory: '/p', root: '/p' };
+// The prefix of the one refusal that means a directory has no project folder, pinned by a test below.
+const noProject = 'no project folder at or above';
 
-test('the breakdown groups every bucket of the estimate, in one fixed order, with a remainder', () => {
-  assert.deepEqual(contextBreakdown(reading), [
+test('the breakdown groups every part of the reading, in one fixed order, with a remainder', () => {
+  assert.deepEqual(contextBreakdown(reading, docs), [
     { label: 'System', tokens: 600, percent: 3 },
     { label: 'Tools', tokens: 800, percent: 4 },
     { label: 'MCP', tokens: 1000, percent: 5 },
     { label: 'Skills', tokens: 4000, percent: 20 },
-    // The global and project instruction documents together, and nothing else: a project's
-    // knowledge docs arrive as file reads and count under Work.
+    // The global and project instruction documents together, and nothing else.
     { label: 'Memory', tokens: 2000, percent: 10 },
-    { label: 'Work', tokens: 4000, percent: 20 },
+    // The two knowledge docs this session read, one by a path from the project root and one by an
+    // absolute path, counted apart from the rest of the file reads.
+    { label: 'Knowledge', tokens: 1500, percent: 7.5 },
+    // What is left of the file reads, the shell output and the code-mode results: the call that asked
+    // for a doc, which carries the path and not the doc; and the shell command that printed one,
+    // which is the command's whole output.
+    { label: 'Work', tokens: 2500, percent: 12.5 },
     { label: 'Chat', tokens: 1400, percent: 7 },
     { label: 'Summary', tokens: 6000, percent: 30 },
-    // Notices and the bucket from a later release, so the rows account for the whole estimate.
+    // Notices and the category from a later release, so the rows account for the whole reading.
     { label: 'Other', tokens: 200, percent: 1 },
   ]);
-  const shares = contextBreakdown(reading).reduce((sum, row) => sum + row.percent, 0);
-  assert.equal(shares, 100, 'the rows divide the estimate whole');
+  const shares = contextBreakdown(reading, docs).reduce((sum, row) => sum + row.percent, 0);
+  assert.equal(shares, 100, 'the rows divide the reading whole');
 
-  // A group with nothing in the context keeps no row, and a reading with no bucket at all has none.
-  assert.deepEqual(contextBreakdown({ ...reading, buckets: [bucket('skills', 20_000, 7)] })
-    .map(row => row.label), ['Skills']);
-  assert.equal(contextBreakdown({ ...reading, buckets: [bucket('skills', 0)] }), undefined);
+  // The Knowledge row is carved out of Work, never added to it: the total is the same either way,
+  // and a project with no knowledge index has no row and loses no tokens.
+  const plain = contextBreakdown(reading, { docs: [], directory: '/p' });
+  assert.deepEqual(plain.map(row => row.label).includes('Knowledge'), false);
+  assert.equal(plain.find(row => row.label === 'Work').tokens, 4000);
+  const sum = rows => rows.reduce((total, row) => total + row.tokens, 0);
+  assert.equal(sum(plain), sum(contextBreakdown(reading, docs)));
+  assert.equal(contextBreakdown(reading).find(row => row.label === 'Work').tokens, 4000,
+    'and a reading taken before the index was read counts them as ordinary reads');
 
-  // Without an estimate to divide by there is no share to show, and the sidebar keeps its plain rows.
-  for (const estimatedTotal of [undefined, 0, -1, NaN]) {
-    assert.equal(contextBreakdown({ ...reading, estimatedTotal }), undefined);
-    assert.deepEqual(contextBuckets({ ...reading, estimatedTotal }), []);
+  // What is not a read of this project's doc, each of which leaves its tokens in Work.
+  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens;
+  const doc = paths[0];
+  assert.equal(only([part('files', 10, doc, 'read')], docs), 10, 'the read this is measured against');
+  assert.equal(only([part('files', 10, doc, 'edit')], docs), undefined, 'an edit is no read of the doc');
+  assert.equal(only([part('files', 10, doc, 'write')], docs), undefined);
+  assert.equal(only([part('files', 10, doc, 'glob')], docs), undefined, 'a glob names a pattern, not a doc');
+  assert.equal(only([part('files', 10, doc)], docs), undefined, 'nor is a part whose tool is unnamed');
+  assert.equal(only([part('chat', 10, doc, 'read')], docs), undefined, 'nor a part of another category');
+
+  // The call that asked for the doc carries the path; the result carries the doc. Only the result
+  // counts, so a read's request and a search that matched nothing stay in Work.
+  assert.equal(only([part('files', 10, doc, 'read', 'assistant')], docs), undefined);
+
+  // Both sides become absolute paths: the title against the session's directory, each doc against the
+  // root the index numbered it from. Nothing is matched by suffix.
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10, 'the same doc, spelled absolute');
+  assert.equal(only([part('files', 10, `/elsewhere/${doc}`, 'read')], docs), undefined, 'another tree');
+  assert.equal(only([part('files', 10, `/p/vendor/copy/${doc}`, 'read')], docs), undefined,
+    'a nested checkout of the same doc is another project\'s copy');
+  // A session opened in a subfolder of its project: the root the index counted from still decides.
+  const nested = { docs: paths, directory: '/p/src', root: '/p' };
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], nested), 10);
+  assert.equal(only([part('files', 10, `../${doc}`, 'read')], nested), 10, 'and a path written from there');
+  assert.equal(only([part('files', 10, `./${doc}`, 'read')], docs), 10);
+  assert.equal(only([part('files', 10, `/p/src/${doc}`, 'read')], nested), undefined,
+    'while a copy under the session directory is not the indexed doc');
+  // A nested project's own index cannot claim its parent's doc of the same name.
+  assert.equal(only([part('files', 10, `/a/${doc}`, 'read')], { docs: paths, directory: '/a/p', root: '/a/p' }), undefined);
+  // Without both the session's directory and the index's root there is nothing to resolve against.
+  for (const partial of [{ docs: paths }, { docs: paths, directory: '/p' }, { docs: paths, root: '/p' }]) {
+    assert.equal(only([part('files', 10, doc, 'read')], partial), undefined);
   }
+  // A doc of a local source outside the project is listed by its absolute path, which resolves whole.
+  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')],
+    { docs: ['/shared/rules.md'], directory: '/p', root: '/p' }), 10);
+
+  // A group with nothing in the context keeps no row, and a reading with no part at all has none.
+  assert.deepEqual(contextBreakdown({ parts: [part('skills', 20_000, 'skill-guidance')] })
+    .map(row => row.label), ['Skills']);
+  assert.equal(contextBreakdown({ parts: [part('skills', 0, 'skill-guidance')] }), undefined);
   assert.equal(contextBreakdown(undefined), undefined);
-  assert.equal(contextBreakdown({ estimatedTotal: 20_000 }), undefined);
-  // A reading whose buckets are not a list is no reading at all, and no exception either.
-  for (const buckets of [{}, 'buckets', 7]) {
-    assert.equal(contextBreakdown({ estimatedTotal: 20_000, buckets }), undefined);
-    assert.deepEqual(contextBuckets({ estimatedTotal: 20_000, buckets }), []);
+  assert.equal(contextBreakdown({ measuredPrompt: 20_000 }), undefined);
+  // A reading whose parts are not a list is no reading at all, and no exception either.
+  for (const parts of [{}, 'parts', 7]) {
+    assert.equal(contextBreakdown({ parts }), undefined);
+    assert.deepEqual(contextBuckets({ parts }), []);
   }
 });
 
@@ -202,6 +265,72 @@ test('a view reads the breakdown once per measured reply, and never behind a rev
   assert.equal(contextRequestKey(first, { enabled: true, reverted: true }), null);
   for (const absent of [undefined, contextUsage([], [])]) assert.equal(contextRequestKey(absent, on), null);
 
+});
+
+test('the knowledge index is read once per project and refresh, and a project without one has none', async () => {
+  const calls = [];
+  const index = {
+    root: '/p',
+    docs: [
+      'docs/rules/core/invariants-card.md',
+      'docs/rules/shared/pull-requests.md',
+      'docs/rules/core/invariants-card.md',
+    ],
+  };
+  const exec = async (command, args, options) => {
+    calls.push({ command, args, cwd: options.cwd, timeout: options.timeout });
+    return { stdout: `${JSON.stringify(index)}\n`, stderr: '' };
+  };
+  // The command beside the binary the cockpit was given, asked about that project, with a bound.
+  assert.deepEqual(await knowledgePaths('/opt/aidrian/bin/aidrian', '/p', exec),
+    { root: '/p', docs: ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md'] });
+  assert.deepEqual(calls, [{
+    command: '/opt/aidrian/bin/aidrian-knowledge',
+    args: ['index', '--json', '--project', '/p'],
+    cwd: '/p',
+    timeout: 10000,
+  }]);
+  // An answer this reader cannot use is no answer: the row goes, and the cockpit says the total is unread.
+  for (const stdout of ['', 'not json', '{}', '{"root":"/p"}', '{"docs":[]}', '{"root":"","docs":[]}']) {
+    assert.deepEqual(await knowledgePaths('/bin/a', '/p', async () => ({ stdout })),
+      { docs: [], unavailable: true }, stdout);
+  }
+
+  // A directory with no project folder is told apart from a read that could not answer: the first
+  // has no knowledge to count, the second leaves the total unknown and says so.
+  const refuse = stderr => async () => { throw Object.assign(new Error('failed'), { stderr }); };
+  assert.deepEqual(await knowledgePaths('/bin/a', '/p', refuse(`${noProject} /p; run aidrian init`)), { docs: [] });
+  for (const stderr of ['', undefined, 'spawn ENOENT', 'docs/x.md: "summary" is 184 characters']) {
+    assert.deepEqual(await knowledgePaths('/bin/a', '/p', refuse(stderr)), { docs: [], unavailable: true }, String(stderr));
+  }
+
+  // One read per project and refresh; a later refresh reads again, since the project may have changed.
+  const reads = [];
+  const read = async (binary, directory) => {
+    reads.push(`${binary} ${directory}`);
+    return { docs: ['docs/one.md'] };
+  };
+  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 0, read), { docs: ['docs/one.md'] });
+  await knowledgeDocs('/bin/a', '/p', 0, read);
+  assert.deepEqual(reads, ['/bin/a /p']);
+  await knowledgeDocs('/bin/a', '/other', 0, read);
+  await knowledgeDocs('/bin/a', '/p', 1, read);
+  assert.deepEqual(reads, ['/bin/a /p', '/bin/a /other', '/bin/a /p']);
+
+  // A reader that rejects outright leaves the total unknown rather than failing the sidebar.
+  const broken = async () => { throw new Error('no such file'); };
+  assert.deepEqual(await knowledgeDocs('/bin/a', '/p', 2, broken), { docs: [], unavailable: true });
+  // Nothing to ask about, and nothing to ask with, are the same answer: no knowledge, no complaint.
+  assert.deepEqual(await knowledgeDocs('/bin/a', undefined, 0, read), { docs: [] });
+  assert.deepEqual(await knowledgeDocs(undefined, '/p', 0, read), { docs: [] });
+});
+
+test('the no-project refusal the knowledge reader tells apart is the one the plugin prints', () => {
+  // Matched by its text, so this pins the message the reader branches on. Calling noProjectMessage
+  // would read the checkout with git, which this file spends no process on.
+  const source = readFileSync(new URL('../plugins/aidrian/lib/project.mjs', import.meta.url), 'utf8');
+  assert.match(source, /export function noProjectMessage\(start\) \{\n {2}const where = `no project folder at or above \$\{start\}`;/u);
+  assert.match(source, new RegExp(`\`${noProject} \\$\\{start\\}\``, 'u'));
 });
 
 test('a late reading cannot restore the breakdown the view stopped wanting', async () => {
@@ -273,15 +402,20 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
 });
 
 test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {
-  const listed = contextBuckets(reading);
-  assert.deepEqual(listed.slice(0, 3).map(row => [row.label, row.tokens, row.text]), [
+  const listed = contextBuckets(reading, docs);
+  assert.deepEqual(listed.slice(0, 4).map(row => [row.label, row.tokens, row.text]), [
     ['Compaction summary', 6000, '6K · 30%'],
     ['Skills', 4000, '4K · 20%'],
-    ['File reads', 2000, '2K · 10%'],
+    ['Shell output', 1600, '1.6K · 8%'],
+    ['Project knowledge', 1500, '1.5K · 8%'],
   ]);
-  assert.equal(listed.length, reading.buckets.length, 'every counted bucket is listed');
+  // Every category the parts name, with the knowledge reads as their own and the rest of the file
+  // reads as theirs: the one list the sidebar's rows are grouped from.
+  assert.deepEqual(listed.map(row => row.id).toSorted(), [...new Set(reading.parts.map(p => p.category))]
+    .concat('knowledge').toSorted());
   assert.deepEqual(listed.at(-1), { id: 'a_later_release', label: 'a_later_release', tokens: 100, percent: 0.5, text: '100 · 1%' });
-  assert.deepEqual(contextBuckets({ ...reading, buckets: [bucket('skills', 0)] }), []);
+  assert.equal(contextBuckets(reading).find(row => row.id === 'knowledge'), undefined, 'with no index, no such row');
+  assert.deepEqual(contextBuckets({ parts: [part('skills', 0, 'x')] }), []);
   assert.deepEqual(contextBuckets(undefined), []);
 });
 

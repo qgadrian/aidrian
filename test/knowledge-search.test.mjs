@@ -113,6 +113,22 @@ test('index prints every doc as path, comma-separated tags, and summary', () => 
     'Rules for every agent and session: read before changing, keep changes small, ship tests and docs with behavior, no secrets.',
   ]);
   assert.deepEqual(rows[2].slice(0, 2), ['docs/knowledge/engineering/testing.md', 'testing']);
+
+  // --json answers a reader that has to resolve those paths: the root they are numbered from, and
+  // the same docs in the same order, without the tags, the summaries or a local source's column.
+  // process-proof: only the command itself shows that the flag reaches the project it was given.
+  const asJson = run(['index', '--json']);
+  assert.equal(asJson.status, 0, asJson.stderr);
+  const index = JSON.parse(asJson.stdout);
+  assert.equal(index.root, EXAMPLE);
+  assert.deepEqual(index.docs, rows.map((row) => row[0]));
+
+  // The root is the project's, not the folder the command was pointed at: asked about a subfolder,
+  // from outside the project, it still names the root its paths are numbered from.
+  // process-proof: only the command itself resolves the project above the folder it was given.
+  const below = run(['index', '--json', '--project', path.join(EXAMPLE, 'docs')], ROOT);
+  assert.equal(below.status, 0, below.stderr);
+  assert.deepEqual(JSON.parse(below.stdout), index);
 });
 
 test('init and check count one doc and one bucket in the singular', (t) => {

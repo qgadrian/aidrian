@@ -138,6 +138,7 @@ aidrian-knowledge route testing        # the docs an agent with the testing tag 
 aidrian-knowledge tags                 # every tag the project uses, with its doc count
 aidrian-knowledge search sharing rules # the best 8 matches, with their summaries; --all for every match
 aidrian-knowledge index                # every doc: path, tags, and summary, separated by tabs
+aidrian-knowledge index --json         # {"root":"…","docs":["…"]} for a reader that resolves paths
 aidrian-knowledge init docs            # draft .aidrian/knowledge/docs.json for the docs folder
 ```
 
@@ -150,6 +151,11 @@ Among those, it scores each word: 2 when it is part of a tag, 1 when it is part 
 Ties keep bucket order.
 It prints `path<TAB>summary`, best first, and exits 1 with `no match` when no doc scores.
 A word that starts with `-`, such as an option's name, goes after `--`: `aidrian-knowledge search -- --wrap`.
+
+`index --json` prints one object: the project root, and every doc's path numbered from it, in index
+order and without the tags, summaries, or a local source's column. A reader that has to decide
+whether a path it holds is one of these docs resolves both against that root, as the
+[cockpit's Knowledge row](providers/opencode.md#context-meter-and-provider-usage) does.
 
 Every command but `init` fails when an index, `config.json`, or `.aidrian.json` is broken.
 Use `route` for details: `coverage` gives only a fixed error.

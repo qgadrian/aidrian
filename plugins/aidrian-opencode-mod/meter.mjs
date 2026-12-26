@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { usage } from './profile-outcomes.mjs';
 
 function* replies(messages, boundary, stopAtCompaction = true) {
@@ -104,6 +105,7 @@ const detailGroups = [
   ['MCP', ['mcp']],
   ['Skills', ['skills']],
   ['Memory', ['agents_global', 'agents_local']],
+  ['Knowledge', ['knowledge']],
   ['Work', ['files', 'shell', 'codemode']],
   ['Chat', ['chat', 'reasoning', 'agents']],
   ['Summary', ['compaction']],
@@ -113,29 +115,65 @@ const detailGroups = [
 // bucket a later OpenCode adds still appears, and still counts in the sidebar's `Other` row.
 const bucketNames = {
   baseline: 'System prompt', cm_catalog: 'Tool definitions', mcp: 'MCP guidance', skills: 'Skills',
-  agents_global: 'Global memory', agents_local: 'Project memory', files: 'File reads',
-  shell: 'Shell output', codemode: 'Code mode', chat: 'Messages', reasoning: 'Thinking',
-  agents: 'Subagents', compaction: 'Compaction summary', notices: 'Notices', media: 'Media',
+  agents_global: 'Global memory', agents_local: 'Project memory', knowledge: 'Project knowledge',
+  files: 'File reads', shell: 'Shell output', codemode: 'Code mode', chat: 'Messages',
+  reasoning: 'Thinking', agents: 'Subagents', compaction: 'Compaction summary', notices: 'Notices',
+  media: 'Media',
 };
 
-function bucketTokens(info) {
-  const total = info?.estimatedTotal;
-  if (!Number.isFinite(total) || total <= 0) return;
-  const listed = Array.isArray(info.buckets) ? info.buckets : [];
-  const counted = listed.filter(bucket => Number.isFinite(bucket?.tokens) && bucket.tokens > 0);
-  // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
-  if (!counted.length) return;
-  return { total, tokens: new Map(counted.map(bucket => [bucket.id, bucket.tokens])) };
+// The file tools whose part names one file and carries that file's own text. An edit or a write of
+// an indexed doc is no read of it, a glob's title is a pattern and its result a list of names, and a
+// part whose tool the reading does not name could be anything: each of those stays in `Work`.
+const readTools = new Set(['read', 'grep']);
+
+// Whether a part is a read of one of this project's knowledge docs, and its result rather than the
+// call that asked for it: the call carries the path, the result carries the doc. A file part's title
+// is the path the tool was given, so both sides are resolved to absolute paths, the title against the
+// session's directory and each doc against the root the index numbered it from. Nothing is matched by
+// suffix, so a copy of the same doc in a nested checkout or a parent project is not this one's.
+function knowledgeRead(part, directory, docs) {
+  if (part.category !== 'files' || part.role !== 'tool' || !readTools.has(part.ref?.toolName)) return false;
+  const { title } = part;
+  if (typeof title !== 'string' || !title) return false;
+  return docs.has(resolve(directory, title));
 }
 
-// Share of the context in use that each group fills, from the experimental context-usage reading.
-// Those buckets are OpenCode's own estimate and add up to `estimatedTotal`, which the measured
-// prompt of the Context gauge does not match, so a row is a share of that estimate and never of the
-// model window: free space belongs to the window and is on the token line instead. `Other` is the
-// remainder, so the rows always account for the whole estimate. A group with nothing in the context
-// is left out. Returns undefined when the reading has no estimate to divide by, or when it is empty.
-export function contextBreakdown(info) {
-  const counted = bucketTokens(info);
+// The index's docs as absolute paths, resolved once for the whole reading rather than once a part:
+// a project of a few hundred docs and a session of a few hundred reads multiply.
+function knowledgePaths({ docs = [], directory, root } = {}) {
+  if (!directory || !root) return;
+  const resolved = docs.filter(doc => typeof doc === 'string' && doc).map(doc => resolve(root, doc));
+  return resolved.length ? new Set(resolved) : undefined;
+}
+
+// Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
+// bucket so the two never double-count. `/context/raw` lists them all; the bucketed reading reports
+// only the largest few items of each bucket, which cannot be matched against anything.
+function bucketTokens(raw, index) {
+  const parts = Array.isArray(raw?.parts) ? raw.parts : [];
+  const counted = parts.filter(part => Number.isFinite(part?.tokens) && part.tokens > 0);
+  // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
+  if (!counted.length) return;
+  const docs = knowledgePaths(index);
+  const tokens = new Map();
+  let total = 0;
+  for (const part of counted) {
+    const id = docs && knowledgeRead(part, index.directory, docs) ? 'knowledge' : part.category;
+    tokens.set(id, (tokens.get(id) ?? 0) + part.tokens);
+    total += part.tokens;
+  }
+  return { total, tokens };
+}
+
+// Share of the context in use that each group fills, from the experimental raw context reading. Its
+// parts are OpenCode's own estimate and add up to the estimate of the whole prompt, which the
+// last measured turn of the Context gauge does not match, so a row is a share of that estimate and never
+// of the model window: free space belongs to the window and is on the token line instead. `Other` is
+// the remainder, so the rows always account for the whole estimate. A group with nothing in the
+// context is left out. `index` is { docs, directory, root }: the project's knowledge docs, the
+// session's directory and the root the index numbered them from, counted apart from the file reads. Returns undefined when the reading holds no counted part.
+export function contextBreakdown(info, index) {
+  const counted = bucketTokens(info, index);
   if (!counted) return;
   const { total, tokens } = counted;
   const rows = [];
@@ -189,8 +227,8 @@ export function contextReader(show, read) {
 
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the
 // sidebar does not. The shares are the sidebar's, so both views divide the one estimate.
-export function contextBuckets(info) {
-  const counted = bucketTokens(info);
+export function contextBuckets(info, index) {
+  const counted = bucketTokens(info, index);
   if (!counted) return [];
   return [...counted.tokens].map(([id, value]) => ({
     id, label: bucketNames[id] ?? id, tokens: value, percent: value * 100 / counted.total,

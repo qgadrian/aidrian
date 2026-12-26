@@ -1204,14 +1204,15 @@ spend can also show the section without a session total.
 its own `Context` label instead of the section heading:
 
 ```
-Context ━━━━──────────── 23%
-System  ──────────────── 0%
-Tools   ──────────────── 3%
-MCP     ──────────────── 0%
-Skills  ━─────────────── 5%
-Memory  ──────────────── 1%
-Work    ━━━━━━━━━━━───── 68%
-Chat    ━━━━──────────── 23%
+Context   ━━━━──────────── 23%
+System    ──────────────── 0%
+Tools     ──────────────── 3%
+MCP       ──────────────── 0%
+Skills    ━─────────────── 5%
+Memory    ──────────────── 1%
+Knowledge ━─────────────── 4%
+Work      ━━━━━━━━━━────── 64%
+Chat      ━━━━──────────── 23%
 230.3K / 1M tokens · 769.7K free
 99.7% cached · TTL unknown
 ```
@@ -1219,27 +1220,61 @@ Chat    ━━━━──────────── 23%
 Each row groups OpenCode's own context buckets, in that fixed order: `System` is the model system
 prompt, identity, date and environment; `Tools` is the tool definitions; `MCP` is MCP guidance and
 server definitions; `Skills` is skill guidance and loaded skill bodies; `Memory` is the instruction
-documents the host loads, the global and project `AGENTS.md` and `CLAUDE.md`; `Work` is file reads,
-shell output and code-mode results; `Chat` is messages, thinking and subagent results; `Summary` is
-a compaction checkpoint; and `Other` is the remainder, including a bucket a later OpenCode adds, so
-the rows always account for the whole estimate. A group holding nothing in the context has no row.
+documents the host loads, the global and project `AGENTS.md` and `CLAUDE.md`; `Knowledge` is the
+project's own knowledge docs, below; `Work` is the rest of the file reads, the shell output and the
+code-mode results; `Chat` is messages, thinking and subagent results; `Summary` is a compaction
+checkpoint; and `Other` is the remainder, including a bucket a later OpenCode adds, so the rows
+always account for the whole reading. A group holding nothing in the context has no row.
 
-A project's knowledge docs are not in `Memory`. They arrive as file reads and count under `Work`,
-because the reading buckets content by how it entered the context and nothing in it marks a read as
-harness-driven. In a project whose rules live in `.aidrian/` knowledge, `Memory` therefore holds its
-`AGENTS.md` and the global `CLAUDE.md` alone, while the knowledge doc a route loaded sits in `Work`
-and the `knowledge` skill body in `Skills`.
+`Knowledge` counts the project's knowledge docs this session read, carved out of `Work` rather than
+added to it, so the rows still add up. The cockpit asks `aidrian-knowledge index` for the project's
+doc paths, beside the `binary` it was given, once per project and **Refresh cockpit**, and matches
+them against the path each file read names. `index --json` names the project root beside those paths,
+so both sides become absolute paths, the read's title against the session's directory and each doc
+against that root, and nothing is matched by its ending: a doc read from a subfolder of the project
+counts, while the same doc in a nested checkout, in a parent project, or in another tree belongs to
+that project and not to this one.
+
+A directory with no project folder has no row, and a doc added mid-session is counted from the next
+refresh. A read that could not answer, such as a missing command or a refused index, leaves the row
+out and says `Project knowledge unread` in both views, rather than passing those reads off as a
+project with no knowledge. After **Aidrian: Move session** the rows classify the whole context by the
+new project's index, since a part carries no location of its own.
+
+Only the result of a `read` or a `grep` counts, the part that carries the doc. A result that failed or
+matched nothing is counted with them: nothing in the reading says how a result ended, and only its
+title names the doc. Those are small next to the doc they name — a no-match search of an indexed doc
+measured 5 tokens against a 2,452-token row on the session above — and the alternative, counting a
+`read` alone, would drop the quarter of that row which searches of those docs put in the context.
+The call that asked for a doc carries the path and stays in `Work`, as do an edit or a write of an
+indexed doc, a `glob`, whose
+title is a pattern and whose result is a list of names, and a part whose tool the reading does not
+name, since its text need not be the doc's. A doc printed by a shell command stays there too, because
+that part is the whole command's output, and the `knowledge` skill's own body stays in `Skills`. `Memory` keeps its meaning: the
+instruction documents the host loads, never the docs a route or a search brought in.
 
 The rows divide OpenCode's own estimate of what currently fills the context and are never shares of
 the model window, so free space has no row: it is on the token line instead, which names it whenever
-the window is known. The `Context` row alone stays the measured prompt against that window, and the
-two readings differ, so the rows do not add up to it. An unknown window leaves the rows in place and
+the window is known. The `Context` row alone stays the last measured turn against that window, and the
+two readings differ, so the rows do not add up to it.
+
+They are two readings of two different things, and both differ from the bucketed reading the cockpit
+took before. The rows are an estimate of the recorded context, which the cockpit panel's heading
+says: every part recorded through the session's latest step, each at its own estimate, the newest
+reply and an interrupted turn's tail included, none of which stood in the prompt behind the gauge.
+The bucketed reading calibrated the message parts against the provider's own token deltas, which the
+raw parts are not. The gauge is the last turn the provider measured, its prompt plus that turn's
+output and reasoning. On one project session, at the same step: 119,691 tokens of recorded parts, a
+116,611 bucketed estimate, and a 99,306 measured turn. Read a row as the share of the context a
+source holds, not as an invoice. An unknown window leaves the rows in place and
 drops only the `Context` gauge, as the plain meter already drops its bar.
 
 Turn the breakdown on with `"contextDetail": true` alongside `binary`, or with **Detailed context
 breakdown** in **Aidrian: Configure cockpit**, which overrides that default in either direction.
-The rows come from OpenCode's experimental context-usage reading, taken for the session a view shows
-after each measured reply; a server that lacks or refuses it leaves the plain gauge alone. That
+The rows come from OpenCode's experimental raw context reading, which indexes every part of the
+recorded context rather than the largest few items of each bucket, so a share counts whole and a file
+read can be matched against the knowledge index. It is taken for the session a view shows after each measured
+reply, without the verbatim text; a server that lacks or refuses it leaves the plain gauge alone. That
 reading counts every stored turn and applies no revert boundary, so a staged revert withdraws the
 rows: the gauge steps back to the reply before the boundary and the rows cannot follow it. While it
 is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with the same rows and

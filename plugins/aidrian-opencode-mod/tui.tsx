@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
@@ -102,15 +103,28 @@ export default Plugin.define({
       const key = createMemo(() => contextRequestKey(usage(), {
         enabled: prefs().contextDetail, reverted: Boolean(session()?.revert),
       }))
-      const read = context.client.experimental?.session?.contextUsage
+      const read = context.client.experimental?.session?.contextRaw
       const reader = contextReader(
         (info: Parameters<typeof contextBreakdown>[0]) => setReading(() => info),
-        read && ((sessionID: string) => read({ sessionID, topItems: "1" })),
+        read && ((sessionID: string) => read({ sessionID, includePrompt: "false" })),
       )
       createEffect(() => reader.update(props.id, key(), revision()))
       onCleanup(reader.dispose)
-      const rows = createMemo(() => contextBreakdown(reading()) ?? [])
-      const buckets = createMemo(() => props.detail ? contextBuckets(reading()) : [])
+      // The project's own knowledge docs, so the reads this harness asked for are counted apart from
+      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
+      type Index = { root?: string, docs: string[], unavailable?: boolean }
+      const [docs, setDocs] = createSignal<Index>({ docs: [] })
+      const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
+      const binary = context.options.binary
+      const docsReader = contextReader(
+        (index: Index | undefined) => setDocs(() => index ?? { docs: [] }),
+        binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
+      )
+      createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
+      onCleanup(docsReader.dispose)
+      const index = createMemo(() => ({ docs: docs().docs, directory: directory(), root: docs().root }))
+      const rows = createMemo(() => contextBreakdown(reading(), index()) ?? [])
+      const buckets = createMemo(() => props.detail ? contextBuckets(reading(), index()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
       const width = createMemo(() => Math.max(...rows().map(row => row.label.length), "Context".length))
       // A share of the context needs no window, so the rows survive an unknown capacity. Only the
@@ -123,6 +137,9 @@ export default Plugin.define({
               <MeterRow label="Context" percent={total()!} width={width()} />
             </Show>
             <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
+            <Show when={rows().length && docs().unavailable && !props.detail}>
+              <text fg={context.theme.text.muted}>Project knowledge unread · counted in Work</text>
+            </Show>
             <Show when={usage()}>{value => <>
               <Show when={value().percent !== undefined && !rows().length}><Gauge percent={value().percent!} /></Show>
               <text fg={context.theme.text.muted}>{tokenLabel(value())}</text>
@@ -138,7 +155,10 @@ export default Plugin.define({
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
             <Show when={buckets().length}>
               <box flexDirection="column" marginTop={1}>
-                <text fg={context.theme.text.base}><b>Context sources</b></text>
+                <text fg={context.theme.text.base}><b>Context sources · recorded estimate</b></text>
+                <Show when={docs().unavailable}>
+                  <text fg={context.theme.text.muted}>Project knowledge unread · counted as file reads</text>
+                </Show>
                 <For each={buckets()}>{row => (
                   <box flexDirection="row">
                     <text fg={context.theme.text.base}>{`${row.label.padEnd(names())} `}</text>

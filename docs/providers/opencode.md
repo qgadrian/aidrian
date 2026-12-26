@@ -736,6 +736,21 @@ writes:
 { "plugins": ["github:<owner>/aidrian#main::path:plugins/aidrian"] }
 ```
 
+**Remove the global entry first** where one is configured, or the project entry joins it as a second entry of one
+plugin ID, the same failure the pin above leaves:
+
+```sh
+opencode plugin remove 'github:<owner>/aidrian#main::path:plugins/aidrian'
+```
+
+The two entries need not share a file. With the global configuration following `#main` and the project pinned to a
+tag, OpenCode 2.6.7 installed both copies in the cache, and `plugin list` printed two `aidrian` rows; `plugin check`
+printed the second as `(check failed)` and `plugin update` printed `Failed to check Server plugin "aidrian":
+Duplicate plugin ID: aidrian`. A session in that project loaded one of them without a word: the trace held one
+`setup` with five routes, all three hooks exited 0, and the shell's `aidrian` resolved to the global `#main` copy, so
+the project's tag pinned nothing. Checked on Linux (see
+[Install trial outside a checkout](#install-trial-outside-a-checkout)).
+
 From a checkout, to try a branch: an absolute path to the plugin folder, which must be a directory.
 
 ```jsonc
@@ -763,6 +778,23 @@ plugins it loaded. A command that loads plugins, such as `opencode models`, must
 `plugin check` and `plugin update` see a freshly added entry; against a service with no plugins loaded, `plugin list`
 prints `No plugins found` even with the entry in the configuration.
 
+A changed ref is read stale, and the stale read looks current. After `plugin remove` of one tag and `plugin add` of
+another, 2.6.7 printed the **previous** entry and its commit — the old ref in the `SOURCE` column — from
+`plugin list`, exit 0 and no warning, while `plugin check` called that commit `(current)`. Run a plugin-loading
+command after the change and read it again; that alone refreshed both, with no service restart:
+
+```sh
+opencode models
+opencode plugin list
+```
+
+A changed ref can also read as nothing at all: in one swap of the same home, `plugin list` printed `No plugins
+found`, `plugin check` `No package plugins found` and `plugin update` `No plugin updates available` while the
+configuration named a valid pinned entry whose copy was in the cache. Neither reading is the configuration; only a
+reading taken after a plugin-loading command is. A session is not stale the same way: a `--standalone` run after the
+swap loaded the newly pinned copy, with all three hooks exiting 0. Checked on Linux (see
+[Install trial outside a checkout](#install-trial-outside-a-checkout)).
+
 `plugin remove` keeps the rest of the configuration byte for byte, including unrelated keys such as `theme`, and
 reclaims no disk: OpenCode's cache keeps every installed copy, about 10 MB each, under `$XDG_CACHE_HOME/opencode/npm`
 (`~/.cache/opencode/npm`). Delete those folders by hand to reclaim the space. Managed global roles are separate;
@@ -774,8 +806,9 @@ since that script lives in the package.
 Following this section and the [README](../../README.md#opencode) from a disposable home outside any checkout of
 this repository, against the public GitHub repository, on macOS 26.7.5 with `/opt/homebrew/bin/opencode` 2.6.7 and
 Node 24.21.0, and on Linux aarch64 (Debian bookworm container, OpenCode 2.6.7 from `opencode.ai/install`, Node
-22.24.0). Each home set its own `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`; one macOS home's
-path held a space. Both hosts behaved alike on every step below.
+22.24.0). Each home set its own `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`; one home a host
+had its path hold a space. Both hosts behaved alike on every step they both ran; each bullet below names its hosts,
+and each home went afterwards.
 
 - **Fresh install.** `plugin add` with the README's `#main` specifier exited 0, wrote the specifier verbatim into
   `plugins` of the global `opencode.json`, and installed the package under
@@ -794,9 +827,36 @@ path held a space. Both hosts behaved alike on every step below.
   `hook-session-start.mjs`, `hook-bash-post.mjs` and `hook-stop.mjs` each exiting 0. In that session
   `command -v aidrian` resolved to the installed package's `bin/aidrian`, and
   `aidrian handoff route --route clear` printed `route: none`.
-- **Missing prerequisite.** With no `node` on the service's `PATH`, the trace recorded
+- **Missing prerequisite.** On both hosts, with no `node` on the service's `PATH`, the trace recorded
   `{"step":"off","status":"node"}` then `setup` with status 2, no hook ran, and the shell's `aidrian` failed with
-  `exec: node: not found`. Putting Node 22 back restored all three hooks.
+  `exec: node: not found`. Putting Node 22 back restored all three hooks. On Linux that shell call ended with
+  `Exit code: 127`, and the message named the installed `bin/aidrian` and its line 12, since `/bin/sh` is dash there.
+- **A home whose path holds a space.** On both hosts. On Linux, `HOME=/probe/home with a space`: `plugin add` exited
+  0 and named the spaced path, the package installed under `$HOME/.cache/opencode/npm/...`, a session's trace recorded
+  `setup` with five routes and all three hooks exiting 0, the shell's `aidrian` resolved inside the spaced path, and
+  `aidrian handoff route --route clear` printed `route: none`. With the home's own managed port set, `plugin list`
+  and `plugin check` also read that install as `(current)`.
+- **Alternate XDG paths.** On both hosts. With `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME` each outside `HOME`, both honoured all four: the configuration went to `$XDG_CONFIG_HOME/opencode/opencode.json`, the
+  package to `$XDG_CACHE_HOME/opencode/npm/...`, the log and repositories to `$XDG_DATA_HOME/opencode`, the service
+  locks to `$XDG_STATE_HOME/opencode/locks`, and a session's three hooks exited 0 with the shell's `aidrian` under
+  the alternate cache. Two paths ignore XDG: with `XDG_STATE_HOME` unset the locks fall back to
+  `$HOME/.local/state/opencode`, and the install always writes npm's own cache to `$HOME/.npm/_cacache`, so `HOME`
+  must be set and writable whatever the XDG variables say.
+- **Mismatched versions.** Two entries of this package disagreeing, in one file or across the global and project
+  configurations, and a changed ref read before a plugin-loading command: both above
+  ([Install](#install), [Remove the plugin](#remove-the-plugin)), checked on Linux.
+- **Two homes on one machine.** The documented managed-port collision also happens on Linux, with its own wording
+  ([Troubleshooting](#troubleshooting)).
+- **Setting a service variable.** On both hosts, and they differ: setting one while the service runs is refused on
+  Linux and silently stops the service on macOS ([Running aidrian](#running-aidrian)). With the variable set and the
+  service started again, the service's own `setup` line reached the trace file on both.
+
+What this trial does not establish: the mismatch cases ran on Linux only; whether a *stale loaded
+service* keeps serving the previous copy is unevidenced, since `plugin list` was the only reading taken before the
+refresh and a session always started from the configuration; and what the managed service's own sessions record needs
+`AIDRIAN_OPENCODE_TRACE` in the service's environment, so a managed-service run with the variable only in the
+command's environment left no trace at all and proved nothing about its hooks.
 
 Without a checkout, verify an install with these three, which need nothing from this repository:
 
@@ -1311,11 +1371,15 @@ temporary home. The loopback model and its connections close even on failure.
   source, `opencode run` with no service running uses a private server instead, as `--standalone` does, while
   `models`, `reload`, `session list`, `session delete`, and `api` start the service; `stats` and the `service`
   subcommands were not traced. A service a command starts inherits that command's whole environment.
-  For example, in the form the help of `opencode service set` gives on 2.4.0:
+  For example, in the form the help of `opencode service set` gives on 2.4.0. **Stop the service first**: on 2.6.7
+  the two hosts differ on `service set` while the service runs. On Linux it refuses, with `Error: Server process
+  <pid> is still running` and a stack trace, exit 1, and changes nothing; on macOS it writes the value, exits 0
+  silently and leaves the service stopped. Stopping first, then starting, is what both hosts do.
 
   ```sh
+  opencode service stop
   opencode service set env AIDRIAN_NODE /absolute/path/to/node
-  opencode service restart
+  opencode service start
   ```
 
 - Restart the service after changing either, so it runs with the new value: a bridge that found no Node at setup runs
@@ -2252,7 +2316,17 @@ its mode. `at` is the time, `script` a hook script's file name, `status` a word 
 `count` a number: how many calls this setup of the bridge has counted unguarded, on an `unguarded` line.
 It never writes a command, a path, a payload field, stderr, or stdout there, a value of another shape is left out, and
 a relative path writes nothing.
-Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRACE <file>`, then a service restart.
+Set it as `AIDRIAN_NODE` is set, with the service stopped: on Linux `service set` refuses while the service runs,
+with `Error: Server process <pid> is still running`, and changes nothing ([Running aidrian](#running-aidrian)):
+
+```sh
+opencode service stop
+opencode service set env AIDRIAN_OPENCODE_TRACE /absolute/path/to/trace.json
+opencode service start
+```
+
+A command that runs its own private server, `--standalone` or `opencode run` with no service, takes the variable
+from its own environment instead, and the service's copy reaches only the service's sessions.
 
 | `step` | When | `status` |
 | --- | --- | --- |
@@ -2280,8 +2354,10 @@ Set it as `AIDRIAN_NODE` is set: `opencode service set env AIDRIAN_OPENCODE_TRAC
   the [session ledger](../hooks.md#session-ledger) records.
 - `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
   already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
-  takes the same default managed port as the first. Give the second one its own, as that message says:
-  `opencode service set port <port>`, then a service restart. Checked on 2.6.7.
+  takes the same default managed port as the first. On Linux the same collision named no PID: `Managed service port
+  <port> on 127.0.0.1 is already in use by another process`, under `Error: Server process exited with code 1`. Give
+  the second home its own port, as that message says, with its service stopped:
+  `opencode service stop`, `opencode service set port <port>`, `opencode service start`. Checked on 2.6.7.
 
 What OpenCode 2.4.0 showed with the plugin folder loaded by a path entry, as `test/hosts.test.mjs` loads it, and by
 the Git entry `plugin add` wrote, with `--standalone` on every call but those that name `--server`:

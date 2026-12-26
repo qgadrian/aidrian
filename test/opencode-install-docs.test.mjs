@@ -58,6 +58,37 @@ test('removal has its own instruction, with the restart that makes it visible', 
   assert.match(remove, /plugin list/u, 'what a reader sees before the restart is not named');
 });
 
+test('the team entry warns that it joins a global entry as a second entry of one ID', () => {
+  const install = section('## Install');
+  const team = install.slice(install.indexOf('For a team'));
+  const body = team.slice(0, team.indexOf('\n### ') === -1 ? undefined : team.indexOf('\n### '));
+  assert.ok(body.startsWith('For a team'), 'the team entry instruction is missing');
+  assert.match(body, /Duplicate plugin ID/u,
+    'a project entry on top of a global one makes two entries of one plugin ID, and the failure is not named');
+  assert.ok(commands(body).some((line) => /^opencode plugin remove /u.test(line)),
+    'the team entry never removes the global entry it joins, so both entries stay');
+});
+
+test('a changed ref is read stale until a plugin-loading command runs', () => {
+  const remove = section('### Remove the plugin');
+  assert.match(remove, /\(current\)/u,
+    'a changed ref leaves the previous commit reported as `(current)`, and that stale read is not named');
+  assert.ok(commands(remove).some((line) => /^opencode models$/u.test(line)),
+    'no plugin-loading command is given for reading a changed ref');
+});
+
+test('setting a service variable stops the service first', () => {
+  for (const title of ['## Running aidrian', '## Troubleshooting']) {
+    const lines = commands(section(title)).filter((line) => /^opencode service /u.test(line));
+    const set = lines.findIndex((line) => /^opencode service set /u.test(line));
+    assert.ok(set !== -1, `${title} gives no service configuration command`);
+    assert.ok(lines.slice(0, set).some((line) => /^opencode service stop$/u.test(line)),
+      `${title} sets service configuration with the service running, which fails`);
+    assert.ok(lines.slice(set + 1).some((line) => /^opencode service (start|restart)$/u.test(line)),
+      `${title} never starts the service again after setting its configuration`);
+  }
+});
+
 test('an install can be verified without a checkout of this repository', () => {
   const trial = section('### Install trial outside a checkout');
   const lines = commands(trial);

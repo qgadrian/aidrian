@@ -615,11 +615,77 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   assert.doesNotMatch(refresh, /prefs\(\)/u);
   assert.match(source, /sessionUsage\(sessions, props\.id, providerOptions\(\), prefs\(\)\.family\)/u);
   assert.match(source, /const providers = createMemo\(\(\) => usage\(\)\.map\(row => row\.id\)/u);
-  assert.match(source, /groups\(\)\.find\(g => g\.id === row\.id\)/u);
-  assert.match(source, /const unavailable = loaded\(\) && configured && !group/u);
-  assert.match(source, /group\.usage \|\| group\.limits\.length \|\| group\.unavailable \|\| group\.age/u);
+  // What each row holds is held by behaviour in `providerGroups`. Here only the live inputs it is handed:
+  // a stale `now`, `loaded` or provider list would date nothing and name no missing reading.
+  const visible = source.slice(source.indexOf('const visibleGroups'), source.indexOf('<Show when={visibleGroups'));
+  for (const input of ['usage: usage()', 'groups: groups()', 'options: providerOptions()',
+    'providers: context.data.location.provider.list(sessions.get(props.id)?.location)',
+    'showEmpty: prefs().showEmpty', 'loaded: loaded()', 'now: now()']) {
+    assert.ok(visible.includes(input), `${input} missing from ${visible}`);
+  }
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
+  assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{`Last read \$\{age\(\)\} ago`\}/u);
+  assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} muted=\{group\.stale\}/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
+  // Nothing re-reads the account between polls, so only this clock can age a reading on screen.
+  assert.match(source, /const clock = setInterval\(\(\) => setNow\(Date\.now\(\)\), 5000\)/u);
+  assert.match(source, /return \(\) => clearInterval\(clock\)/u);
+});
+
+// Every cockpit action is reached from the keyboard alone, through the palette or `/cockpit`.
+test('one global layer carries every palette command, and one Refresh reaches every reader', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const layer = source.slice(source.indexOf('context.keymap.layer('), source.indexOf('return null'));
+  assert.match(layer, /mode: "global"/u);
+  for (const part of ['...menu.commands', 'handoffEstimate(context)', '...manual']) {
+    assert.ok(layer.includes(part), `${part} is not in the layer`);
+  }
+  assert.match(source, /const panelName = "aidrian\.cockpit"/u);
+  for (const id of ['aidrian.codex-limits', 'panelName', 'aidrian.toggle', 'aidrian.refresh']) {
+    assert.match(layer, new RegExp(`id: "?${id}"?, palette: true`, 'u'), id);
+  }
+  // The panel is also a slash command, and the sidebar stands down while it is open.
+  assert.match(layer, /title: "Aidrian: Open cockpit", slash: \{ name: "cockpit" \}, run: \(\) => \{ context\.ui\.panel\.open\(panelName\) \}/u);
+  assert.match(source, /<Show when=\{visible\(\) && context\.ui\.panel\.current\(\)\?\.name !== panelName\}>/u);
+  assert.match(layer, /title: "Aidrian: Toggle sidebar section", run: \(\) => \{ setVisible\(v => !v\) \}/u);
+  // The title names the state the keypress reaches, and the keypress stores that state.
+  assert.match(layer, /codexEnabled\(providerOptions\(\)\)\s*\? "Aidrian: Hide Codex limits" : "Aidrian: Show Codex limits"/u);
+  assert.match(layer, /state\.codex = !codexEnabled\(providerOptions\(\)\)/u);
+  // One signal, and every read in the cockpit takes it: a read that did not would leave
+  // Refresh cockpit quietly partial. Compared as a set, so a call site added or dropped is named here
+  // rather than counted — the knowledge index arrived as the fourth after this check was written.
+  // A read that never asks for the signal is invisible here: no source check decides what is a read.
+  assert.match(layer, /title: "Aidrian: Refresh cockpit", run: \(\) => \{ refresh\(n => n \+ 1\) \}/u);
+  assert.match(source, /const \[revision, refresh\] = createSignal\(0\)/u);
+  const readers = [
+    'limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())',
+    'revision()',
+    'createEffect(() => reader.update(props.id, key(), revision()))',
+    'createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))',
+    'binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),',
+  ];
+  const taken = source.split('\n').map(line => line.trim()).filter(line => line.includes('revision()'));
+  assert.ok(taken.length, 'nothing reads the refresh signal');
+  assert.deepEqual([...new Set(taken)].sort(), [...readers].sort());
+  // The bare read is the snapshot effect's, which takes it for its side effect alone.
+  assert.ok(source.includes('revision()\n        const target = localTarget('));
+});
+
+test('the guide names every palette command a person is told to press', () => {
+  const titles = new Set();
+  for (const name of ['tui.tsx', 'settings.mjs', 'handoff-estimate.mjs', 'manual-handoff.mjs']) {
+    const source = readFileSync(new URL(`../plugins/aidrian-opencode-mod/${name}`, import.meta.url), 'utf8');
+    for (const [, title] of source.matchAll(/['"](Aidrian: [^'"]+)['"]/gu)) titles.add(title);
+  }
+  for (const required of ['Aidrian: Settings', 'Aidrian: Configure cockpit', 'Aidrian: Open cockpit',
+    'Aidrian: Toggle sidebar section', 'Aidrian: Refresh cockpit', 'Aidrian: Show Codex limits',
+    'Aidrian: Hide Codex limits', 'Aidrian: Estimate handoff cost']) {
+    assert.ok(titles.has(required), `${required} is no longer a command`);
+  }
+  // The guide wraps and emphasises these titles, so compare them against its text alone.
+  const guide = readFileSync(new URL('../docs/providers/opencode.md', import.meta.url), 'utf8')
+    .replaceAll('**', '').replace(/\s+/gu, ' ');
+  for (const title of titles) assert.ok(guide.includes(title), `the guide never names ${title}`);
 });
 
 test('the selected session feeds the outer meter, its token line and its context gauge', () => {

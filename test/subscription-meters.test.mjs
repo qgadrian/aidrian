@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -168,6 +168,55 @@ test('a reading is dated once it is stale, and at once when its last window has 
 
   // A source that never answered has no windows and no age: its row says so in its own words.
   for (const empty of [[], undefined]) assert.deepEqual(readingState(empty, now), { limits: [], stale: false });
+});
+
+const at = 1700000000000;
+const live = { kind: 'five_hour', percent: 42, resetsAt: at + 60000, at: at - 1000 };
+
+function shown(limits, extra = {}) {
+  return providerGroups({
+    usage: [{ id: 'openai', tokens: 0, cost: 0.5 }],
+    groups: limits ? [{ id: 'openai', name: 'OpenAI · Codex', limits }] : [],
+    providers: [{ id: 'openai', name: 'OpenAI' }],
+    options: { codexLimits: true }, showEmpty: true, loaded: true, now: at, ...extra,
+  });
+}
+
+test('a provider row ages with its reading and never drops it, and only a silent source says it has none', () => {
+  assert.deepEqual(shown([live]), [{
+    name: 'OpenAI · Codex', usage: '$0.5000 spent', limits: [live], unavailable: false, stale: false, age: undefined,
+  }]);
+  // Each kind of expiry keeps the row: a stale reading is dated and muted, and a reading whose last
+  // window has reset is carried by the age alone, which is the whole reason the row survives the filter.
+  assert.deepEqual(shown([{ ...live, at: at - 1800000 }]), [{
+    name: 'OpenAI · Codex', usage: '$0.5000 spent', limits: [{ ...live, at: at - 1800000 }],
+    unavailable: false, stale: true, age: '30m',
+  }]);
+  const expired = { ...live, resetsAt: at };
+  assert.deepEqual(shown([expired]), [{
+    name: 'OpenAI · Codex', usage: '$0.5000 spent', limits: [], unavailable: false, stale: false, age: '0m',
+  }]);
+  assert.deepEqual(providerGroups({
+    usage: [], groups: [{ id: 'opencode-go', name: 'OpenCode Go', limits: [expired] }],
+    providers: [], options: {}, showEmpty: true, loaded: true, now: at,
+  }), [{ name: 'OpenCode Go', usage: '', limits: [], unavailable: false, stale: false, age: '0m' }]);
+  // Only a source that answered nothing at all is named, and only once its first read has finished.
+  const silent = { name: 'OpenAI', usage: '$0.5000 spent', limits: [], unavailable: true, stale: false, age: undefined };
+  assert.deepEqual(shown(null), [silent]);
+  assert.deepEqual(shown(null, { loaded: false }), [{ ...silent, unavailable: false }]);
+  assert.deepEqual(shown(null, { options: { codexLimits: false } }), [{ ...silent, unavailable: false }]);
+});
+
+test('a provider with neither spending, a window nor an age leaves the sidebar', () => {
+  const quiet = { groups: [], providers: [], options: {}, loaded: true, now: at };
+  assert.deepEqual(providerGroups({ ...quiet, usage: [{ id: 'deepseek' }], showEmpty: false }), []);
+  assert.deepEqual(providerGroups({ ...quiet, usage: [{ id: 'deepseek' }], showEmpty: true }),
+    [{ name: 'deepseek', usage: 'No session usage', limits: [], unavailable: false, stale: false, age: undefined }]);
+  // A provider discovered through its reading alone never borrows the unused-pin label.
+  assert.deepEqual(providerGroups({ ...quiet, usage: [], showEmpty: true,
+    groups: [{ id: 'opencode-go', name: 'OpenCode Go', limits: [live] }] }),
+  [{ name: 'OpenCode Go', usage: '', limits: [live], unavailable: false, stale: false, age: undefined }]);
+  assert.deepEqual(providerGroups({ ...quiet, usage: [], showEmpty: true, options: { goLimits: false } }), []);
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

@@ -125,6 +125,36 @@ export function readingState(limits, now) {
   return { limits: live, stale, age: stale || !live.length ? ageLabel(now - read) : undefined };
 }
 
+// Every provider row the sidebar shows, and what each one says. A reading ages on screen rather than
+// at the next read: the clock ticks every five seconds and nothing asks the account again until the
+// next poll, so `readingState` is applied here, on each tick. An enabled source that holds no reading
+// at all says so, because an absent measurement is not a zero; a provider with neither spending, a
+// window nor an age drops out entirely.
+export function providerGroups({ usage, groups, providers, options, showEmpty, loaded, now }) {
+  const rows = [
+    ...usage.map(row => ({ ...row, discovered: false })),
+    ...groups.filter(group => !usage.some(row => row.id === group.id))
+      .map(group => ({ id: group.id, tokens: 0, cost: 0, discovered: true })),
+  ];
+  return rows.map(row => {
+    const group = groups.find(item => item.id === row.id);
+    const { limits, stale, age } = readingState(group?.limits, now);
+    const provider = providers?.find(item => item.id === row.id);
+    const name = group ? group.name : provider?.name;
+    const configured = row.id === 'openai' && codexEnabled(options)
+      || row.id === 'anthropic' && options.shareLimits
+      || row.id === 'opencode-go' && options.goLimits !== false;
+    return {
+      name: name ?? row.id,
+      usage: usageLabel(row, showEmpty && !row.discovered),
+      limits,
+      unavailable: Boolean(loaded && configured && !group),
+      stale,
+      age,
+    };
+  }).filter(group => group.usage || group.limits.length || group.unavailable || group.age);
+}
+
 export function windowLabel(kind) {
   if (kind === 'five_hour') return '⏳ 5h';
   if (kind === 'seven_day') return '📅 7d';

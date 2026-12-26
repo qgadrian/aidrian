@@ -137,6 +137,16 @@ test('cockpit persists only saved changes and reset restores CLI options', async
   await run('reset', 'save');
   assert.deepEqual(saved, {});
   assert.equal(preferences(options, saved).ticketPrefixes, 'ENG');
+  // After the removal the next edit starts from what the CLI inherits, not from the built-in default:
+  // this provider section is off in `options`, so the one toggle has to turn it on.
+  await run('reset', 'providers', 'save');
+  assert.deepEqual(saved, { providers: true });
+  assert.equal(preferences(options, saved).providers, true);
+  saved = {};
+  await run('maximum', undefined, 'prs', 'save');
+  assert.deepEqual(saved, { prs: false }, 'an abandoned field prompt returns to the list and changes nothing');
+  await run();
+  assert.deepEqual(saved, { prs: false }, 'leaving the list with no choice saves nothing');
   assert.throws(() => parseField('ticketPrefixes', 'K'));
   for (const [key, value] of [['maximum', '11'], ['seconds', '9'], ['ticketPrefixes', 'ENG||OPS']]) {
     assert.throws(() => parseField(key, value));

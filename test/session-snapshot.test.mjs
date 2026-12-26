@@ -305,6 +305,34 @@ test('with nothing to show, the line is empty; with no project every section is 
   assert.equal(snapshotLine({ handoff: null, lessons: { open: 2, byTier: { P1: 0, P2: 2, P3: 0 } }, decisions: { provisional: 0 }, worktrees: null, audits: { untriaged: 0 } }), '');
 });
 
+test('the line names the sections that could not be read, so neither an empty section nor a clean session reads as one that refused', () => {
+  const nothing = { handoff: null, prs: null, lessons: { open: 0, byTier: { P1: 0, P2: 0, P3: 0 } }, decisions: { provisional: 0 }, worktrees: { owned: 2, mergedNotCleaned: 0 }, audits: { untriaged: 0 } };
+  assert.equal(snapshotLine({ ...nothing, errors: [] }), '', 'every section read, and none holds anything');
+  assert.equal(snapshotLine({ ...nothing, decisions: null, errors: ['decisions'] }), '⚠️ unavailable: decisions',
+    'the one section this machine`s own file feeds, refused rather than counted lower');
+  assert.equal(snapshotLine({ ...nothing, handoff: null, errors: ['handoff', 'prs', 'worktrees', 'links'] }), '⚠️ unavailable: handoff, prs, worktrees, links');
+  const every = Object.fromEntries(SECTIONS.map((name) => [name, null]));
+  assert.equal(snapshotLine({ ...every, errors: [...SECTIONS] }), '⚠️ unavailable: every section');
+  assert.equal(snapshotLine({ ...nothing, handoff: { ratio: 1.4, level: 'quiet', breakEven: null }, decisions: null, errors: ['decisions'] }),
+    '⚠️ unavailable: decisions · 1.4x', 'the refusal comes first, and what did read still shows');
+  assert.equal(snapshotLine({ handoff: { ratio: 1.4, level: 'quiet', breakEven: null } }), '1.4x', 'a caller that passes no errors at all adds no segment');
+});
+
+test('the line names the refusal for both of its shapes: the whole project`s sections, and the one section a machine file feeds', (t) => {
+  const env = setup(t);
+  assert.equal(env.run(['--line']).stdout, '\n', 'nothing to report: what a refusal must not read as');
+  writeFileSync(path.join(env.dir, '.aidrian.local.json'), '{"sources":["notes"],');
+  const partial = env.run(['--line']);
+  assert.deepEqual([partial.status, partial.stdout], [0, '⚠️ unavailable: decisions\n']);
+  assert.deepEqual(env.run([]).json.errors, ['decisions'], 'the line names what --json names');
+  rmSync(path.join(env.dir, '.aidrian.local.json'));
+  writeFileSync(path.join(env.dir, '.aidrian.json'), '{"dir":".aidrian",');
+  const whole = env.run(['--line']);
+  assert.deepEqual([whole.status, whole.stdout], [0, '⚠️ unavailable: every section\n']);
+  assert.deepEqual(env.run([]).json.errors, [...SECTIONS]);
+  assert.match(whole.stdout, CLEAN);
+});
+
 test('the command reads no stdin and no host variable: the caller passes the session', async (t) => {
   const env = setup(t);
   const child = spawn(process.execPath, [CLI, 'session', 'snapshot'], { cwd: env.dir, env: { ...env.env, CLAUDE_SESSION_ID: ID, CODEX_SESSION_ID: ID }, stdio: ['pipe', 'pipe', 'pipe'] });

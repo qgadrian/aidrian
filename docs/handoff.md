@@ -1555,7 +1555,12 @@ waits: a named pipe, or any other entry that is no regular file, at the lesson i
 that section at once, as at a cache file or the ledger of the session's folder.
 
 **The line.** `--line` prints one line of plain text, its segments that hold something joined by ` · `, or an empty
-line: the handoff, once the session made a model call (`1.4x` at `quiet`; `1.8x · handoff worth it if 60+ calls left`
+line: first the sections `errors` names, `⚠️ unavailable: decisions`, or `⚠️ unavailable: every section` when it names
+every one of them, where no name is left to lose, so a section whose read was refused never reads as one that is
+genuinely empty, and a snapshot with nothing readable never reads as a clean session with nothing to report; the names
+are the refusal's own, so a cause that reaches one section names one and a cause that reaches all of them says so.
+The sections that did read still show, after it. It is the line's form of the cockpit's `Unavailable or partial` row.
+Then the handoff, once the session made a model call (`1.4x` at `quiet`; `1.8x · handoff worth it if 60+ calls left`
 at `offer`, `due`, and `reminded`, where the number is the first whole call count above the break-even, `N`, and the
 ratio stands alone without one,
 and only the mod's band tells `offer` from the other two, by color;

@@ -328,9 +328,23 @@ LEVEL_WORDS.reminded = LEVEL_WORDS.offer;
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+// The sections `errors` names, as the line's first segment: the form the cockpit's "Unavailable or partial" row carries
+// (aidrian-opencode-mod/rows.mjs). Without it a section whose read was refused shows the same as one that is genuinely
+// empty, and a snapshot whose every section is out shows the same as a clean session with nothing to report. A cause
+// reaches a section set rather than all of them (unavailableSections), so the names are the refusal's own, and only a
+// refusal of every one of them, where no name is left to lose, is named as such. '' when nothing was refused, and for a
+// caller that passes no `errors` at all.
+const unavailableSegment = (errors) => {
+  const names = Array.isArray(errors) ? errors : [];
+  if (names.length === 0) return '';
+  return `⚠️ unavailable: ${names.length === SECTIONS.length ? 'every section' : names.join(', ')}`;
+};
+
 // The snapshot as one line of plain text for a status line: its segments that hold something, joined by ` · `, or ''.
-export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits }) {
+export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits, errors }) {
   const segments = [];
+  const unavailable = unavailableSegment(errors);
+  if (unavailable) segments.push(unavailable);
   if (handoff?.ratio > 0) {
     const worth = handoff.breakEven === null ? '' : `worth it if ${Math.floor(handoff.breakEven) + 1}+ calls left`;
     const armed = handoff.continueArmed ? ` · armed ${handoff.chain}/${handoff.maxChain}` : '';

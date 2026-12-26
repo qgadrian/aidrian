@@ -9,15 +9,17 @@ Assert the observable result: which paths changed, which operation was refused, 
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
 copies of the policy in the expected result and assertions that merely repeat the implementation.
 
-A test that holds a set compares the whole set or every matching row, never a pinned count: an unrelated
-addition on another branch breaks a count after both branches passed their checks alone.
+A test that holds a set names what must be in it, never only how many: compare it with an expectation derived from
+another source, or, where extra rows are allowed, assert each required member and that the selection is not empty.
+A pinned count breaks when another branch adds an unrelated row, after both branches passed their checks alone.
 The [child-process budgets](test-processes.md#child-process-budget) cap cost and hold no set, so they stay counts.
 
 ## Keep the evidence of a run
 
-- Keep a run's whole output in a file and filter the file, never the stream. `npm test -- <files> 2>&1 | tail -40`
-  shows the whole [run summary](contributing.md#build-and-check) but loses the failure's message and diff above it.
-- Read the command's own exit status, not the pipeline's: a failed command piped through `tail` exits 0.
+- Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the
+  failure's message and diff. `npm test -- <files> > <log> 2>&1; echo "exit $?"; tail -40 <log>` keeps both and shows
+  the [run summary](contributing.md#build-and-check).
+- Read the command's own exit status, not a pipeline's: without `pipefail`, a failed command piped through `tail` exits 0.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.
 

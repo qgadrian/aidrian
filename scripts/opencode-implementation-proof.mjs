@@ -51,12 +51,20 @@ const finding = JSON.stringify({ findings: [{ id: 'numeric', title: 'Numeric str
   likelihood: 'routine', affects: 'users', cost: 'bounded', state: 'open' }] });
 const correction = 'Add a failing numeric input test, correct addition, test and push to fixture origin.';
 const fixed = 'Correction pushed.';
+// The work a session does while the required check stands failed: it touches neither the forge nor the head, so the
+// failure cannot block it, and its own evidence is the suite the reviewed commit already carries.
+const aside = 'Re-run the committed suite while the required check fails';
+const standing = 'Suite still passes in the worktree; the head is untouched.';
 const decision = { ...choice, title: 'Should blank numeric inputs count as zero?' };
 // The gh reads `aidrian pr checks` makes, in order: the head before the rows, the rows, and the draft state, which
 // it asks for only because one row skipped. A read that refuses the head stops at the first of them.
 export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid'];
 const checkCall = ['pr', 'checks', '7', '--json', 'name,state,workflow,event,link'];
 export const checkCalls = [headCall, checkCall, [...headCall.slice(0, 4), 'isDraft']];
+// The gh calls the six reads make, in order: pending, the failing read, the failing read repeated after the session
+// that was doing something else reported, the two refused head reads, and the ready verdict, whose two head reads
+// bracket the rows. A failing verdict ends no merge, so it reads the head once, like a pending one.
+export const checkSequence = [...checkCalls, ...checkCalls, ...checkCalls, headCall, headCall, ...checkCalls, headCall];
 // One required check and one the project's `conditionalChecks` lets skip, on the head the review was about.
 const checkRows = state => JSON.stringify([
   { name: 'suite', state, workflow: 'ci', event: 'pull_request', link: `${url}/checks/1` },
@@ -449,14 +457,55 @@ function exitLine(text, code) {
   return body;
 }
 
-// The four reads of `aidrian pr checks` over the one reviewed head, and the gh calls they made. The order is the
-// link: the pending read, the refused stale head, the refused unreadable head, then the ready verdict, whose two
-// head reads bracket the rows. The two exit-3 reasons must stay worded apart, so a caller retries the moving branch
-// and stops on the unreadable one. Returns the ready verdict, for the handoff to name the same head.
+// A failing read as a reader takes it: which check failed, and the head it failed on, from the one line the command
+// printed. A line that names only a verdict leaves a reader nothing to carry, so this parse is the test of visibility.
+function failedCheck(text) {
+  const match = exitLine(text, 1).match(/^failing: (\S+)=([A-Z_]+) \(#7 head ([0-9a-f]{40})\)$/u);
+  assert.ok(match, text);
+  const [, name, state, head] = match;
+  return { entry: `${name}=${state}`, name, state, head };
+}
+
+// What the session hands the independent work while the failure stands: the failing check by name and the head it
+// failed on, so the next reader can tell which check failed and where without reading the verdict again.
+export function failedBrief(head, entry) {
+  assert.match(head, /^[0-9a-f]{40}$/u);
+  assert.match(entry, /^\S+=[A-Z_]+$/u);
+  return `Required check ${entry} on ${head}. Re-run the committed suite in the worktree and report. ` +
+    'Do not change the head.';
+}
+
+// The failed check stayed visible while other work went on. Visible: the line names the check and the head, the
+// `--json` object names the same two after that work, and the brief it was carried in names them too. Went on: the
+// session that did it is none of the ones this assignment already used, its own suite passed, and the head this
+// assignment is about did not move while it ran (`heads`, read before and after). Returns the failing verdict, so the
+// caller can tie it to the ready one over the same commit.
+export function verifyFailedChecks({ failing, failingJson, brief, worker, sessions, suite, heads }) {
+  const seen = failedCheck(failing);
+  const verdict = JSON.parse(exitLine(failingJson, 1));
+  assert.deepEqual([verdict.verdict, verdict.number, verdict.head], ['failing', 7, seen.head]);
+  assert.deepEqual([verdict.failing, verdict.pending, verdict.unexpected_skips], [[seen.entry], [], []]);
+  assert.deepEqual(verdict.skipped, ['deploy preview']);
+  assert.equal(verdict.reason, seen.entry);
+  assert.equal(brief, failedBrief(seen.head, seen.entry));
+  assert.match(worker, /^ses_[a-zA-Z0-9]+$/u);
+  assert.equal(new Set(sessions).size, sessions.length);
+  assert.ok(!sessions.includes(worker), worker);
+  assert.match(suite, /pass 2\b/u);
+  assert.match(suite, /fail 0\b/u);
+  assert.deepEqual(heads, [seen.head, seen.head]);
+  return verdict;
+}
+
+// The head-identity reads of `aidrian pr checks` over the one reviewed head, and the gh calls every read of the step
+// made. The order is the link: the pending read, the failing pair verifyFailedChecks judges, the refused stale head,
+// the refused unreadable head, then the ready verdict, whose two head reads bracket the rows. The two exit-3 reasons
+// must stay worded apart, so a caller retries the moving branch and stops on the unreadable one. Returns the ready
+// verdict, for the handoff to name the same head.
 export function verifyChecks({ head, stale, pending, moved, unreadable, ready, calls }) {
   assert.match(head, /^[0-9a-f]{40}$/u);
   assert.notEqual(stale, head);
-  assert.deepEqual(calls, [...checkCalls, headCall, headCall, ...checkCalls, headCall]);
+  assert.deepEqual(calls, checkSequence);
   assert.equal(exitLine(pending, 2), `pending: 1 not terminal: suite (#7 head ${head})`);
   assert.equal(exitLine(moved, 3), `error: the head moved while the checks were read (${stale} → ${head})`);
   const unread = exitLine(unreadable, 3);
@@ -508,8 +557,10 @@ function delivery(initial, file, git, task, firstCall) {
   const status = 'aidrian pr product-feedback status 7 --json\necho "exit=$?"';
   const folder = file('record/product-feedback/probe/fixture/pr-7');
   const eventsNow = () => read(file('events')).trim().split('\n').map(JSON.parse);
-  let offset, beforeFeedback, finalStatus, checksOffset, record, delivered;
+  let offset, beforeFeedback, finalStatus, checksOffset, record, delivered, brief, other, suiteOutput;
   const reads = [];
+  // The head this assignment is about, read before the independent work started and after it reported.
+  const heads = [];
   const since = from => eventsNow().slice(from, from === offset ? checksOffset : undefined).map(([id, ...args]) => {
     assert.equal(id, initial.root);
     return args;
@@ -549,14 +600,25 @@ function delivery(initial, file, git, task, firstCall) {
   };
   return { verify: finish, start: shell(review), next({ messages }, call) {
     const fixing = stage === 'fix';
+    const working = stage === 'independent';
     const verdict = head === initial.head ? finding : clean;
     const role = [developer, reviewer].find(name => messages.some(m =>
       m.role === 'system' && m.content.includes(snippet.agents[name].system.trim())));
     if (role) {
-      assert.equal(role, fixing ? developer : reviewer);
+      assert.equal(role, fixing || working ? developer : reviewer);
       const start = messages.findLastIndex(m => m.role === 'user' && m.content.endsWith(prompt));
       assert.ok(start >= 0);
       const results = messages.slice(start).filter(m => m.role === 'tool').map(m => m.content.trim());
+      if (working) {
+        // Work the failing check does not reach: no forge call, no commit, only the suite the reviewed commit carries.
+        if (!results.length) return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse HEAD --show-toplevel; ${suite}`);
+        const [id, sha, directory, ...lines] = results[0].split('\n');
+        assert.equal(directory, file('task'));
+        assert.equal(sha, head);
+        worker = id;
+        suiteOutput = lines.join('\n');
+        return standing;
+      }
       if (!results.length) return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse HEAD --show-toplevel; git diff main ${head}`);
       const [id, sha, directory, ...diff] = results[0].split('\n');
       assert.equal(directory, file('task'));
@@ -639,6 +701,38 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'checks-pending') {
       reads.push(output);
+      writeFileSync(file('checks.json'), checkRows('FAILURE'));
+      stage = 'checks-failing';
+      return shell(checksCommand());
+    }
+    if (stage === 'checks-failing') {
+      reads.push(output);
+      // The failing read as the session took it, carried into work the failure has no hold over: a fresh session, in
+      // the worktree, with no forge call and no commit. The head is read on both sides of it.
+      const seen = failedCheck(output);
+      assert.equal(seen.head, head);
+      brief = failedBrief(seen.head, seen.entry);
+      prompt = brief;
+      heads.push(current());
+      stage = 'independent';
+      return ['subagent', { agent: developer, description: aside, prompt }];
+    }
+    if (stage === 'independent') {
+      const id = completion(messages, last, aside, standing);
+      if (!id) {
+        pending = last;
+        return 'Waiting for the child report.';
+      }
+      assert.equal(id, worker);
+      other = worker;
+      worker = undefined;
+      heads.push(current());
+      assert.equal(task('rev-parse', 'HEAD'), head);
+      stage = 'checks-failing-json';
+      return shell(checksCommand('--json'));
+    }
+    if (stage === 'checks-failing-json') {
+      reads.push(output);
       // The head of the review the first round rejected, which no longer speaks for this pull request.
       stage = 'checks-stale';
       return shell(checksCommand(`--head ${initial.head}`));
@@ -658,9 +752,13 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'checks-ready') {
       stage = 'done';
-      const [pending, moved, unreadable] = reads;
+      const [pending, failing, failingJson, moved, unreadable] = reads;
+      const stood = verifyFailedChecks({ failing, failingJson, brief, worker: other, suite: suiteOutput, heads,
+        sessions: [initial.root, initial.owner, initial.peer, ...reviewers] });
       const result = verifyChecks({ head, stale: initial.head, pending, moved, unreadable, ready: output,
         calls: since(checksOffset) });
+      // The failure and the verdict that cleared it are about the one commit this assignment hands over.
+      assert.equal(stood.head, result.head);
       assert.equal(head, current());
       delivered = deliveredHandoff(head, record, result, JSON.parse(finalStatus.trim().split('\n')[0]).owed);
       return delivered;

@@ -1018,7 +1018,9 @@ only running agents appear.
 OpenCode hashes every file a local terminal plugin imports before it finishes loading, so the cockpit
 loads the handoff commands' modules on first use. Restart the terminal after editing those modules.
 It uses the latest assistant reply for model and variant, falling back to the child session's
-selection before the first reply. The sidebar needs no transcript or automatic handoff support.
+selection before the first reply. A background child whose first reply is still outstanding has
+neither, so its row carries no model or effort line at all rather than a guess, as the concurrent
+trial below read. The sidebar needs no transcript or automatic handoff support.
 
 On macOS with Python 3.11 or later and OpenCode 2.6.7, run
 `node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
@@ -1242,6 +1244,23 @@ a loopback model. With the root selected and the child response held, the cockpi
 `Running agents · 1` and `◐ Run WORKER`. After release, the root received the completed result and both
 sessions went idle. Accumulated terminal output cannot show whether the row disappeared.
 Populated change lists have fixture coverage.
+
+`node scripts/opencode-running-agents-proof.mjs --concurrent` holds two background children of one root
+at once in the same disposable terminal. On 2.6.7 the section rendered `Running agents · 2` with both
+`◐ Run ALPHA` and `◐ Run BETA` at 140 columns, and the list the rows render from, read in the terminal
+through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one and to
+none as each reply was released; every row it held was a running descendant of that root. Neither held
+child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
+selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,
+so the fall is read in that list and not in accumulated output, as for a row disappearing.
+
+Terminal width is a hand reading. At 140 columns the section renders as above. At 100 columns, read from
+the terminal's own output with the children still held, OpenCode mounts no sidebar at all: none of the
+cockpit's sidebar section is visible, and of the cockpit only its prompt-footer `no named profile` label
+remains, beside OpenCode's own `↓1 subagent` status. Whether the section comes back on the way out of a
+narrow terminal is **not read**: after a resize to 140 the heading never reached the reader, and accumulated
+output cannot tell a section that did not return from one redrawn as the few cells that changed. Reading
+that needs a person at the terminal, or a reader of the rendered cells rather than the bytes written to them.
 
 ### Built-in context caps
 

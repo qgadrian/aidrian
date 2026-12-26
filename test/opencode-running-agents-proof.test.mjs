@@ -6,7 +6,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { withHome } from '../scripts/opencode-attended-proof.mjs';
-import { terminal, verify } from '../scripts/opencode-running-agents-proof.mjs';
+import { concurrentTerminal, terminal, verify, verifyConcurrent } from '../scripts/opencode-running-agents-proof.mjs';
+
+const agent = (title, extra = {}) => ({ title, status: 'running', owned: true,
+  model: 'localprobe/probe', variant: null, ...extra });
+const alpha = agent('Run ALPHA');
+const beta = agent('Run BETA');
+
+test('the agent list must rise to both children and then fall one at a time to none', () => {
+  const states = [[], [alpha], [alpha, beta], [beta], []];
+  assert.deepEqual(verifyConcurrent(states), [['Run ALPHA', 'localprobe/probe', null], ['Run BETA', 'localprobe/probe', null]]);
+  for (const broken of [
+    [[], [alpha], [beta], []], // never held both
+    [[], [alpha, beta], [beta], [alpha, beta], []], // rose again after falling
+    [[], [alpha, beta], [beta]], // the rows never disappeared
+    [[], [alpha, beta], [beta], [], [beta]], // a row returned after the list emptied
+    [[], [alpha, beta], [alpha, beta], [beta], []], // stalled at both instead of falling by one
+    [[], [alpha, agent('Run BETA', { owned: false })], [beta], []], // a row outside this root's family
+    [[], [alpha, agent('Run BETA', { status: 'idle' })], [beta], []], // a row that was not running
+    [[], [alpha, agent('Run GAMMA')], [beta], []], // an unexpected child title
+    [[], [alpha, beta], [alpha], []], // the released child stayed and the held one left
+  ]) assert.throws(() => verifyConcurrent(broken), assert.AssertionError);
+});
 
 test('requires the held child, completed delivery and both final idle events', () => {
   const root = { role: 'ROOT', sessionID: 'root' };
@@ -44,6 +65,30 @@ test('only the exact cockpit heading and marked child title release the child',
         if (rendered) assert.equal(result.status, 0, result.stderr);
         else assert.match(result.stderr, /TimeoutError/u);
         assert.equal(existsSync(join(dir, 'rendered')), rendered, row);
+      });
+    }
+  });
+
+test('only the exact two-agent heading with both child titles releases the first child',
+  { skip: process.platform !== 'darwin' }, async t => {
+    // process-proof: this build of python3 must sit the forked terminal at the driver's own window size.
+    if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0)
+      return t.skip('Requires python3 with termios.tcsetwinsize');
+    for (const [row, released] of [
+      ['Running agents · 2 ◐ Run ALPHA ◐ Run BETA', true],
+      ['Running agents · 2 ◐ Run ALPHA', false],
+      ['Running agents · 20 ◐ Run ALPHA ◐ Run BETA', false],
+      ['Agents · 2 ◐ Run ALPHA ◐ Run BETA', false],
+      ['Running agents · 2 Run ALPHA ◐ Run BETA', false],
+    ]) {
+      await withHome(tmpdir(), async dir => {
+        // process-proof: only a pseudo-terminal reader decides which markers it accepted before the release.
+        const result = spawnSync('python3', ['-c', concurrentTerminal, '1', 'python3', '-c',
+          `import time; print("CockpitTrial ${row} CockpitIdle", flush=True); time.sleep(3)`],
+        { cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
+        if (released) assert.equal(result.status, 0, result.stderr);
+        else assert.match(result.stderr, /TimeoutError/u);
+        assert.equal(existsSync(join(dir, 'release-ALPHA')), released, row);
       });
     }
   });

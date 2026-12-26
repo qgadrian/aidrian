@@ -24,7 +24,7 @@ import { commandConfig } from './config.mjs';
 import { decodeScalar, frontmatter } from './frontmatter.mjs';
 import { isDirectory, isFile, isObject, readJson } from './fs.mjs';
 import { runGit } from './git.mjs';
-import { projectFolders } from './hosts/index.mjs';
+import { projectAgentFolders, projectFolders } from './hosts/index.mjs';
 import { checkBudgets, loadKnowledge } from './knowledge.mjs';
 import { lintPersonas } from './personas.mjs';
 import { projectAt } from './project.mjs';
@@ -81,7 +81,7 @@ export const commands = {
       const at = (rel) => path.join(project.root, rel);
       const runs = {
         skills: () => lintSkills(dirs.length ? dirs : projectFolders('skills').map(at), config.skills),
-        agents: () => lintAgents(dirs.length ? dirs : projectFolders('agents').map(at), config.skills),
+        agents: () => lintAgents(dirs.length ? dirs : projectAgentFolders().map(({ folder, models }) => ({ dir: at(folder), models })), config.skills),
         paths: () => lintPaths(project.root, values.staged),
         budget: () => checkBudgets(project.root, buckets, config.knowledge.budgets),
         terms: () => lintTerms(project, config, values.staged, values.rule ?? null),
@@ -169,24 +169,41 @@ export function lintSkills(dirs, { descriptionChars, listingBytes }) {
   return { problems, warnings, summary: `${count} skills, ${bytes} of ${listingBytes} listing bytes` };
 }
 
-export function lintAgents(dirs, { descriptionChars }) {
+// `folders` is a folder path, which is held to the declared agent vocabulary, or { dir, models }, a folder with the
+// model vocabulary its own host declares (lib/hosts/index.mjs projectAgentFolders). A folder whose host takes free text
+// for a model declares `model: null`, and then only the description limit and the amend asks apply: that host takes a
+// role's ID from the file name, so a definition there carries no `name`, and its models are `provider/model`, which
+// this vocabulary does not hold. Judging one host's folder by another's would make a false problem of every definition
+// a sync writes there.
+export function lintAgents(folders, { descriptionChars }) {
   const problems = [];
   let count = 0;
-  for (const dir of dirs.filter(isDirectory)) {
+  for (const { dir, named } of folders.map(folderOf).filter(({ dir }) => isDirectory(dir))) {
     for (const name of readdirSync(dir).filter((file) => file.endsWith('.md')).sort()) {
       const file = path.join(dir, name);
       count += 1;
-      const meta = frontmatter(readFileSync(file, 'utf8'));
+      const text = readFileSync(file, 'utf8');
+      const meta = frontmatter(text);
       if (checkDescription(meta, file, descriptionChars, problems) === null) continue;
-      if (meta.name !== name.slice(0, -3)) problems.push(`${file}: name must be "${name.slice(0, -3)}", the file name`);
-      if (meta.model !== undefined && !MODELS.has(meta.model) && !/^claude-[a-z0-9.-]+$/.test(meta.model)) {
-        problems.push(`${file}: model "${meta.model}" is not one of ${[...MODELS].join(', ')}, or a claude-* model id`);
-      }
-      if (meta.effort !== undefined && !EFFORTS.has(meta.effort)) problems.push(`${file}: effort "${meta.effort}" is not one of ${[...EFFORTS].join(', ')}`);
-      problems.push(...amendAsks(file, readFileSync(file, 'utf8')));
+      if (named) problems.push(...agentFields(meta, file, name));
+      problems.push(...amendAsks(file, text));
     }
   }
   return { problems, summary: `${count} agents` };
+}
+
+// A folder to lint and whether its host names the models and efforts a definition there may ask for.
+const folderOf = (each) => (typeof each === 'string' ? { dir: each, named: true } : { dir: each.dir, named: Array.isArray(each.models?.model) });
+
+// The problems of the fields only a host with a declared vocabulary has: the name, the model and the effort.
+function agentFields(meta, file, name) {
+  const problems = [];
+  if (meta.name !== name.slice(0, -3)) problems.push(`${file}: name must be "${name.slice(0, -3)}", the file name`);
+  if (meta.model !== undefined && !MODELS.has(meta.model) && !/^claude-[a-z0-9.-]+$/.test(meta.model)) {
+    problems.push(`${file}: model "${meta.model}" is not one of ${[...MODELS].join(', ')}, or a claude-* model id`);
+  }
+  if (meta.effort !== undefined && !EFFORTS.has(meta.effort)) problems.push(`${file}: effort "${meta.effort}" is not one of ${[...EFFORTS].join(', ')}`);
+  return problems;
 }
 
 export function lintPaths(root, staged = false) {

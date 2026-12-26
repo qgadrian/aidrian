@@ -282,7 +282,7 @@ export default {
   // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
   // (lib/handoff-guard.mjs hostServiceDenial).
   localService: { ports: [49374] },
-  projectFolders: {},
+  projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
   // into the next session there, either config file can name plugins, and 2.4.0 loads skills from the `skills` folder of
   // `.agents` (its opencode.config.compatibility plugin), held whole (lib/unattended-write.mjs).

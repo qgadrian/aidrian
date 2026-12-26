@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
+import { projectAgentFolders } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { amendAsks, decodeScalar, frontmatter, lintAgents, lintPaths, lintSkills } from '../plugins/aidrian/lib/lint.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -181,6 +182,28 @@ test('agents: name is the file name, and the model and effort are known', (t) =>
   ]);
 });
 
+// A host that takes free text for a model, as OpenCode does, declares `model: null`, and a definition in its folder
+// carries no `name`: that host takes the role's ID from the file name. Holding it to another host's vocabulary would
+// make a false problem of every definition `aidrian agents sync --opencode` writes there.
+test('agents: a folder is judged by the vocabulary its own host declares', (t) => {
+  const dir = tempDir(t);
+  const text = '---\ndescription: Reviews a change.\nmodel: anthropic/claude-opus-5\neffort: thorough\n---\n\nBody.\n';
+  writeFileSync(path.join(dir, 'local-reviewer.md'), text);
+  const free = projectAgentFolders().find(({ models }) => models.model === null);
+  assert.ok(free, 'a host that takes free text for a model');
+  assert.deepEqual(lintAgents([{ dir, models: free.models }], LIMITS).problems, []);
+  const named = lintAgents([{ dir, models: { model: ['opus'], effort: ['high'] } }], LIMITS).problems
+    .map((problem) => problem.replace(`${dir}/`, '').split(': ')[0]);
+  assert.deepEqual(named, ['local-reviewer.md', 'local-reviewer.md', 'local-reviewer.md']);
+  // The description limit and the amend asks apply to either, since neither is a host's vocabulary.
+  const over = tempDir(t);
+  writeFileSync(path.join(over, 'wide.md'), `---\ndescription: ${'d'.repeat(161)}\n---\n\nThen amend the commit.\n`);
+  const problems = lintAgents([{ dir: over, models: free.models }], LIMITS).problems.map((problem) => problem.replace(`${over}/`, ''));
+  assert.deepEqual(problems, [`wide.md: description is 161 characters; the limit is ${LIMITS.descriptionChars}`]);
+  writeFileSync(path.join(over, 'wide.md'), '---\ndescription: Fine.\n---\n\nThen amend the commit.\n');
+  assert.match(lintAgents([{ dir: over, models: free.models }], LIMITS).problems[0], /asks for `git commit --amend`/);
+});
+
 test('frontmatter reads top-level keys only', () => {
   assert.deepEqual(frontmatter('---\nname: x\ntools:\n  - Read\ndescription: d\n---\n'), { descriptionContinues: false, name: 'x', tools: '', description: 'd' });
   assert.equal(frontmatter('# no frontmatter'), null);
@@ -336,6 +359,26 @@ test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad 
     'review: flow focused: invariant empty has focus "Refund cap", which starts no top-level block of #never-double-book',
     '',
   ].join('\n'));
+});
+
+// A flow that requires a project agent finds it in any folder a host reads, now that the OpenCode adapter declares
+// one: a project whose roles are registered for OpenCode alone still satisfies the requirement.
+test('aidrian lint review finds an agent defined only in the OpenCode project folder', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-agent-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  spawnSync('git', ['init', '-q', dir]);
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  mkdirSync(path.join(dir, 'src'), { recursive: true });
+  writeFileSync(path.join(dir, 'src/a.js'), '');
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, review: { flows: {
+    booking: { files: ['src/**'], require: ['agent:local-reviewer'] },
+  } } }));
+  spawnSync('git', ['-C', dir, 'add', '-A']);
+  const run = () => spawnSync(CLI, ['lint', 'review', '--project', dir], { encoding: 'utf8' });
+  assert.match(run().stderr, /requires agent local-reviewer, which is not in \.claude\/agents or \.opencode\/agents or the plugin/);
+  mkdirSync(path.join(dir, '.opencode/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.opencode/agents/local-reviewer.md'), '---\ndescription: "Reviews."\nmode: subagent\n---\n\nReview.\n');
+  assert.doesNotMatch(run().stderr, /requires agent/);
 });
 
 test('aidrian lint review reports a git that cannot start, or a folder git does not track, instead of throwing', (t) => {

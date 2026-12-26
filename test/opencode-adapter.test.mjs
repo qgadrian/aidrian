@@ -16,8 +16,8 @@ import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { GUARD_CLAIM_VAR, GUARD_SETUP_VAR, hostGuardReceipt, INSTALL_BASE, MERGE_GUARD_SCRIPTS, noteGuardFiring } from '../plugins/aidrian/lib/guard-receipt.mjs';
 import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
-import opencode, { NO_SESSION } from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, projectAgentFolders, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import opencode, { NO_SESSION, PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { laterPlugins, sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { readings, unwrapped } from '../plugins/aidrian/lib/package-runner.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
@@ -42,7 +42,13 @@ test('OpenCode is registered last, with the bridge delivery', () => {
   assert.deepEqual(opencode.modelPrices.rows.map((row) => row.match), ['openai/gpt-5.5', 'openai/gpt-6.3-astra']);
   assert.deepEqual(opencode.identityVars, ['OPENCODE_SESSION_ID']);
   assert.deepEqual(opencode.detectVars, ['OPENCODE', 'OPENCODE_SESSION_ID']);
-  assert.deepEqual(opencode.projectFolders, {});
+  // The folder a project's own OpenCode roles live in, which `aidrian agents sync --opencode` generates into and the
+  // lint and the review check read: the one constant, declared here.
+  assert.deepEqual(opencode.projectFolders, { agents: '.opencode/agents' });
+  assert.equal(opencode.projectFolders.agents, PROJECT_AGENT_FOLDER);
+  assert.deepEqual(projectAgentFolders().filter(({ host }) => host === opencode.id), [{ host: 'opencode', folder: PROJECT_AGENT_FOLDER, models: opencode.modelChoices }]);
+  // Claude Code names its models, so a definition in its folder is held to them; OpenCode takes free text.
+  assert.deepEqual(projectAgentFolders().map(({ folder, models }) => [folder, Array.isArray(models.model)]), [['.claude/agents', true], ['.opencode/agents', false]]);
   assert.deepEqual(opencode.mainCheckoutPaths, { folders: [], settings: [] });
 });
 

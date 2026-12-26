@@ -275,8 +275,10 @@ packaged `aidrian-code-reviewer` description word for word, exports it to projec
 packaged role as a managed global Markdown file. One root then dispatched both names in turn. On OpenCode 2.6.7
 each dispatch opened its own child session under that root and reached the role it named: the project role's
 exported prompt arrived whole in its child and the packaged prompt in the other, and neither child carried the
-other's prompt. The probe names the role on each dispatch, so this records the host's resolution of a name
-while a rival definition covers the same task, not a model choosing between two descriptions.
+other's prompt. The two definitions sat in different layers, the project role in project JSON and the packaged
+role in global Markdown, and neither layer shadowed or renamed the other: both stayed dispatchable by their own
+IDs within one session. The probe names the role on each dispatch, so this records the host's resolution of a
+name while a rival definition covers the same task, not a model choosing between two descriptions.
 Its verifier throws when a dispatch reaches the rival role, reaches no exported role, carries both prompts,
 shares one child session, runs on the root itself, or names only one role, and the covering test mutates a
 correct record set each of those ways.

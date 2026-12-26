@@ -4236,6 +4236,17 @@ replaced description is still not observed as rendered.
   the base to that head before supplying one choice for the parent to record locally.
   The installed command reports it unanswered on that head.
   The parent names the head and outstanding decision and leaves the draft blocked.
+  It then reads the checks of that same head four times with the installed `aidrian pr checks 7`, against a
+  fixture `gh` reporting one required check and one the project's `conditionalChecks` lets skip: `pending`
+  while the required check runs (exit 2); a refusal for `--head` at the head the first round rejected
+  (`the head moved while the checks were read`, exit 3); a refusal when the head read itself fails
+  (`the head could not be read`, exit 3, worded apart from the first so a caller retries only the moving
+  branch); and `ready` once the required check succeeds (exit 0). Each line names `#7` and the 40-character
+  head. The ready read asks gh for the head, the rows, the draft state — only because a row skipped — and the
+  head again. The final report names that one commit three times: the round-two review receipt, the recorded
+  feedback item and the check verdict all answered for it, and it is the commit origin's `fixture` ref holds.
+  Nothing merges, and nothing clears the one input this host cannot supply: the recorded product choice stays
+  `owed`, and `status` prints the `--by human` answer command the report hands to the Human beside the commit.
   No product-manager judgment, readiness or merge is demonstrated.
 - `node scripts/opencode-agent-registration-proof.mjs` registered the generated explorer via
   `ctx.agent.transform` in a disposable plugin on 2.6.4. The child received the generated instructions

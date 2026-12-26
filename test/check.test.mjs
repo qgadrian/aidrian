@@ -195,23 +195,25 @@ test('check passes on a config without tracker, and names the key of each tracke
   assert.doesNotMatch((await check({ github: { autoMerge: { includeGuardedPaths: true } } })).stderr, /includePolicyFiles/u, 'off, no warning');
 });
 
-test('check notes what the two check lists permit while github.conditionalChecks is empty, and passes', async (t) => {
+test('check says what the two check lists permit while github.conditionalChecks is empty, as a warning once the team allows auto-merge', async (t) => {
   const dir = exampleRepo(t);
   const check = async (github) => {
     writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...(github && { github }) }));
     return run(['check'], dir);
   };
-  const skip = (entries) => new RegExp(`^note: github\\.conditionalChecks is empty while github\\.requiredChecks has ${entries}, so any check those entries do not name may report SKIPPED or NEUTRAL and a head with it still reads ready; name the checks a path filter may turn off in github\\.conditionalChecks, and every other skip is an unexpected skip that fails$`, 'mu');
-  const open = await check({ requiredChecks: ['Check', 'Tests'] });
-  // The shape is intended and the project is not misconfigured, so it is a note and the check still passes.
-  assert.deepEqual([open.status, skip('2 entries').test(open.stderr)], [0, true], open.stderr);
-  const line = open.stderr.split('\n').find((each) => each.includes('conditionalChecks'));
-  assert.doesNotMatch(line, /warning|cover|complete|sufficient/u, 'it says what the lists permit, never that the entries cover what runs');
-  assert.match((await check({ requiredChecks: ['Check'] })).stderr, skip('1 entry'));
-  assert.doesNotMatch((await check({ requiredChecks: ['Check'], conditionalChecks: ['docs'] })).stderr, /conditionalChecks/u, 'one entry closes the skip');
+  const skip = (prefix, entries) => new RegExp(`^${prefix}: github\\.conditionalChecks is empty while github\\.requiredChecks has ${entries}, so any check those entries do not name may report SKIPPED or NEUTRAL and a head with it still reads ready; name the checks a path filter may turn off in github\\.conditionalChecks, and every other skip is an unexpected skip that fails$`, 'mu');
+  // With auto-merge allowed nothing reads the skipped names before the merge, so the line is something to fix.
+  const merging = await check({ requiredChecks: ['Check', 'Tests'], autoMerge: { allow: true } });
+  assert.deepEqual([merging.status, skip('warning', '2 entries').test(merging.stderr)], [0, true], merging.stderr);
+  const line = merging.stderr.split('\n').find((each) => each.includes('conditionalChecks'));
+  assert.doesNotMatch(line, /cover|complete|sufficient/u, 'it says what the lists permit, never that the entries cover what runs');
+  // With auto-merge off a person reads the skipped names `aidrian pr checks` prints, so the same fact is information.
+  assert.match((await check({ requiredChecks: ['Check'] })).stderr, skip('note', '1 entry'));
+  assert.match((await check({ requiredChecks: ['Check'], autoMerge: { allow: false } })).stderr, skip('note', '1 entry'));
+  assert.doesNotMatch((await check({ requiredChecks: ['Check'], conditionalChecks: ['docs'], autoMerge: { allow: true } })).stderr, /conditionalChecks/u, 'one entry closes the skip');
   // A project that configures no requiredChecks at all is the empty-list case the project run's auto-merge check
   // already refuses by itself, so this says nothing about it, and nor does an empty list written out.
-  for (const github of [null, { autoMerge: { allow: true } }, { requiredChecks: [] }]) {
+  for (const github of [null, { autoMerge: { allow: true } }, { requiredChecks: [], autoMerge: { allow: true } }]) {
     const quiet = await check(github);
     assert.deepEqual([quiet.status, quiet.stderr], [0, ''], JSON.stringify(github));
   }

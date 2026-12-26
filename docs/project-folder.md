@@ -78,14 +78,15 @@ It writes nothing at all when a symlink would take a write outside the project, 
 - `.aidrian.json`, when present: valid JSON, no key but `dir`, and `dir` inside the project.
 - `config.json`: the version first, then every key and value. With `github.autoMerge.allow` true and `review.visual`
   unset, a screen file git tracks is a warning, not a failure: [Auto-merge](config.md#auto-merge).
-  While `github.requiredChecks` has entries and `github.conditionalChecks` is empty, check prints a `note:` line that
-  any check those entries do not name may report `SKIPPED` or `NEUTRAL` and a head with it still reads ready, and names
-  `github.conditionalChecks` as the setting that changes it. It is a note and not a warning, beside the machine's
-  auto-merge consent below: that shape is documented and intended, so the project is not misconfigured, and only the
-  silence was the problem. It states what those two lists permit, from the configuration alone: it reads no workflow
-  file and no check a forge reported, so it never says whether the entries cover the checks that run
-  ([Limits](config.md#limits)). A project that configures no `github.requiredChecks` at all gets no such line; that one
-  is the project run preflight's own auto-merge blocker, which names the empty list
+  While `github.requiredChecks` has entries and `github.conditionalChecks` is empty, check says that any check those
+  entries do not name may report `SKIPPED` or `NEUTRAL` and a head with it still reads ready, and names
+  `github.conditionalChecks` as the setting that changes it. With `github.autoMerge.allow` true it is a `warning:`,
+  since nothing reads the skipped names before such a merge and the verdict alone decides; otherwise it is a `note:`,
+  since `aidrian pr checks` prints every skipped name for the person who merges. Either way the check does not fail.
+  It states what those two lists permit, from the configuration alone: it reads no workflow file and no check a forge
+  reported, so it never says whether the entries cover the checks that run ([Limits](config.md#limits)).
+  A project that configures no `github.requiredChecks` at all gets no such line; that one is the project run
+  preflight's own auto-merge blocker, which names the empty list
   ([Auto-merge and CI](project-run-setup.md#auto-merge-and-ci)).
 - Every knowledge index, as [knowledge.md](knowledge.md#checks) describes.
 - `.aidrian.local.json`, when present: every source, as [Local knowledge sources](#local-knowledge-sources) describes,

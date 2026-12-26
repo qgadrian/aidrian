@@ -1461,10 +1461,12 @@ themselves alone:
 | --- | --- | --- |
 | Cockpit **Session tokens** (`meter.mjs` `sessionTokenLabel`) | `Session.Info.tokens`, through `usage` (`profile-outcomes.mjs`) | One session's own replies, cumulative; no descendants |
 | **Profile outcomes** tokens and cost (`profile-outcomes.mjs` `describe`) | The same `usage`, on the same counters | One root or one direct child, per named profile |
-| Cockpit **Provider usage** (`subscriptions.mjs` `accumulate`) | The same `usage`, per loaded reply | Loaded replies before each revert boundary, the family in family mode |
+| Cockpit **Provider usage** (`subscriptions.mjs` `accumulate`) | The same `usage`, per loaded reply | Loaded replies before each revert boundary, the family in family mode; the row shows what the session spent at that provider and no token count |
 | Cockpit **Context** meter (`meter.mjs` `contextUsage`) | The message list's last measured reply | One turn: prompt plus output and reasoning, matching OpenCode's own meter |
+| Cockpit **Context breakdown** rows (`meter.mjs` `contextBreakdown`) | OpenCode's experimental context-usage reading for the session a view shows | Shares of that reading's own estimate of the context in use, never of the model window; every stored turn, with no revert boundary |
 | **Aidrian: Estimate handoff cost** (`handoff-estimate.mjs`) | `GET …/message`, projected by `opencode-transcript.mjs`, then `aggregateUsage` and `sessionUsage` | One idle root; the readers `aidrian report` and the Stop hook use on a host with transcripts |
-| `aidrian report sessions` | The dispatch log's `session` rows | Nothing on this host |
+| `aidrian report sessions` | The dispatch log's `session` rows | No OpenCode session writes one, and the view names the host rather than counting its sessions as none |
+| `aidrian report agents` | The dispatch log's `stop` rows, from `child_token_total` with [session guards](#optional-session-guards) on | One child session's cumulative tokens, the only durable record of them; tokens only, no price implied |
 
 What must agree, and is pinned by a test: the three readers of `Session.Info` are one function, `usage`, and it keeps
 the shapes the host distinguishes. The host gives three cases, and tells only two of them apart:
@@ -1495,6 +1497,28 @@ What does not agree, by design, and is not a defect:
   and a break-even from the defaults; the line says `Defaults` for that reason.
 - `$X spent` and `$Y subagents` come from the host's own `sessions.cost`, a fourth source, and include reverted turns
   that `Session tokens` and the Context meter leave out.
+- **Session tokens** counts compaction summaries in its total; the handoff estimate's token counts exclude them, and
+  child sessions with them. A session that has compacted therefore shows a larger cockpit total than the estimate's
+  counts, by the summaries' tokens, and neither figure is the other's corrected version: the cockpit answers what this
+  session has used, the estimate what resuming it would cost.
+
+**What nothing here measures.** A root session's cost, a child session's cost, and a session's usage after a fork, a revert
+or an applied profile have no source of truth on this host, and each surface says so rather than showing a figure.
+No reader of these counters holds a price table, so nothing here prices a root's own replies, and every dollar amount the
+cockpit shows is the host's own reported cost passed through. `child_token_total` is a token count that prices nothing, so
+`aidrian report --json` returns `cost_usd: null` for a run measured by it alone, never `0`, and a per-child cost derived
+from that count would be invented. `Session tokens` hides its line on a fork or an active revert, provider usage stops at
+each revert boundary, and the breakdown's reading applies no boundary at all, so no surface reports what a resumed, forked
+or reverted session has used, and adding two of these figures counts the same replies twice instead of totalling a session.
+<!-- aidrian:decision id=opencode-usage-reconciliation status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=1292 -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="**What nothing here measures.** A root session's cost, a child session's cost, and a session's usage after a fork, a revert\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="or an applied profile have no source of truth on this host, and each surface says so rather than showing a figure.\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="No reader of these counters holds a price table, so nothing here prices a root's own replies, and every dollar amount the\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="cockpit shows is the host's own reported cost passed through. `child_token_total` is a token count that prices nothing, so\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="`aidrian report --json` returns `cost_usd: null` for a run measured by it alone, never `0`, and a per-child cost derived\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="from that count would be invented. `Session tokens` hides its line on a fork or an active revert, provider usage stops at\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="each revert boundary, and the breakdown's reading applies no boundary at all, so no surface reports what a resumed, forked\n" -->
+<!-- aidrian:decision-new id=opencode-usage-reconciliation text="or reverted session has used, and adding two of these figures counts the same replies twice instead of totalling a session." -->
 
 ## Update
 

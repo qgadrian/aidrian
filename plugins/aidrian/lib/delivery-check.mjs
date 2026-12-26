@@ -58,13 +58,14 @@ export function checkDelivery(input, project, places = {}) {
   const since = handoffSince(input);
   if (!claims.length) return { claims, missing: [], unwritten, rejected, since };
   const missing = missingPaths(claims, cwd, { roots: () => deliveryRoots(project, cwd), touched: () => touchedFiles(input) });
-  // A claim that exists nowhere and has the file name of a handoff the session may not write, or of a marked dispatch file
-  // not named for this agent, is neither missing nor a claim. The name alone decides, since a report spells the path in
-  // many ways. An agent with no file tool or shell cannot write the second, and the hook cannot tell whose file it is, so
+  // A claim that exists nowhere and ends in the folder and file name, `dispatch/<name>`, of a handoff the session may not
+  // write, or of a marked dispatch file not named for this agent, is neither missing nor a claim. That end decides, since
+  // a report spells the rest of the path in many ways. An agent with no file tool or shell cannot write the second, and the hook cannot tell whose file it is, so
   // it never does. One that exists is a claim like any other. Accepted: an agent that claims such a file and did not
   // write it is let end.
-  const notOwed = new Set([...refused, ...unnamed].map((file) => path.basename(file)));
-  const kept = missing.filter((claim) => !notOwed.has(path.basename(claim)));
+  const end = (file) => file.split('/').slice(-2).join('/');
+  const notOwed = new Set([...refused, ...unnamed].map(end));
+  const kept = missing.filter((claim) => !notOwed.has(end(claim)));
   return { claims: claims.filter((claim) => !missing.includes(claim) || kept.includes(claim)), missing: kept, unwritten, rejected, since };
 }
 

@@ -632,6 +632,13 @@ test('a marked handoff file not named for the agent is never written, nor sent b
   assert.equal(sent.status, 2);
   assert.ok(sent.stderr.includes(at('unmarked.json')) && !sent.stderr.includes(at(names[1])), sent.stderr);
 
+  // So does a missing file of the marked one's name in another folder.
+  for (const elsewhere of [`artifacts/${names[1]}`, path.join(dir, 'artifacts', names[1])]) {
+    const collided = await stop('elsewhere', [names[1]], elsewhere);
+    assert.equal(collided.status, 2, elsewhere);
+    assert.ok(collided.stderr.includes(elsewhere), collided.stderr);
+  }
+
   // The file named for the agent is filled beside one that is not, even one whose name is too long for any file.
   for (const [id, other] of [['beside', names[1]], ['overlong', `${'x'.repeat(300)}.json`]]) {
     const own = `feat-1-${id}-product-manager.json`;

@@ -2441,8 +2441,8 @@ or with it and one more word, such as `<state>/dispatch/feat-12-S1-code-reviewer
 for `code-reviewer`. A branch name that holds the agent's name does not make another agent's file its own.
 A marked file in that folder with any other name, such as `<state>/dispatch/closure-ruling.json` or one that ends with another
 agent's name, is never owed and never written by the hook, which cannot tell whose file it is. While it does not exist, a report
-that names it, by any path that ends in its file name, neither sends the agent back nor files a lesson, and the stop row does not
-list it. The hook creates no file to fall back on, so a dispatcher the host does not hand the agent's last message to has no report. Once it exists it counts as delivered like any other path. The trade-off: an agent that
+that names it, by any path that ends in `dispatch/` and its file name, neither sends the agent back nor files a lesson, and the stop row
+does not list it. Once it exists it counts as delivered like any other path. The trade-off: an agent that
 says it wrote such a file and did not is not sent back for it. A missing path the brief did not mark still is.
 When a file named for the agent does not exist, the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
 when no text follows it, else its last message. A report that is a JSON object, alone or as its one fenced block, is

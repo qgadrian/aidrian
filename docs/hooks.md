@@ -1156,9 +1156,12 @@ gate, the paths gate, or `fromProjects`.
   What the reader compares is the identifier, the plugin's own version, the installed copy the record names, and both
   digests, re-hashed from that copy's `scripts/` at the read. The host's version is evidence and not a check: it is
   written so whoever reads a record knows which host wrote it, and no reader compares it with the host now running.
-- `live` is the only state that permits anything. `stale` is a record of this setup outside the window; `foreign` a
-  record this setup does not back, and its cause says which of four — no identifier in the asking process, another
-  setup's, another installed copy or plugin version, or a guard script whose bytes changed; `absent` no record, or one
+- `live` is the only state that permits anything: a judged call in the last ten minutes, and never one dated ahead of
+  the reader's own clock, so the window has one edge rather than two. `stale` is a record of this setup outside it;
+  `foreign` a record this setup does not back, and its cause says which of four — no identifier in the asking process,
+  another setup's, another installed copy or plugin version, or a guard script whose bytes changed. The first of those
+  is read before the record, so a process carrying no identifier is told that whatever it would have met on disk, and
+  the common case of an install that routes no guard costs no file read; `absent` no record, or one
   whose claim does not name both scripts; `unreadable` a record this reader refuses, which says nothing about the
   guards and is never to be worded as guards being off. None of the four may ever be exempted.
 - It is a discipline boundary and not a security one: a host service and its shell tool run as one uid, so nothing

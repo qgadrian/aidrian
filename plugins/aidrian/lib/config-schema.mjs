@@ -40,7 +40,7 @@ export const TRACKER_SHORT_KEYS = ['provider', 'servers', 'workspaceInput', 'rea
 export const SERVER_NAME = /^(?!.*__)[\w-]+$/u;
 // The keys of each group of `tracker`. Unlike a group of SCHEMA, one of these is set whole or not at all (checkTracker).
 export const TRACKER_GROUPS = {
-  workspace: { expect: 'text', field: 'text' },
+  workspace: { expect: 'text', field: 'fieldPaths' },
   team: { key: 'teamKey', values: 'someTexts', createFields: 'someTexts', keyFields: 'someTexts' },
   project: { values: 'someTexts', field: 'text' },
 };

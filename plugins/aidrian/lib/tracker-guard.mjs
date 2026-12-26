@@ -18,13 +18,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 // The value of `field` in a tool's `tool_response`, or null when it gives none, which is an unreadable read. `host` says
 // where its shape holds that value (lib/hosts/): its adapter lists the objects, the most direct first, and the first that
 // has the field answers. An unknown host, or none given, tries every adapter's way.
+// `field` is one field name, a path through nested objects written `a.b.c`, or a list of those, for a tracker whose reads
+// report the workspace in different places: a connection that answers a whole workspace holds it in a field of its own,
+// and one that answers the current user holds it under that user's organization. A path reaches only where it points, so
+// a field of its last name alone never meets it, and a read that stops short of text reports nothing.
+// Each object is tried against every path before the next object, so the most direct object still wins over its blocks,
+// as lib/hosts/response.mjs gives them. Within one object the first path that holds text wins, so a broad path before a
+// specific one shadows it: a list runs most specific first.
 export function readTrackerValue(response, field, host = UNKNOWN_HOST) {
-  for (const held of host.toolResponse(response)) {
-    const value = text(held[field]);
-    if (value !== null) return value;
+  const paths = (Array.isArray(field) ? field : [field]).filter((each) => typeof each === 'string');
+  for (const object of host.toolResponse(response)) {
+    for (const route of paths) {
+      const value = text(atPath(object, route));
+      if (value !== null) return value;
+    }
   }
   return null;
 }
+
+// What `route`, a field name or `a.b.c`, names in `object`, or undefined where it leaves one.
+const atPath = (object, route) => route.split('.').reduce((held, key) => (held !== null && typeof held === 'object' ? held[key] : undefined), object);
 
 const text = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
 
@@ -70,24 +83,30 @@ export const keyServer = (name) => serverPrefix(UNKNOWN_HOST.toolName(name));
 
 // The refusal of a write on `server` with no read to count. Only one that a listed read clears is routine: the two cases no
 // read clears, which config-merge.mjs `checkTracker` reports, are a key to correct, and repeat until someone does.
-function noReadRefusal(readTools, server, human, host) {
+function noReadRefusal(readTools, server, human, host, field) {
   const why = 'this session has not read the connected workspace';
   if (server === null) return refused(why, `tracker.writeTools names this tool with no server, so no read can clear it. Ask ${human} to correct that entry, and do not edit the key`);
   const reads = readTools.filter((name) => keyServer(name) === server).map((name) => host.nativeToolName(UNKNOWN_HOST.toolName(name)));
   if (reads.length === 0) return refused(why, `Ask ${human} to add a read tool on this server to tracker.readTools, and do not edit the key`);
-  return { ...refused(why, `Call ${reads.join(' or ')}, then write again`), routine: true };
+  // The field is named because a read that chooses the fields it answers with reports no workspace until it is asked for
+  // this one, and then nothing the agent does next can clear the rule.
+  return { ...refused(why, `Call ${reads.join(' or ')} so it reports ${fieldNames(field)}, then write again`), routine: true };
 }
+
+// The field or fields a read must report, for a refusal that asks for one.
+const fieldNames = (field) => (Array.isArray(field) ? field.join(' or ') : field);
 
 function workspaceRefusal({ workspace, readTools }, tool, record, human, skipMissingRecord, host) {
   if (!workspace) return null;
   const server = serverPrefix(tool);
   if (server === null || serverPrefix(record?.tool) !== server) {
     if (skipMissingRecord) return null;
-    return noReadRefusal(readTools, server, human, host);
+    return noReadRefusal(readTools, server, human, host, workspace.field);
   }
   const value = record.unreadable === true ? null : text(record.value);
   if (value === null) {
-    return refused(`the read returned no ${workspace.field} (${record.tool})`, `Ask ${human} to fix the tracker connection or the key tracker.workspace.field`);
+    const named = fieldNames(workspace.field);
+    return refused(`the read returned no ${named} (${record.tool})`, `Call ${host.nativeToolName(UNKNOWN_HOST.toolName(record.tool))} again so it reports ${named}, or ask ${human} to fix the tracker connection or the key tracker.workspace.field`);
   }
   if (withoutTrailingSlash(value) === withoutTrailingSlash(workspace.expect)) return null;
   return refused(`the connected workspace is ${JSON.stringify(value)}, and tracker.workspace.expect is ${JSON.stringify(workspace.expect)}`, `Ask ${human} whether tracker.workspace.expect is wrong or the wrong workspace is connected, and do not edit the key`);
@@ -261,8 +280,8 @@ export function trackerOfTool(tool, tracker, trackers = TRACKERS, mcpServers = {
 }
 
 // Whether `short`, a tool's name after its server, is a read by its name to a role the run rule holds: a read verb with
-// no write verb after it (strictReadName), the adapter's own read tool, or one of its `readVerbs`.
-const readByName = (adapter, short) => strictReadName(short) || (adapter?.readTool !== undefined && namesCall(adapter.readTool, short)) || (adapter?.readVerbs ?? []).some((pattern) => namesCall(pattern, short));
+// no write verb after it (strictReadName), one of the adapter's own workspace reads, or one of its `readVerbs`.
+const readByName = (adapter, short) => strictReadName(short) || [...(adapter?.readTools ?? []), ...(adapter?.readVerbs ?? [])].some((pattern) => namesCall(pattern, short));
 
 // Whether the MCP tool `tool` says by its name that it only reads (strictReadName), whatever its server: what a hook lets
 // a held session call when it cannot finish judging the call (scripts/hook-tracker-pre.mjs).

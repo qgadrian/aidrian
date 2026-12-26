@@ -74,7 +74,7 @@ test('Linear defaults select both direct tools and record the synthetic workspac
   const tracker = expandTracker(linear.tracker, trackerById(linear.tracker.provider));
   assert.ok(tracker.readTools.includes(proof.record.tool));
   assert.ok(tracker.writeTools.includes('mcp__linear__save*'));
-  assert.equal(tracker.workspace.field, 'url');
+  assert.deepEqual(tracker.workspace.field, ['user.organization.url', 'url']);
   assert.equal(JSON.parse(linear.workspace).url, value);
   const results = proof.results.with(1, { ...proof.results[1], content: linear.workspace });
   const retry = { ...proof, results, record: { ...proof.record, value } };

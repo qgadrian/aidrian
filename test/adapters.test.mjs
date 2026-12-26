@@ -637,8 +637,10 @@ for (const tracker of [...TRACKERS, fakeTracker, fakePerCall]) {
   test(`tracker ${tracker.id} declares every field of an adapter`, () => {
     for (const field of ['id', 'name']) assert.ok(typeof tracker[field] === 'string' && tracker[field] !== '', field);
     if (tracker.workspaceInput === undefined) {
-      assert.ok(typeof tracker.readTool === 'string' && !tracker.readTool.includes('*'), 'a read tool is an exact name');
-      assert.ok(typeof tracker.workspaceField === 'string', 'and it reports the workspace in this field');
+      assert.ok(tracker.readTools.length > 0, 'a tracker with no read of its own names one here');
+      for (const read of tracker.readTools) assert.ok(typeof read === 'string' && !read.includes('*'), `a read tool is an exact name: ${read}`);
+      const fields = Array.isArray(tracker.workspaceField) ? tracker.workspaceField : [tracker.workspaceField];
+      assert.equal(fields.length > 0 && fields.every((field) => typeof field === 'string' && field !== ''), true, 'and the reads report the workspace in these fields');
     } else {
       assert.ok(typeof tracker.workspaceInput === 'string', 'each call names its workspace in this field');
     }
@@ -1015,7 +1017,9 @@ for (const host of HOSTS.filter((each) => delivers(each, 'hook-tracker-pre.mjs')
 
     const first = run('hook-tracker-pre.mjs', pre);
     assert.equal(first.status, 2, 'no read yet');
-    assert.ok(first.stderr.includes(`Call ${native.read}, then write again`), `the refusal names the read as the model sees it: ${first.stderr}`);
+    // The refusal names every read on the write's server, and the field each must report, so a read that chooses its own
+    // fields is called so it reports the workspace.
+    assert.ok(first.stderr.includes(`Call ${native.read}`) && first.stderr.includes('so it reports'), `the refusal names the read as the model sees it: ${first.stderr}`);
 
     assert.equal(run('hook-tracker-post.mjs', post).status, 0);
     assert.equal(run('hook-tracker-pre.mjs', pre).status, 0, 'the read clears the write');
@@ -1076,8 +1080,15 @@ for (const host of HOSTS) {
         assert.equal(update.status, enabled ? 2 : 0, `${call.tool_name} with the tracker ${enabled ? 'on' : 'off'}`);
         if (enabled) assert.match(update.stderr, /has not read the connected workspace/u, call.tool_name);
       }
+      // A label merge is a write, so with the tracker on it asks for the workspace read first, and with it off nothing says a word.
+      for (const tool of ['MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels']) {
+        for (const call of LINEAR_CALLS[host.id](tool)) {
+          const merge = await run(call, {});
+          assert.equal(merge.status, enabled ? 2 : 0, `${call.tool_name} with the tracker ${enabled ? 'on' : 'off'}`);
+          if (enabled) assert.match(merge.stderr, /has not read the connected workspace/u, call.tool_name);
+        }
+      }
       for (const [tool, input] of [
-        ['MergeIssueLabels', {}], ['MergeProjectLabels', {}], ['MergeInitiativeLabels', {}],
         ['ManagePullRequestAutopilot', { action: 'status' }], ['ManagePullRequestAutopilot', { action: 'disengage' }],
         ...['engage', 'updateScopes'].flatMap((action) => [['checks'], ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers']].map((scopes) => ['ManagePullRequestAutopilot', { action, scopes }])),
       ]) {
@@ -1086,6 +1097,64 @@ for (const host of HOSTS) {
     }
   });
 }
+
+// One tool per verb of the 151 a live Linear connection that names its tools in PascalCase offers (#1276), classed from
+// its own input schema: `write` changes the workspace, `read` only reports. Every host spelling of each name is judged,
+// since a Codex app connector lowercases them and runs their words together.
+const LINEAR_LIVE = {
+  write: [
+    'AddTeamMember', 'BulkAddTeamMember', 'BulkUpdateIssue', 'CreateIssue', 'DeleteComment', 'EditComment', 'PinDocument',
+    'PostComment', 'PrepareFileUpload', 'PromptCodingSession', 'RemoveTeamMember', 'RerunPullRequestReview', 'ResolveComment',
+    'RestoreIssue', 'RetireIssueLabel', 'RetryPullRequestCheck', 'RunAutomation', 'SaveReviewCriterion', 'SetReminder',
+    'ShareDocument', 'StopCodingSession', 'SubmitPullRequestReview', 'UpdateIssue', 'UpsertProjectUpdateDraft',
+    // Each deletes the source label and moves every item carrying it to the target: no code merge, but a bulk write.
+    'MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels',
+  ],
+  read: [
+    'AggregateProjects', 'CheckTriageResponsibility', 'DescribeEntityTypes', 'ExtractImages', 'GetCurrentUser', 'ListIssues',
+    'QueryIssueActivity', 'ReadFile', 'RetrieveEntities', 'SearchEntities', 'SuggestDocumentProperties', 'SuggestIconProperties',
+    'SuggestIssueProperties', 'SuggestProjectProperties', 'ViewImage',
+  ],
+};
+
+test('every verb of Linear`s live tool list is classed: each write is judged in every spelling, and no read is', () => {
+  const linear = TRACKERS.find((each) => each.id === 'linear');
+  const key = expandTracker({ enabled: true, workspace: { expect: 'https://linear.app/acme' }, team: { key: 'NOTES', values: ['Notes'] } }, linear);
+  const settings = { tracker: { ...key, project: null }, names: { human: 'the Human', ai: null } };
+  const spellings = (name) => [name, name.toLowerCase()];
+  for (const name of LINEAR_LIVE.write) {
+    for (const spelled of spellings(name)) {
+      const tool = `mcp__linear__${spelled}`;
+      assert.match(judgeTrackerWrite(settings, tool, {}, null).match, /has not read the connected workspace/u, tool);
+    }
+  }
+  for (const name of LINEAR_LIVE.read) {
+    for (const spelled of spellings(name)) {
+      assert.equal(judgeTrackerWrite(settings, `mcp__linear__${spelled}`, {}, null), null, `mcp__linear__${spelled} is judged as a write`);
+    }
+    // A read asks for no lesson under the name its connection sends. The first-word check cannot see the verb in a name
+    // whose words a host ran together, since nothing tells `getcurrentuser` from `getaway`, so a read listed by name is
+    // covered in every spelling and the rest leave a lesson on such a host: noise, never a write that passes unjudged.
+    assert.equal(unlistedTool(settings.tracker, `mcp__linear__${name}`), false, `mcp__linear__${name} asks for a lesson`);
+  }
+  // A code merge is the one live write the workspace rule asks no read for: the merge rule refuses it to every session
+  // ahead of this one, whatever `tracker.enabled` says.
+  for (const name of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
+    const tool = `mcp__linear__${name}`;
+    assert.equal(judgeTrackerWrite(settings, tool, {}, null), null, tool);
+    assert.equal(unlistedTool(settings.tracker, tool), true, tool);
+  }
+});
+
+test('Linear`s reads are tools its live connection offers, and no write pattern covers one', () => {
+  const linear = TRACKERS.find((each) => each.id === 'linear');
+  assert.ok(linear.readTools.includes('GetCurrentUser'), 'the live list has no get_workspace, so the adapter must name a tool it does offer');
+  assert.ok(linear.readTools.includes('get_workspace'), 'and the recorded connections of Claude Code and Codex do offer get_workspace');
+  const key = expandTracker({ enabled: true, workspace: { expect: 'https://linear.app/acme' }, team: { key: 'NOTES', values: ['Notes'] } }, linear);
+  for (const read of key.readTools) assert.ok(!key.writeTools.some((pattern) => nameMatches(pattern, read)), read);
+  assert.deepEqual(key.workspace.field, linear.workspaceField, 'the key carries the paths the reads report the workspace at');
+  assert.deepEqual(linear.workspaceField, ['user.organization.url', 'url'], 'most specific first, so no broad path shadows another');
+});
 
 test('a Claude Code Monitor call that runs a shell command reads as the standard Bash, with its own name kept', () => {
   const claude = HOSTS.find((host) => host.id === 'claude-code');

@@ -1,0 +1,31 @@
+// The project's knowledge docs, for the sidebar's Knowledge row. Asking the plugin's own command
+// keeps one reader of the index format, including a project's local sources and a folder its
+// `.aidrian.json` moved, which reading the index files here would have to repeat.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { dirname, join } from 'node:path';
+
+const run = promisify(execFile);
+
+// Each doc's path as `aidrian-knowledge index` prints it: the first tab-separated column of a line,
+// relative to the project root. A directory with no project folder exits nonzero, which the caller
+// reads as no knowledge rather than as a failure.
+export async function knowledgePaths(binary, directory, exec = run) {
+  const command = join(dirname(binary), 'aidrian-knowledge');
+  const { stdout } = await exec(command, ['index', '--project', directory], { cwd: directory, timeout: 10000 });
+  const paths = stdout.split('\n').map(line => line.split('\t')[0].trim()).filter(Boolean);
+  return [...new Set(paths)];
+}
+
+// One read per project and refresh, since the index changes only when the project does.
+// SHORTCUT: a doc added during a session is missed until the next **Refresh cockpit**, which is in
+// the key. Watching the index would cost a watcher per directory for a row that moves by a few hundred
+// tokens; a reader who just wrote a doc can refresh.
+const reads = new Map();
+
+export function knowledgeDocs(binary, directory, revision, read = knowledgePaths) {
+  if (!binary || !directory) return Promise.resolve([]);
+  const key = `${revision}\n${binary}\n${directory}`;
+  if (!reads.has(key)) reads.set(key, read(binary, directory).catch(() => []));
+  return reads.get(key);
+}

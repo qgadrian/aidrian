@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
@@ -102,15 +103,26 @@ export default Plugin.define({
       const key = createMemo(() => contextRequestKey(usage(), {
         enabled: prefs().contextDetail, reverted: Boolean(session()?.revert),
       }))
-      const read = context.client.experimental?.session?.contextUsage
+      const read = context.client.experimental?.session?.contextRaw
       const reader = contextReader(
         (info: Parameters<typeof contextBreakdown>[0]) => setReading(() => info),
-        read && ((sessionID: string) => read({ sessionID, topItems: "1" })),
+        read && ((sessionID: string) => read({ sessionID, includePrompt: "false" })),
       )
       createEffect(() => reader.update(props.id, key(), revision()))
       onCleanup(reader.dispose)
-      const rows = createMemo(() => contextBreakdown(reading()) ?? [])
-      const buckets = createMemo(() => props.detail ? contextBuckets(reading()) : [])
+      // The project's own knowledge docs, so the reads this harness asked for are counted apart from
+      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
+      const [docs, setDocs] = createSignal<string[]>([])
+      const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
+      const binary = context.options.binary
+      const docsReader = contextReader(
+        (paths: string[] | undefined) => setDocs(() => paths ?? []),
+        binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
+      )
+      createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
+      onCleanup(docsReader.dispose)
+      const rows = createMemo(() => contextBreakdown(reading(), docs()) ?? [])
+      const buckets = createMemo(() => props.detail ? contextBuckets(reading(), docs()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
       const width = createMemo(() => Math.max(...rows().map(row => row.label.length), "Context".length))
       // A share of the context needs no window, so the rows survive an unknown capacity. Only the

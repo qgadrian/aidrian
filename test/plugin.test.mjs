@@ -1936,12 +1936,17 @@ function markdownFiles(dir) {
 test('every agent that returns findings asks for cites, the written rule a finding breaks, and keeps violated_rule a label', () => {
   // The disposition table reads `cites` alone: a lens label in violated_rule, such as the critic's `simpler`, is no citation.
   const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
-  for (const rel of ['agents-src/review/code-reviewer.md', 'agents-src/review/critic.md', 'agents-src/review/security-engineer.md', 'agents-src/build/backend-developer.md', 'agents-src/build/frontend-developer.md']) {
+  for (const rel of ['agents-src/review/code-reviewer.md', 'agents-src/review/critic.md', 'agents-src/review/security-engineer.md', 'agents-src/build/backend-developer.md', 'agents-src/build/frontend-developer.md', 'agents-src/product-design/product-manager.md']) {
     const text = read(rel);
     assert.match(text, /`violated_rule`, `cites`|`cites` the written project rule/u, `${rel} lists cites beside violated_rule`);
     assert.match(text, /`<doc>#<section>`/u, `${rel} says how cites names the rule`);
   }
   assert.doesNotMatch(read('agents-src/review/critic.md'), /`violated_rule` names the project doc/u, 'the critic names a doc in cites, not in violated_rule');
+  // `doc_ref` is a name nothing writes a reader for: lib/review/findings.mjs reads `cites`, so an agent asking for it
+  // costs every cited finding the fix_now the disposition table owes it.
+  for (const file of markdownFiles(path.join(PLUGIN, 'agents-src'))) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /doc_ref/u, `${path.relative(PLUGIN, file)} names cites, not doc_ref`);
+  }
   assert.match(read('skills/knowledge/references/handoff.md'), /`violated_rule` \(the rule or lens the finding names, a label no table reads\), `cites`/u);
 });
 

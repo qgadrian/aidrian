@@ -93,30 +93,71 @@ export function contextUsage(messages, models, boundary) {
   }
 }
 
-// The sources the detailed Context rows name, each from OpenCode's own context buckets.
-// `harness` is every instruction document a host loads for the session: the global and project
-// `AGENTS.md` and `CLAUDE.md`, and whatever a project adds through `instructions`, such as its
-// knowledge docs. Skills and MCP cover their guidance and definitions.
-const detailSources = [
-  { label: 'Skills', buckets: ['skills'] },
-  { label: 'MCP', buckets: ['mcp'] },
-  { label: 'Harness', buckets: ['agents_global', 'agents_local'] },
+// The sidebar's rows, each a group of OpenCode's own context buckets, in a fixed order that runs
+// from what every session starts with to what this one put there. `Memory` is the instruction
+// documents a host loads, the global and project `AGENTS.md` and `CLAUDE.md`. A project's knowledge
+// docs are not among them: they arrive as file reads and count under `Work`, since the reading
+// buckets content by how it entered the context and nothing in it marks a read as harness-driven.
+const detailGroups = [
+  ['System', ['baseline']],
+  ['Tools', ['cm_catalog']],
+  ['MCP', ['mcp']],
+  ['Skills', ['skills']],
+  ['Memory', ['agents_global', 'agents_local']],
+  ['Work', ['files', 'shell', 'codemode']],
+  ['Chat', ['chat', 'reasoning', 'agents']],
+  ['Summary', ['compaction']],
 ];
 
-// Share of the context in use that each source fills, from the experimental context-usage reading.
-// Those buckets are OpenCode's own estimate and add up to `estimatedTotal`, which the measured
-// prompt of the Context gauge does not match, so a row is a share of that estimate and never of the
-// model window. A source with nothing in the context is left out. Returns undefined when the
-// reading has no estimate to divide by, or when every source is empty.
-export function contextBreakdown(info) {
+// What the cockpit calls each bucket on its own. An id with no name here is shown as it comes, so a
+// bucket a later OpenCode adds still appears, and still counts in the sidebar's `Other` row.
+const bucketNames = {
+  baseline: 'System prompt', cm_catalog: 'Tool definitions', mcp: 'MCP guidance', skills: 'Skills',
+  agents_global: 'Global memory', agents_local: 'Project memory', files: 'File reads',
+  shell: 'Shell output', codemode: 'Code mode', chat: 'Messages', reasoning: 'Thinking',
+  agents: 'Subagents', compaction: 'Compaction summary', notices: 'Notices', media: 'Media',
+};
+
+function bucketTokens(info) {
   const total = info?.estimatedTotal;
   if (!Number.isFinite(total) || total <= 0) return;
-  const tokens = new Map((info.buckets ?? []).map(bucket => [bucket.id, bucket.tokens]));
-  const rows = detailSources.map(({ label, buckets }) => {
-    const sum = buckets.reduce((count, id) => count + (tokens.get(id) ?? 0), 0);
-    return { label, tokens: sum, percent: sum * 100 / total };
-  }).filter(row => row.tokens > 0);
+  const counted = (info.buckets ?? []).filter(bucket => Number.isFinite(bucket?.tokens) && bucket.tokens > 0);
+  // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
+  if (!counted.length) return;
+  return { total, tokens: new Map(counted.map(bucket => [bucket.id, bucket.tokens])) };
+}
+
+// Share of the context in use that each group fills, from the experimental context-usage reading.
+// Those buckets are OpenCode's own estimate and add up to `estimatedTotal`, which the measured
+// prompt of the Context gauge does not match, so a row is a share of that estimate and never of the
+// model window: free space belongs to the window and is on the token line instead. `Other` is the
+// remainder, so the rows always account for the whole estimate. A group with nothing in the context
+// is left out. Returns undefined when the reading has no estimate to divide by, or when it is empty.
+export function contextBreakdown(info) {
+  const counted = bucketTokens(info);
+  if (!counted) return;
+  const { total, tokens } = counted;
+  const rows = [];
+  let named = 0;
+  for (const [label, ids] of detailGroups) {
+    const sum = ids.reduce((count, id) => count + (tokens.get(id) ?? 0), 0);
+    named += sum;
+    if (sum > 0) rows.push({ label, tokens: sum, percent: sum * 100 / total });
+  }
+  const other = total - named;
+  if (other > 0) rows.push({ label: 'Other', tokens: other, percent: other * 100 / total });
   return rows.length ? rows : undefined;
+}
+
+// Every bucket the reading names, largest first, for the cockpit panel, which has the room the
+// sidebar does not. The shares are the sidebar's, so both views divide the one estimate.
+export function contextBuckets(info) {
+  const counted = bucketTokens(info);
+  if (!counted) return [];
+  return [...counted.tokens].map(([id, value]) => ({
+    id, label: bucketNames[id] ?? id, tokens: value, percent: value * 100 / counted.total,
+    text: `${compact.format(value)} · ${Math.round(value * 100 / counted.total)}%`,
+  })).sort((left, right) => right.tokens - left.tokens);
 }
 
 export function meter(percent, thresholds = [20, 40, 70]) {
@@ -140,9 +181,12 @@ export function meterVisible(context, sessionTokens, cost) {
 // match and not the cause, since nothing in the catalog says which window a cap plugin actually rewrote.
 // It also names the figure that matched whenever that is not the capacity on display: an OpenAI cap matches on
 // `limit.input`, which the row never shows, so the badge carries it and the capacity stays as it is.
+// It also names the room left in that window, the one figure the gauges leave out: every share the
+// breakdown shows divides the context in use, so free space has no row there.
 export function tokenLabel({ tokens, capacity, capMatch }) {
   const total = capacity ? ` / ${compact.format(capacity)}` : '';
   const which = capMatch?.input ? `${compact.format(capMatch.input)} input ` : '';
   const cap = capacity && capMatch ? ` · matches OpenCode's ${which}cap` : '';
-  return `${compact.format(tokens)}${total} tokens${cap}`;
+  const free = capacity > tokens ? ` · ${compact.format(capacity - tokens)} free` : '';
+  return `${compact.format(tokens)}${total} tokens${free}${cap}`;
 }

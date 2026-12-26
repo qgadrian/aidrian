@@ -1155,24 +1155,45 @@ spend can also show the section without a session total.
 its own `Context` label instead of the section heading:
 
 ```
-Context ━━━━━━────────── 37%
-Skills  ━━━───────────── 17%
-MCP     ━──────────────── 5%
-Harness ━━━━━━━───────── 44%
-367.1K / 1M tokens
+Context ━━━━──────────── 23%
+System  ──────────────── 0%
+Tools   ──────────────── 3%
+MCP     ──────────────── 0%
+Skills  ━─────────────── 5%
+Memory  ──────────────── 1%
+Work    ━━━━━━━━━━━───── 68%
+Chat    ━━━━──────────── 23%
+230.3K / 1M tokens · 769.7K free
 99.7% cached · TTL unknown
 ```
 
-`Skills` is skill guidance and loaded skill bodies, `MCP` is MCP guidance and server tool
-definitions, and `Harness` is every instruction document the host loads for the session: the global
-and project `AGENTS.md` and `CLAUDE.md`, plus whatever a project adds through `instructions`, such
-as its knowledge docs. A source holding nothing in the context has no row, and none of the rows is
-a share of the model window: the rows divide OpenCode's own estimate of what currently fills the
-context, while the `Context` row stays the measured prompt against the window, so the two readings
-differ. Turn it on with `"contextDetail": true` alongside `binary`, or with **Detailed context
+Each row groups OpenCode's own context buckets, in that fixed order: `System` is the model system
+prompt, identity, date and environment; `Tools` is the tool definitions; `MCP` is MCP guidance and
+server definitions; `Skills` is skill guidance and loaded skill bodies; `Memory` is the instruction
+documents the host loads, the global and project `AGENTS.md` and `CLAUDE.md`; `Work` is file reads,
+shell output and code-mode results; `Chat` is messages, thinking and subagent results; `Summary` is
+a compaction checkpoint; and `Other` is the remainder, including a bucket a later OpenCode adds, so
+the rows always account for the whole estimate. A group holding nothing in the context has no row.
+
+A project's knowledge docs are not in `Memory`. They arrive as file reads and count under `Work`,
+because the reading buckets content by how it entered the context and nothing in it marks a read as
+harness-driven. In a project whose rules live in `.aidrian/` knowledge, `Memory` therefore holds its
+`AGENTS.md` and the global `CLAUDE.md` alone, while the knowledge doc a route loaded sits in `Work`
+and the `knowledge` skill body in `Skills`.
+
+The rows divide OpenCode's own estimate of what currently fills the context and are never shares of
+the model window, so free space has no row: it is on the token line instead, which names it whenever
+the window is known. The `Context` row alone stays the measured prompt against that window, and the
+two readings differ, so the rows do not add up to it. An unknown window leaves the rows in place and
+drops only the `Context` gauge, as the plain meter already drops its bar.
+
+Turn the breakdown on with `"contextDetail": true` alongside `binary`, or with **Detailed context
 breakdown** in **Aidrian: Configure cockpit**, which overrides that default in either direction.
-The rows come from OpenCode's experimental context-usage reading, taken for the sidebar's own
-session after each measured reply; a server that lacks or refuses it leaves the plain gauge alone.
+The rows come from OpenCode's experimental context-usage reading, taken for the session a view shows
+after each measured reply; a server that lacks or refuses it leaves the plain gauge alone. While it
+is on, the scrollable cockpit (**Aidrian: Open cockpit**, `/cockpit`) opens with the same rows and
+then lists every bucket on its own, largest first, with its tokens and share, such as
+`Compaction summary 67.3K · 60%`. A bucket no release of this plugin names is listed by its own id.
 
 OpenCode reports cache hits and writes without their lifetime. The sidebar and running agent
 rows show `TTL unknown` unless an explicit lifetime applies to the measured reply. The reading
@@ -1355,7 +1376,7 @@ names the figure that matched whenever it is not the one on display. A `claude` 
 the context figure the row already shows:
 
 ```
-1K / 432K tokens · matches OpenCode's cap
+1K / 432K tokens · 431K free · matches OpenCode's cap
 ```
 
 An OpenAI-capped model matches on `limit.input`, a 272,000 or 500,000 ceiling with the context no higher than that
@@ -1363,7 +1384,7 @@ input plus the output. The row's denominator stays the context limit, so the bad
 otherwise appears nowhere:
 
 ```
-231.2K / 400K tokens · matches OpenCode's 272K input cap
+231.2K / 400K tokens · 168.8K free · matches OpenCode's 272K input cap
 ```
 
 Read either as what it says. The same figures arise two other ways that the label cannot tell apart: a model whose own

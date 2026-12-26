@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -43,7 +43,7 @@ test('context or positive spend alone shows the meter without adding session tok
 test('context uses the reply model, all token categories and prompt-only cache hits', () => {
   const usage = contextUsage([reply], [{ ...model, providerID: 'other', limit: { context: 1 } }, model]);
   assert.deepEqual(usage, { tokens: 1023, capacity: 10000, percent: 10.23, cached: 99.9, cold: false, capMatch: null });
-  assert.equal(tokenLabel(usage), '1K / 10K tokens');
+  assert.equal(tokenLabel(usage), '1K / 10K tokens · 9K free');
   assert.equal(contextUsage([reply], []).percent, undefined);
   const cold = { ...reply, tokens: { ...reply.tokens, cache: { read: 0, write: 0 } } };
   assert.equal(contextUsage([cold], []).cached, undefined);
@@ -100,7 +100,7 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
   const onClaude = contextUsage([{ ...reply, model: claude }], [claude]);
   assert.deepEqual(onClaude.capMatch, { input: null });
   // The label states the match and never the cause.
-  assert.equal(tokenLabel(onClaude), "1K / 432K tokens · matches OpenCode's cap");
+  assert.equal(tokenLabel(onClaude), "1K / 432K tokens · 431K free · matches OpenCode's cap");
 
   // An OpenAI cap matches on limit.input, which the row never shows, so the badge carries that figure instead.
   const gpt = { providerID: 'openai', id: 'gpt-6.3-astra', family: 'gpt-astra', limit: { context: 400_000, input: 272_000, output: 128_000 } };
@@ -108,7 +108,7 @@ test("a window matching OpenCode's context caps is reported as a match, and no o
   const onGpt = contextUsage([at], [gpt]);
   assert.deepEqual(onGpt.capMatch, { input: 272_000 });
   assert.equal(onGpt.capacity, 400_000, 'the denominator stays the context limit');
-  assert.equal(tokenLabel(onGpt), "231.2K / 400K tokens · matches OpenCode's 272K input cap");
+  assert.equal(tokenLabel(onGpt), "231.2K / 400K tokens · 168.8K free · matches OpenCode's 272K input cap");
   // An unknown capacity has no window to compare.
   assert.equal(tokenLabel({ tokens: 1023, capacity: undefined, capMatch: { input: 272_000 } }), '1K tokens');
 });
@@ -129,36 +129,64 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
   assert.equal(meter(0).empty.length, 16);
 });
 
-test('the context breakdown shares the estimate between skills, MCP and the harness documents', () => {
-  // A reading as OpenCode's experimental context usage returns it, with the buckets the rows read
-  // and ones they fold into no row.
-  const info = {
-    estimatedTotal: 20_000,
-    buckets: [
-      { id: 'skills', tokens: 4000, count: 2, items: [] },
-      { id: 'mcp', tokens: 1000, count: 1, items: [] },
-      { id: 'agents_global', tokens: 2500, count: 1, items: [] },
-      { id: 'agents_local', tokens: 500, count: 1, items: [] },
-      { id: 'files', tokens: 8000, count: 3, items: [] },
-      { id: 'chat', tokens: 4000, count: 9, items: [] },
-    ],
-  };
-  assert.deepEqual(contextBreakdown(info), [
-    { label: 'Skills', tokens: 4000, percent: 20 },
-    { label: 'MCP', tokens: 1000, percent: 5 },
-    // Both instruction buckets are harness documents: the global and the project ones together.
-    { label: 'Harness', tokens: 3000, percent: 15 },
-  ]);
+// A reading as OpenCode's experimental context usage returns it, shaped on a real project session:
+// every bucket the sidebar groups, one it names in no group, and one no release has defined yet.
+const bucket = (id, tokens, count = 1) => ({ id, tokens, count, items: [] });
+const reading = {
+  estimatedTotal: 20_000,
+  window: { measured: 19_000, limit: 100_000, lastOutput: 0, lastReasoning: 0 },
+  buckets: [
+    bucket('compaction', 6000), bucket('skills', 4000, 7), bucket('files', 2000, 15),
+    bucket('shell', 1600, 9), bucket('codemode', 400, 3), bucket('mcp', 1000),
+    bucket('cm_catalog', 800), bucket('baseline', 600, 5), bucket('agents_local', 1000),
+    bucket('agents', 700, 4), bucket('agents_global', 1000), bucket('chat', 600, 6),
+    bucket('reasoning', 100, 5), bucket('notices', 100), bucket('a_later_release', 100),
+  ],
+};
 
-  // A source with nothing in the context keeps no row, and a reading with no source at all has none.
-  const withoutMcp = info.buckets.filter(bucket => bucket.id !== 'mcp');
-  assert.deepEqual(contextBreakdown({ ...info, buckets: withoutMcp }).map(row => row.label), ['Skills', 'Harness']);
-  assert.equal(contextBreakdown({ ...info, buckets: [{ id: 'chat', tokens: 20_000, count: 1, items: [] }] }), undefined);
+test('the breakdown groups every bucket of the estimate, in one fixed order, with a remainder', () => {
+  assert.deepEqual(contextBreakdown(reading), [
+    { label: 'System', tokens: 600, percent: 3 },
+    { label: 'Tools', tokens: 800, percent: 4 },
+    { label: 'MCP', tokens: 1000, percent: 5 },
+    { label: 'Skills', tokens: 4000, percent: 20 },
+    // The global and project instruction documents together, and nothing else: a project's
+    // knowledge docs arrive as file reads and count under Work.
+    { label: 'Memory', tokens: 2000, percent: 10 },
+    { label: 'Work', tokens: 4000, percent: 20 },
+    { label: 'Chat', tokens: 1400, percent: 7 },
+    { label: 'Summary', tokens: 6000, percent: 30 },
+    // Notices and the bucket from a later release, so the rows account for the whole estimate.
+    { label: 'Other', tokens: 200, percent: 1 },
+  ]);
+  const shares = contextBreakdown(reading).reduce((sum, row) => sum + row.percent, 0);
+  assert.equal(shares, 100, 'the rows divide the estimate whole');
+
+  // A group with nothing in the context keeps no row, and a reading with no bucket at all has none.
+  assert.deepEqual(contextBreakdown({ ...reading, buckets: [bucket('skills', 20_000, 7)] })
+    .map(row => row.label), ['Skills']);
+  assert.equal(contextBreakdown({ ...reading, buckets: [bucket('skills', 0)] }), undefined);
 
   // Without an estimate to divide by there is no share to show, and the sidebar keeps its plain rows.
-  for (const estimatedTotal of [undefined, 0, -1, NaN]) assert.equal(contextBreakdown({ ...info, estimatedTotal }), undefined);
+  for (const estimatedTotal of [undefined, 0, -1, NaN]) {
+    assert.equal(contextBreakdown({ ...reading, estimatedTotal }), undefined);
+    assert.deepEqual(contextBuckets({ ...reading, estimatedTotal }), []);
+  }
   assert.equal(contextBreakdown(undefined), undefined);
   assert.equal(contextBreakdown({ estimatedTotal: 20_000 }), undefined);
+});
+
+test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {
+  const listed = contextBuckets(reading);
+  assert.deepEqual(listed.slice(0, 3).map(row => [row.label, row.tokens, row.text]), [
+    ['Compaction summary', 6000, '6K · 30%'],
+    ['Skills', 4000, '4K · 20%'],
+    ['File reads', 2000, '2K · 10%'],
+  ]);
+  assert.equal(listed.length, reading.buckets.length, 'every counted bucket is listed');
+  assert.deepEqual(listed.at(-1), { id: 'a_later_release', label: 'a_later_release', tokens: 100, percent: 0.5, text: '100 · 1%' });
+  assert.deepEqual(contextBuckets({ ...reading, buckets: [bucket('skills', 0)] }), []);
+  assert.deepEqual(contextBuckets(undefined), []);
 });
 
 test('agent rows prefer the actual reply model and effort, with selection as a fallback', () => {

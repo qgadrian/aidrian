@@ -5,7 +5,7 @@ import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextBreakdown, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -78,7 +78,7 @@ export default Plugin.define({
         </box>
       )
     }
-    function ContextMeter(props: { id: string }) {
+    function ContextMeter(props: { id: string, detail?: boolean }) {
       const session = () => sessions.get(props.id)
       const cost = () => sessions.cost(props.id)
       const children = () => session()?.parentID ? 0 : cost() - (session()?.cost ?? cost())
@@ -86,7 +86,7 @@ export default Plugin.define({
       const usage = createMemo(() => contextUsage(
         sessions.message.list(props.id), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       ))
-      const [detail, setDetail] = createSignal<ReturnType<typeof contextBreakdown>>()
+      const [reading, setReading] = createSignal<Parameters<typeof contextBreakdown>[0]>()
       // Only the server can say what fills the context, so the breakdown is read once a reply has
       // been measured and again whenever that measurement moves. A server without the experimental
       // reading, or one that refuses it, leaves the plain Context rows in place.
@@ -97,28 +97,33 @@ export default Plugin.define({
         const id = props.id
         revision()
         if (!prefs().contextDetail || measured === undefined || !read) {
-          setDetail(undefined)
+          setReading(undefined)
           return
         }
         const pending = ++request
         void read({ sessionID: id, topItems: "1" })
           .then((info: Parameters<typeof contextBreakdown>[0]) => {
-            if (pending === request) setDetail(contextBreakdown(info))
+            if (pending === request) setReading(() => info)
           })
           .catch(() => {
-            if (pending === request) setDetail(undefined)
+            if (pending === request) setReading(undefined)
           })
       })
       onCleanup(() => { request++ })
-      const rows = createMemo(() => usage()?.percent === undefined ? [] : detail() ?? [])
+      const rows = createMemo(() => contextBreakdown(reading()) ?? [])
+      const buckets = createMemo(() => props.detail ? contextBuckets(reading()) : [])
+      const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
       const width = createMemo(() => Math.max(...rows().map(row => row.label.length), "Context".length))
+      // A share of the context needs no window, so the rows survive an unknown capacity. Only the
+      // Context gauge itself goes, as it does without the rows, and the heading names the section.
+      const total = createMemo(() => rows().length ? usage()?.percent : undefined)
       return (
         <Show when={meterVisible(usage(), sessionTokens(), cost())}>
           <box flexDirection="column">
-            <Show when={rows().length} fallback={<text fg={context.theme.text.base}><b>Context</b></text>}>
-              <MeterRow label="Context" percent={usage()!.percent!} width={width()} />
-              <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
+            <Show when={total() !== undefined} fallback={<text fg={context.theme.text.base}><b>Context</b></text>}>
+              <MeterRow label="Context" percent={total()!} width={width()} />
             </Show>
+            <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
             <Show when={usage()}>{value => <>
               <Show when={value().percent !== undefined && !rows().length}><Gauge percent={value().percent!} /></Show>
               <text fg={context.theme.text.muted}>{tokenLabel(value())}</text>
@@ -132,6 +137,17 @@ export default Plugin.define({
             <Show when={sessionTokens()}>{label => <text fg={context.theme.text.muted}>{label()}</text>}</Show>
             <Show when={cost() > 0}><text fg={context.theme.text.muted}>{`$${cost().toFixed(2)} spent`}</text></Show>
             <Show when={children() > 0}><text fg={context.theme.text.muted}>{`$${children().toFixed(2)} subagents`}</text></Show>
+            <Show when={buckets().length}>
+              <box flexDirection="column" marginTop={1}>
+                <text fg={context.theme.text.base}><b>Context sources</b></text>
+                <For each={buckets()}>{row => (
+                  <box flexDirection="row">
+                    <text fg={context.theme.text.base}>{`${row.label.padEnd(names())} `}</text>
+                    <text fg={context.theme.text.muted}>{row.text}</text>
+                  </box>
+                )}</For>
+              </box>
+            </Show>
           </box>
         </Show>
       )
@@ -311,6 +327,9 @@ export default Plugin.define({
       render: panel => (
         <Show when={panel.name === panelName}>
           <scrollbox>
+            <Show when={prefs().contextDetail}>
+              <box marginBottom={1}><ContextMeter id={panel.sessionID} detail /></box>
+            </Show>
             <RunningAgents id={panel.sessionID} detail />
             <Cockpit id={panel.sessionID} detail />
           </scrollbox>

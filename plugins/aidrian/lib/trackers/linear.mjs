@@ -14,10 +14,24 @@ export default {
   },
   readTool: 'get_workspace',
   // `prepare_*` counts: those tools are the step before file bytes reach the workspace. `mark_notification` stays out,
-  // since it changes only one person's inbox.
-  writeVerbs: ['save_*', 'create_*', 'delete_*', 'share_*', 'unshare_*', 'update_*', 'merge_*', 'submit_*', 'resolve_diff_thread', 'retire_*', 'restore_*', 'prepare_*'],
+  // since it changes only one person's inbox. A connection that names its tools in PascalCase spells the same verbs
+  // `CreateIssue`; a Codex app connector lowercases those names and runs their words together, as `createissue`. A
+  // pattern matches as it is written (lib/tracker-guard.mjs namesCall), so every verb is listed in both spellings, and
+  // the one with no underscore covers the snake_case tool too. `merge_*` is the one that keeps its underscore and gets
+  // no PascalCase twin: `MergeIssueLabels` merges labels, and `MergePullRequest` is a code merge, refused to every
+  // session by `mergeVerbs` below whatever the workspace rule says. `resolve_diff_thread` is a whole name, which matches
+  // every spelling already. `UpdatePullRequest` is a write under `Update*`; the ready rule judges its `statusAction`
+  // first, whatever `enabled` says. A write under a verb no pattern here names leaves an unlisted-tool lesson, which is
+  // how a verb these lists have not caught up with is found.
+  writeVerbs: [
+    'save*', 'create*', 'delete*', 'post*', 'update*', 'share*', 'unshare*', 'submit*', 'retire*', 'restore*', 'prepare*', 'merge_*', 'resolve_diff_thread',
+    'Save*', 'Create*', 'Delete*', 'Post*', 'Update*', 'Share*', 'Unshare*', 'Submit*', 'Retire*', 'Restore*', 'Prepare*',
+  ],
   workspaceField: 'url',
   // Relations such as `blocks`, `parentId`, and `duplicateOf` may cross teams, so they stay out of `keyFields`.
+  // A PascalCase connection passes these as objects, `team: { key }` or `{ id }`, `project: { id }`, and
+  // `issue: { id }`; the guard judges every value such an object names, its `key` and its `id` both, since it cannot
+  // tell which one the connector acts on (lib/tracker-guard.mjs namedValues).
   team: { createFields: ['team', 'addTeams', 'setTeams', 'leadTeam'], keyFields: ['id', 'issueId', 'issue'] },
   project: { field: 'project' },
   // A UUID names no team, so the team check skips it: a write by UUID to another team passes.
@@ -51,8 +65,7 @@ export default {
   // Tools that merge code, refused on a tracker server to every session: a merge goes through `gh pr merge`, which the
   // merge guard judges, and for a session no Human attends only through pr-auto-merge. A name that matches on any other
   // server is refused to a session no Human attends. Some connections name their tools in PascalCase. Those names are
-  // listed whole, since `MergeIssueLabels` merges labels, not code, and stay out of `writeVerbs`, as `UpdatePullRequest`
-  // below does: such a connection shows no `get_workspace`, so the workspace rule would refuse every use.
+  // listed whole, since `MergeIssueLabels` merges labels, not code.
   mergeVerbs: ['merge_*', 'MergePullRequest', 'EnablePullRequestAutoMerge'],
   // Calls that mark a pull request ready for review, refused as a merge is: `gh pr ready` is the route the ready hold
   // judges. Autopilot can mark a draft ready later, so turning it on or changing its tasks counts as one too, unless
@@ -63,6 +76,13 @@ export default {
     { tool: 'UpdatePullRequest', field: 'statusAction', values: ['markReadyForReview'] },
     { tool: 'ManagePullRequestAutopilot', field: 'action', values: ['engage', 'updateScopes'], unless: { field: 'scopes', only: ['checks', 'conflicts', 'agentComments', 'humanComments', 'reviewers'] } },
   ],
-  // Tools that only read, under a name the guard's first-word check does not know.
+  // Tools that only read, under a name the guard's first-word check does not know. Each matches in any case, so
+  // `extract_images` covers `ExtractImages` too. A tool here a project run's sessions may call, so a tool that is no
+  // verified read belongs in `unnotedVerbs` instead.
   readVerbs: ['extract_images'],
+  // Tools that ask for no unlisted-tool lesson without counting as a read: `authenticate` connects the server, so it
+  // writes nothing to the workspace and reads none either, and nothing but its name says `RetrieveEntities` only reads,
+  // which no call has confirmed. Every rule that enforces one still counts both a write, and a run's sessions are
+  // refused them, as they are refused every other read of such a connection until the run block names its tools.
+  unnotedVerbs: ['authenticate', 'RetrieveEntities'],
 };

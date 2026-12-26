@@ -254,11 +254,12 @@ file a subagent's grant record under that thread, where the grant hook does not 
 | --- | --- |
 | `id`, `name` | What `tracker.provider` takes, and how a message names it |
 | `servers` | The server names a connection shows: `any` on every host, then one list per host id, as written. Each host's `serverSpelling` gives its own spelling. The conformance suite needs an entry for every shipped host, even an empty one, so each is looked at on a live connection |
-| `readTool`, `workspaceField` | The tool that reports the connected workspace, an exact name, and the field of its response that holds it |
+| `readTool`, `workspaceField` | The tool that reports the connected workspace, an exact name, and the field of its response that holds it. The name matches with case and underscores ignored, as a `writeVerbs` name does, and `scripts/hook-tracker-post.mjs` matches the project's `readTools` the same way, so the spelling a host sends lands the record |
 | `workspaceInput` | Instead of those two: the input field each write names its workspace in, judged on the call with no session read, for a tracker whose one read lists every workspace |
-| `writeVerbs` | Its write tools, as patterns after `mcp__<server>__` |
-| `readVerbs` | Optional: tools that only read under names the plugin's first-word check does not know, so no lesson asks about them |
-| `team` | `createFields`, the inputs that put a write in a team, and `keyFields`, the inputs that name an issue |
+| `writeVerbs` | Its write tools, as patterns after `mcp__<server>__`. A name with no `*` matches with case and underscores ignored, as a `mergeVerbs` name does, so one entry covers `CreateIssue`, `createissue`, and `create_issue`; a pattern that ends in `*` matches as written, so a verb a host respells needs a pattern per spelling, `Create*` beside `create*`. Drop the underscore where a label-merge verb does not need it |
+| `readVerbs` | Optional: tools that only read under names the plugin's first-word check does not know, so no lesson asks about them, matched as a `writeVerbs` name. A run's sessions may call them, so a tool that is no read does not belong here |
+| `unnotedVerbs` | Optional: tools that ask for no lesson without being a read, such as one that connects the server. Only `unlistedTool` reads this list, so every rule that refuses a write still counts one |
+| `team` | `createFields`, the inputs that put a write in a team, and `keyFields`, the inputs that name an issue. A tool that passes one as an object has every value the object names judged, its `key` and its `id` both ([the value rules](../config.md#how-a-write-is-judged)) |
 | `project` | Optional: `field`, the input that names a project |
 | `idHint` | Optional: what a refused issue key tells the agent to do when the write is on something else |
 | `unguardedRoutes` | `[{ name, reason }]`: each way a write reaches no judgment, such as a tool whose arguments nest the real one. `aidrian check` warns of each |

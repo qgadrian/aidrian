@@ -35,7 +35,7 @@ const QUORUM_SCHEMA = {
 
 // The keys of `tracker` with no default: `provider` and `servers` say how to fill the rest, and the others come from an adapter
 // or a key written out (checkTracker).
-export const TRACKER_SHORT_KEYS = ['provider', 'servers', 'workspaceInput', 'readVerbs', 'idHint'];
+export const TRACKER_SHORT_KEYS = ['provider', 'servers', 'workspaceInput', 'readVerbs', 'unnotedVerbs', 'idHint'];
 // A server's name in mcp__<server>__<tool>: it holds no `*`, and a double underscore would end it early (tracker-guard.mjs).
 export const SERVER_NAME = /^(?!.*__)[\w-]+$/u;
 // The keys of each group of `tracker`. Unlike a group of SCHEMA, one of these is set whole or not at all (checkTracker).

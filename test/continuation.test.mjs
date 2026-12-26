@@ -192,7 +192,42 @@ test('the Stop hook reminds a session of a review obligation once, across host r
   assert.deepEqual([repeat.status, repeat.stderr], [0, '']);
 });
 
-test('a send-back by an earlier check leaves the review obligation owed', async (t) => {
+// Two children a session dispatched for #42 and then #43, whose review steps reach the root in the opposite order:
+// #43's first. Nothing in the record is keyed to the dispatch, so the order the reminders claim is the order the session
+// was told, which here is neither the dispatch order nor the numeric one. Driven through the hook, because the sentence
+// the session reads, not the list behind it, is what has to carry that order (lib/stop-review-loop.mjs besides).
+test('children reporting in the opposite order to their dispatch are named in the order the session was told', async (t) => {
+  const { stop, state } = project(t);
+  // The child dispatched second reports first, and the first obligation of a session has no sibling to name.
+  const second = await stop({ kind: 'dispatch', pr: 43, head: HEAD });
+  assert.equal(second.status, 2);
+  assert.match(second.stderr, /requested a reviewer for #43/u);
+  assert.doesNotMatch(second.stderr, /told of/u);
+  // The child dispatched first reports last. Its own send-back names #43 beside it, by number alone.
+  const first = await stop({ kind: 'dispatch', pr: 42, head: HEAD });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #42/u);
+  assert.match(first.stderr, /told of #43 earlier/u);
+  assert.doesNotMatch(first.stderr, /#42 earlier/u);
+  // A third obligation names both, oldest mention first: #43 before #42, against the order they were dispatched in and
+  // against their numbers.
+  const third = await stop({ kind: 'running', pr: 44, head: OTHER });
+  assert.equal(third.status, 2);
+  assert.match(third.stderr, /told of #43 and #42 earlier/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [43, 42, 44]);
+  // Each is recorded once, so a child whose report arrives again earns no second send-back: the reversed order grants
+  // no permission to dispatch anything again.
+  for (const pr of [43, 42]) {
+    const repeat = await stop({ kind: 'dispatch', pr, head: HEAD });
+    assert.deepEqual([repeat.status, repeat.stderr], [0, '']);
+  }
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [43, 42, 44]);
+});
+
+// The invariant the record rests on: an obligation is recorded exactly when the reason that reaches the session names
+// it. The three rows are a check before the review-loop one in hook-stop.mjs's order, no check before it, and a check
+// after it, so inserting an unrelated check on either side of it cannot record an obligation the session never heard.
+test('an obligation is recorded only when the reason that reaches the session names it', async (t) => {
   const { stop, state } = project(t);
   const evidence = { kind: 'running', pr: 42, head: HEAD };
   // The announce check comes before the review-loop check and fires on the last message alone, so this turn's
@@ -202,11 +237,20 @@ test('a send-back by an earlier check leaves the review obligation owed', async 
   assert.match(announced.stderr, /announces work/u);
   assert.doesNotMatch(announced.stderr, /#42/u);
   assert.equal(readReviewNote(store(state), 'ses_root'), null);
-  // The next idle, with nothing left to preempt it, still names the unfinished split review.
+  // The next idle, with nothing left to preempt it, still names the unfinished split review, and records it.
   const owed = await stop(evidence);
   assert.equal(owed.status, 2);
   assert.match(owed.stderr, /unfinished split review for #42/u);
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, [evidence]);
+  // The hand-back check comes after the review-loop check and would fire on this message on its own, from the last
+  // message alone as the announce check does. The review-loop check still wins the send-back, so the obligation it
+  // names is the one recorded, and the hand-back reason is not in it.
+  const next = { kind: 'running', pr: 43, head: HEAD };
+  const later = await stop(next, { last_assistant_message: '**For Adrian**\n- #43 needs a look.' });
+  assert.equal(later.status, 2);
+  assert.match(later.stderr, /unfinished split review for #43/u);
+  assert.doesNotMatch(later.stderr, /^The last message lists /mu);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, [evidence, next]);
 });
 
 test('a store that cannot be written costs the reminder nothing', async (t) => {

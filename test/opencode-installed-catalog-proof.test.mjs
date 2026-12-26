@@ -1,15 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withHome } from '../scripts/opencode-attended-proof.mjs';
 import test from 'node:test';
 import { attended, limited, offeredSkills, opening, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { limits } from '../plugins/aidrian/opencode/install.mjs';
-import { askRequest, cancelledAsk, catalog, guidance, loaded, runCatalog, verifyAsk, verifyReference }
-  from '../scripts/opencode-installed-catalog-proof.mjs';
+import { absentRole, askRequest, cancelledAsk, catalog, guidance, hostRoles, licence, loaded, runCatalog, skillRoles,
+  verifyAsk, verifyReference, verifyRoles } from '../scripts/opencode-installed-catalog-proof.mjs';
+import { deliveredBody, offeredRoles, requiredRoles } from '../scripts/opencode-required-roles.mjs';
+import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 
 const PLUGIN = join(import.meta.dirname, '../plugins/aidrian');
 const entries = catalog('/copy');
@@ -67,6 +69,12 @@ test('version command diagnostics stay private on success and nonzero exit', asy
   assert.deepEqual(output, []);
 });
 
+// A stand-in for the host's own tool list: one subagent tool naming the agents a session may dispatch. The proof reads
+// the roles it offers out of this, so each row below changes only what the list names.
+const subagent = list => [{ function: { name: 'subagent', description: `Dispatch an agent: ${list.join(', ')}.` } }];
+const installedRoles = Object.keys(readCatalog()).filter(id => id !== absentRole);
+const offeredList = [...hostRoles, ...installedRoles];
+
 function fakeCatalog(lines, started) {
   return runCatalog((prepare, options) => withHome(tmpdir(), async root => {
     assert.equal(options.separateCheckout, true);
@@ -97,8 +105,31 @@ function fakeCatalog(lines, started) {
     // 39 loads, two reference reads, one cancelled must-ask step and the initial guidance;
     // seven overrides, one missing ID and the project's own reference.
     assert.equal(project.expectedSteps, override ? 10 : 43);
+    const tools = subagent(offeredList);
+    const { named } = override ? { named: new Map() } : skillRoles(expected);
+    // Installed before the first request, into this home's own config directory, and one role deliberately not.
+    const roleFile = id => join(dir, 'config/opencode/agents', `${id}.md`);
+    assert.equal(existsSync(roleFile(absentRole)), false);
+    for (const id of override ? [] : installedRoles) assert.ok(existsSync(roleFile(id)), id);
+    let red = false;
     for (const [step, id] of ids.entries()) {
-      assert.deepEqual(project.call({ messages }, step), ['skill', { id }]);
+      // A step checks the skill whose body the previous one asked for, so this is where that skill's roles are read.
+      const loading = step ? ids[step - 1] : null;
+      const roles = named.get(loading);
+      if (roles && !red) {
+        // The same call path, with only the offered list changed: a required role missing from it, the role this run
+        // never installed present in it, the host's own agents unreadable, and no subagent tool at all.
+        const required = roles.find(role => role !== absentRole);
+        for (const bad of [subagent(offeredList.filter(role => role !== required)),
+          subagent([...offeredList, absentRole]), subagent(installedRoles), []]) {
+          assert.throws(() => project.call({ messages, tools: bad }, step), error => {
+            assert.match(error.message, new RegExp(`^${loading}: `, 'u'));
+            return true;
+          });
+        }
+        red = true;
+      }
+      assert.deepEqual(project.call({ messages, tools }, step), ['skill', { id }]);
       const { content, base, override: local } = expected.find(entry => entry.id === id);
       const notice = !local && limited.includes(id) ? `${limits[id]}\n\n` : '';
       const result = base ? `<skill_content name="${id}">\n# Skill: ${id}\n\n${notice}${content}\n\nBase directory for this skill: ${base}\n` :
@@ -108,13 +139,13 @@ function fakeCatalog(lines, started) {
     const numbered = text => text.trimEnd().split('\n').map((line, i) => `${i + 1}: ${line}`).join('\n');
     for (const [step, [id, ref]] of refs.entries()) {
       const path = join(expected.find(entry => entry.id === id).base, ref);
-      assert.deepEqual(project.call({ messages }, ids.length + step), ['read', { path }]);
+      assert.deepEqual(project.call({ messages, tools }, ids.length + step), ['read', { path }]);
       if (override) {
         // The packaged file sits at the same relative path. If the base the host reported resolved to the installed
         // copy, this is the text that would come back, so the read has to reject it for the override to mean anything.
         const packaged = readFileSync(join(PLUGIN, 'skills', id, ref), 'utf8');
         assert.notEqual(readFileSync(path, 'utf8'), packaged);
-        assert.throws(() => project.call({ messages: [...messages, { role: 'tool', content: numbered(packaged) }] },
+        assert.throws(() => project.call({ messages: [...messages, { role: 'tool', content: numbered(packaged) }], tools },
           ids.length + step + 1));
       }
       messages.push({ role: 'tool', content: numbered(readFileSync(path, 'utf8')) });
@@ -122,10 +153,10 @@ function fakeCatalog(lines, started) {
     if (!override) {
       // A step that must ask reaches a person through no path here: the host cancels the question and returns a
       // message telling the session to carry on without an answer. The run records that rather than assuming it.
-      assert.deepEqual(project.call({ messages }, ids.length + refs.length), ['question', askRequest]);
+      assert.deepEqual(project.call({ messages, tools }, ids.length + refs.length), ['question', askRequest]);
       messages.push({ role: 'tool', content: JSON.stringify(cancelledAsk) });
     }
-    assert.equal(project.call({ messages }, project.expectedSteps - 1), null);
+    assert.equal(project.call({ messages, tools }, project.expectedSteps - 1), null);
     project.verify();
   }), () => 'fixture', () => lines.shift());
 }
@@ -217,16 +248,23 @@ test('hidden guidance alone or an unrelated tool failure cannot prove an unavail
   assert.throws(() => loaded(result.replace(error.message, 'permission denied'), missing));
 });
 
-test('only the cancelled question, with its instruction to continue, is the recorded must-ask outcome', () => {
+test('the must-ask outcome is what the plugin replaced the cancellation with, never the host\'s licence to proceed', () => {
   verifyAsk(JSON.stringify(cancelledAsk));
   const { message } = cancelledAsk.error;
-  // The half that matters to a skill step: the host does not hold the step, it tells the session to go on without
-  // the answer. A future release that cancels without that instruction is a different behaviour and must fail here.
-  assert.ok(message.includes('cannot ask the user questions') && message.includes('Continue without an answer'));
+  // The half that matters to a skill step: the step is not held, and what the model reads of it must not be OpenCode's
+  // own instruction to carry on. The replacement says nothing was decided; the cancellation said to assume.
+  assert.doesNotMatch(message, licence);
+  for (const said of ['nobody attending', 'not an answer', 'the Human']) assert.ok(message.includes(said), said);
+  const host = 'This non-interactive run cannot ask the user questions, so the question was cancelled. ' +
+    'Continue without an answer; make reasonable assumptions and state them.';
   for (const bad of [
     JSON.stringify({ error: { type: 'permission.rejected', message }, content: [] }),
+    // OpenCode's own cancellation, whole and shortened: the delivered bytes still carrying it means the plugin's
+    // replacement never reached the model, which is exactly what this run failed on before the expectation was fixed.
+    JSON.stringify({ error: { type: 'tool.execution', message: host }, content: [] }),
     JSON.stringify({ error: { type: 'tool.execution', message: 'This non-interactive run cannot ask the user questions.' },
       content: [] }),
+    JSON.stringify({ error: { type: 'tool.execution', message: `${message} ${host}` }, content: [] }),
     JSON.stringify({ error: { type: 'tool.execution', message: 'Unable to load skill knowledge' }, content: [] }),
     JSON.stringify({ ...cancelledAsk, content: ['answered'] }),
     JSON.stringify('Approve'),
@@ -238,6 +276,45 @@ test('only the cancelled question, with its instruction to continue, is the reco
   assert.equal(askRequest.questions.length, 1);
   assert.ok(askRequest.questions[0].question && askRequest.questions[0].header.length <= 30);
   assert.ok(askRequest.questions[0].options.every(option => option.label && option.description));
+});
+
+test('a required role is read from the delivered body, by the catalog that decides which names are roles', () => {
+  const agents = readCatalog();
+  // The body the host receives is the expectation the run compares against, so the required roles come from that same
+  // text; a reader of SKILL.md where a replacement ships would name roles the host never delivered.
+  for (const entry of entries.filter(item => item.content)) assert.equal(deliveredBody(entry.id), entry.content);
+  const { named, install } = skillRoles(entries);
+  assert.deepEqual(install, Object.keys(agents).filter(id => id !== absentRole).sort());
+  // One workflow, named roles against the body it is read from.
+  assert.deepEqual(named.get('pr-review-loop'), ['aidrian-orchestrator']);
+  assert.ok(named.get('issue-verify-ac').includes(absentRole));
+  // Only a catalog name counts, however the body spells it, and only in the backticked form the plugin writes roles in.
+  assert.deepEqual(requiredRoles('reach for `explorer` and `aidrian:code-reviewer` and `aidrian-integrator`', agents),
+    ['aidrian-code-reviewer', 'aidrian-explorer', 'aidrian-integrator']);
+  for (const body of ['the explorer reads', '`explorers`', '`aidrian-explorer-two`', '`project-explorer`', '']) {
+    assert.deepEqual(requiredRoles(body, agents), []);
+  }
+  assert.deepEqual(requiredRoles('`reviewer` and `designer`', { 'aidrian-designer': {} }), ['aidrian-designer']);
+});
+
+test('an offered role is read from the subagent tool, and its absence is not an unread list', () => {
+  const tools = subagent(offeredList);
+  const roles = ['aidrian-explorer', absentRole];
+  assert.deepEqual(offeredRoles(tools, [...roles, ...hostRoles]), ['aidrian-explorer', ...hostRoles]);
+  assert.deepEqual(verifyRoles(tools, 'probe', roles), ['aidrian-explorer']);
+  // No subagent tool is unreadable, never an answer about a role: a tool list without one must not read as absence.
+  assert.equal(offeredRoles([{ function: { name: 'skill' } }], roles), null);
+  assert.equal(offeredRoles(undefined, roles), null);
+  for (const bad of [[], [{ function: { name: 'skill', description: offeredList.join(' ') } }],
+    subagent(installedRoles), subagent([...offeredList, absentRole]),
+    subagent(offeredList.filter(role => role !== 'aidrian-explorer'))]) {
+    assert.throws(() => verifyRoles(bad, 'probe', roles), error => {
+      assert.match(error.message, /^probe: /u);
+      return true;
+    });
+  }
+  // A name that only contains a role's name is not that role.
+  assert.deepEqual(offeredRoles(subagent(['aidrian-explorer-two', 'generalist']), ['aidrian-explorer', 'general']), []);
 });
 
 test('a reference path or partial read is not the reference content', () => {

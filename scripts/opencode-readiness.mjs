@@ -4,9 +4,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { validProfileName } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { deliveredBody, requiredRoles } from './opencode-required-roles.mjs';
 
 const usage = 'Usage: node scripts/opencode-readiness.mjs /absolute/directory [--agent ID]... [--skill ID]... [--session ses_ID] (select at least one agent or skill)';
 const selection = { type: 'string', multiple: true, default: [] };
@@ -61,6 +63,36 @@ function agentStates(ids, data, catalog) {
   return states;
 }
 
+// What this host does not offer, read from the adapter's own declarations so the report cannot drift from the host.
+// Each line names the capability and nothing else: what a session would have been able to do with it is not a readiness
+// fact, and a report that guessed at one would be read as a plan.
+export function unsupportedCapabilities(capabilities = opencode.capabilities) {
+  const lines = [];
+  if (capabilities.transcripts === false) lines.push('capability transcripts');
+  if (capabilities.mergeGuard === false) lines.push('capability merge guard');
+  if (!capabilities.handoffContinue?.routes?.length) lines.push('capability handoff continuation');
+  if (capabilities.backgroundSessions?.unsupported) lines.push('capability background sessions');
+  if (!capabilities.projectStart) lines.push('capability confined project start');
+  return lines;
+}
+
+// The roles each selected packaged skill's own delivered body names, against the agent list of this directory. A role
+// the list does not hold is `missing`; without a readable list every role is `unknown`, because an unread inventory is
+// not an absent role. A skill this plugin does not ship, such as a project's own, has no body to read here and is left
+// out rather than reported as needing nothing.
+function skillRoleStates(skills, data, catalog) {
+  const states = {};
+  for (const id of skills) {
+    const body = deliveredBody(id);
+    if (body === null) continue;
+    const roles = requiredRoles(body, catalog);
+    if (!roles.length) continue;
+    states[id] = Object.fromEntries(roles.map(role => [role,
+      !data ? 'unknown' : data.some(row => row.id === role && !row.disabled && !row.hidden) ? 'present' : 'missing']));
+  }
+  return states;
+}
+
 async function profile(root, session, directory, agents, data, catalog) {
   const unknown = { mode: 'unknown' };
   if (root?.id !== session || root.parentID != null || root.fork != null || root.revert != null ||
@@ -97,7 +129,8 @@ export async function readiness(args, transport = local) {
     }
   };
   const [data, visible, root] = await Promise.all([
-    agent.length && inventory(request, 'agent.list', directory),
+    // A selected skill reads the agent inventory too: the roles its steps reach for are named in that list or nowhere.
+    (agent.length || skills.length) && inventory(request, 'agent.list', directory),
     skills.length && inventory(request, 'skill.list', directory),
     session && request('session.get', '--param', `sessionID=${session}`),
   ]);
@@ -107,6 +140,13 @@ export async function readiness(args, transport = local) {
   if (visible) {
     for (const id of skills) report.skills[id] = visible.some(row => row.id === id) ? 'visible' : 'missing';
   }
+  const roles = skillRoleStates(skills, data, catalog);
+  if (Object.keys(roles).length) report.roles = roles;
+  // The explicit report: this host's unsupported capabilities, then each required role of a selected skill that the
+  // directory's own agent list does not offer. Both name what is unsupported, and no more than that.
+  const missing = [...new Set(Object.values(roles).flatMap(states =>
+    Object.entries(states).filter(([, state]) => state === 'missing').map(([role]) => role)))].sort();
+  report.unsupported = [...unsupportedCapabilities(), ...missing.map(role => `role ${role}`)];
   if (session) report.session = await profile(root?.data, session, directory, agents, data, catalog);
   return report;
 }

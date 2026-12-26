@@ -126,31 +126,23 @@ const bucketNames = {
 // part whose tool the reading does not name could be anything: each of those stays in `Work`.
 const readTools = new Set(['read', 'grep']);
 
-// Whether a part is a read of one of this project's knowledge docs. A file part's title is the path
-// the tool was given, so it is resolved against the session's directory and the doc matched at its
-// end, with the rest of the path having to be the session's own directory or an ancestor of it: the
-// knowledge index names its docs from the project root, which sits at or above that directory, while
-// a nested checkout or another tree below it is a different project's copy and not counted here.
-function knowledgeRead(part, docs, directory) {
-  if (part.category !== 'files' || !readTools.has(part.ref?.toolName)) return false;
+// Whether a part is a read of one of this project's knowledge docs, and its result rather than the
+// call that asked for it: the call carries the path, the result carries the doc. A file part's title
+// is the path the tool was given, so both sides are resolved to absolute paths, the title against the
+// session's directory and each doc against the root the index numbered it from. Nothing is matched by
+// suffix, so a copy of the same doc in a nested checkout or a parent project is not this one's.
+function knowledgeRead(part, { docs = [], directory, root } = {}) {
+  if (part.category !== 'files' || part.role !== 'tool' || !readTools.has(part.ref?.toolName)) return false;
   const { title } = part;
-  if (typeof title !== 'string' || !title) return false;
-  // With nowhere to resolve a relative path against, only the index's own spelling can be matched.
-  if (!directory) return docs.includes(title);
+  if (typeof title !== 'string' || !title || !directory || !root) return false;
   const full = resolve(directory, title);
-  // A local source's doc is listed by its absolute path, wherever it lives.
-  if (docs.includes(full) || docs.includes(title)) return true;
-  return docs.some(doc => {
-    if (!full.endsWith(`/${doc}`)) return false;
-    const root = full.slice(0, -doc.length - 1);
-    return root === directory || directory.startsWith(`${root}/`);
-  });
+  return docs.some(doc => resolve(root, doc) === full);
 }
 
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
 // bucket so the two never double-count. `/context/raw` lists them all; the bucketed reading reports
 // only the largest few items of each bucket, which cannot be matched against anything.
-function bucketTokens(raw, { docs = [], directory } = {}) {
+function bucketTokens(raw, index) {
   const parts = Array.isArray(raw?.parts) ? raw.parts : [];
   const counted = parts.filter(part => Number.isFinite(part?.tokens) && part.tokens > 0);
   // With nothing counted there is nothing to explain, and no remainder to call `Other` either.
@@ -158,7 +150,7 @@ function bucketTokens(raw, { docs = [], directory } = {}) {
   const tokens = new Map();
   let total = 0;
   for (const part of counted) {
-    const id = knowledgeRead(part, docs, directory) ? 'knowledge' : part.category;
+    const id = knowledgeRead(part, index) ? 'knowledge' : part.category;
     tokens.set(id, (tokens.get(id) ?? 0) + part.tokens);
     total += part.tokens;
   }
@@ -170,8 +162,8 @@ function bucketTokens(raw, { docs = [], directory } = {}) {
 // measured prompt of the Context gauge does not match, so a row is a share of that estimate and never
 // of the model window: free space belongs to the window and is on the token line instead. `Other` is
 // the remainder, so the rows always account for the whole estimate. A group with nothing in the
-// context is left out. `index` is { docs, directory }: the project's knowledge docs and the directory
-// an absolute path has to sit under, which are counted apart from the rest of the file reads. Returns undefined when the reading holds no counted part.
+// context is left out. `index` is { docs, directory, root }: the project's knowledge docs, the
+// session's directory and the root the index numbered them from, counted apart from the file reads. Returns undefined when the reading holds no counted part.
 export function contextBreakdown(info, index) {
   const counted = bucketTokens(info, index);
   if (!counted) return;

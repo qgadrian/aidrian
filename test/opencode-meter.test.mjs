@@ -139,8 +139,8 @@ test('context levels follow the Claude mod and keep a fixed width above capacity
 // A reading as OpenCode's experimental raw context index returns it, shaped on a real project
 // session: every category the sidebar groups, one it names in no group, one no release has defined
 // yet, and the file reads a project's knowledge docs arrive as.
-const part = (category, tokens, title, toolName) => ({
-  category, tokens, title, index: 0, slot: 'messages', wire: 'm0', role: 'tool', chars: tokens * 4, offsetTokens: 0,
+const part = (category, tokens, title, toolName, role = 'tool') => ({
+  category, tokens, title, index: 0, slot: 'messages', wire: 'm0', role, chars: tokens * 4, offsetTokens: 0,
   ...(toolName ? { ref: { kind: 'part', toolName } } : {}),
 });
 const reading = {
@@ -148,8 +148,9 @@ const reading = {
   parts: [
     part('compaction', 6000), part('skills', 4000, 'skill-guidance', 'skill'),
     part('files', 1200, 'docs/rules/core/invariants-card.md', 'read'),
-    part('files', 500, 'src/server.ts', 'read'),
+    part('files', 460, 'src/server.ts', 'read'),
     part('files', 300, '/p/docs/rules/shared/pull-requests.md', 'grep'),
+    part('files', 40, 'docs/rules/core/invariants-card.md', 'read', 'assistant'),
     part('shell', 1600, 'cat docs/rules/core/invariants-card.md', 'shell'),
     part('codemode', 400, 'execute', 'execute'),
     part('mcp', 1000, 'mcp-guidance'), part('cm_catalog', 800, 'Tool definitions (12)'),
@@ -161,7 +162,7 @@ const reading = {
 };
 // The project's knowledge index, as `aidrian-knowledge index` lists it: paths from the project root.
 const paths = ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md', 'docs/rules/unread.md'];
-const docs = { docs: paths, directory: '/p' };
+const docs = { docs: paths, directory: '/p', root: '/p' };
 // The prefix of the one refusal that means a directory has no project folder, pinned by a test below.
 const noProject = 'no project folder at or above';
 
@@ -176,8 +177,9 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
     // The two knowledge docs this session read, one by a path from the project root and one by an
     // absolute path, counted apart from the rest of the file reads.
     { label: 'Knowledge', tokens: 1500, percent: 7.5 },
-    // What is left of the file reads, the shell output and the code-mode results, the shell command
-    // that printed a knowledge doc included: that part is the command's whole output, not the doc's.
+    // What is left of the file reads, the shell output and the code-mode results: the call that asked
+    // for a doc, which carries the path and not the doc; and the shell command that printed one,
+    // which is the command's whole output.
     { label: 'Work', tokens: 2500, percent: 12.5 },
     { label: 'Chat', tokens: 1400, percent: 7 },
     { label: 'Summary', tokens: 6000, percent: 30 },
@@ -207,25 +209,32 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
   assert.equal(only([part('files', 10, doc)], docs), undefined, 'nor is a part whose tool is unnamed');
   assert.equal(only([part('chat', 10, doc, 'read')], docs), undefined, 'nor a part of another category');
 
-  // The path is resolved against the session's directory, and the project root it leaves has to be
-  // that directory or an ancestor of it, which is where the knowledge index numbers its docs from.
-  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10, 'the project root itself');
+  // The call that asked for the doc carries the path; the result carries the doc. Only the result
+  // counts, so a read's request and a search that matched nothing stay in Work.
+  assert.equal(only([part('files', 10, doc, 'read', 'assistant')], docs), undefined);
+
+  // Both sides become absolute paths: the title against the session's directory, each doc against the
+  // root the index numbered it from. Nothing is matched by suffix.
+  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], docs), 10, 'the same doc, spelled absolute');
   assert.equal(only([part('files', 10, `/elsewhere/${doc}`, 'read')], docs), undefined, 'another tree');
   assert.equal(only([part('files', 10, `/p/vendor/copy/${doc}`, 'read')], docs), undefined,
     'a nested checkout of the same doc is another project\'s copy');
-  // A session opened in a subfolder of its project: the index still counts from the project root.
-  const nested = { docs: paths, directory: '/p/src' };
+  // A session opened in a subfolder of its project: the root the index counted from still decides.
+  const nested = { docs: paths, directory: '/p/src', root: '/p' };
   assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], nested), 10);
   assert.equal(only([part('files', 10, `../${doc}`, 'read')], nested), 10, 'and a path written from there');
-  assert.equal(only([part('files', 10, `./${doc}`, 'read')], { docs: paths, directory: '/p' }), 10);
-  // The session directory counts as a root too, since in all but a session opened below its project
-  // it is the root, and nothing in the reading names the root the index numbered its docs from.
-  assert.equal(only([part('files', 10, `/p/src/${doc}`, 'read')], nested), 10);
-  // With no directory to resolve against, only the index's own spelling can be matched.
-  assert.equal(only([part('files', 10, doc, 'read')], { docs: paths }), 10);
-  assert.equal(only([part('files', 10, `/p/${doc}`, 'read')], { docs: paths }), undefined);
-  // A doc of a local source outside the project is listed by its absolute path and matched whole.
-  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')], { docs: ['/shared/rules.md'], directory: '/p' }), 10);
+  assert.equal(only([part('files', 10, `./${doc}`, 'read')], docs), 10);
+  assert.equal(only([part('files', 10, `/p/src/${doc}`, 'read')], nested), undefined,
+    'while a copy under the session directory is not the indexed doc');
+  // A nested project's own index cannot claim its parent's doc of the same name.
+  assert.equal(only([part('files', 10, `/a/${doc}`, 'read')], { docs: paths, directory: '/a/p', root: '/a/p' }), undefined);
+  // Without both the session's directory and the index's root there is nothing to resolve against.
+  for (const partial of [{ docs: paths }, { docs: paths, directory: '/p' }, { docs: paths, root: '/p' }]) {
+    assert.equal(only([part('files', 10, doc, 'read')], partial), undefined);
+  }
+  // A doc of a local source outside the project is listed by its absolute path, which resolves whole.
+  assert.equal(only([part('files', 10, '/shared/rules.md', 'read')],
+    { docs: ['/shared/rules.md'], directory: '/p', root: '/p' }), 10);
 
   // A group with nothing in the context keeps no row, and a reading with no part at all has none.
   assert.deepEqual(contextBreakdown({ parts: [part('skills', 20_000, 'skill-guidance')] })
@@ -260,22 +269,32 @@ test('a view reads the breakdown once per measured reply, and never behind a rev
 
 test('the knowledge index is read once per project and refresh, and a project without one has none', async () => {
   const calls = [];
-  const index = [
-    'docs/rules/core/invariants-card.md\tproduct_sensitive\tInvariants a change must not break.',
-    'docs/rules/shared/pull-requests.md\t\tHow a pull request is written here.',
-    'docs/rules/core/invariants-card.md\t\tthe same doc through a second bucket',
-    '',
-  ].join('\n');
+  const index = {
+    root: '/p',
+    docs: [
+      'docs/rules/core/invariants-card.md',
+      'docs/rules/shared/pull-requests.md',
+      'docs/rules/core/invariants-card.md',
+    ],
+  };
   const exec = async (command, args, options) => {
     calls.push({ command, args, cwd: options.cwd, timeout: options.timeout });
-    return { stdout: index, stderr: '' };
+    return { stdout: `${JSON.stringify(index)}\n`, stderr: '' };
   };
   // The command beside the binary the cockpit was given, asked about that project, with a bound.
   assert.deepEqual(await knowledgePaths('/opt/aidrian/bin/aidrian', '/p', exec),
-    { docs: ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md'] });
+    { root: '/p', docs: ['docs/rules/core/invariants-card.md', 'docs/rules/shared/pull-requests.md'] });
   assert.deepEqual(calls, [{
-    command: '/opt/aidrian/bin/aidrian-knowledge', args: ['index', '--project', '/p'], cwd: '/p', timeout: 10000,
+    command: '/opt/aidrian/bin/aidrian-knowledge',
+    args: ['index', '--json', '--project', '/p'],
+    cwd: '/p',
+    timeout: 10000,
   }]);
+  // An answer this reader cannot use is no answer: the row goes, and the cockpit says the total is unread.
+  for (const stdout of ['', 'not json', '{}', '{"root":"/p"}', '{"docs":[]}', '{"root":"","docs":[]}']) {
+    assert.deepEqual(await knowledgePaths('/bin/a', '/p', async () => ({ stdout })),
+      { docs: [], unavailable: true }, stdout);
+  }
 
   // A directory with no project folder is told apart from a read that could not answer: the first
   // has no knowledge to count, the second leaves the total unknown and says so.

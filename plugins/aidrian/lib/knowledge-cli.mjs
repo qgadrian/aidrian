@@ -13,7 +13,8 @@ const USAGE = `usage: aidrian-knowledge <command> [--project DIR] [args]
   tags             print each tag and how many docs it loads
   search WORD...   print the best 8 docs whose tags, path, or summary hold these words; --all prints every match;
                    words after -- may start with -, such as -- --wrap
-  index            print every doc: path, tags, and summary, separated by tabs
+  index [--json]   print every doc: path, tags, and summary, separated by tabs; --json prints
+                   {"root":"…","docs":["…"]} instead, for a reader that has to resolve those paths
   init FOLDER      draft a knowledge index for FOLDER, a folder of docs, in the project folder
 
 The project is the nearest one at or above DIR, which defaults to the current folder.
@@ -28,6 +29,7 @@ if (['--help', '-h', 'help'].includes(command)) {
 }
 let start = process.cwd();
 let all = false;
+let asJson = false;
 const rest = [];
 while (args.length) {
   const arg = args.shift();
@@ -37,6 +39,8 @@ while (args.length) {
     if (!start || start.startsWith('-')) fail(`${USAGE}\n\n--project needs a folder.`);
   } else if (arg === '--all' && command === 'search') {
     all = true;
+  } else if (arg === '--json' && command === 'index') {
+    asJson = true;
   } else if (arg === '--') {
     // Every word after `--` is a word, so a search can look for an option's name, such as `-- --wrap`.
     rest.push(...args.splice(0));
@@ -68,7 +72,8 @@ function knowledge() {
   if (command === 'init') init(project, rest[0]);
   const result = loadKnowledge(project);
   if (result.errors.length) fail(result.errors.join('\n'));
-  return result;
+  // `index --json` names the root its paths are numbered from, so a reader can resolve them.
+  return { ...result, project };
 }
 
 function routed(buckets, config) {
@@ -97,7 +102,7 @@ function coverageError() {
 }
 
 function run() {
-  const { buckets, config } = knowledge();
+  const { buckets, config, project } = knowledge();
   const sourceOf = new Map(indexRows(buckets).map((doc) => [doc.path, doc.source]));
   const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].join('\t');
 
@@ -116,6 +121,9 @@ function run() {
     const hits = searchKnowledge(buckets, rest, all ? Infinity : 8);
     if (!hits.length) fail('no match');
     for (const doc of hits) console.log(line(doc.path, doc.summary));
+  } else if (asJson) {
+    // One object, so a reader resolves each path against the root the docs are numbered from.
+    console.log(JSON.stringify({ root: project.root, docs: indexRows(buckets).map((doc) => doc.path) }));
   } else {
     for (const doc of indexRows(buckets)) console.log(line(doc.path, doc.tags.join(','), doc.summary));
   }

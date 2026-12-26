@@ -12,15 +12,16 @@ const run = promisify(execFile);
 // leaves the total unknown, which the cockpit says rather than counting those reads as ordinary ones.
 const ABSENT = 'no project folder at or above';
 
-// `{ docs }`: each doc's path as `aidrian-knowledge index` prints it, the first tab-separated column
-// of a line, relative to the project root. `unavailable` marks a read that could not answer, such as
-// a missing command, a timeout, or an index the command refused.
+// `{ root, docs }` as `aidrian-knowledge index --json` prints them: the project root, and each doc's
+// path numbered from it. `unavailable` marks a read that could not answer, such as a missing command,
+// a timeout, or an index the command refused.
 export async function knowledgePaths(binary, directory, exec = run) {
   const command = join(dirname(binary), 'aidrian-knowledge');
   try {
-    const { stdout } = await exec(command, ['index', '--project', directory], { cwd: directory, timeout: 10000 });
-    const paths = stdout.split('\n').map(line => line.split('\t')[0].trim()).filter(Boolean);
-    return { docs: [...new Set(paths)] };
+    const { stdout } = await exec(command, ['index', '--json', '--project', directory], { cwd: directory, timeout: 10000 });
+    const { root, docs } = JSON.parse(stdout);
+    if (typeof root !== 'string' || !root || !Array.isArray(docs)) return { docs: [], unavailable: true };
+    return { root, docs: [...new Set(docs.filter(doc => typeof doc === 'string' && doc))] };
   } catch (error) {
     if (String(error?.stderr ?? '').startsWith(ABSENT)) return { docs: [] };
     return { docs: [], unavailable: true };

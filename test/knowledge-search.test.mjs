@@ -113,6 +113,15 @@ test('index prints every doc as path, comma-separated tags, and summary', () => 
     'Rules for every agent and session: read before changing, keep changes small, ship tests and docs with behavior, no secrets.',
   ]);
   assert.deepEqual(rows[2].slice(0, 2), ['docs/knowledge/engineering/testing.md', 'testing']);
+
+  // --json answers a reader that has to resolve those paths: the root they are numbered from, and
+  // the same docs in the same order, without the tags, the summaries or a local source's column.
+  // process-proof: only the command itself shows that the flag reaches the project it was given.
+  const asJson = run(['index', '--json']);
+  assert.equal(asJson.status, 0, asJson.stderr);
+  const index = JSON.parse(asJson.stdout);
+  assert.equal(index.root, EXAMPLE);
+  assert.deepEqual(index.docs, rows.map((row) => row[0]));
 });
 
 test('init and check count one doc and one bucket in the singular', (t) => {

@@ -112,7 +112,7 @@ export default Plugin.define({
       onCleanup(reader.dispose)
       // The project's own knowledge docs, so the reads this harness asked for are counted apart from
       // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
-      type Index = { docs: string[], unavailable?: boolean }
+      type Index = { root?: string, docs: string[], unavailable?: boolean }
       const [docs, setDocs] = createSignal<Index>({ docs: [] })
       const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
       const binary = context.options.binary
@@ -122,7 +122,7 @@ export default Plugin.define({
       )
       createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
       onCleanup(docsReader.dispose)
-      const index = createMemo(() => ({ docs: docs().docs, directory: directory() }))
+      const index = createMemo(() => ({ docs: docs().docs, directory: directory(), root: docs().root }))
       const rows = createMemo(() => contextBreakdown(reading(), index()) ?? [])
       const buckets = createMemo(() => props.detail ? contextBuckets(reading(), index()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
@@ -137,7 +137,7 @@ export default Plugin.define({
               <MeterRow label="Context" percent={total()!} width={width()} />
             </Show>
             <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
-            <Show when={rows().length && docs().unavailable}>
+            <Show when={rows().length && docs().unavailable && !props.detail}>
               <text fg={context.theme.text.muted}>Project knowledge unread · counted in Work</text>
             </Show>
             <Show when={usage()}>{value => <>

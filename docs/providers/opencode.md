@@ -1229,12 +1229,11 @@ always account for the whole reading. A group holding nothing in the context has
 `Knowledge` counts the project's knowledge docs this session read, carved out of `Work` rather than
 added to it, so the rows still add up. The cockpit asks `aidrian-knowledge index` for the project's
 doc paths, beside the `binary` it was given, once per project and **Refresh cockpit**, and matches
-them against the path each file read names. That path is resolved against the session's directory and
-the doc matched at its end, with the rest of it having to be that directory or an ancestor: the index
-numbers its docs from the project root, which sits at or above the session, so a doc read from a
-subfolder still counts while a nested checkout or another tree is a different project's copy. Nothing
-in the reading names the root the index counted from, so a path under the session directory itself
-counts too, which it is in every session but one opened below its project.
+them against the path each file read names. `index --json` names the project root beside those paths,
+so both sides become absolute paths, the read's title against the session's directory and each doc
+against that root, and nothing is matched by its ending: a doc read from a subfolder of the project
+counts, while the same doc in a nested checkout, in a parent project, or in another tree belongs to
+that project and not to this one.
 
 A directory with no project folder has no row, and a doc added mid-session is counted from the next
 refresh. A read that could not answer, such as a missing command or a refused index, leaves the row
@@ -1242,12 +1241,11 @@ out and says `Project knowledge unread` in both views, rather than passing those
 project with no knowledge. After **Aidrian: Move session** the rows classify the whole context by the
 new project's index, since a part carries no location of its own.
 
-Only a read of the doc counts, by `read` or `grep`, and what it counts are that read's own parts, its
-call and its result, not the doc's size: a search that matched nothing still spent the tokens its
-call and answer took. An edit or a write of an indexed doc stays in `Work`, as does a `glob`, whose
+Only the result of a `read` or a `grep` counts, the part that carries the doc. The call that asked for
+it carries the path and stays in `Work`, as do an edit or a write of an indexed doc, a `glob`, whose
 title is a pattern and whose result is a list of names, and a part whose tool the reading does not
-name, since its text need not be the doc's; a doc printed by a shell command stays there too, because
-that part is the whole command's output; and the `knowledge` skill's own body stays in `Skills`. `Memory` keeps its meaning: the
+name, since its text need not be the doc's. A doc printed by a shell command stays there too, because
+that part is the whole command's output, and the `knowledge` skill's own body stays in `Skills`. `Memory` keeps its meaning: the
 instruction documents the host loads, never the docs a route or a search brought in.
 
 The rows divide OpenCode's own estimate of what currently fills the context and are never shares of

@@ -15,7 +15,7 @@ export const SESSION_PART = String.raw`[\w-]{1,128}`;
 export const SESSION_ID = new RegExp(`^${SESSION_PART}$`, 'u');
 
 // No read follows a symlink, and none waits on a FIFO or a device that has no writer.
-const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+export const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 // Whether a stat names a file of another user than `uid`; never where the system has no user ids.
 export const foreignFile = (stat, uid) => Number.isInteger(uid) && stat.uid !== uid;

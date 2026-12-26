@@ -47,12 +47,12 @@
 // No function throws on a missing folder; a read returns null for anything it cannot use.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, linkSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { checkDeadline } from './deadline.mjs';
-import { checkoutHolding, foldCase, foreignFile, isObject, processUid, readOwnFile, resolvedPath, SESSION_ID, SESSION_PART } from './fs.mjs';
+import { checkoutHolding, foldCase, foreignFile, isObject, NO_FOLLOW, processUid, readOwnFile, resolvedPath, SESSION_ID, SESSION_PART } from './fs.mjs';
 import { withLocks } from './jsonl.mjs';
 
 // A session id that may name a file, and the own-file reader, both in lib/fs.mjs, a leaf every store of the plugin's
@@ -142,7 +142,6 @@ export function openStore(state, { checkouts = [], maxChain, uid = processUid() 
   }
   return Object.freeze({ dir: real ?? storePath(state), handoffs, maxChain: chainLimit(maxChain), uid, refused });
 }
-
 
 // Why the folder `dir` cannot hold the store, or null: another user than `uid` owns it, or every user may write it.
 // Both checks hold only where the system has user ids: Windows has none, and Node reports its writable folders with the

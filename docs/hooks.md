@@ -3462,8 +3462,13 @@ A file that much of a suite uses can bring half of its tests. `testing.changedLi
 closest to the change first: the test files it edits and the ones `testing.changedAlso` adds, which run past the limit too; then the ones named
 after a changed file, such as `call-args.test.mjs` for `call.mjs`; then the ones that name it; then the ones that
 reach it through a helper. Of the files the change selects, the limit counts only the JavaScript and TypeScript ones that Node's
-runner or Jest finds as a test by name, such as `a.test.ts`, `a.spec.js`, `a-test.js`, `test-a.mjs`, or `__tests__/a.js`. Any other file may be a helper or a test, so it runs as with no limit and
-takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit.
+runner or Jest finds as a test by name, each name only for the extensions the runner that finds it loads: Jest's names
+reach React, so `a.test.tsx`, `a.spec.jsx`, a bare `test.ts`, and anything under `__tests__` count; `a-test.js`,
+`a_test.ts`, and `test-a.mjs` are Node's alone, and it loads no `.jsx` or `.tsx`, so `a-test.tsx` does not count.
+Any other file may be a helper or a test, so it runs as with no limit and
+takes no test's place: a suite named otherwise, such as `test_a.py`, has no limit, and neither has a React helper named
+like a Node test, such as `tests/cart-test.tsx`, which no runner finds and which therefore never takes the place of the
+test that uses it.
 The tests of the change the unpushed part also selects, read against the branch's remote copy, run past the limit
 too, and come before the rest where two are equally close: a test of a commit pushed days ago would otherwise take the
 place of one the next push adds, and the local run would be short of exactly the test the push needs. So the limit never

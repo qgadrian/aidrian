@@ -165,6 +165,7 @@ test('sampled machine load retains an earlier maximum without changing passing o
     import os from 'node:os';
     import { syncBuiltinESMExports } from 'node:module';
     let load = 1;
+    os.platform = () => 'linux';
     os.loadavg = () => [load, 0, 0];
     os.availableParallelism = () => 4;
     globalThis.setInterval = (sample, ms) => {
@@ -187,6 +188,23 @@ test('sampled machine load retains an earlier maximum without changing passing o
     assert.match(ran.stderr, new RegExp(`Result: exit ${status},`));
     assert.deepEqual(readdirSync(where.temp), []);
   }
+});
+
+test('Windows labels the load average unavailable while retaining available parallelism', t => {
+  const preload = `
+    import os from 'node:os';
+    import { syncBuiltinESMExports } from 'node:module';
+    os.platform = () => 'win32';
+    os.loadavg = () => [0, 0, 0];
+    os.availableParallelism = () => 4;
+    syncBuiltinESMExports();
+  `;
+  // process-proof: the saved diagnostic must distinguish Windows placeholders in a real runner's final output.
+  const ran = runTests(folder(t), ['quiet.test.mjs'], ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /Machine load: 1-minute average unavailable on Windows; available parallelism 4\./u);
+  assert.doesNotMatch(ran.stderr, /max observed 1-minute average/u);
+  assert.match(ran.stderr, /Result: exit 0,/u);
 });
 
 test('the run prints each test file with its git calls and other child processes, and the totals', (t) => {

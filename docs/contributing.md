@@ -90,8 +90,9 @@ Immediately before the final summary, `Machine load:` reports the maximum observ
 and available parallelism. It samples at start, every second during the run, and at exit, so an earlier
 sample survives a quieter finish. This is machine-wide context, not a measure of a particular test or
 proof that sibling suites caused a failure. Sampling can miss peaks; a low value proves no absence of
-contention, and there is no universal overload threshold. On Windows Node reports zero load averages,
-so that value is not a measurement there. No registry, lock, retry, persistent evidence or changed exit
+contention, and there is no universal overload threshold. On Windows the line labels the load average
+unavailable, rather than reporting Node's zero placeholder, and still reports available parallelism.
+No registry, lock, retry, persistent evidence or changed exit
 status is introduced. Investigate the named failure rather than treating load as a waiver.
 
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),

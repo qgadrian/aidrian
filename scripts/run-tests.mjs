@@ -27,7 +27,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -240,7 +240,8 @@ runner.on('exit', (code, signal) => {
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
     process.stderr.on('error', () => {});
-    const load = `Machine load: max observed 1-minute average ${maxLoad.toFixed(2)}; available parallelism ${availableParallelism()}. Context, not a failure diagnosis.\n`;
+    const average = platform() === 'win32' ? '1-minute average unavailable on Windows' : `max observed 1-minute average ${maxLoad.toFixed(2)}`;
+    const load = `Machine load: ${average}; available parallelism ${availableParallelism()}. Context, not a failure diagnosis.\n`;
     process.stderr.write(load + formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
   } catch {
     process.exit(status);

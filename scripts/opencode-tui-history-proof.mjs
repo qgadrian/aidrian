@@ -147,7 +147,9 @@ async function run() {
         verifyHistory(text, requests);
         assert.equal(JSON.parse(text.split('\n')[1]).boundary, rows[0].data[0].id);
       });
-      console.log(`OpenCode ${version}: ${pages.length} live pages, palette estimate 42 → 17, two calls across one compaction.`);
+      console.log(`OpenCode ${version}: ${pages.length} live pages, and from the result file the estimate's ` +
+        'contexts 42 → 17 and two calls across one compaction. Those lines reaching accumulated output is how ' +
+        'the trial waits for the result; that the panel displayed them is not read.');
       console.log('Session: 169 tokens including 102 summary tokens, reported cost 0.');
     });
   } finally {

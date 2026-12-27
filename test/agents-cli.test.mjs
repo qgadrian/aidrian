@@ -325,11 +325,26 @@ test('a source that is a link, a broken link, or no regular file is refused by n
 
     const result = await run('sync', '--opencode');
     assert.equal(result.status, 1, `${what}: ${result.stdout}`);
-    assert.match(result.stdout, new RegExp(`local-reviewer: refused: \\.claude/agents/local-reviewer\\.md: ${reason.source}`), what);
+    assert.match(result.stdout, new RegExp(`local-reviewer: refused: \\.claude/agents/local-reviewer\\.md: ${reason.source}; replace it with a regular file, then run again$`, 'mu'), what);
     assert.doesNotMatch(result.stdout, /local-reviewer: removed/, `${what}: ${result.stdout}`);
     assert.doesNotMatch(result.stdout, /up to date/, `${what}: ${result.stdout}`);
     assert.equal(get(target('local-reviewer')), written, `${what}: the working definition is untouched`);
   }
+});
+
+// The other half of that rule, on the host's own behaviour: its scan is a file glob, so a directory whose name ends
+// `.md` is loaded as no definition and claims no role. Held by a test of its own, since the two write-failure cases
+// that would also break if it changed are about the failed write and not about this.
+test('a directory whose name ends .md in a folder the host reads claims no role', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('local-reviewer');
+  mkdirSync(path.join(cwd, `${TARGET_FOLDER}/stray.md`), { recursive: true });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.doesNotMatch(result.stdout, /stray/, result.stdout);
+  assert.equal(typeof get(target('local-reviewer')), 'string');
+  assert.equal((await run('sync', '--opencode', '--check')).status, 0);
 });
 
 // The same rule on the other side, said rather than left to be traced: the host would load what a link points at, so a

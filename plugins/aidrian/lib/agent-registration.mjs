@@ -61,7 +61,8 @@ export function agentSources(root) {
     const file = `${SOURCE_FOLDER}/${name}`;
     const id = name.slice(0, -3);
     if (kind !== 'file') {
-      sources.push({ id, file, text: null, bytes: 0, kept: kind === 'link' ? 'a link, where an unlinked regular file is expected' : 'not a regular file' });
+      const kept = kind === 'link' ? 'a link, where an unlinked regular file is expected' : 'not a regular file';
+      sources.push({ id, file, text: null, bytes: 0, kept: `${kept}; replace it with a regular file, then run again` });
       continue;
     }
     const read = readDefinition(path.join(folder, name), left);
@@ -248,10 +249,13 @@ function discover(root) {
     }
     if (entries.length > SCAN_BUDGET.entries) return { problem: overBudget(folder, `${entries.length} entries, over ${SCAN_BUDGET.entries}`) };
     folders.set(folder, { entries: entries.length });
-    // A link is refused here by the same rule as a source, and said rather than left to be traced: the host would load
-    // what it points at, so leaving it out would have a source under that ID read as unregistered and its write then
-    // fail on the link that is already there. A directory whose name ends `.md` is no definition to this host's own
-    // scan either, and claims no role, so it is passed over rather than refused.
+    // A link is refused here by the same rule as a source, and the refusal stops the whole run rather than one role:
+    // a link can claim any ID through its own frontmatter `name`, and learning which would mean reading through it,
+    // which this feature does not do, so no refusal could be scoped to an ID at all.
+    // A directory whose name ends `.md` is passed over instead, on the host's own behaviour rather than on anything
+    // here: its scan is a file glob, so such a directory is loaded as no definition and claims no role. A test of its
+    // own holds that (test/agents-cli.test.mjs), since the two write-failure cases that would also break are about
+    // the failed write and not about this rule.
     const link = entries.find((each) => each.isSymbolicLink() && each.name.endsWith('.md'));
     if (link) {
       const file = `${folder}/${path.relative(base, path.join(link.parentPath, link.name)).split(path.sep).join('/')}`;
@@ -338,9 +342,13 @@ function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, 
 
 // What a role's generated definition would take, in bytes: its own render where the caller asked for one, and its
 // source's own size where it did not (`names`). The source is a sound floor for the render, which adds its marker, its
-// fields and its preamble to the body and never takes anything away, so an answer by name alone names a budget it is
-// sure of and stays silent where it cannot be: a check may therefore say nothing of a projection a sync still refuses,
-// and never the other way round.
+// fields and its preamble to the body and never takes anything away.
+// The floor an answer by name alone gives is short, and by more than that addition: with no render there is nothing to
+// compare a generated file against, so every role already registered reads as `registered` rather than `out-of-sync`
+// and is projected as unchanged. A projection by name can therefore be short by the whole growth of every registered
+// source, not merely by what each render adds. It is short in one direction only, which is why it stands: it names a
+// budget it is sure of and is silent where it cannot be, so `aidrian check` may say nothing of a run the sync refuses,
+// and never the reverse.
 const plannedSize = (role) => (typeof role.text === 'string' ? Buffer.byteLength(role.text, 'utf8') : role.bytes);
 
 // The IDs the project's OpenCode config files already define, each with the file that defines it: { ids, problem }.

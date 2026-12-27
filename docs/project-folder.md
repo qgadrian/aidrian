@@ -371,8 +371,10 @@ have one person's private definitions copied into files the project commits. A s
 by name too, a working link and a broken one alike, as is an entry whose name ends `.md` and is no regular file, such
 as a folder: a link is not followed, which is the exporter's verdict as well, so one verdict covers both readers and no
 source resolves outside the project. Each of those refuses that role by itself and **retires nothing**, for the reason
-an unreadable source retires nothing. A link in a folder the host reads is refused by name and stops the run, because
-the host would load what it points at, so what role it claims is unknown. A run whose writes would leave the folders
+an unreadable source retires nothing. A link in a folder the host reads is refused by name and stops the whole run,
+not that role alone: such a link can claim any ID through its own frontmatter `name`, and learning which would mean
+reading through it, which nothing here does, so no refusal could be held to one ID. A folder whose name ends `.md`
+claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition. A run whose writes would leave the folders
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
 cannot read holds no check, no update and no retirement of any role. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
@@ -387,8 +389,11 @@ about it at check time instead of mid-task. It ends with the one command that fi
 the top of its checkout: `aidrian agents` reads the whole checkout from that top level, so there it would register
 another set of roles and leave these untouched, and the warning says that instead of offering it. It asks for the
 inventory by name alone, rendering no definition, so it judges the folder budget on each source's own size, a floor for
-what its render would be: it names a projection it is sure of and stays silent where it cannot be, so the check may say
-nothing of a run the sync still refuses, and never the other way round. The gap stays a warning: a read of the
+what its render would be. That floor is short by more than what a render adds: with nothing rendered there is nothing
+to compare a generated file against, so every role already registered reads as up to date and counts as unchanged, and
+the projection can be short by the whole growth of every registered source. It is short in one direction only, which is
+why it stands: the check names a budget it is sure of and says nothing where it cannot be, so it may stay silent about
+a run the sync still refuses, and never the other way round. The gap stays a warning: a read of the
 inventory that fails is reported with the path and the check's exit code is unchanged.
 
 Two ownership markers for OpenCode roles exist on a machine that runs both tools, and neither reads the other's:

@@ -1512,21 +1512,24 @@ under a running session reads as the pointer does: the parent checkout's project
 (`test/opencode-cockpit-location.test.mjs`); the snapshot refuses it for callers that do not, such as a status line.
 Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial data and opening the panel.
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
-a loopback model. With the root selected and the child response held, the cockpit rendered
-`Running agents · 1` and `◐ Run WORKER`. After release, the root received the completed result and both
-sessions went idle. Accumulated terminal output cannot show whether the row disappeared.
+a loopback model. With the root selected and the child response held, the plugin's own event records hold the
+root with one running background child, `Run WORKER`. After release, the root received the completed result and
+both sessions went idle. The probe paces that release on `Running agents · 1` and `◐ Run WORKER` reaching
+accumulated terminal output; whether one frame held both rows is **not read**, and that output cannot show
+whether the row disappeared either.
 Populated change lists have fixture coverage.
 
 `node scripts/opencode-running-agents-proof.mjs --concurrent` holds two background children of one root
-at once in the same disposable terminal. On 2.6.7 the section rendered `Running agents · 2` with both
-`◐ Run ALPHA` and `◐ Run BETA` at 140 columns, and the list the rows render from, read in the terminal
-through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one and to
-none as each reply was released; every row it held was a running descendant of that root. Neither held
+at once in the same disposable 140-column terminal. On 2.6.7 the list the rows render from, read in the
+terminal through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one
+and to none as each reply was released; every row it held was a running descendant of that root. The probe
+waits on `Running agents · 2`, `◐ Run ALPHA` and `◐ Run BETA` reaching accumulated output before it releases
+the first reply; that one frame carried the heading and both rows is **not read**. Neither held
 child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
 selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,
 so the fall is read in that list and not in accumulated output, as for a row disappearing.
 
-Terminal width is a hand reading. At 140 columns the section renders as above. At 100 columns, read from
+Terminal width is a hand reading. The reading above is at 140 columns. At 100 columns, read from
 the terminal's own output with the children still held, OpenCode mounts no sidebar at all: none of the
 cockpit's sidebar section is visible, and of the cockpit only its prompt-footer `no named profile` label
 remains, beside OpenCode's own `↓1 subagent` status. Whether the section comes back on the way out of a
@@ -3147,10 +3150,12 @@ A failure prints the stage that failed in fixed words, never the terminal's text
 
 The probe loads the checkout’s cockpit in a temporary `cli.json` with provider usage disabled.
 After saving the history evidence, it sends Ctrl+P, waits for **Search commands**, searches for `estimate handoff cost`
-and sends Enter only after **Aidrian: Estimate handoff cost** appears. The terminal must print the estimate
-with contexts 42 and 17, two calls, one compaction and root totals of 41 uncached input,
-8 output, 18 cache read and 0 cache write tokens. Any HTTP request to the loopback model server
-after the evidence is saved fails the trial, including a title request.
+and sends Enter only after **Aidrian: Estimate handoff cost** appears. The estimate's figures are asserted from
+the probe's own result file: contexts 42 and 17, two calls, one compaction and root totals of 41 uncached input,
+8 output and 18 cache read tokens. The trial also requires each of those lines, and `Cache write: 0`, to reach
+accumulated terminal output, which is how it waits for the result; that the panel displayed them is **not read**.
+Any HTTP request to the loopback model server after the evidence is saved fails the trial, including a title
+request.
 Failed terminal waits name only the stage: startup, history readiness, palette or result.
 Failed keystroke writes and other errors stay generic. If shutdown cannot be confirmed, the proof warns that it retained
 the disposable home without printing its path.

@@ -519,8 +519,10 @@ test('a frontmatter block that never closes retires nothing, and stops the run w
 // `tools:` was refused as a value this reader could not establish, which preserves the installed definition, while
 // `tools: ""` reached the verdict that retires it: one spelling kept the shell grant the other took away.
 test('every spelling of an emptied tool list retires the grant it revokes', async (t) => {
+  // One checkout for every spelling: each round installs the shell-capable role again, clears the list the next way
+  // and must lose the same grant, so the spellings are varied in the same project rather than in seven of them.
+  const { get, run, source } = fixture(t);
   for (const cleared of ['tools:', 'tools: ""', 'tools: # cleared', 'tools: null', 'tools: ~', "tools: ''", 'tools: "" # cleared']) {
-    const { get, run, source } = fixture(t);
     source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
     assert.equal((await run('sync', '--opencode')).status, 0, cleared);
     assert.match(get(target('local-reviewer')), /"action":"shell"/, cleared);

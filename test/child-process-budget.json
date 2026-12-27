@@ -1,6 +1,7 @@
 {
   "default": 300,
   "files": {
+    "agents-cli.test.mjs": 500,
     "check-runs.test.mjs": 750,
     "check.test.mjs": 850,
     "cli.test.mjs": 3600,

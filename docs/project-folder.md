@@ -410,7 +410,12 @@ refuse the role and never write a correct rule. **A second tool of the same conf
 takes nothing else at all**: OpenCode normalizes a raw tool name before it builds the action, so one server publishing
 both `execute_sql` and `execute.sql` offers two tools under one action, with no second server and no unread config layer
 involved. Nothing here can detect that — it would need the server's published tool list, which only the running host
-has — so it stands as a residual too. It does not pass through the declaration at all: the rule carries
+has — so it stands as a residual too. It crosses no trust boundary, though, which is what sets it apart from the
+cross-server case: the source granted a tool of that server and the project declared that server, so a second spelling
+of a tool on the same already-trusted component widens what the role reaches **inside** the boundary rather than beyond
+it. Read the two halves apart: with this case in scope a collision **occurs** more readily, while the **likelihood of
+harm** stays low, since what the rule reaches is another tool of a component the role was already trusted with.
+It does not pass through the declaration at all: the rule carries
 whether or not this project declares its own server, and the evaluator matches an action string without mapping it back
 to a server. It is an accident class and not an attack path — whoever can write a personal config can declare any server
 with any tools outright, and needs no collision to do it. The four conditions reaching it, and why the second is the

@@ -462,6 +462,14 @@ It is bounded the same way the rest is — the host's registry collapses the two
 correct rule for either — and it is the same accident class: a server publishing two names that differ only outside
 `[A-Za-z0-9_-]` is a server whose own tool list is already ambiguous to its clients.
 
+**It also does not cross a trust boundary, and that is what separates it from the four conditions above.** The source
+granted a tool *of that server* and the project declared *that server*; a second spelling of a tool on the same,
+already-trusted component is a widening **inside** the boundary. The cross-server case is the one that crosses it, and
+it keeps its four conditions for that reason. So the two halves of the risk move apart and should not be read as one
+number: with the same-server case in scope, **how often a collision occurs** rises — it takes nothing but one server
+with two such names — while **how likely any of it is to do harm** stays low, because what the extra rule can reach is
+another tool of a component the project already trusted the role with.
+
 **How to weigh this.** Two things keep it in proportion. It is an **accident class, not an attack class**: whoever can
 write the personal config can declare any server with any tools outright, and needs no name collision to do it, so
 nothing here is a path someone takes on purpose. And where the rule's own server is absent, there is **no legitimate

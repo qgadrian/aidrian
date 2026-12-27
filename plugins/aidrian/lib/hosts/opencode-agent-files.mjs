@@ -87,11 +87,20 @@ const MCP = 'mcp__';
 // that refused by **prefix** instead -- every action starting with a namespace of OpenCode's own -- refused
 // `browser_tools_render_report`, a real MCP identity with no built-in of that name, and took the whole role with it.
 //
-// Only a name holding `_` can collide at all; the single words are here so a reader sees the set whole. The gap stays
-// the one already accepted: a built-in added later, with an underscore, would be carried until this list catches up.
-// `generate_image` and `generate_video` are the two entries not confirmed as actions -- they are the media tools' names,
-// whose asserts read `image` and `video` -- and they stay, because a round of review named them as actions and the only
-// cost of a superset entry is refusing an MCP tool that would have been ambiguous anyway.
+// Only a name holding `_` can collide at all, since a derived action always carries one; the single words are here so a
+// reader sees the set whole, and some of them -- `write`, `patch`, `bash` -- are the pre-normalization spellings the
+// host folds into `edit` and `shell` rather than actions in their own right. They are inert either way.
+//
+// `generate_image` and `generate_video` **are** permission actions, confirmed on 2026-12-28 in the same binary: the
+// tool-name-to-action normalizer (`Sn`, whose other branches fold `write`, `patch` and `apply_patch` into `edit`, `task`
+// into `subagent` and `bash` into `shell`) ends in a branch (`WRe`) mapping `experimental_image_generate` to
+// `generate_image` and `experimental_video_generate` to `generate_video`, and its result is the `action` of the
+// `{action, resource, effect}` rules built right there. There is no `image` or `video` assert literal. An earlier
+// comment here had this backwards -- it called the two unconfirmed tool names kept as a harmless superset -- which
+// would have invited a later reader to delete two correct entries.
+//
+// The gap stays the one already accepted: a built-in added in a later release, with an underscore in its action, is
+// carried until this list catches up.
 export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'glob', 'grep', 'shell', 'subagent',
   'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'bash', 'codemode', 'image', 'video', 'list',
   'lsp', 'execute', 'fetch', 'external_directory', 'artifact_publish', 'doom_loop', 'machine_forward',

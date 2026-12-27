@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { MAPPED_KEYS, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -56,8 +56,7 @@ export function specialist({ directory, files }, id) {
   const text = unlinkedText(file, id);
   const { meta, body } = parseAgentSource(text.replaceAll('\r\n', '\n'), id, projectMeta);
   const { skills = [] } = meta;
-  const known = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
-  const ignored = Object.keys(meta).filter(key => !known.includes(key));
+  const ignored = Object.keys(meta).filter(key => !MAPPED_KEYS.includes(key));
   // The verdict on a source is the plugin's own (acceptDefinition), so this reader and the plugin's built-in one cannot
   // accept or refuse different definitions: only the reader differs between them, never the answer.
   const refused = acceptDefinition({ fields: meta, ignored, body, id });

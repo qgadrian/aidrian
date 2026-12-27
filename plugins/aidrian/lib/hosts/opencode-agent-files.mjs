@@ -20,8 +20,10 @@ import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestr
 import { quoteName } from '../fs.mjs';
 import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
 
-// A name a project's own file gave, plain: a frontmatter key, a tool, or a file stem this output may carry as it stands.
-const PLAIN = /^[\w:.-]{1,200}$/u;
+// A name or path a project's own file gave, plain: a frontmatter key, a tool, a file stem, or a path below the project
+// that this output may carry as it stands. Anything else is quoted, and every line is escaped again on its way out
+// (shownLine), so a path is readable in the common case and harmless in every other.
+const PLAIN = /^[\w:./-]{1,200}$/u;
 
 // A value a project's own file gave, as one line of output may carry it: a plain name as it stands, anything else
 // quoted (quoteName, lib/fs.mjs), which escapes every C0 and C1 control, DEL, and the line separators. A double-quoted
@@ -30,6 +32,13 @@ const PLAIN = /^[\w:.-]{1,200}$/u;
 // feature that carries a decoded scalar, a key, or a file stem goes through here: it is the one place a project's own
 // text reaches that output, since no definition's body is ever printed.
 export const shownValue = (value) => (PLAIN.test(String(value)) ? String(value) : quoteName(value));
+
+// One line of this feature's output, with every character that could end it or forge another escaped as `\uXXXX`: the
+// C0 and C1 controls, DEL, and the Unicode line and paragraph separators. The commands put every line they print
+// through this one function, so a path, a key or a frontmatter value a project controls cannot repaint a terminal or
+// write a line of its own, and a message added later inherits that without having to remember it.
+export const shownLine = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu,
+  (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 // The folder `aidrian agents sync` generates into: the one the adapter declares as the project's OpenCode agents folder.
 export const TARGET_FOLDER = PROJECT_AGENT_FOLDER;
@@ -56,11 +65,14 @@ export const ACTIONS = new Map([
 ]);
 
 // The plain tool names of a `tools` or `disallowedTools` field, written as a list or as one comma-separated string.
-// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An empty `tools:` is
-// the empty list, the project's own `no tools at all`, and not a rule this cannot read: refusing it for a wildcard it
-// does not hold would name nothing in the file. An absent `tools` is the caller's own question, not this one's.
+// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An explicit empty
+// value throws with its own reason, which names what the file holds rather than a wildcard it does not: the built-in
+// reader hands such a field over as `''` and YAML as `null`, and `[]` is how a definition says "no tools at all".
+// An absent `tools` is the caller's own question, not this one's.
 export function toolList(value) {
-  if (typeof value === 'string' && value.trim() === '') return [];
+  if (value === null || (typeof value === 'string' && value.trim() === '')) {
+    throw new Error('Expected a list of tools; write a value, or leave the key out ([] is the empty list).');
+  }
   const list = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
   if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && /^[\w-]+$/.test(item))) {
     throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
@@ -156,12 +168,21 @@ export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && pe
   && permissions[0].action === '*' && permissions[0].resource === '*' && permissions[0].effect === 'deny'
   && permissions.every((rule, index) => (index === 0 ? rule.effect === 'deny' : rule.effect === 'ask'));
 
+// The frontmatter keys this mapping reads. Every other key is reported as ignored and its value never read. Both
+// readers take the list from here, so neither can read a key the other does not (lib/agent-registration.mjs,
+// scripts/opencode-specialist-source.mjs).
+export const MAPPED_KEYS = Object.freeze(['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills']);
+
 // What a project's definition must say before either reader's mapping runs: the one verdict the plugin's built-in
 // reader (lib/agent-registration.mjs) and the checkout exporter's YAML reader (scripts/opencode-specialist-source.mjs)
 // both reach, so only the reader differs between them and never the answer. `fields` holds the needed keys as that
 // reader decoded them, `ignored` the name of every other key, `body` the instructions below the frontmatter, and `id`
 // the file's own stem. One line naming why the role carries nothing over, or null.
 export function acceptDefinition({ fields = {}, ignored = [], body, id }) {
+  // One verdict on an explicit empty value, reached by both readers: this one hands it over as `''` and YAML as
+  // `null`, and `?? 'default'` would have swallowed the `null` of a `permissionMode:` with nothing after it.
+  const empty = MAPPED_KEYS.find((key) => fields[key] === null || fields[key] === '');
+  if (empty) return `\`${empty}\` has an empty value; write a value, or leave the key out ([] is the empty list)`;
   if (fields.name === undefined) return 'no name in its frontmatter';
   if (fields.name !== id) return `its frontmatter name ${quoteName(fields.name)} is not "${id}", its file name`;
   if (typeof body !== 'string' || body.trim() === '') return 'no instructions below its frontmatter';

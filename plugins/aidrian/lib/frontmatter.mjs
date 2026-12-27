@@ -97,6 +97,12 @@ export function definitionFields(text, { needed = [] } = {}) {
     const tabbed = own.find(({ text: line }) => /^[ ]*\t/.test(line));
     if (tabbed) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(tabbed.index)}): a tab in the indentation, which YAML does not allow` };
     if (!needed.includes(key)) {
+      // The value is never read, but the document still has to be one the host can parse: it loads the file as YAML,
+      // so a frontmatter YAML rejects must not be registered at all. This reader vouches for the forms it can judge
+      // without reading the value, and refuses the rest rather than letting the sync accept a file the exporter, the
+      // lint and the host all reject.
+      const unvouched = unvouchedValue(rest);
+      if (unvouched) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(start)}): ${unvouched}` };
       ignored.push(key);
       continue;
     }
@@ -133,10 +139,46 @@ function endOfField(lines, from, empty) {
   return at;
 }
 
+// Whether this reader can vouch that `rest`, the inline value of a key it does not read, is a value YAML reads at all:
+// null when it can, else the one line naming what it cannot. An empty value carries a nested block or nothing, both
+// judged elsewhere; a block scalar folds the lines below it; a plain scalar may hold a stray bracket, which YAML reads
+// as part of it. What is left is a quoted scalar, which must close, a flow collection, which must balance, and the
+// indicators of a tag, an anchor, an alias or a reserved form, which this reader never resolves.
+function unvouchedValue(rest) {
+  if (rest === '' || /^[|>]/.test(rest)) return null;
+  if (/^[!&*%@`]/.test(rest)) return `a value starting with "${rest[0]}", a tag, an anchor, an alias or a reserved indicator, which this reader does not resolve`;
+  if (/^["']/.test(rest)) return decodeScalar(rest).problem ? `an unterminated or unreadable quoted value: ${decodeScalar(rest).problem}` : null;
+  if (/^[[{]/.test(rest)) return closedFlow(rest) ? null : 'an unterminated flow collection';
+  return null;
+}
+
+// Whether every `[` and `{` of `rest` closes on this line, quotes read as quotes: a flow collection YAML would carry
+// on to the next line is one this reader cannot judge, so it is no value it vouches for.
+function closedFlow(rest) {
+  let depth = 0;
+  let quote = null;
+  for (let at = 0; at < rest.length; at += 1) {
+    const char = rest[at];
+    if (quote) {
+      if (char === '\\' && quote === '"') at += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") quote = char;
+    else if (char === '[' || char === '{') depth += 1;
+    else if (char === ']' || char === '}') depth -= 1;
+    if (depth < 0) return false;
+  }
+  return depth === 0 && quote === null;
+}
+
 // A needed key's value from its own text `rest` and the lines `own` below it: { value } or { problem, at }.
 function valueOf(rest, own) {
   if (rest === '') {
-    if (!own.length) return { value: '' };
+    // An explicit empty value is refused rather than read as anything: YAML gives the key `null`, which is no list, no
+    // name and no mode, and the checkout exporter's reader hands that `null` on while this one would hand on `''`.
+    // `[]` says "no tools at all" in both readers, and leaving the key out says "whatever the host gives me".
+    if (!own.length) return { problem: 'an empty value; write a value, or leave the key out ([] is the empty list)' };
     const items = own.map(({ text, index }) => ({ indent: /^[ ]*/.exec(text)[0].length, raw: text.trim(), index }));
     const first = items.find(({ raw }) => !/^-(\s|$)/.test(raw));
     if (first) return { problem: 'a needed key cannot carry a nested map; it takes a scalar or a list of scalars', at: first.index };

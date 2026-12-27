@@ -31,11 +31,14 @@ function rule(value) {
 }
 
 // The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
+// A skill rule for a resource the source itself declared is the one widening the generated policy allows, and it
+// allows it as `ask` alone: that policy asks for every action it grants and allows none, so a native `allow` for the
+// same skill loads it with no approval where the generated role asks for one, which is wider than both.
 function wider(permissions, granted, excluded, mapped) {
   for (const { action, effect, resource } of permissions) {
     const name = aliases[action] ?? action;
     if (effect === 'deny' || name === 'external_directory' || granted.has(name)) continue;
-    if (name === 'skill' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
+    if (name === 'skill' && effect === 'ask' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
     return name;
   }
 }
@@ -50,6 +53,10 @@ function compare(folder, agents, catalog, id) {
   const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id);
   const notCarried = ignored.filter(key => cosmetic.includes(key));
   const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
+  // The skills a declared list widens the source's own tools by: a fact about the mapping, as `not mapped:` is, and so
+  // no reason to stop the comparison — but it is carried into the report rather than dropped, since a reader of that
+  // report is deciding whether to install rules the source's own tool list did not ask for.
+  const widened = warnings.filter(message => message.startsWith(WIDENED_SKILLS)).map(message => message.slice(WIDENED_SKILLS.length));
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
     !message.startsWith(WIDENED_SKILLS) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
@@ -78,7 +85,7 @@ function compare(folder, agents, catalog, id) {
   const extra = wider(permissions, granted, excluded, mapped);
   if (extra) return `permission wider than the source: ${extra}`;
   return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
-    notCarried, notExported, requested, excluded, skills, mapped, permissions: role.permissions };
+    notCarried, notExported, widened, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {

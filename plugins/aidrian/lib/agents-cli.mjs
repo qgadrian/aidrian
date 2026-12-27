@@ -1,16 +1,19 @@
 // `aidrian agents`: a project's own agents, and their state on a host that does not read the folder they live in.
 //   preview                          one line per source with its state and what it lost; writes nothing, exits 0
-//   sync --opencode                  writes .opencode/agents/<id>.md per supported source, and removes a generated
-//                                    definition whose source is gone or is no longer one the translation carries over;
-//                                    exits 1 when any role was refused
+//   sync --opencode                  retires a generated definition whose source is gone or is no longer one the
+//                                    translation carries over, then writes .opencode/agents/<id>.md per supported
+//                                    source; exits 1 when any role was refused, is defined twice, or could not be written
 //   sync --opencode --dry-run        what it would write; writes nothing
 //   sync --opencode --check          what is out of sync, refused, conflicting or ambiguous; writes nothing, exits 1
 //                                    when anything is
 // A definition already there under the same ID is never overwritten: it is kept and reported, which is also how a
 // project keeps one agent off this host or shapes it differently. The state itself is lib/agent-registration.mjs, and
 // what a definition becomes is lib/hosts/opencode-agent-files.mjs.
-// Every mode ends with the same caveat about the rules a generated role carries (PERMISSION_CAVEAT), so a preview, a
-// dry run, a write and a check all say the same thing about the same state.
+// Two orders matter, and both are about a run that fails part way:
+//   - the caveats about the rules a generated role carries are printed before the first write, never after the last,
+//     so a run that throws between them cannot install a role and say nothing about what its rules mean;
+//   - the retirements run before the writes, and one write that fails stops neither the rest nor them, so a grant the
+//     project has narrowed is gone even where an unrelated role could not be written.
 
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -19,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER } from './hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
 const usage = 'preview | sync --opencode [--dry-run | --check]';
@@ -36,6 +39,12 @@ const RETIRED = {
   refused: 'generated for a source the translation no longer carries over',
 };
 
+// Everything this command prints, one line at a time through the one escape (shownLine): a project's own file names,
+// frontmatter keys and values reach these lines, and a path may hold a control character, so no line of this output can
+// repaint a terminal or forge a line of its own. The structural line breaks are this function's, never a value's.
+const print = (...parts) => console.log(lines(parts).join('\n'));
+const lines = (parts) => parts.flatMap((part) => String(part).split('\n')).map(shownLine);
+
 // The one line a role's state reads as, without ever printing a definition's body.
 function stateLine({ id, state, reason, target }) {
   if (state === 'refused') return `${id}: refused: ${reason}`;
@@ -49,10 +58,10 @@ const report = (role) => [stateLine(role), ...role.warnings.map((warning) => `  
 function preview(root) {
   const { stop, roles, removals } = registration(root);
   if (stop) throw new Error(stop);
-  for (const role of roles) console.log(report(role).join('\n'));
-  for (const { id, target, why } of removals) console.log(`${id}: ${RETIRED[why]} (${target})`);
-  if (!roles.length && !removals.length) console.log(`No project agents found in ${SOURCE_FOLDER}`);
-  else console.log(caveats(roles));
+  for (const role of roles) print(report(role).join('\n'));
+  for (const { id, target, why } of removals) print(`${id}: ${RETIRED[why]} (${target})`);
+  if (!roles.length && !removals.length) print(`No project agents found in ${SOURCE_FOLDER}`);
+  else print(caveats(roles));
   return 0;
 }
 
@@ -60,16 +69,16 @@ function preview(root) {
 // say the same thing about the same state. The person who runs the sync is the one who will dispatch the role, so the
 // attended-session limit is said here and not only in the docs; the shell line is said only where a role got that rule.
 function caveats(roles) {
-  const lines = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
-  if (roles.some((role) => (role.actions ?? []).includes('shell'))) lines.push(SHELL_CAVEAT);
-  return lines.join('\n');
+  const said = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
+  if (roles.some((role) => (role.actions ?? []).includes('shell'))) said.push(SHELL_CAVEAT);
+  return said.join('\n');
 }
 
 // Reads the file again before replacing or removing it, so a definition another writer changed is never overwritten.
 const reread = (root, file) => readRegularFile(path.join(root, file)) ?? undefined;
 
-// A failed write names the file it was for: the roles written before it keep their own lines above, so the output says
-// what stands and what did not.
+// A failed write names the file it was for: the roles written before it keep their own lines above, and so do the
+// roles after it, which this run still writes.
 function write(root, { target, current, text }) {
   try {
     writeText({ root, file: target, current, text, read: () => reread(root, target) });
@@ -78,10 +87,13 @@ function write(root, { target, current, text }) {
   }
 }
 
-function remove(root, { id, target, current }) {
+function remove(root, { target, current }) {
   if (reread(root, target) !== current) throw new Error(`${target}: file changed during sync`);
-  unlinkSync(path.join(root, target));
-  console.log(`${id}: removed ${target}`);
+  try {
+    unlinkSync(path.join(root, target));
+  } catch (error) {
+    throw new Error(`${target}: not removed (${error.code ?? error.message}); rerun sync after resolving it`);
+  }
 }
 
 // The roles a sync would write: an unregistered one, and one whose generated definition no longer matches its source.
@@ -103,17 +115,39 @@ function sync(root, values) {
   const updates = changed(roles);
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
-  for (const role of roles) {
-    if (updates.includes(role) && writing) write(root, role);
-    console.log([updates.includes(role) ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)].join('\n'));
-  }
+  const failures = [];
+  // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
+  // carry rules nothing had said anything about.
+  if (writing && (updates.length || removals.length)) print(caveats(roles));
   for (const removal of removals) {
-    if (writing) remove(root, removal);
-    else console.log(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
+    if (!writing) {
+      print(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
+      continue;
+    }
+    try {
+      remove(root, removal);
+      print(`${removal.id}: removed ${removal.target}`);
+    } catch (error) {
+      failures.push(error.message);
+      print(`${removal.id}: still there (${removal.target})`);
+    }
+  }
+  for (const role of roles) {
+    let wrote = updates.includes(role);
+    if (wrote && writing) {
+      try {
+        write(root, role);
+      } catch (error) {
+        failures.push(error.message);
+        wrote = false;
+      }
+    }
+    print([wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)].join('\n'));
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;
-  if (!drift) console.log('Project agents are up to date for OpenCode');
-  console.log(caveats(roles));
+  if (!drift) print('Project agents are up to date for OpenCode');
+  if (!writing || !(updates.length || removals.length)) print(caveats(roles));
+  if (failures.length) throw new Error(failures.join('\n'));
   return (values.check && drift) || refused.length || conflicts.length ? 1 : 0;
 }
 
@@ -139,7 +173,7 @@ function run(args) {
     if (values.check || values['dry-run']) return sync(root, values);
     return withLocks([path.join(gitDir, 'aidrian-agents-sync')], () => sync(root, values));
   } catch (error) {
-    console.error(error.message);
+    console.error(lines([error.message]).join('\n'));
     return 1;
   }
 }

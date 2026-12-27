@@ -322,6 +322,31 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
 });
 
+// `aidrian check` inventories the project it was pointed at; `aidrian agents` reads the whole checkout from its top
+// level. Where the project sits below that top level, the command would register another set of roles and leave these
+// untouched, so the warning says what makes it unusable here instead of offering it.
+test('check does not offer the sync command where it would act on another set of roles', async (t) => {
+  const repo = exampleRepo(t);
+  const nested = path.join(repo, 'packages', 'notes');
+  mkdirSync(path.join(nested, '.claude/agents'), { recursive: true });
+  for (const entry of ['.aidrian', 'docs']) cpSync(path.join(repo, entry), path.join(nested, entry), { recursive: true });
+  writeFileSync(path.join(nested, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(nested, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const result = await run(['check', '--project', nested], nested);
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stderr.split('\n').find((each) => each.includes('Not registered:'));
+  assert.match(line ?? '', / Not registered: local-reviewer\./u);
+  assert.match(line ?? '', /This project is not the top of its checkout \(.*\), which is the only folder aidrian agents reads, so that command would register another set of roles and not these/u);
+  assert.doesNotMatch(line ?? '', /Run aidrian agents sync/u);
+  // At the top of its own checkout the same project gets the command.
+  const own = exampleRepo(t);
+  mkdirSync(path.join(own, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(own, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(own, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const top = await run(['check'], own);
+  assert.match(top.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+});
+
 // The project-agent inventory is a warning, so a read of it that fails is reported and never raised: with `.opencode`
 // a regular file, statting `.opencode/opencode.json` fails with ENOTDIR, and an exception there would turn a
 // warning-only check into a failing command.

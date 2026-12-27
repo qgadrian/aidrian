@@ -232,7 +232,9 @@ in is what each reader can read at all. Their equivalence test runs a table of f
 as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
 whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
 anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
-newly accepted by either belongs in that table.
+newly accepted by either belongs in that table. A key the mapping does not read is still a key the host parses, so a
+value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
+host all reject.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.
@@ -247,8 +249,12 @@ V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, th
 mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
 Glob and Grep. Edit and Write must both be present for editing (including patch), shell or
 delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
-and non-default permission modes stop export. An empty `tools:` is the empty list, the source's own "no tools at all",
-and not a rule the reader refuses. Each successful export warns on stderr in the one wording every surface uses
+and non-default permission modes stop export. A key with nothing after it is refused by both readers alike,
+since YAML gives it `null` and the built-in reader `''`: write `tools: []` for an empty list, and leave a key out to
+inherit. A declared skill that the source's own `tools` list does not cover is named in the comparison's report as a widening,
+and a native entry may carry that skill only as an `ask`, the effect the generated policy writes: an `allow` for it
+loads the skill with no approval where the generated role asks for one, and is reported as wider than the source.
+Each successful export warns on stderr in the one wording every surface uses
 (`PERMISSION_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these definitions carry, an
 agent's `ask` rules can override global denials. Shell access is not sandboxed. No live dispatch is part of this check.
 Whether a source is accepted at all is the plugin's own verdict (`acceptDefinition` in the same file), which the sync

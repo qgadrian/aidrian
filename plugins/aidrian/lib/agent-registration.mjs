@@ -13,8 +13,8 @@ import { definitionFields, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, permissionsFor, renderDefinition,
-  shownValue, systemPrompt,
+  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, permissionsFor,
+  renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
 import { projectSkillId } from '../opencode/skill-catalog.mjs';
@@ -24,8 +24,6 @@ import { projectSpecialistId, reservedSpecialist } from '../opencode/orchestrati
 // already declares, so the neutral source and that host's folder cannot drift apart.
 export const SOURCE_FOLDER = PROJECT_AGENTS;
 
-// The frontmatter keys the mapping reads. Every other key is reported as ignored and its value never read.
-const NEEDED = Object.freeze(['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills']);
 // The keys that say which role a definition already there claims, which is all a discovery read needs of it.
 const IDENTITY = Object.freeze(['name', 'id']);
 
@@ -94,9 +92,15 @@ export function registration(root, { names = false } = {}) {
     removals.push({ id: role.id, target: role.target, current: role.retire, why: 'refused' });
   }
   const over = inventoryProblem(found, roles, removals);
-  if (over) return { stop: over, roles: [], removals: [] };
+  // Writing is refused; retiring is not. A stale grant must go whatever else the run cannot do, and removing a file
+  // only makes the folders smaller, so the budget refuses each role a write would have touched and leaves the
+  // retirements standing. `stop` stays for a read that failed, where nothing at all is known.
+  if (over) return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals };
   return { stop: null, roles, removals };
 }
+
+// Whether a sync would write this role's own file.
+const writable = (role) => ['unregistered', 'out-of-sync'].includes(role.state);
 
 // Whether a definition already there is one this command generated at `target`, and so its own to rewrite or retire.
 const owned = (entry, target) => Boolean(entry?.generated) && entry.file === target;
@@ -109,9 +113,13 @@ function roleOf(source, existing, configured, names) {
   const role = { id: shownValue(source.id), file: source.file, target, warnings: [], reason: '', text: null };
   const ours = owned(existing, target);
   if (configured.has(source.id)) {
-    // Both layers define the ID. Which one OpenCode gives the role is proven by nothing here, so the generated file is
-    // neither rewritten nor retired: a conflict is reported, and `--check` fails on it like any other drift.
-    if (ours) return { ...role, state: 'conflict', reason: `also defined in ${configured.get(source.id)} while ${existing.file} is still generated here; remove one of the two, then run again` };
+    // Which layer OpenCode gives the role is proven by nothing here, so a config entry alone leaves the ID to the
+    // project. Where a Markdown definition stands under the same ID as well, generated here or written by hand, two
+    // layers claim the role: that is a conflict, nothing is written, rewritten or retired for it, the file is left
+    // exactly as it is, and `--check` fails on it like any other drift.
+    if (existing) {
+      return { ...role, state: 'conflict', reason: `also defined in ${configured.get(source.id)}, and ${shownValue(existing.file)} defines it here too; remove one of the two, then run again` };
+    }
     return { ...role, state: 'also-in-config', reason: `also defined in ${configured.get(source.id)}: review which definition should win` };
   }
   if (existing && !ours) return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
@@ -126,10 +134,11 @@ function roleOf(source, existing, configured, names) {
   return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions, current: existing?.text };
 }
 
-// Whether the generated definition at the target is what this source makes now.
+// Whether the generated definition at the target is what this source makes now, read with its line endings normalized:
+// the docs tell a project to commit these files, and a checkout that gives them CRLF would otherwise match nothing.
 function stateOf(existing, text) {
   if (!existing) return 'unregistered';
-  return existing.text === text ? 'registered' : 'out-of-sync';
+  return existing.normal === text ? 'registered' : 'out-of-sync';
 }
 
 // The OpenCode definition one source becomes: { text, permissions, warnings }, or { problem } naming why the role
@@ -141,7 +150,7 @@ export function translate({ id, file, text }, names = false) {
   if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes` };
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
-  const { fields, ignored, problem } = definitionFields(source, { needed: NEEDED });
+  const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS });
   if (problem) return { problem };
   const body = frontmatterBody(source);
   const refused = acceptDefinition({ fields, ignored, body, id });
@@ -154,7 +163,16 @@ export function translate({ id, file, text }, names = false) {
     const warnings = [...ignored.map((key) => `ignored: ${shownValue(key)}`), ...unresolved, ...restricted, ...preload];
     if (names) return { text: null, permissions, warnings };
     const description = fields.description.trim();
-    return { text: renderDefinition({ id, description, permissions, prompt: system, lostTools: unmapped, lostSettings: ignored }), permissions, warnings };
+    const rendered = renderDefinition({ id, description, permissions, prompt: system, lostTools: unmapped, lostSettings: ignored });
+    // The render adds its marker, its fields and its preamble to a source that passed the input cap on its own, so a
+    // source just under the cap can become a target just over it. The next discovery scan reads no file that large and
+    // stops there, which would leave every other role unchecked, so the role is refused here instead and its own file,
+    // if an earlier sync wrote one, is retired with it.
+    const bytes = Buffer.byteLength(rendered, 'utf8');
+    if (bytes > DEFINITION_CAP) {
+      return { problem: `its definition would be ${bytes} bytes, over the ${DEFINITION_CAP} a scan reads; shorten its instructions`, warnings };
+    }
+    return { text: rendered, permissions, warnings };
   } catch (error) {
     return { problem: error.message };
   }
@@ -196,7 +214,10 @@ function discover(root) {
       if (claim.problem) return { problem: claim.problem };
       const taken = byId.get(claim.id);
       if (taken) return { problem: `${taken.file} and ${file} both define the role ${shownValue(claim.id)}; keep one, then run again` };
-      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, bytes: read.bytes, generated: generatedByUs(read.text) });
+      // `normal` is what ownership and drift are judged by, `text` what the file holds: a write re-reads the file and
+      // compares it byte for byte, so the raw text is the only text that may answer for a concurrent writer.
+      const normal = read.text.replaceAll('\r\n', '\n');
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal, bytes: read.bytes, generated: generatedByUs(normal) });
     }
   }
   return { byId, folders, files, bytes: SCAN_BUDGET.bytes - left, problem: null };

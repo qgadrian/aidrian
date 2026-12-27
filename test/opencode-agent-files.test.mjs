@@ -78,7 +78,7 @@ test('what a source grants is what the permission table asks for, for every shap
 test('every permission table is denied first and asks for the rest, never allowing', () => {
   const skills = new Set(['knowledge']);
   const shapes = [
-    {}, { tools: [] }, { tools: '' }, { tools: ['Read'] }, { tools: ['Read'], skills },
+    {}, { tools: [] }, { tools: ['Read'] }, { tools: ['Read'], skills },
     { tools: ['Read', 'Skill'], skills }, { tools: ['Read', 'Skill'], disallowedTools: ['Skill'], skills },
     { tools: ['Read', 'Write', 'Edit', 'Bash', 'Agent', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'AskUserQuestion'], skills },
     { tools: 'Read, Write, Edit, Bash', disallowedTools: 'Bash' },
@@ -94,13 +94,22 @@ test('every permission table is denied first and asks for the rest, never allowi
   assert.equal(deniedFirstAsks([]), false);
 });
 
-// An empty `tools:` is the project's own "no tools at all". Refusing it for a scoped or wildcard rule named nothing in
-// the file it was read from.
-test('an empty tools field is the empty list, not an unreadable rule', () => {
-  assert.deepEqual(toolList(''), []);
-  assert.deepEqual(toolList('  '), []);
-  assert.deepEqual(asked(permissionsFor({ tools: '' }).permissions), []);
-  assert.deepEqual(permissionsFor({ tools: '', disallowedTools: '' }).unmapped, []);
+// One verdict on an explicit empty value, for both readers: refused, with a reason that names what the file holds
+// rather than a scoped or wildcard rule it does not. The built-in reader hands such a field over as `''` and YAML as
+// `null`, `[]` is how a definition says "no tools at all", and leaving the key out is how it inherits.
+test('an explicit empty tools value is refused by its own reason, whichever reader read it', () => {
+  for (const value of ['', '  ', null]) {
+    assert.throws(() => toolList(value), /Expected a list of tools; write a value, or leave the key out/u, JSON.stringify(value));
+  }
+  assert.deepEqual(toolList([]), []);
+  assert.deepEqual(asked(permissionsFor({ tools: [] }).permissions), []);
+  // The shared verdict refuses the field before any mapping runs, for the `''` of one reader and the `null` of the other.
+  for (const value of ['', null]) {
+    for (const key of ['tools', 'disallowedTools', 'skills', 'permissionMode', 'description', 'name']) {
+      const refused = acceptDefinition({ fields: { name: 'local-reviewer', description: 'Reviews.', [key]: value }, body: 'Review.', id: 'local-reviewer' });
+      assert.match(refused ?? '', new RegExp(`^\`${key}\` has an empty value`, 'u'), `${key}=${JSON.stringify(value)}`);
+    }
+  }
 });
 
 // S2's reading, stated: a skill the source declared gets its own `ask` rule even where the source's `tools` list leaves
@@ -195,7 +204,17 @@ const FIXTURES = [
   { title: 'a block list at one indentation', accepted: true, lines: ['tools:', '  - Read', '  - Grep'] },
   { title: 'a block list at column zero', accepted: true, lines: ['tools:', '- Read', '- Grep'] },
   { title: 'an exclusion that closes editing', accepted: true, lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools: [Edit]'] },
-  { title: 'no tools at all', accepted: true, lines: [] },
+  { title: 'no tools at all, the key left out', accepted: true, lines: [] },
+  { title: 'an empty tools list written as []', accepted: true, lines: ['tools: []'] },
+  { title: 'an ignored key carrying a balanced flow collection', accepted: true, lines: ['extra: [a, b]'] },
+  { title: 'an ignored key carrying a block scalar', accepted: true, lines: ['notes: |', '  hello'] },
+  { title: 'an explicit empty tools', lines: ['tools:'] },
+  { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
+  { title: 'an explicit empty skills', lines: ['skills:'] },
+  { title: 'an explicit empty permissionMode', lines: ['permissionMode:'] },
+  { title: 'an ignored key whose flow collection never closes', lines: ['model: ['] },
+  { title: 'an ignored key whose quoted value never closes', lines: ['extra: "unterminated'] },
+  { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
   { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
   { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
   { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },

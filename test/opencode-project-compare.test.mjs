@@ -179,6 +179,27 @@ test('an unedited export passes and names what does not carry over', t => {
   assert.equal(role.prompt, 'exported text');
 });
 
+// A declared skill is the one widening the generated policy allows, and it allows it as `ask`: a native `allow` for
+// the same skill loads it with no approval where the generated role asks for one. The comparison dropped the warning
+// that said so, and then accepted either effect, so the report said "structural match" for the wider role.
+test('a declared skill widens the tools list in the report, and only as an ask', t => {
+  const declared = 'tools: Read\nskills: [aidrian:knowledge]';
+  const skillRule = (effect) => (entry) => entry.permissions.push({ action: 'skill', effect, resource: 'knowledge' });
+  const asked = exported(t, declared, skillRule('ask'));
+  assert.equal(asked.status, 0, asked.stderr);
+  const [role] = JSON.parse(asked.stdout).reports;
+  assert.deepEqual(role.widened, ['knowledge'], 'the report names what the source`s own tools list did not ask for');
+  assert.deepEqual(role.mapped, ['knowledge']);
+
+  const allowed = exported(t, declared, skillRule('allow'));
+  rejected(allowed);
+  assert.match(allowed.stderr, /permission wider than the source: skill/);
+  // A source that asked for Skill itself widens nothing, and the report says so.
+  const general = exported(t, 'tools: Read, Skill\nskills: [aidrian:knowledge]', skillRule('ask'));
+  assert.equal(general.status, 0, general.stderr);
+  assert.deepEqual(JSON.parse(general.stdout).reports[0].widened, []);
+});
+
 test('a rule added by hand passes only for a tool the source grants', t => {
   const add = (action, effect = 'ask', resource = '*') => entry => entry.permissions.push({ action, effect, resource });
   // A shell is granted by Bash with both Write and Edit, and by nothing less: OpenCode's edit rule covers whole-file

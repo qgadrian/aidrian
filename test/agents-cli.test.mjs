@@ -491,9 +491,10 @@ test('ordinary punctuation in a value is no unterminated value, in a source or i
 });
 
 // A file whose frontmatter block never closes is a file this reader could not frame, which is not the same answer as a
-// file with no frontmatter at all. Read as the latter it reported "no name in its frontmatter" -- a verdict on a source
-// that was read, which retires the role an earlier sync generated for it.
-test('a frontmatter block that never closes retires nothing, and claims its stem where the host would load it', async (t) => {
+// file with no frontmatter at all: the first is a limit of this reader, the second a source that says nothing. Both
+// take the installed definition now -- an unestablished source fails closed -- but they say different things about
+// why, and only the second claims the translation read the source.
+test('a frontmatter block that never closes says so, and claims its stem where the host would load it', async (t) => {
   const { cwd, get, put, run, source } = fixture(t);
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
   assert.equal((await run('sync', '--opencode')).status, 0);
@@ -502,8 +503,10 @@ test('a frontmatter block that never closes retires nothing, and claims its stem
   const refused = await run('sync', '--opencode');
   assert.equal(refused.status, 1);
   assert.match(refused.stdout, /local-reviewer: refused: line 1: its frontmatter block is opened by "---" and never closed/);
-  assert.doesNotMatch(refused.stdout, /local-reviewer: removed/, refused.stdout);
-  assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
+  // A limit of this reader, so the installed grant goes and the line says the revocation is not installed either.
+  assert.match(refused.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof installed, 'object');
 
   // The same shape in a folder the host reads claims that file's own stem, and the run reports it and goes on.
   put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: something\n\nTheirs.\n');
@@ -571,33 +574,101 @@ test('a hash inside a quoted item is part of it, in either quote, and a comment 
   }
 });
 
-// Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands. A source
-// that was read and genuinely does not carry over -- an unsupported `permissionMode` -- retires it, because the
-// installed file holds rules this mapping would not write now. A source whose frontmatter this reader cannot establish
-// at all retires nothing, by the rule already applied to bytes it cannot read: the thing that cannot be read is the
-// thing not trusted, and a reader's own limit must never be what deletes a working role.
-test('a refusal this reader cannot establish retires nothing, and one it understands retires the definition', async (t) => {
-  const { cwd, get, run, source } = fixture(t);
-  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
-  assert.equal((await run('sync', '--opencode')).status, 0);
-  const installed = readFileSync(path.join(cwd, target('local-reviewer')));
-  assert.match(installed.toString('utf8'), /"action":"shell"/);
+// **What cannot be read decides which way a refusal fails**, and the two unreadables are not the same thing.
+//   unread         the bytes are unavailable. The source is what cannot be read, nothing says its content changed, and
+//                  the installed file came from a source that was readable when it was written: it stands. Retiring
+//                  here would make one symlink a denial of every role in the project.
+//   unestablished  the bytes were read and the content is in hand; this reader is what could not read it. The installed
+//                  grant then stands on an untrusted reader's say-so, so the grant goes. A source narrowing a shell to
+//                  a read-only role must not keep the shell because the reader could not parse the file around it.
+test('a refusal of this reader fails closed, and one of the bytes preserves', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  const install = async () => {
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0);
+    const installed = readFileSync(path.join(cwd, target('local-reviewer')));
+    assert.match(installed.toString('utf8'), /"action":"shell"/);
+    return installed;
+  };
 
-  // Frontmatter this reader cannot establish: the same key twice. The role is refused, and the file does not move.
+  // Frontmatter this reader cannot establish, while the source revokes the shell: the file goes, and the line says
+  // the reading failed, that the revocation is not installed either, and what to do about it.
+  await install();
   source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
   const unestablished = await run('sync', '--opencode');
   assert.equal(unestablished.status, 1);
   assert.match(unestablished.stdout, /local-reviewer: refused: `model` \(line 6\): the key appears twice/);
-  assert.doesNotMatch(unestablished.stdout, /local-reviewer: removed/, unestablished.stdout);
+  assert.match(unestablished.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source: whatever that source now grants, a revocation included, is not installed; fix the frontmatter at the line its refusal names and run again/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'the shell it could not vouch for is gone');
+
+  // The bytes of the source, not this reader: the installed definition is left byte for byte where it was.
+  const installed = await install();
+  chmodSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`), 0o000);
+  let unread;
+  try {
+    unread = await run('sync', '--opencode');
+  } finally {
+    chmodSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`), 0o600);
+  }
+  assert.equal(unread.status, 1);
+  assert.match(unread.stdout, /local-reviewer: refused: \.claude\/agents\/local-reviewer\.md: not a readable regular file/);
+  assert.doesNotMatch(unread.stdout, /local-reviewer: removed/, unread.stdout);
   assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
 
-  // A source that was read and does not carry over: its installed rules are rules this mapping would not write now.
+  // An installed definition that demonstrably grants nothing past the deny-all has no grant to revoke, so a source
+  // this reader cannot establish costs it nothing: there is nothing there to fail closed about.
+  const denyOnly = `---\n${GENERATED_MARKER}\ndescription: "Reviews."\nmode: subagent\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n---\n\nReview it.\n`;
+  put(target('local-reviewer'), denyOnly);
+  source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
+  const nothingToLose = await run('sync', '--opencode');
+  assert.equal(nothingToLose.status, 1);
+  assert.match(nothingToLose.stdout, /local-reviewer: refused: `model` \(line 6\): the key appears twice/);
+  assert.doesNotMatch(nothingToLose.stdout, /local-reviewer: removed/, nothingToLose.stdout);
+  assert.equal(get(target('local-reviewer')), denyOnly, 'a role granting nothing keeps the file it had');
+
+  // A source that was read and does not carry over: its installed rules are rules this mapping would not write now,
+  // and its line makes the other claim -- the translation read it and will not carry it.
+  await install();
   source('local-reviewer', { extra: ['tools: Read', 'permissionMode: acceptEdits'] });
   const understood = await run('sync', '--opencode');
   assert.equal(understood.status, 1);
   assert.match(understood.stdout, /local-reviewer: refused: permissionMode "acceptEdits" has no OpenCode equivalent/);
-  assert.match(understood.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/);
+  assert.match(understood.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md$/mu);
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+});
+
+// The two sources the review reproduced, each a real shape a project writes and each one this reader cannot establish:
+// the first refuses four lines above `tools` and holds nothing about tools at all, the second holds `tools` and holds
+// it wrong -- `''` where YAML reads `[Read]`. Partial fields from such a read are misleading, not incomplete, which is
+// why no comparison stands in for retiring the installed grant.
+test('a source this reader cannot establish loses its installed grant, in either reproduced shape', async (t) => {
+  const shapes = [
+    ['a continuation that opens a collection', ['notes: First line', '  [draft', 'tools: Read']],
+    ['a comment after a key, with a column-zero list', ['tools: # only read', '- Read']],
+  ];
+  for (const [what, extra] of shapes) {
+    const { cwd, get, put, run, source } = fixture(t);
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, what);
+    assert.match(get(target('local-reviewer')), /"action":"shell"/, what);
+
+    put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+      '---', 'name: local-reviewer', 'description: Reviews a change.', ...extra, '---', '', 'Review it.', '',
+    ].join('\n'));
+    // Every mode says the same thing about the same state, in its own words.
+    const previewed = await run('preview');
+    assert.equal(previewed.status, 0, what);
+    assert.match(previewed.stdout, /local-reviewer: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/, what);
+    const checked = await run('sync', '--opencode', '--check');
+    assert.equal(checked.status, 1, what);
+    assert.match(checked.stdout, /local-reviewer: generated for a source this reader could not establish/, what);
+
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, what);
+    assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/, what);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, what);
+    assert.equal(typeof cwd, 'string');
+  }
 });
 
 // A source the translation stops carrying over leaves the rules of an earlier sync installed, so its generated file is

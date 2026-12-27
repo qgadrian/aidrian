@@ -40,15 +40,20 @@ export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root, r
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');
   const gone = removals.filter((each) => each.why === 'gone').map((each) => each.id);
-  const retired = removals.filter((each) => each.why !== 'gone').map((each) => each.id);
+  const retired = removals.filter((each) => each.why !== 'gone' && each.why !== 'unestablished').map((each) => each.id);
+  // A definition a sync would take because this reader could not establish its source is its own claim, not the
+  // `refused source` one: the source was read, nothing was understood about it, and whatever it now grants -- a
+  // revocation included -- is not installed until its frontmatter is fixed.
+  const unestablished = removals.filter((each) => each.why === 'unestablished').map((each) => each.id);
   if (!missing.length && !refused.length && !conflicts.length && !removals.length) return [];
   return targets.map((host) => shownLine([
-    `${host.name} is set up here, and ${agentsCounted({ missing, refused, conflicts, gone, retired })}.`,
+    `${host.name} is set up here, and ${agentsCounted({ missing, refused, conflicts, gone, retired, unestablished })}.`,
     ...(missing.length ? [` Not registered: ${atMostTen(missing)}.`] : []),
     ...refused.map((role) => ` Refused: ${role.id} (${role.reason}).`),
     ...conflicts.map((role) => ` Defined twice: ${role.id} (${role.reason}).`),
     ...(gone.length ? [` Generated with no source left: ${atMostTen(gone)}.`] : []),
     ...(retired.length ? [` Still generated for a refused source: ${atMostTen(retired)}.`] : []),
+    ...(unestablished.length ? [` Generated for a source this reader could not establish, so what that source now grants is not installed: ${atMostTen(unestablished)}.`] : []),
     ` ${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`,
     ` ${advice(root)}`,
   ].join('')));
@@ -85,7 +90,7 @@ function advice(root) {
 }
 
 // What the first sentence counts, so a refused source is never counted as merely unregistered.
-function agentsCounted({ missing, refused, conflicts, gone, retired }) {
+function agentsCounted({ missing, refused, conflicts, gone, retired, unestablished }) {
   const parts = [];
   if (missing.length) {
     parts.push(missing.length === 1
@@ -96,6 +101,7 @@ function agentsCounted({ missing, refused, conflicts, gone, retired }) {
   if (conflicts.length) parts.push(`${conflicts.length} ${conflicts.length === 1 ? 'is' : 'are'} defined in two layers at once`);
   if (gone.length) parts.push(`${gone.length} generated definition${gone.length === 1 ? ' has' : 's have'} no source left`);
   if (retired.length) parts.push(`${retired.length} generated definition${retired.length === 1 ? ' is' : 's are'} still installed for a refused source`);
+  if (unestablished.length) parts.push(`${unestablished.length} ${unestablished.length === 1 ? 'is' : 'are'} installed for a source this reader could not establish`);
   return parts.join(', and ');
 }
 

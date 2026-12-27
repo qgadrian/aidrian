@@ -405,18 +405,28 @@ Which refusals retire the definition an earlier sync generated, and which leave 
 | The refusal | The generated definition |
 | --- | --- |
 | The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its span, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
+| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its span, a needed key whose value this reader does not resolve | Retired, unless its own table demonstrably grants nothing past the deny-all |
 | The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
 | The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
 
-The second and third rows are one rule: the thing that cannot be read is the thing not trusted, so a limit of this
-reader never deletes a role that works. Its cost, named on the run and by `aidrian check` every run after: a source
-that genuinely narrows a grant **and** is at the same time rewritten in frontmatter this reader cannot establish keeps
-its wider installed grant until the source is fixed.
+**What cannot be read decides which way a refusal fails, and the two unreadables are not one rule.** Where the
+source's **bytes** are unavailable, the source is what cannot be read: nothing says its content changed, the installed
+file came from a source that was readable when it was written, and it stands — retiring there would make one symlink in
+a checkout a denial of every role in the project. Where the bytes **were** read and this reader could not establish
+them, the content is in hand and the reader is what failed, so the installed grant stands on an untrusted reader's
+say-so and the grant goes: a source narrowing a shell to a read-only role must not keep the shell because the reader
+could not parse the file around it. Its partial fields are no help in deciding — in one such source this reader refuses
+four lines above `tools` and holds nothing about tools at all, and in another it holds `tools` and holds it wrong,
+empty where YAML reads `[Read]` — so there is nothing to compare and nothing to narrow the rule with.
+
+That retirement says so in its own words, in every mode and in `aidrian check`, because it makes a different claim from
+a source the translation read and refused: **whatever the source now grants, a revocation included, is not installed**,
+and the fix is the frontmatter at the line the role's own refusal names. A run that said `the translation no longer
+carries over` for both asserted a reading that never happened.
 **A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
 project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
-be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
-wrote from it is left exactly as it stands, because a read that failed says nothing about what that source grants.
+be. A source whose **bytes** could not be read retires nothing: it is refused by itself, and the definition an earlier
+sync wrote from it is left exactly as it stands, because the source is what could not be read there.
 A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
 so a session that dispatches it is told by the role itself. MCP tools never carry over: the calling session makes the
 MCP call and passes the result on ([Export project roles](providers/opencode.md#export-project-roles)).

@@ -36,12 +36,25 @@ const WORDS = {
   'out-of-sync': 'out of sync',
   unregistered: 'not registered',
 };
-// What a retired generated definition is retired for, in each mode's own words.
+// What a retired generated definition is retired for, in each mode's own words. `refused` and `unestablished` are two
+// different claims and must read as two: the first says the translation read the source and will not carry it over,
+// which is a verdict on the source; the second says this reader could not establish the source's frontmatter, which is
+// a verdict on the reader, and its line has to carry what follows from that -- that whatever the source now grants,
+// a revocation included, is **not** installed, and that the fix is the frontmatter at the line the role's own refusal
+// names. Saying `the translation no longer carries over` for both asserted a reading that never happened.
 const RETIRED = {
   gone: 'generated with no source left',
   refused: 'generated for a source the translation no longer carries over',
   budget: 'generated for a source this run refuses to rewrite',
+  unestablished: 'generated for a source this reader could not establish, so whatever that source now grants is not installed',
 };
+
+// What a run that writes says when the file is gone, which carries the same distinction: the removal, the reason it is
+// this reader's limit and not a verdict on the source, what is therefore not installed, and what to do about it.
+const REMOVED = {
+  unestablished: (target) => `removed ${target}, since this reader could not establish its source: whatever that source now grants, a revocation included, is not installed; fix the frontmatter at the line its refusal names and run again`,
+};
+const removedLine = (removal) => (REMOVED[removal.why] ?? ((target) => `removed ${target}`))(removal.target);
 
 // Everything this command prints, one line per argument, each escaped whole before anything is joined (shownLine): a
 // project's own file names, frontmatter keys and values reach these lines, and both a path and a decoded quoted key may
@@ -199,7 +212,7 @@ function sync(root, values) {
     try {
       remove(root, removal);
       folders.apply(removalChange(removal));
-      print(`${removal.id}: removed ${removal.target}`);
+      print(`${removal.id}: ${removedLine(removal)}`);
     } catch (error) {
       failures.push(error.message);
       print(`${removal.id}: still there (${removal.target})`);

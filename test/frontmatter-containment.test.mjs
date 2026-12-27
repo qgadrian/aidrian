@@ -10,6 +10,10 @@
 //   1. the value each yields for a key the mapping reads is the same value, and
 //   2. the set of key names each records as ignored is the same set.
 //
+// **It is silent, by construction, about refusals**, which is the whole of the failure class five review rounds found:
+// every document one reader refuses is skipped, so no count from here is evidence that this reader refuses the right
+// documents, or few of them. It measures agreement where both readers agree to speak, and nothing else.
+//
 // Nothing here says the two accept the same documents, and they do not. The plugin accepts frontmatter this YAML
 // reader rejects, by design: a source lives in `.claude/agents`, every folder a host loads a role from is under
 // `.opencode/` (DISCOVERY_FOLDERS), and the definition the sync generates carries a JSON description, a literal

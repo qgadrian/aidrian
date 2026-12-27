@@ -13,8 +13,8 @@ import { definitionFields, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, declaredSkills, definitionBytes, generatedByUs,
-  grantsMoreThan, permissionsFor, renderDefinition, shownValue, systemPrompt,
+  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, askedPairs, carriedPermissions, declaredSkills,
+  definitionBytes, generatedByUs, grantsMoreThan, permissionsFor, renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
 import { projectSkillId } from '../opencode/skill-catalog.mjs';
@@ -121,7 +121,7 @@ export function registration(root, { names = false } = {}) {
   // A source this mapping no longer carries over leaves rules of an earlier sync in place, so its generated file is
   // retired with the same mechanism: the role itself reports the refusal, and the removal reports the file.
   for (const role of roles.filter((each) => each.state === 'refused' && each.retire)) {
-    removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, digest: role.currentDigest, why: 'refused' });
+    removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, digest: role.currentDigest, why: role.retireWhy });
   }
   const over = inventoryProblem(found, roles, removals);
   if (over) return { stop: null, ...budgetAnswer(roles, removals, over, names), inventory };
@@ -139,10 +139,11 @@ export function registration(root, { names = false } = {}) {
 // changed description, a reordered tool list and a new lost-tool line as much as it covers a narrowed grant, and
 // retiring those buys no safety while costing a project a role it had working. So the file goes only where it
 // asks for something the source no longer yields.
-// The two unknowns pull opposite ways, and they are not in conflict once said together: a **source** that cannot
-// be read says nothing about what to install, so the installed role is left alone (roleOf); an **installed file**
+// The unknowns, said together: a source whose **bytes** cannot be read says nothing about what to install, so the
+// installed role is left alone (roleOf, `unread`); a source this **reader** could not establish leaves the
+// installed grant standing on the reader's say-so, so that grant goes (`unestablished`); and an installed file
 // whose own permissions cannot be read back says nothing about what it already grants, so it is removed. Each
-// time, the thing that cannot be read is the thing not trusted. A role whose source could not be read is
+// time it is what could not be read that decides, and a role whose source could not be read either way is
 // `refused`, never `out-of-sync`, so it never reaches this branch at all.
 function budgetAnswer(roles, removals, over, names) {
   for (const role of roles.filter((each) => each.state === 'out-of-sync' && typeof each.current === 'string')) {
@@ -203,7 +204,8 @@ function roleOf(source, existing, configured) {
   }
   const built = translate(source);
   if (built.problem) {
-    const retire = ours && settles(built) ? { retire: existing.text, currentBytes: existing.sized, currentDigest: existing.digest } : {};
+    const why = ours ? retirement(built, existing) : null;
+    const retire = why ? { retire: existing.text, retireWhy: why, currentBytes: existing.sized, currentDigest: existing.digest } : {};
     return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...retire };
   }
   // The actions the role would be asked for, so a caller can say what a session dispatching it must know, such as that
@@ -215,23 +217,34 @@ function roleOf(source, existing, configured) {
     permissions: built.permissions, current: existing?.text, currentBytes: existing?.sized, currentDigest: existing?.digest };
 }
 
-// Two kinds of refusal, and only one of them retires anything.
-//   understood     the source was read and genuinely does not carry over: no name, a name that is not the file's
-//                  own, no description, no instructions, an unsupported `permissionMode`, a scoped tool rule, a
-//                  render past the cap. The installed file really does hold rules this mapping would not write
-//                  now, so it goes.
-//   unestablished  this reader could not establish the frontmatter at all (`unestablished`), or could not read the
-//                  source's bytes (`unread`). Then nothing whatever is known about what the source grants, and the
-//                  rule is the one already applied to bytes that cannot be read: the thing that cannot be read is
-//                  the thing not trusted, so the installed definition is left exactly as it stands for a run that
-//                  can read the source to judge.
-// The cost of the second, which is named on the run and again by `aidrian check` every run after: a source that
-// genuinely narrows a grant and is at the same time rewritten in frontmatter this reader cannot establish keeps its
-// wider installed grant until the source is fixed. Bounded, and never silent.
-// `discover` answers the same failure on a definition it finds with a whole-run `stop`, and the two differ on
-// purpose: a source speaks for its own role alone, while a definition already there claims an ID, so a file whose
-// claim cannot be read leaves every role's state unknown, not just its own.
-const settles = (built) => !built.unread && !built.unestablished;
+// Which refusal retires the definition an earlier sync generated, and which leaves it where it stands: `'refused'`,
+// `'unestablished'`, or null. **What cannot be read decides it, and the two unreadables are not the same thing.**
+//   understood     the source was read and genuinely does not carry over: no name, a name that is not the file's own,
+//                  no description, no instructions, a mapped key with nothing after it, an unsupported
+//                  `permissionMode`, a scoped tool rule, a render past the cap. The installed file holds rules this
+//                  mapping would not write now, so it goes.
+//   unread         the **bytes** are unavailable: unreadable, a link, not a regular file, larger than the cap. The
+//                  source is what cannot be read, nothing says its content changed, and the installed file was
+//                  generated from a source that was readable when it was written. It stands. Retiring here would hand
+//                  anyone with write access to the checkout a one-symlink denial of every role in the project.
+//   unestablished  the bytes **were** read and the source's content is in hand; what could not read it is **this
+//                  reader**. So the installed grant stands on an untrusted reader's say-so, and it is the installed
+//                  grant that goes. A source that narrows a shell to a read-only role, rewritten in frontmatter this
+//                  reader cannot establish, must not keep the shell: the reader's own limit is no reason to leave a
+//                  revoked grant installed. Its partial fields are no help either -- in one measured case the reader
+//                  refuses four lines above `tools` and holds nothing about tools at all, and in another it holds
+//                  `tools` and holds it wrong, `''` where YAML reads `[Read]` -- so there is nothing to compare.
+// `discover` answers the same failure on a definition it finds by keying it on its file name and reporting the read
+// that failed, because a definition's role is its file name and nothing about its identity is read from its fields.
+function retirement(built, existing) {
+  if (!built.unread && !built.unestablished) return 'refused';
+  if (built.unread) return null;
+  // The one thing worth asking before taking the file: an installed table that demonstrably grants nothing past the
+  // deny-all has no grant to revoke, so it is kept. A table this reader cannot read back is unknown, which is not
+  // nothing, and it goes with the rest.
+  const asked = askedPairs(carriedPermissions(existing.text));
+  return asked === null || asked.size > 0 ? 'unestablished' : null;
+}
 
 // Whether the generated definition at the target is what this source makes now, read with its line endings normalized:
 // the docs tell a project to commit these files, and a checkout that gives them CRLF would otherwise match nothing.

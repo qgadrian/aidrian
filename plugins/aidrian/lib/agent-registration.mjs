@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { blockingSegment, stat } from './checkout-writes.mjs';
-import { definitionFields, frontmatterBody } from './frontmatter.mjs';
+import { definitionFields, frontmatterBlock, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
@@ -106,6 +106,15 @@ export function registration(root, { names = false } = {}) {
   // generated one. Only a generated one at this command's own target is ever retired.
   const sourceless = [...found.byId.values()].filter((entry) => !ids.has(entry.stem));
   roles.push(...sourceless.filter((entry) => config.ids.has(entry.stem)).map((entry) => claimedTwice(entry, config.ids)));
+  // A definition no source and no config entry claims is nobody's business but the project's -- unless this reader
+  // could not read it. Then the run says so: the read that failed is reported wherever the file is, since a run that
+  // printed "No project agents found" over a definition it could not read reports absence where there is a file.
+  roles.push(...sourceless
+    .filter((entry) => entry.unread && !config.ids.has(entry.stem) && !owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`))
+    .map((entry) => ({
+      id: shownValue(entry.stem), file: null, target: entry.file, state: 'hand-written', warnings: [], text: null,
+      bytes: 0, reason: keptUnread(entry),
+    })));
   const removals = sourceless
     .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !config.ids.has(entry.stem))
     .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, bytes: entry.sized, digest: entry.digest, why: 'gone' }));
@@ -150,8 +159,13 @@ function budgetAnswer(roles, removals, over, names) {
 // whose source a project removed in the same change that moved it into config -- the very move this rule covers.
 const claimedTwice = (entry, configured) => ({
   id: shownValue(entry.stem), file: null, target: entry.file, state: 'conflict', warnings: [], text: null, bytes: 0,
-  reason: `also defined in ${configured.get(entry.stem)}, and ${shownValue(entry.file)} defines it here too; remove one of the two, then run again`,
+  reason: `also defined in ${configured.get(entry.stem)}, and ${shownValue(entry.file)} defines it here too${unreadNote(entry)}; remove one of the two, then run again`,
 });
+
+// What a definition kept under its own stem reads as, with the read that failed named: the one wording every surface
+// uses for it (docs/project-folder.md).
+const keptUnread = (entry) => `kept, not regenerated: ${entry.file}${unreadNote(entry)}`;
+const unreadNote = (entry) => (entry.unread ? `; its frontmatter could not be read (${entry.unread})` : '');
 
 // A role as a reader that asked by name receives it: the render is what the projection and the drift needed, and no
 // line of either command prints it, so neither it nor the text of the file it would replace is handed on.
@@ -176,15 +190,14 @@ function roleOf(source, existing, configured) {
     // layers claim the role: that is a conflict, nothing is written, rewritten or retired for it, the file is left
     // exactly as it is, and `--check` fails on it like any other drift.
     if (existing) {
-      return { ...role, state: 'conflict', reason: `also defined in ${configured.get(source.id)}, and ${shownValue(existing.file)} defines it here too; remove one of the two, then run again` };
+      return { ...role, state: 'conflict', reason: `also defined in ${configured.get(source.id)}, and ${shownValue(existing.file)} defines it here too${unreadNote(existing)}; remove one of the two, then run again` };
     }
     return { ...role, state: 'also-in-config', reason: `also defined in ${configured.get(source.id)}: review which definition should win` };
   }
   if (existing && !ours) {
     // A definition already there that this reader could not read is kept like any other: its ID is its own stem, since
     // no `name` key could stand in it (claimedId), and the reason says the reading failed so a person can fix the file.
-    const unread = existing.unread ? `; its frontmatter could not be read (${existing.unread})` : '';
-    return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}${unread}` };
+    return { ...role, state: 'hand-written', reason: keptUnread(existing) };
   }
   const built = translate(source);
   if (built.problem) {
@@ -363,7 +376,11 @@ function claimedId(text, stem, file) {
   // and the project ends with two definitions for one role, with nothing refusing and nothing saying so. That is the
   // case the whole-run stop is for, and the only one it is for.
   if (problem) {
-    if (nameKey(text)) {
+    // Asked of the frontmatter where this reader knows where the frontmatter is, and of the whole file where it does
+    // not. A prompt is no place a role's ID can be set, so a `name: example` inside a YAML snippet in one said nothing
+    // about the role and stopped every sync in the project all the same. Where the block has no closing fence the
+    // frame is exactly what could not be established, so there the whole file stays the conservative answer.
+    if (nameKey(frontmatterBlock(text) ?? text)) {
       return { problem: `${file}: ${problem}, and a \`name\` key could stand in it, so which role it defines is unknown; put its value on one line, then run again` };
     }
     return { id: stem, stem, claimed: null, unread: problem };
@@ -376,11 +393,11 @@ function claimedId(text, stem, file) {
   return { id: stem, stem, claimed: null };
 }
 
-// Whether a `name` key could stand anywhere in `text`: the question a file this reader could not read is held to,
-// and the one it has to err generously on. A key spelled bare or quoted, at the start of a line or inside a flow
-// mapping, counts, and so does the word in a value or a comment, since a reader that could not frame the block cannot
-// say which it is. Over-counting costs the run a stop it could have done without; under-counting would let a file
-// claim another role's ID with nothing to catch it.
+// Whether a `name` key could stand anywhere in the frontmatter it is given: the question a file this reader could not
+// read is held to, and the one it has to err generously on. A key spelled bare or quoted, at the start of a line or
+// inside a flow mapping, counts, and so does the word in a value or a comment, since a reader that could not frame the
+// block cannot say which it is. Over-counting costs the run a stop it could have done without; under-counting would
+// let a file claim another role's ID with nothing to catch it.
 const nameKey = (text) => /(?:^|[\s[{,])(?:name|"name"|'name'|id|"id"|'id')[ \t]*:/mu.test(String(text));
 
 // Whether any definition claims an ID that is not its own file name, which makes discovery ambiguous for every role:

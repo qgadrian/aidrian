@@ -1220,6 +1220,45 @@ test('a definition the reader cannot read claims its stem, and stops the run onl
   assert.match(stopped.stderr, /\.opencode\/mode\/local-editor\.md: `model` \(line 3\): a value that does not end on its own line, and a `name` key could stand in it, so which role it defines is unknown/);
 });
 
+// A role's ID is set in its frontmatter and nowhere else, so a `name:` line in a prompt -- a YAML snippet in the
+// instructions, say -- says nothing about which role a file claims. Searching the whole file for one stopped every
+// sync in a project that documented its own frontmatter inside a prompt.
+test('a name in a prompt is no claim on a role, and stops nothing', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  const prompt = ['Theirs.', '', 'Write the frontmatter like this:', '', '```yaml', 'name: example', 'id: example', '```', ''];
+  put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n---\n\n${prompt.join('\n')}`);
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.match(result.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read/);
+  assert.equal(typeof get(target('local-reviewer')), 'string');
+
+  // Where the frame itself could not be established there is no frontmatter to search, so the whole file stays the
+  // conservative answer and a `name:` anywhere in it still stops the run.
+  put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n\n${prompt.join('\n')}`);
+  const stopped = await run('sync', '--opencode');
+  assert.equal(stopped.status, 1, `${stopped.stdout}${stopped.stderr}`);
+  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed, and a `name` key could stand in it/);
+});
+
+// A definition this reader could not read is reported wherever it stands, including where no source and no config
+// entry has anything to do with it. A run that printed "No project agents found" over such a file reported absence
+// where there is a file it could not read, and exited 0 saying so.
+test('a definition the reader could not read is reported even when nothing else claims it', async (t) => {
+  const { put, run } = fixture(t);
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nmodel: [\n---\n\nTheirs.\n');
+  const previewed = await run('preview');
+  assert.equal(previewed.status, 0, `${previewed.stdout}${previewed.stderr}`);
+  assert.doesNotMatch(previewed.stdout, /No project agents found/u, 'absence is not what this project holds');
+  assert.match(previewed.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(`model` \(line 3\): a value that does not end on its own line\)/);
+  // And where a config entry claims the same ID, the conflict names the failed read too.
+  put('opencode.json', `${JSON.stringify({ agents: { theirs: { mode: 'subagent' } } }, null, 2)}\n`);
+  const conflicted = await run('sync', '--opencode');
+  assert.equal(conflicted.status, 1);
+  assert.match(conflicted.stdout, /theirs: defined twice; also defined in opencode\.json, and \.opencode\/mode\/theirs\.md defines it here too; its frontmatter could not be read \(/);
+});
+
 // A file that opens a frontmatter block and closes it on the next line **has** a closing fence, so it is a definition
 // with an empty block and not one this reader could not frame. The difference is which refusal it gets, and a refusal
 // of the second kind preserves an installed definition that a file saying nothing has no claim to keep.

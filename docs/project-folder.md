@@ -348,14 +348,17 @@ Only a generated definition at this command's own target is ever retired. A defi
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
 A definition already there whose frontmatter this reader cannot read **claims its own file name**, like any other, and
-is kept and reported with the reading that failed. The host takes a role's ID from a frontmatter `name` when it holds a
+is kept and reported with the reading that failed, wherever it stands: with a source of the same ID, with a config entry
+claiming it, and with neither, where it is the only thing the run has to say. The host takes a role's ID from a frontmatter `name` when it holds a
 string and from the path stem otherwise, so a file with no `name` key claims its stem whatever else could not be read,
 and everything the sync needs of such a file is settled without reading its fields: its ID, the ownership marker on its
 first line, a byte comparison against the render for drift, and its measured size.
-**Where a `name` key could stand in such a file, the whole run stops**, naming the file and the line, because that file
+**Where a `name` key could stand in its frontmatter, the whole run stops**, naming the file and the line, because that file
 may claim any role and nothing downstream would catch it: a second definition for one role is a collision on the role,
 not on a path, so the write of the other one succeeds and leaves two definitions the host chooses between. The line
-ends with what clears it — put the value on one line.
+ends with what clears it — put the value on one line. The frontmatter is where a role's ID is set, so that is where the
+question is asked: a `name:` in a prompt, in a YAML example say, claims nothing. Where the block has no closing fence
+there is no frontmatter to ask, and the whole file is searched instead, since the frame is what could not be read.
 
 A source is asked the same question, and refused by itself for it, because the sync reads the source's own keys and
 those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so

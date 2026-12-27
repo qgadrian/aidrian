@@ -67,8 +67,9 @@ const overBudget = (where, what) => `${where}: ${what}; nothing is registered fr
 //   roles     [{ id, file, target, state, reason, warnings, text }], one per source, in file-name order, with `state`
 //             one of registered, out-of-sync, unregistered, hand-written, also-in-config, conflict, refused
 //   removals  [{ id, target, current, why }], the generated definitions a sync retires: `gone`, their source removed,
-//             and `refused`, their source no longer one this mapping carries over, whose old rules must not stay
-//             available (`aidrian agents sync --opencode` removes both; the other three modes only say so)
+//             `refused`, their source no longer one this mapping carries over, and `budget`, their source changed in a
+//             run this projection refuses to write. Each one's old rules must not stay available
+//             (`aidrian agents sync --opencode` removes all three; the other three modes only say so)
 // `names` leaves out what only a write needs: no definition is rendered and no generated file is compared, so the
 // states a reader gets are `registered` rather than `out-of-sync`, and every role's `text` is null. `aidrian check`
 // asks that way, since it reports only the unregistered, the refused, the retired, and the ambiguous.
@@ -93,9 +94,17 @@ export function registration(root, { names = false } = {}) {
   }
   const over = inventoryProblem(found, roles, removals);
   // Writing is refused; retiring is not. A stale grant must go whatever else the run cannot do, and removing a file
-  // only makes the folders smaller, so the budget refuses each role a write would have touched and leaves the
-  // retirements standing. `stop` stays for a read that failed, where nothing at all is known.
-  if (over) return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals };
+  // only makes the folders smaller, so the budget refuses each role a write would have touched and retires the
+  // definition an earlier sync left behind it. An out-of-sync role is out of sync because its source changed, and a
+  // source that narrowed a grant is the whole reason this mechanism exists: leaving its old file in place here would
+  // keep the wider rules installed in the one state that also refuses to replace them. An unregistered role has no
+  // file of its own to retire. `stop` stays for a read that failed, where nothing at all is known.
+  if (over) {
+    for (const role of roles.filter((each) => each.state === 'out-of-sync' && typeof each.current === 'string')) {
+      removals.push({ id: role.id, target: role.target, current: role.current, why: 'budget' });
+    }
+    return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals };
+  }
   return { stop: null, roles, removals };
 }
 

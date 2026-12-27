@@ -37,6 +37,7 @@ const WORDS = {
 const RETIRED = {
   gone: 'generated with no source left',
   refused: 'generated for a source the translation no longer carries over',
+  budget: 'generated for a source this run refuses to rewrite',
 };
 
 // Everything this command prints, one line per argument, each escaped whole before anything is joined (shownLine): a

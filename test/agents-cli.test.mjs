@@ -345,12 +345,19 @@ test('a linked folder above the sources is refused, and nothing below it is read
 // judged its input alone could leave the folders OpenCode reads larger than the next scan reads, and then no later
 // check, update or retirement of any role happens at all.
 test('a sync that would leave the agents folders over the scan budget writes nothing', async (t) => {
-  const { get, put, run } = fixture(t);
-  // Each source is well under the largest definition a scan reads, so no one of them is refused on its own, and
-  // together they are just inside the bytes one scan reads: the sources are read whole, and only the generated copies,
+  const { get, put, run, source } = fixture(t);
+  // A role registered before the folders grew, whose source then narrows its Bash grant to a scoped rule: it is
+  // out-of-sync, its generated file is still this command's own, and the rules in that file are the wider ones.
+  source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('narrowed-reviewer')), /"action":"shell"/);
+  source('narrowed-reviewer', { extra: ['tools: Read'] });
+
+  // Each further source is well under the largest definition a scan reads, so no one of them is refused on its own,
+  // and together they are inside the bytes one scan reads: the sources are read whole, and only the generated copies,
   // each longer than its source, pass the budget.
   const count = 17;
-  const size = Math.floor(SCAN_BUDGET.bytes / count) - 1;
+  const size = Math.floor((SCAN_BUDGET.bytes - 2000) / count);
   const ids = Array.from({ length: count }, (each, index) => `local-reviewer-${index}`);
   for (const id of ids) {
     const head = definition({ name: id, body: '' });
@@ -360,6 +367,11 @@ test('a sync that would leave the agents folders over the scan budget writes not
   assert.equal(result.status, 1);
   assert.match(result.stdout, /local-reviewer-0: refused: writing them would leave the folders OpenCode reads at \d+ bytes, over the 1048576 a scan reads, which the next run could not read whole; nothing is written/);
   for (const id of ids) assert.throws(() => get(target(id)), { code: 'ENOENT' }, id);
+  // The narrowed role is refused like the rest, and the file carrying its earlier, wider rules is retired all the
+  // same: a stale grant goes whatever else the run cannot do, in the one state that also refuses to replace it.
+  assert.match(result.stdout, /narrowed-reviewer: refused: writing them would leave the folders OpenCode reads at/);
+  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/);
+  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' });
   // A budget that refuses unrelated additions does not keep a stale grant installed: the retirement still runs.
   put(`${TARGET_FOLDER}/stale-reviewer.md`, `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: [{"action":"shell","resource":"*","effect":"ask"}]\n---\n\nOld.\n`);
   const again = await run('sync', '--opencode');

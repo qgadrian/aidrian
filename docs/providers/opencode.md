@@ -232,7 +232,8 @@ in is what each reader can read at all. Their equivalence test runs a table of f
 as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
 whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
 anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
-newly accepted by either belongs in that table. A key the mapping does not read is still a key the host parses, so a
+newly accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader
+accepts is a grammar, so what the table holds is checked and what it omits cannot be. A key the mapping does not read is still a key the host parses, so a
 value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
 host all reject.
 

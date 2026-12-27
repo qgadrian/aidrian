@@ -195,7 +195,9 @@ test('a malformed, reserved or empty role is refused rather than rendered', () =
 //   - where both accept, the permissions and the warnings are equal;
 //   - where the exporter refuses, the plugin refuses too. The other direction is allowed, and is the whole design: the
 //     built-in reader is the stricter of the two, and refuses an anchor or a folded value YAML resolves.
-// A newly accepted form belongs in this table, which is what keeps the two from drifting again.
+// A newly accepted form belongs in this table. That is this table's convention and no gate: which inputs the readers
+// accept is a grammar, not a set a test can enumerate, so nothing here fails merely because a row is missing. What
+// does fail is the pair of rules above, on every row that is here.
 const FIXTURES = [
   { title: 'tools as one comma-separated string, with ignored keys and skills', accepted: true, lines: [
     'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql', 'model: sonnet',
@@ -270,5 +272,6 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
       if (!exported.problem) assert.fail(`${fixture.title}: the exporter accepted it while the built-in reader refused`);
     }
   }
+  // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding accepted forms at all.
   assert.ok(accepted >= 6, 'the table holds accepted forms as well as refused ones');
 });

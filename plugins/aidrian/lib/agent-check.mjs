@@ -38,7 +38,7 @@ export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root, r
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');
   const gone = removals.filter((each) => each.why === 'gone').map((each) => each.id);
-  const retired = removals.filter((each) => each.why === 'refused').map((each) => each.id);
+  const retired = removals.filter((each) => each.why !== 'gone').map((each) => each.id);
   if (!missing.length && !refused.length && !conflicts.length && !removals.length) return [];
   return targets.map((host) => shownLine([
     `${host.name} is set up here, and ${agentsCounted({ missing, refused, conflicts, gone, retired })}.`,

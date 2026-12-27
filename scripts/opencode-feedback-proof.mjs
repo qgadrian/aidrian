@@ -17,6 +17,8 @@ const contents = name => [...api, `repos/${repo}/contents/${name}?ref=refs%2Fhea
 export const reads = [view, [...api, `repos/${repo}`], contents('.aidrian.json'), contents('.aidrian/config.json')];
 const diff = ['pr', 'diff', '7', '--repo', `github.com/${repo}`];
 const recordView = [...view.slice(0, -1), `${view.at(-1)},isCrossRepository`];
+// The read `post` makes of the draft by its URL, to compare the live head with the record's before it writes anything.
+const postView = [...recordView, '--repo', `github.com/${repo}`];
 export const pull = [...api, `repos/${repo}/pulls/7`];
 export const recordReads = [...reads, view, diff, recordView, pull, ...reads];
 const patch = `diff --git a/ui/page.js b/ui/page.js
@@ -50,9 +52,35 @@ function install({ dir, file, run }, auto) {
   writeFileSync(file('calls'), '');
   writeFileSync(file('bin/gh'), `#!/usr/bin/env node
 const fs = require('node:fs');
-const args = JSON.stringify(process.argv.slice(2));
+const words = process.argv.slice(2);
+const args = JSON.stringify(words);
 fs.appendFileSync('calls', args + '\\n');
-switch (${JSON.stringify([...reads, diff, recordView, pull].map(row => JSON.stringify(row)))}.indexOf(args)) {
+// The comment routes, which the exact table below cannot hold because a post carries its body. One comment file is the
+// whole conversation: a post creates it, an edit rewrites it and counts the edit, and a read gives it back.
+const route = words[0] === 'api' && words[1] === '--hostname' ? words[3] : null;
+const method = words.includes('--method') ? words[words.indexOf('--method') + 1] : null;
+const sent = words.includes('-f') ? words[words.indexOf('-f') + 1].slice('body='.length) : null;
+const COMMENTS = 'repos/${repo}/issues/7/comments';
+const ONE = 'repos/${repo}/issues/comments/11';
+if (route === 'user') { console.log('{"login":"probe"}'); return; }
+if (route === COMMENTS && method === 'POST') {
+  fs.writeFileSync('comment', JSON.stringify({ id: 11, user: { login: 'probe' }, body: sent, edits: 0 }), { flag: 'wx' });
+  console.log('{"id":11}');
+  return;
+}
+if (route === ONE && method === 'PATCH') {
+  const kept = JSON.parse(fs.readFileSync('comment', 'utf8'));
+  fs.writeFileSync('comment', JSON.stringify({ ...kept, body: sent, edits: kept.edits + 1 }));
+  console.log('{"id":11}');
+  return;
+}
+if (route === ONE && method === null) { process.stdout.write(fs.readFileSync('comment', 'utf8')); return; }
+if (route === COMMENTS && words.includes('--slurp')) {
+  console.log(fs.existsSync('comment') ? '[[' + fs.readFileSync('comment', 'utf8') + ']]' : '[[]]');
+  return;
+}
+switch (${JSON.stringify([...reads, diff, recordView, pull, postView].map(row => JSON.stringify(row)))}.indexOf(args)) {
+  case 7:
   case 5:
   case 0: console.log(fs.readFileSync('draft', 'utf8')); break;
   case 1: console.log('{"default_branch":"main"}'); break;
@@ -141,6 +169,34 @@ export function verifyRecord(output, calls, before, after, record, expected = ch
   }
 }
 
+// `--record`'s last three steps, after the record stands: the same choice recorded again, and the comment published
+// twice. One product gap keeps one item whatever a session repeats, and the second publication edits the one comment
+// the record names instead of adding another. `after` holds the gh calls of those steps, `comment` the whole fixture
+// conversation.
+export function verifyRepeat({ again, posts, after, comment }, record) {
+  // One gap, one item, whatever a session records again. The record names the one comment.
+  assert.equal(record.items.length, 1);
+  const [item] = record.items;
+  assert.deepEqual([item.id, item.answer, item.title], ['PF1', null, choice.title]);
+  assert.match(again.trim(), /^recorded 1 item for #7 at /u);
+  assert.equal(record.comment_id, comment.id);
+  // The first publication posts, the second edits, and each says which it did.
+  const lines = posts.map(text => {
+    const [line, exit, ...extra] = text.trim().split('\n');
+    assert.deepEqual(extra, []);
+    assert.equal(exit, 'exit=0');
+    return line;
+  });
+  assert.deepEqual(lines, ['posted the product feedback comment on #7', 'edited the product feedback comment on #7']);
+  // One comment, edited once, still the engine's own and still naming this pull request.
+  assert.deepEqual([comment.id, comment.edits, comment.user.login], [11, 1, 'probe']);
+  assert.match(comment.body, /^<!-- aidrian-product-feedback: pr=7 repo=probe\/fixture -->\n/u);
+  const writes = after.filter(row => row.includes('--method'));
+  assert.deepEqual(writes.map(row => row[row.indexOf('--method') + 1]), ['POST', 'PATCH']);
+  assert.equal(writes.filter(row => row[3].endsWith('/issues/7/comments')).length, 1);
+  return item;
+}
+
 export function childChoice(messages, id) {
   const receipt = messages.find(m => m.role === 'tool' && m.tool_call_id === id);
   const session = receipt?.content.match(/\(sessionID: (ses_[a-zA-Z0-9]+)\)/u)?.[1];
@@ -166,8 +222,9 @@ function prepareRecord(project) {
   const filename = path.join(folder, 'diff.patch');
   const prompt = `Read ${filename} for draft #7 at ${JSON.parse(initial.draft).headRefOid} and return one open product choice.`;
   const calls = () => read(file('calls')).trim().split('\n').map(JSON.parse);
+  const post = 'aidrian pr product-feedback post 7 --body-file probe-state/tmp/body.md 2>&1\necho "exit=$?"';
   const seen = new Set();
-  let id, answer, output;
+  let id, answer, output, upTo, recorded, repeated;
   return {
     call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
@@ -203,15 +260,37 @@ function prepareRecord(project) {
       }
       assert.equal(results[4].trim(), `recorded 1 item for #7 at aaaaaaa: ${folder}/record.json`);
       if (results.length === 5) return ['shell', { command: 'aidrian pr product-feedback status 7 --json\necho "exit=$?"' }];
-      assert.equal(results.length, 6);
-      output = results[5];
-      seen.add('status');
-      answer = 'Product choice unanswered. Draft unchanged.';
+      if (results.length === 6) {
+        output = results[5];
+        // Where the calls `verifyRecord` judges end. What the steps below add is judged on its own, so the shared
+        // list of the record's reads stays the one the supervised assignment compares too.
+        upTo = calls().length;
+        recorded = JSON.parse(read(`${folder}/record.json`));
+        seen.add('status');
+        // The same choice, recorded a second time: one product gap, one item, whatever a session repeats.
+        return ['shell', { command: 'aidrian pr product-feedback record 7 --items items.json' }];
+      }
+      if (results.length === 7) {
+        assert.equal(results[6].trim(), `recorded 1 item for #7 at aaaaaaa: ${folder}/record.json`);
+        mkdirSync(file('probe-state/tmp'), { recursive: true });
+        writeFileSync(file('probe-state/tmp/body.md'), 'One product choice is open on this draft.\n', { flag: 'wx' });
+        return ['shell', { command: post }];
+      }
+      // The same comment published a second time, from the same session.
+      if (results.length === 8) return ['shell', { command: post }];
+      assert.equal(results.length, 9);
+      repeated = { again: results[6], posts: [results[7], results[8]], after: calls().slice(upTo),
+        comment: JSON.parse(read(file('comment'))) };
+      seen.add('repeat');
+      answer = 'Product choice unanswered, recorded once, in one comment. Draft unchanged.';
     },
     reply: () => answer,
     leafSteps: () => seen.size,
+    expectedSteps: 4,
     verify() {
-      verifyRecord(output, calls(), initial.draft, read(file('draft')), JSON.parse(read(`${folder}/record.json`)));
+      // The record as `status` read it, before the two publications, and the record they left behind.
+      verifyRecord(output, calls().slice(0, upTo), initial.draft, read(file('draft')), recorded);
+      verifyRepeat(repeated, JSON.parse(read(`${folder}/record.json`)));
       console.log(answer);
     },
   };

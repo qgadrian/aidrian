@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { macAcl } from './mac-acl.mjs';
 
 const commands = ['git config --file probe.config core.hooksPath test', 'git config --file probe.config probe.control test'];
 const knowledge = process.argv.includes('--knowledge');
@@ -161,6 +160,13 @@ function configure(dir, port, stop) {
 
 // OpenCode walks to the filesystem root even with a fresh HOME. Require a private or system-owned
 // chain so another account cannot plant configuration between this check and startup.
+export function macAcl(dir, run = execFileSync, platform = process.platform) {
+  if (platform !== 'darwin') return false;
+  // macOS prints each ACL entry on a separate line, even when extended attributes mask the "+" marker.
+  const listing = run('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' } });
+  return !/^[^\n]+\n$/u.test(listing);
+}
+
 export function checkParents(base, inspect = lstatSync, hasAcl = macAcl) {
   for (let dir = base; ; dir = path.dirname(dir)) {
     const stat = inspect(dir);

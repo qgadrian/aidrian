@@ -15,8 +15,7 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check, REASON } from '../plugins/aidrian/lib/rules/git-hook-bypass.mjs';
-import { checkParents, startDelivered, verify } from '../scripts/opencode-proof.mjs';
-import { macAcl } from '../scripts/mac-acl.mjs';
+import { checkParents, macAcl, startDelivered, verify } from '../scripts/opencode-proof.mjs';
 
 test('startup guidance reaches the same model request as the prompt and respects local name precedence', () => {
   const prompt = { role: 'user', content: 'Run the probe' };

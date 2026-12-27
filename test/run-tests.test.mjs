@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -158,113 +158,35 @@ function rows(stderr) {
   return found;
 }
 
-// Durable evidence is intentional; the process-count scratch folder must still be removed.
-const scratch = temp => readdirSync(temp).filter(name => !name.startsWith('aidrian-test-runs-'));
-
-test('a failed run retains its own complete output independently of a caller redirect', t => {
+test('sampled machine load retains an earlier maximum without changing passing or failing status', t => {
   const where = folder(t);
-  writeFileSync(path.join(where.dir, 'evidence.test.mjs'), `
-    import test from 'node:test';
-    test('output from both streams', () => {
-      process.stdout.write('stdout evidence\\n');
-      process.stderr.write('stderr evidence\\n');
-      throw new Error('a failure');
-    });
-  `);
-  // process-proof: the runner must save child stdout, stderr and its final status before exiting.
-  const ran = runTests(where, ['evidence.test.mjs']);
-  assert.equal(ran.status, 1);
-  const file = /^Run output: (.+)$/mu.exec(ran.stderr)?.[1];
-  assert.ok(file, 'the runner names its private output file');
-  const saved = readFileSync(file, 'utf8');
-  for (const line of ['stdout evidence', 'stderr evidence']) assert.ok(saved.includes(line));
-  for (const line of ran.stdout.split('\n')) assert.ok(saved.includes(line), 'the whole child output survives, not only its tail');
-  assert.match(saved, /Result: exit 1, the test runner failed/u);
-  assert.match(saved, /a failure/u);
-});
-
-test('capture append failures preserve terminal output, summary, child status and cleanup', t => {
-  const where = folder(t);
-  const preload = path.join(where.dir, 'capture-failure.mjs');
-  writeFileSync(preload, `
-    import fs from 'node:fs';
+  const preload = `
+    import assert from 'node:assert/strict';
+    import os from 'node:os';
     import { syncBuiltinESMExports } from 'node:module';
-    const append = fs.appendFileSync;
-    fs.appendFileSync = (file, text, ...args) => {
-      if (String(file).endsWith('/output.log') && String(text).includes(process.env.CAPTURE_FAIL_AT)) {
-        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
-      }
-      return append(file, text, ...args);
+    let load = 1;
+    os.loadavg = () => [load, 0, 0];
+    os.availableParallelism = () => 4;
+    globalThis.setInterval = (sample, ms) => {
+      assert.equal(ms, 1000);
+      process.nextTick(() => {
+        load = 9; sample();
+        load = 2; sample();
+        load = 0;
+      });
+      return { unref() {} };
     };
     syncBuiltinESMExports();
-  `);
-  for (const phase of ['does nothing', 'Result: exit']) {
-    // process-proof: an ENOSPC in the wrapper's output listener or final summary must not abort its child or exit path.
-    const ran = runTests(where, ['quiet.test.mjs'], ['--import', preload], { CAPTURE_FAIL_AT: phase });
-    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-    assert.match(ran.stdout, /does nothing/u);
-    assert.match(ran.stderr, /Result: exit 0/u);
-    assert.equal(ran.stderr.match(/Test run evidence is incomplete:/gu)?.length, 1);
-    assert.deepEqual(scratch(where.temp), []);
-    const file = /^Run output: (.+)$/mu.exec(ran.stderr)?.[1];
-    assert.ok(file);
-    assert.equal(typeof JSON.parse(readFileSync(path.join(path.dirname(file), 'run.json'))).ended, 'number');
-    assert.ok(!readFileSync(file, 'utf8').includes(phase), 'failed capture must not be presented as complete');
+  `;
+  for (const [file, status, output] of [['quiet.test.mjs', 0, /does nothing/u], ['fails.test.mjs', 1, /a failure/u]]) {
+    // process-proof: sampled load must reach the final output while a real child's pass or failure stays unchanged.
+    const ran = runTests(where, [file], ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+    assert.equal(ran.status, status, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, output);
+    assert.match(ran.stderr, /Machine load: max observed 1-minute average 9\.00; available parallelism 4\. Context, not a failure diagnosis\.\n\nRun summary:/u);
+    assert.match(ran.stderr, new RegExp(`Result: exit ${status},`));
+    assert.deepEqual(readdirSync(where.temp), []);
   }
-  // process-proof: failed capture must preserve a real failing child's nonzero status and final diagnostic.
-  const failed = runTests(where, ['fails.test.mjs'], ['--import', preload], { CAPTURE_FAIL_AT: 'fails' });
-  assert.equal(failed.status, 1);
-  assert.match(failed.stdout, /a failure/u);
-  assert.match(failed.stderr, /Result: exit 1, the test runner failed/u);
-  assert.equal(failed.stderr.match(/Test run evidence is incomplete:/gu)?.length, 1);
-  assert.deepEqual(scratch(where.temp), []);
-});
-
-test('overlapping runner processes report contention without excusing a failed test', { timeout: 60_000 }, async t => {
-  const where = folder(t);
-  const release = path.join(where.dir, 'release');
-  writeFileSync(path.join(where.dir, 'paused.test.mjs'), `
-    import { existsSync } from 'node:fs';
-    import { setTimeout } from 'node:timers/promises';
-    import test from 'node:test';
-    test('held until the sibling finished', async () => {
-      console.log('runner-ready');
-      while (!existsSync(${JSON.stringify(release)})) await setTimeout(10);
-    });
-  `);
-  const env = { ...process.env, TMPDIR: where.temp, AIDRIAN_TEST_OUTPUT_DIR: path.join(where.dir, 'private-output') };
-  delete env.NODE_TEST_CONTEXT;
-  // process-proof: two live runner processes must observe each other's intervals, not a simulated load value.
-  const first = spawn(process.execPath, [SCRIPT, 'paused.test.mjs'], { cwd: where.dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => first.kill());
-  let output = '';
-  let errors = '';
-  first.stderr.on('data', chunk => { errors += chunk; });
-  const ended = new Promise(resolve => first.on('close', (code, signal) => resolve({ code, signal })));
-  const ready = new Promise((resolve, reject) => {
-    first.stdout.on('data', chunk => {
-      output += chunk;
-      if (output.includes('runner-ready')) resolve();
-    });
-    first.on('error', reject);
-    first.on('close', () => reject(new Error('runner ended before the barrier')));
-  });
-  let second;
-  try {
-    await ready;
-    // process-proof: a failing sibling ends while the first is alive, and must keep its own nonzero exit.
-    second = runTests(where, ['fails.test.mjs']);
-  } finally {
-    writeFileSync(release, '');
-  }
-  assert.deepEqual(await ended, { code: 0, signal: null });
-  assert.equal(second.status, 1);
-  for (const text of [errors, second.stderr]) assert.match(text, /Concurrent test runs: 1 overlapping run/u);
-  const files = [errors, second.stderr].map(text => /^Run output: (.+)$/mu.exec(text)[1]);
-  assert.notEqual(files[0], files[1]);
-  assert.ok(files[0].startsWith(path.join(where.dir, 'private-output')));
-  assert.doesNotMatch(readFileSync(files[0], 'utf8'), /a failure/u);
-  assert.match(readFileSync(files[1], 'utf8'), /a failure/u);
 });
 
 test('the run prints each test file with its git calls and other child processes, and the totals', (t) => {
@@ -277,7 +199,7 @@ test('the run prints each test file with its git calls and other child processes
   assert.deepEqual([table['quiet.test.mjs'].git, table['quiet.test.mjs'].other], [0, 0]);
   assert.match(run.stderr, /^Summed over 2 test files: \d+\.\d s, 3 git calls, 2 other child processes$/mu);
   assert.match(run.stdout, /pass 2/u, 'the runner`s own output passes through');
-  assert.deepEqual(scratch(where.temp), [], 'the script removes its temporary folder');
+  assert.deepEqual(readdirSync(where.temp), [], 'the script removes its temporary folder');
 });
 
 test('the arguments after the script reach the runner', (t) => {
@@ -318,7 +240,7 @@ test('only local runs with parallelism above three and no explicit concurrency d
       childProcess.spawn = (_, argv) => {
         console.log(JSON.stringify(argv));
         const child = new EventEmitter();
-        process.nextTick(() => child.emit('close', 0));
+        process.nextTick(() => child.emit('exit', 0));
         return child;
       };
       syncBuiltinESMExports();
@@ -351,7 +273,7 @@ test('the run exits with the runner`s status, and 1 when a signal ended the runn
   const killed = runTests(where, ['kills.test.mjs']);
   assert.equal(killed.status, 1, killed.stderr);
   assert.match(killed.stderr, /\nNo failing test file is named here: read the test runner's own output\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
-  assert.deepEqual(scratch(where.temp), []);
+  assert.deepEqual(readdirSync(where.temp), []);
 });
 
 test('a log folder the script cannot remove leaves the runner`s status, and the table still prints', (t) => {
@@ -379,7 +301,7 @@ test('a table that cannot be rendered is named on stderr, and the script still r
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stderr, /^Could not print the table of test files: /mu);
   assert.doesNotMatch(run.stderr, /Could not remove/u);
-  assert.deepEqual(scratch(where.temp), []);
+  assert.deepEqual(readdirSync(where.temp), []);
 });
 
 test('a stderr that throws on every write leaves the runner`s status, and the script still removes its folder', (t) => {
@@ -389,7 +311,7 @@ test('a stderr that throws on every write leaves the runner`s status, and the sc
   writeFileSync(broken, "process.stderr.write = () => { throw new Error('stderr is closed'); };\n");
   const run = runTests(where, ['quiet.test.mjs'], ['--import', pathToFileURL(broken).href]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.deepEqual(scratch(where.temp), []);
+  assert.deepEqual(readdirSync(where.temp), []);
 });
 
 const WAYS_OUT = [
@@ -488,7 +410,7 @@ test('a file that started and left no row fails a run whose runner passed, namin
     assert.match(run.stderr, /^loses\.test\.mjs left no row of its child processes in the test log, so its budget cannot be judged: run it again\.$/mu);
     assert.doesNotMatch(run.stderr, /quiet\.test\.mjs left no row/u);
     assert.deepEqual(Object.keys(rows(run.stderr)), ['quiet.test.mjs'], run.stderr);
-    assert.deepEqual(scratch(where.temp), []);
+    assert.deepEqual(readdirSync(where.temp), []);
   }
   const failed = runTests(folder(t), ['loses.test.mjs', 'fails.test.mjs']);
   assert.equal(failed.status, 1);
@@ -500,7 +422,7 @@ test('a test log that cannot be read fails a run whose runner passed, and the sc
   const run = runTests(where, ['hides.test.mjs']);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /^Could not read the test log \S+files\.jsonl: /mu);
-  assert.deepEqual(scratch(where.temp), []);
+  assert.deepEqual(readdirSync(where.temp), []);
 });
 
 test('a test log removed or replaced after a file started fails a run whose runner passed, naming the log', (t) => {
@@ -510,7 +432,7 @@ test('a test log removed or replaced after a file started fails a run whose runn
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.match(run.stdout, /pass 1/u, 'the runner itself passed');
     assert.match(run.stderr, /^Could not read the test log \S+files\.jsonl: it was removed or replaced after 1 test file started, so their rows cannot be judged: run them again$/mu, file);
-    assert.deepEqual(scratch(where.temp), [], file);
+    assert.deepEqual(readdirSync(where.temp), [], file);
   }
 });
 
@@ -530,7 +452,7 @@ test('a budget file that cannot be read fails a run whose runner passed, and the
     const run = runTests(where, ['quiet.test.mjs']);
     assert.equal(run.status, 1, budget);
     assert.match(run.stderr, /^Could not read the child-process budget test\/child-process-budget\.json: /mu, budget);
-    assert.deepEqual(scratch(where.temp), []);
+    assert.deepEqual(readdirSync(where.temp), []);
   }
 });
 

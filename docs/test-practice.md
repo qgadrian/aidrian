@@ -24,13 +24,9 @@ The [child-process budgets](test-processes.md#child-process-budget) cap cost and
 
 - Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the
   failure's message and diff. The end of the file holds the [run summary](contributing.md#build-and-check).
-- For this repository's runner, use the unique file its `Run output:` line names; its adjacent record names
-  the checkout and invocation. For another command, create a private run file exclusively, such as with
-  `mktemp` in the session's own folder. A fixed name in a shared temporary folder is not run-owned evidence.
-  Before creating run folders or writing output and invocation metadata, the runner checks both its temporary
-  evidence root and any configured output root for owner-only permissions. On macOS it also refuses any ACL,
-  including inherited entries hidden by extended attributes in the permission marker, and fails closed if
-  inspection fails. Choose an ACL-free private location; the runner does not remove access rules.
+- Give each run a separate private log file, created exclusively with `mktemp` in the session's own folder.
+  A fixed name in a shared temporary folder is not run-owned evidence. This is a logging rule for the caller,
+  not automatic capture or enforcement by the runner.
 - Read the test command's own exit status, never that of a pipeline or of the command that shows the log.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.

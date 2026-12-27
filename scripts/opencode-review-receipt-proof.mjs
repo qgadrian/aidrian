@@ -57,7 +57,9 @@ export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
   return `printf '%s' '${data}' > '${findings}' && ${pass.record} && echo recorded`;
 }
 
-function install({ dir, file, run }) {
+// `roles` are the agents the disposable config registers; the first one's system prompt comes back, by which a
+// probe tells that agent's own requests from its dispatcher's. Another probe of the same host passes its own roles.
+export function install({ dir, file, run }, roles = [agent]) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
   console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   const source = path.join(path.dirname(dir), 'source');
@@ -72,15 +74,17 @@ function install({ dir, file, run }) {
   const plugin = `git+${pathToFileURL(source).href}#main::path:plugins/aidrian`;
   const settings = file('opencode.json');
   writeFileSync(settings, JSON.stringify({ ...JSON.parse(read(settings)), plugins: [plugin] }));
-  const snippet = agentSnippet([agent]);
+  const snippet = agentSnippet(roles);
   mkdirSync(file('config/opencode'), { recursive: true });
   writeFileSync(file('config/opencode/opencode.json'), JSON.stringify(snippet));
-  return snippet.agents[agent].system.trim();
+  return snippet.agents[roles[0]].system.trim();
 }
 
-function pull({ dir, file, run }) {
+// The draft pull request every probe of this fixture reviews: one changed file on `feat`, a recorder for the forge
+// and the local review state. `extra` adds or replaces config keys, such as another probe's `github.reviewLoop`.
+export function pull({ dir, file, run }, extra = {}) {
   const state = path.join(path.dirname(dir), 'local-state');
-  writeFileSync(file('.aidrian/config.json'), JSON.stringify({ ...config, state: { dir: state } }));
+  writeFileSync(file('.aidrian/config.json'), JSON.stringify({ ...config, ...extra, state: { dir: state } }));
   const git = (...args) => run('git', ...args).trim();
   git('config', 'user.name', 'probe');
   git('config', 'user.email', 'probe@example.invalid');

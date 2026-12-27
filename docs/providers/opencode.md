@@ -2114,7 +2114,11 @@ and the head its brief was verified against, never which brief is newer.
 
 Both roots ask for a path of the same shape, so the path alone does not tell the briefs apart; only the
 bytes do. The observer records what each read returned, not only the path it asked for, and `verify`
-compares those bytes with the confirmation that brief's own checkout holds. A root whose read returned
+compares those bytes with the confirmation that brief's own checkout holds. Both trials were run with that
+comparison: the embedded SDK 2.6.6 trial above, and `node scripts/opencode-assignment-proof.mjs` on the installed
+OpenCode 2.6.7, where each root's read returned exactly its own checkout's `READ_CONFIRMED:<file>` bytes. Dropping the
+bytes from the observer fails the 2.6.7 run, and writing a bare `READ_CONFIRMED:` prefix into both checkouts fails the
+embedded one, so a live read holds the clause and not only an in-memory case. A root whose read returned
 the competing root's confirmation, a bare prefix, or nothing at all is refused where the bytes are
 checked, not merely where the brief was written. The provider applies the same rule at the read it
 confirms. A read whose result exposes no content records none, and the comparison then refuses rather
@@ -2165,14 +2169,30 @@ parent can therefore learn that it compacted but not which brief it issued, so w
 remains cannot be read from the parent's context at all — only from a record outside it, and the
 continuation record is `{ kind, pr, head }` with no brief, child session or marker path.
 
-Retiring superseded work explicitly needs a signal that does not exist: a per-dispatch record
-naming the child session and its marker path, surviving compaction and restart. Today that pairing
-lives only in the bridge's in-process launch map (up to 256 launches, cleared by restart or
-eviction), the Stop payload carries `review_evidence` and no dispatch evidence, and no compaction
-boundary reaches the Stop hook, so the hook cannot tell a first idle from one after a resume. Until
-such a record exists, retirement stays a judgment the session states in its own words: let prior
-work settle, reconcile completed actions against outstanding obligations, and launch a fresh child
-with the new markers rather than resuming the superseded one.
+Retiring superseded work explicitly needs a per-dispatch record naming the child session and its marker path. That
+record now exists: the Stop payload carries `dispatch_evidence` beside `review_evidence` ([payload
+fields](#payload-fields)), the hook records it in the project's continuation store, which outlives the bridge, and the
+send-back names each brief by child and file ([the dispatch record](../hooks.md#the-dispatch-record)). No compaction
+boundary reaches the Stop hook, so the hook still cannot tell a first idle from one after a resume; it does not need
+to, since the record names what was issued whether or not the parent compacted.
+
+`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7, with the plugin
+installed from a snapshot of the committed tree into a disposable home and a loopback provider for every call. One root
+dispatched `aidrian-architect` with one handoff file, replaced that brief by resuming the same child with a second
+file, ran `pr-review-loop` and a real `aidrian pr review 7` against a fake forge, and went idle. The Stop hook blocked
+that idle and OpenCode delivered its reason: the send-back named both briefs of that one child, oldest first, each with
+its absolute file, told the session to retire the work the newer brief superseded, and asked for a fresh child for the
+replacement work, on the review step of #7 at the branch's real head. Neither handoff file was written, so the work
+each brief owes stayed unresolved and nothing read a file that does not exist. Deleting the resume from the bridge's
+launch record fails that run with the replacement brief missing from the send-back.
+
+The same run answered a question the shared layer could not: OpenCode delivers a dispatched child's result as a
+`synthetic` message, and the bridge's own send-back is synthetic too. The review step is read from the root's latest
+turn, and a turn read as beginning at a `user` message alone left every root that dispatched a child and then ran the
+review loop in the turn its children's results woke with no readable turn at all, so no `review_evidence`, so no
+send-back, so the dispatch record never reached the one session it exists for. The probe records each root idle as the
+route sees it and holds both facts: the children's results are synthetic messages inside that turn, and the review step
+is still read from it. A `user` message between the steps is the Human's own and ends the turn as before.
 
 `node scripts/opencode-resume-correlation-proof.mjs` checked two `general` children of one
 parent on OpenCode 2.6.6. After separate launches the parent resumed amber and blue in one
@@ -4132,6 +4152,9 @@ role here. A replaced description is still not observed as rendered.
   checks. The [review step reminder](../hooks.md#review-loop-check) uses the same snapshot
   for an uninterrupted root turn with a direct `pr-review-loop` load, a final successful
   `aidrian pr review N` (optionally followed by `--with-bot`) and a normal assistant stop.
+  That turn begins at the root's latest `user` or `synthetic` message, so a turn a dispatched child's result woke
+  counts, while a `user` message between the steps is the Human's own and ends it. Child evidence keeps the stricter
+  rule, where a reply is attributed to a prompt alone.
   Successful `knowledge` and `pr-product-feedback` preflight loads preserve the loop but
   cannot start it. Only the step kind (`dispatch` or `running`), pull request number
   and commit cross into the hook for this check.

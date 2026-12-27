@@ -4465,8 +4465,41 @@ On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrid
   tool names and workspace field. Add `--linear` to set `tracker.provider` to `linear` and leave the
   tool patterns and `url` field to the adapter. Both modes require the first `save_issue` to be refused,
   `get_workspace` to record the expected workspace and only the retry to reach the server as a write.
-  The local server returns synthetic data. This does not verify a real Linear connection, permissions
-  or writes, or calls through Code Mode. A failure prints the stage that failed in fixed words.
+  The local server returns synthetic data, so the probe establishes the route and not the connection: the real
+  connection, its permissions, its writes and the Code Mode path are the bullet below. A failure prints the stage
+  that failed in fixed words.
+- A real Linear connection was read and written through Code Mode on 2.6.7, from a session of an ordinary install
+  whose OpenCode config registers this plugin and one MCP server under the registry name `linear`, which
+  `servers.any` of the Linear adapter lists. Every call below was made inside `execute`, so each ran wrapped, and
+  each reached the server: this install asks for no session guards, so no blocking hook was registered and the
+  code-mode refusal (`output.mjs`) never applied. **No tracker rule judged any of these calls**, for two
+  independent reasons: that same missing `sessionGuards: true`, and a project that configures no tracker at all.
+  Enforcement over a real connection therefore stays unverified, and verifying it needs `sessionGuards: true` in
+  the install's own OpenCode config, which no probe can supply for itself.
+  What the connection answered: 151 tools, named in PascalCase, with no `get_workspace` in any spelling, which is
+  why `readTools` names `GetCurrentUser` beside it. `GetCurrentUser` with no selection answered the user's id,
+  name, timezone and status and **no workspace at all**, so a bare call clears the workspace rule's read of
+  nothing; the same tool selecting `organization` answered its `url`, at `user.organization.url`, the first path of
+  `workspaceField`. Both shapes were already the recorded fixtures of `test/tracker-guard.test.mjs`; the live
+  answers match them.
+  The writes, each confirmed by reading the issue back, in a team the account owns and on issues this probe created
+  and then deleted: create an issue; create a second naming the first as its `parent`, read back as `parentIssue`
+  on the child and `subIssues` on the parent; a status change by `state: { type: 'started' }`, read back under
+  `status` and `statusType`; an estimate, written as points and **read back as a size string**, since a team on a
+  size scale maps one to the other; a description replaced to tick an acceptance box, read back ticked, with the
+  marker normalized to upper case; a comment, read back under `comments`; a dependency through `issueRelations`,
+  read back as `blockedBy` inbound on one issue and `blocks` outbound on the other; a link, read back under
+  `attachments`; cancellation by `state: { type: 'canceled' }`, read back as `statusType: "canceled"`; and
+  deletion, which answered `deleted: true` and read back as `trashed: true` rather than as an absent issue, since
+  Linear's delete trashes. An update naming a well-formed UUID that is no issue of the workspace was refused, in
+  words that name both absence and permission as possible causes, and wrote nothing; an update naming the issue and
+  no changed field answered the issue and changed nothing.
+  Two clauses this connection cannot close. A pull request's link, written through `links`, landed in `attachments`
+  with `sourceType: "api"` and left `pullRequests` empty, which the GitHub integration and not a link write fills,
+  so a linked pull request's draft state is read with `gh pr view` and never from the tracker. And the connection
+  offers **no initiative write tool of any kind** — only the seven that act on initiative *labels* — while a search
+  answered no initiative, so initiative relationships were neither written nor read. Linear's own tool list is
+  gated on the workspace's plan and settings, so that is a missing capability of the connection, not of the plugin.
 - `node scripts/opencode-direct-proof.mjs` sets `codemode: false` on a disposable local MCP server.
   On OpenCode 2.6.4 the model called the tool directly. The shared tracker hook refused a wrong workspace
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to

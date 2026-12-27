@@ -1141,24 +1141,56 @@ for (const host of HOSTS) {
   });
 }
 
-// One tool per verb of the 151 a live Linear connection that names its tools in PascalCase offers (#1276), classed from
-// its own input schema: `write` changes the workspace, `read` only reports. Every host spelling of each name is judged,
-// since a Codex app connector lowercases them and runs their words together.
+// Every tool of the list a live Linear connection that names its tools in PascalCase offers, read from the connection
+// itself (#1276, #587), classed from its own input schema: `write` changes the workspace, `read` only reports. Every
+// host spelling of each name is judged, since a Codex app connector lowercases them and runs their words together.
+// The whole list, not one name per verb: a verb's pattern narrowed to the one tool a per-verb list named, such as
+// `Create*` to `CreateIssue*`, leaves every other tool of that verb unjudged, and only the whole list says so. The two
+// code merges are apart, in MERGE_ONLY: the merge rule refuses them to every session ahead of the workspace rule.
+// `ManagePullRequestAutopilot` and `update_diff`, which `readyCalls` names, are on no spelling of this list: the rows
+// stand for the connections that do offer them, and nothing here can exercise them.
 const LINEAR_LIVE = {
   write: [
-    'AddTeamMember', 'BulkAddTeamMember', 'BulkUpdateIssue', 'CreateIssue', 'DeleteComment', 'EditComment', 'PinDocument',
-    'PostComment', 'PrepareFileUpload', 'PromptCodingSession', 'RemoveTeamMember', 'RerunPullRequestReview', 'ResolveComment',
-    'RestoreIssue', 'RetireIssueLabel', 'RetryPullRequestCheck', 'RunAutomation', 'SaveReviewCriterion', 'SetReminder',
-    'ShareDocument', 'StopCodingSession', 'SubmitPullRequestReview', 'UpdateIssue', 'UpsertProjectUpdateDraft',
+    'AddTeamMember', 'BulkAddTeamMember', 'BulkUpdateIssue', 'CreateAttachmentFromUpload', 'CreateAutomation',
+    'CreateDocument', 'CreateDocumentTemplate', 'CreateFile', 'CreateInitiativeLabel', 'CreateIssue', 'CreateIssueLabel',
+    'CreateIssueTemplate', 'CreateIssueView', 'CreateProject', 'CreateProjectLabel', 'CreateProjectMilestone',
+    'CreateProjectSlackChannel', 'CreateProjectTemplate', 'CreateProjectUpdate', 'CreateProjectView', 'CreateTeam',
+    'CreateTeamResource', 'CreateUserSkill', 'CreateWorkspaceResource', 'DeleteAttachment', 'DeleteAutomation',
+    'DeleteComment', 'DeleteDocument', 'DeleteDocumentTemplate', 'DeleteInitiativeLabel', 'DeleteIssue',
+    'DeleteIssueLabel', 'DeleteIssueView', 'DeleteProject', 'DeleteProjectLabel', 'DeleteProjectMilestone',
+    'DeleteProjectUpdate', 'DeleteProjectUpdateDraft', 'DeleteProjectView', 'DeletePullRequestComment',
+    'DeleteReviewCriterion', 'DeleteTeamResource', 'DeleteUserSkill', 'DeleteWorkspaceResource', 'EditAutomation',
+    'EditComment', 'EditPullRequestComment', 'PinDocument', 'PostComment', 'PrepareFileUpload', 'PromptCodingSession',
+    'RemoveTeamMember', 'RerunPullRequestReview', 'ResolveComment', 'RestoreDocument', 'RestoreInitiativeLabel',
+    'RestoreIssue', 'RestoreIssueLabel', 'RestoreProject', 'RestoreProjectLabel', 'RetireInitiativeLabel',
+    'RetireIssueLabel', 'RetireProjectLabel', 'RetryPullRequestCheck', 'RunAutomation', 'SaveReviewCriterion',
+    'SetReminder', 'ShareDocument', 'StopCodingSession', 'SubmitPullRequestReview', 'SubmitToolFeedback',
+    'UpdateAttachment', 'UpdateAutomation', 'UpdateCycle', 'UpdateDocument', 'UpdateDocumentTemplate',
+    'UpdateInboxNotification', 'UpdateInitiativeLabel', 'UpdateIssue', 'UpdateIssueLabel', 'UpdateIssueTemplate',
+    'UpdateIssueView', 'UpdateProject', 'UpdateProjectLabel', 'UpdateProjectMilestone', 'UpdateProjectTemplate',
+    'UpdateProjectUpdate', 'UpdateProjectView', 'UpdatePullRequest', 'UpdatePullRequestReviewFinding',
+    'UpdateRiskAssessment', 'UpdateTeam', 'UpdateTeamMemberRole', 'UpdateTeamResource', 'UpdateUserSkill',
+    'UpdateWorkspaceResource', 'UpsertProjectUpdateDraft',
     // Each deletes the source label and moves every item carrying it to the target: no code merge, but a bulk write.
     'MergeIssueLabels', 'MergeProjectLabels', 'MergeInitiativeLabels',
   ],
   read: [
-    'AggregateProjects', 'CheckTriageResponsibility', 'DescribeEntityTypes', 'ExtractImages', 'GetCurrentUser', 'ListIssues',
-    'QueryIssueActivity', 'ReadFile', 'RetrieveEntities', 'SearchEntities', 'SuggestDocumentProperties', 'SuggestIconProperties',
+    'AggregateProjects', 'CheckTriageResponsibility', 'DescribeEntityTypes', 'ExtractImages', 'GetCurrentUser',
+    'GetProjectUpdateDraft', 'GetPullRequestCheckLogs', 'GetPullRequestDiff', 'GetPullRequestFile', 'GetRiskAssessment',
+    'ListAutomationRepositories', 'ListAutomations', 'ListCodingSessions', 'ListCycles', 'ListDocumentTemplates',
+    'ListDocuments', 'ListEligibleTeamsForSkillSharing', 'ListInboxNotifications', 'ListInitiativeLabels',
+    'ListIssueLabels', 'ListIssueTemplates', 'ListIssueViews', 'ListIssues', 'ListProjectLabels', 'ListProjectTemplates',
+    'ListProjectUpdates', 'ListProjectViews', 'ListProjects', 'ListPullRequests', 'ListReviewCriteria', 'ListTeamMembers',
+    'ListTeamResources', 'ListTeams', 'ListUserSkills', 'ListUsers', 'ListWorkspaceResources', 'QueryIssueActivity',
+    'QueryProjectActivity', 'ReadCodingSessionTrace', 'ReadFile', 'ReadSkillGuide', 'RetrieveEntities',
+    'SearchDocumentation', 'SearchEntities', 'SuggestDocumentProperties', 'SuggestIconProperties',
     'SuggestIssueProperties', 'SuggestProjectProperties', 'ViewImage',
   ],
 };
+
+// The live list's two code merges, kept out of the halves above: the merge rule refuses them to every session before
+// the workspace rule is asked, so neither half's expectation is theirs.
+const LINEAR_LIVE_MERGE = ['MergePullRequest', 'EnablePullRequestAutoMerge'];
 
 test('every verb of Linear`s live tool list is classed: each write is judged in every spelling, and no read is', () => {
   const linear = TRACKERS.find((each) => each.id === 'linear');
@@ -1168,7 +1200,11 @@ test('every verb of Linear`s live tool list is classed: each write is judged in 
   for (const name of LINEAR_LIVE.write) {
     for (const spelled of spellings(name)) {
       const tool = `mcp__linear__${spelled}`;
-      assert.match(judgeTrackerWrite(settings, tool, {}, null).match, /has not read the connected workspace/u, tool);
+      // Named before the text is read: a pattern narrowed to one tool of its verb leaves the rest unjudged, and the
+      // failure has to say which tool passed rather than throw on a verdict of none.
+      const verdict = judgeTrackerWrite(settings, tool, {}, null);
+      assert.ok(verdict, `${tool} is a live write no rule judged`);
+      assert.match(verdict.match, /has not read the connected workspace/u, tool);
     }
   }
   for (const name of LINEAR_LIVE.read) {
@@ -1182,7 +1218,7 @@ test('every verb of Linear`s live tool list is classed: each write is judged in 
   }
   // A code merge is the one live write the workspace rule asks no read for: the merge rule refuses it to every session
   // ahead of this one, whatever `tracker.enabled` says.
-  for (const name of ['MergePullRequest', 'EnablePullRequestAutoMerge']) {
+  for (const name of LINEAR_LIVE_MERGE) {
     const tool = `mcp__linear__${name}`;
     assert.equal(judgeTrackerWrite(settings, tool, {}, null), null, tool);
     assert.equal(unlistedTool(settings.tracker, tool), true, tool);

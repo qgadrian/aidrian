@@ -21,8 +21,11 @@ and `gh pr ready`.
 
 The Linear tool names below are the ones its adapter knows, and a connection spells its tools another way:
 the same step is `CreateIssue` or `UpdateIssue` where this table says `save_issue`, and `PostComment` where it says
-`save_comment`. Read the host's own tool list and use the names it offers; a name from this table that is not on it does
-not exist. A project run cannot write through a connection of that other spelling at all, and its refusal says so.
+`save_comment`. It reads an issue with `RetrieveEntities`, which takes the key as `{ type: 'Issue', id: '<key>' }` and
+selects the fields to answer, where this table says `get_issue` and `list_comments`; the fields it answers an issue's
+relations under are `parentIssue`, `subIssues`, `relations`, `comments`, and `attachments`, and its status under
+`status` and `statusType`. Read the host's own tool list and use the names it offers; a name from this table that is
+not on it does not exist. A project run cannot write through a connection of that other spelling at all, and its refusal says so.
 
 | Step | Linear: the host's Linear tools | GitHub Issues: `gh` |
 | --- | --- | --- |

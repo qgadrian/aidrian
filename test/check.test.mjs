@@ -303,9 +303,10 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   const warned = await run(['check'], dir);
   assert.equal(warned.status, 0, warned.stderr);
   const line = warned.stderr.split('\n').find((each) => each.includes('aidrian agents sync'));
-  assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder they live in, and 1 is refused by the translation\./u);
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder it lives in, and 1 is refused by the translation\./u);
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
+  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./u);
   assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
 
   const synced = await run(['agents', 'sync', '--opencode'], dir);
@@ -319,6 +320,21 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   rmSync(path.join(dir, '.claude/agents/local-editor.md'));
   const clean = await run(['check'], dir);
   assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+});
+
+// The project-agent inventory is a warning, so a read of it that fails is reported and never raised: with `.opencode`
+// a regular file, statting `.opencode/opencode.json` fails with ENOTDIR, and an exception there would turn a
+// warning-only check into a failing command.
+test('check reports an unreadable project-agent inventory as a warning, and still exits 0', async (t) => {
+  const dir = exampleRepo(t);
+  mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  writeFileSync(path.join(dir, '.opencode'), 'not a folder\n');
+  const result = await run(['check'], dir);
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stderr.split('\n').find((each) => each.includes('no agent of this project can be registered'));
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and no agent of this project can be registered for it: \.opencode\/agent: \.opencode is not a regular directory/u);
 });
 
 // Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is

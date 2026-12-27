@@ -2,8 +2,8 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { capabilitiesOf, declaredSkills, permissionsFor, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
-import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
+import { acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
 
@@ -55,21 +55,20 @@ export function specialist({ directory, files }, id) {
   const file = join(directory, filename);
   const text = unlinkedText(file, id);
   const { meta, body } = parseAgentSource(text.replaceAll('\r\n', '\n'), id, projectMeta);
-  const { name, description, permissionMode = 'default', skills = [] } = meta;
-  if (name !== id || typeof description !== 'string' || !description.trim() || !body) {
-    throw new Error(`${id}: expected matching name, description and instructions`);
-  }
-  if (permissionMode !== 'default') throw new Error(`${id}: unsupported permissionMode`);
+  const { skills = [] } = meta;
   const known = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
   const ignored = Object.keys(meta).filter(key => !known.includes(key));
-  const warnings = ignored
-    .map(key => /^[\w-]+$/.test(key) ? `ignored: ${key}` : 'ignored source field');
+  // The verdict on a source is the plugin's own (acceptDefinition), so this reader and the plugin's built-in one cannot
+  // accept or refuse different definitions: only the reader differs between them, never the answer.
+  const refused = acceptDefinition({ fields: meta, ignored, body, id });
+  if (refused) throw new Error(`${id}: ${refused}`);
+  const warnings = ignored.map(key => `ignored: ${shownValue(key)}`);
   const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
   warnings.push(...unresolved);
   const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped });
   warnings.push(...restricted);
   const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
   warnings.push(...preload);
-  const definition = { ...openCodeFields({ file, meta: { description } }, { permissions }), system };
+  const definition = { ...openCodeFields({ file, meta: { description: meta.description } }, { permissions }), system };
   return { definition, warnings, ignored, file, text, meta, skills, mapped: [...mapped] };
 }

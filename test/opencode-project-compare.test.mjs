@@ -181,10 +181,16 @@ test('an unedited export passes and names what does not carry over', t => {
 
 test('a rule added by hand passes only for a tool the source grants', t => {
   const add = (action, effect = 'ask', resource = '*') => entry => entry.permissions.push({ action, effect, resource });
-  const passes = [['tools: Read, Bash', add('shell', 'ask', 'git diff *')], ['tools: Read, Bash', add('bash')],
+  // A shell is granted by Bash with both Write and Edit, and by nothing less: OpenCode's edit rule covers whole-file
+  // writes, so the mapping asks for no shell without them, and what the source grants is read back out of that very
+  // mapping. Held here because this is the gate that would otherwise pass a hand-added shell rule for a source whose
+  // own tools never opened one.
+  const shellSource = 'tools: Read, Write, Edit, Bash';
+  const passes = [[shellSource, add('shell', 'ask', 'git diff *')], [shellSource, add('bash')],
     ['tools: Read', add('edit', 'deny')], ['tools: Read', add('external_directory')]];
   for (const [fields, change] of passes) assert.equal(exported(t, fields, change).status, 0, fields);
-  for (const [fields, action] of [['tools: Read', 'shell'],
+  for (const [fields, action] of [['tools: Read', 'shell'], ['tools: Read, Bash', 'shell'], ['tools: Read, Bash', 'bash'],
+    ['tools: Read, Write, Bash', 'shell'], ['tools: Read, Agent', 'subagent'],
     ['tools: Read, Edit', 'edit'], ['tools: Read, Write', 'write'], ['tools: Read', '*'], ['tools: Read', 'skill']]) {
     const result = exported(t, fields, add(action));
     rejected(result);

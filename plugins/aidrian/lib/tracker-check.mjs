@@ -8,7 +8,9 @@
 // Only `aidrian check` loads this for all hosts; the start hook asks for one host, so no other hook pays to read a host's files.
 // It also says, by the same setup probe, of a host set up here whose sessions no guard holds at all (unguardedWarnings),
 // and names the plugin entries such a host's config files order after this plugin's, each of which loads after it
-// (laterPluginWarnings).
+// (laterPluginWarnings). The agents a project keeps that such a host cannot dispatch are the same kind of warning,
+// from the same setup probe, in lib/agent-check.mjs: they sit apart because the merge gate loads this file, and what it
+// loads keeps auto-merge off (test/auto-merge-guard.test.mjs), which the inventory's own readers have no part in.
 
 import { nameMatches } from './agent-gates.mjs';
 import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';

@@ -8,14 +8,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { translate } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, capabilitiesOf, declaredSkills, generatedByUs,
-  permissionsFor, renderDefinition, systemPrompt, toolList,
+  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, acceptDefinition, capabilitiesOf, declaredSkills,
+  WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
-import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
+import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { sources, specialist } from '../scripts/opencode-specialist-source.mjs';
 
 const NEEDED = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
@@ -54,8 +55,64 @@ test('edit, shell and delegation each need both Write and Edit', () => {
   assert.deepEqual(asked(whole.permissions), ['read:*', 'edit:*', 'shell:*', 'subagent:*']);
   assert.deepEqual(whole.unmapped, []);
 
-  assert.deepEqual([...capabilitiesOf({ tools: ['Read', 'Write', 'Bash'] }).granted].sort(), ['read', 'shell']);
   assert.deepEqual([...capabilitiesOf({ tools: ['Write', 'Edit'] }).granted], ['edit']);
+});
+
+// The gate that catches a native entry granting more than its source reads `granted` (opencode-specialist-comparison.mjs
+// wider), so what a source grants must be the very table a generated role is written from. Read twice, the two answers
+// drifted: `shell` and `subagent` were granted for a source carrying Bash or Agent without both Write and Edit, which
+// is an ordinary agent shape, so a hand-written entry carrying shell:* passed the gate meant to catch it.
+test('what a source grants is what the permission table asks for, for every shape', () => {
+  for (const tools of [['Read', 'Bash'], ['Read', 'Agent'], ['Read', 'Write', 'Bash'], ['Read', 'Edit', 'Bash', 'Agent'],
+    ['Read', 'Write', 'Edit', 'Bash', 'Agent'], ['Write', 'Edit'], ['Read', 'Skill'], ['Read']]) {
+    const { granted } = capabilitiesOf({ tools });
+    const asks = permissionsFor({ tools }).permissions.filter((rule) => rule.effect === 'ask' && rule.resource === '*').map((rule) => rule.action);
+    assert.deepEqual([...granted].sort(), asks.sort(), tools.join(', '));
+  }
+  assert.deepEqual([...capabilitiesOf({ tools: ['Read', 'Bash'] }).granted], ['read'], 'Bash alone opens no shell');
+});
+
+// The leg the unattended-write residual rests on: nothing this mapping writes can act without a permission answer, and
+// a session no Human attends is the one that cannot give one. An `allow` effect, or a `*`/`*` deny no longer first,
+// removes that leg, so it fails here rather than shifting the residual in silence.
+test('every permission table is denied first and asks for the rest, never allowing', () => {
+  const skills = new Set(['knowledge']);
+  const shapes = [
+    {}, { tools: [] }, { tools: '' }, { tools: ['Read'] }, { tools: ['Read'], skills },
+    { tools: ['Read', 'Skill'], skills }, { tools: ['Read', 'Skill'], disallowedTools: ['Skill'], skills },
+    { tools: ['Read', 'Write', 'Edit', 'Bash', 'Agent', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'AskUserQuestion'], skills },
+    { tools: 'Read, Write, Edit, Bash', disallowedTools: 'Bash' },
+  ];
+  for (const shape of shapes) {
+    const { permissions } = permissionsFor(shape);
+    assert.equal(deniedFirstAsks(permissions), true, JSON.stringify(shape));
+    assert.deepEqual(permissions.filter((rule) => rule.effect === 'allow'), [], JSON.stringify(shape));
+  }
+  // The invariant's own reading, so a table that broke it would be caught rather than passed.
+  assert.equal(deniedFirstAsks([{ action: 'read', resource: '*', effect: 'ask' }]), false);
+  assert.equal(deniedFirstAsks([{ action: '*', resource: '*', effect: 'deny' }, { action: 'shell', resource: '*', effect: 'allow' }]), false);
+  assert.equal(deniedFirstAsks([]), false);
+});
+
+// An empty `tools:` is the project's own "no tools at all". Refusing it for a scoped or wildcard rule named nothing in
+// the file it was read from.
+test('an empty tools field is the empty list, not an unreadable rule', () => {
+  assert.deepEqual(toolList(''), []);
+  assert.deepEqual(toolList('  '), []);
+  assert.deepEqual(asked(permissionsFor({ tools: '' }).permissions), []);
+  assert.deepEqual(permissionsFor({ tools: '', disallowedTools: '' }).unmapped, []);
+});
+
+// S2's reading, stated: a skill the source declared gets its own `ask` rule even where the source's `tools` list leaves
+// `Skill` off, and because that widens an explicit allowlist, `preview` says so.
+test('a declared skill widens an explicit tools list with a warning that names it', () => {
+  const explicit = permissionsFor({ tools: ['Read'], skills: new Set(['knowledge', 'lesson']) });
+  assert.deepEqual(asked(explicit.permissions), ['read:*', 'skill:knowledge', 'skill:lesson']);
+  assert.deepEqual(explicit.warnings, [`${WIDENED_SKILLS}knowledge, lesson`]);
+  assert.match(WIDENED_SKILLS, /^declared skills widen its tools list/u);
+  // No widening where the source asked for Skill itself, or inherited every tool.
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'Skill'], skills: new Set(['knowledge']) }).warnings, []);
+  assert.deepEqual(permissionsFor({ skills: new Set(['knowledge']) }).warnings, ['inherited tools narrowed to local discovery']);
 });
 
 test('a scoped or wildcard tool rule is refused rather than mapped', () => {
@@ -122,40 +179,77 @@ test('a malformed, reserved or empty role is refused rather than rendered', () =
 });
 
 // The one risk the two readers carry: the checkout exporter reads YAML and the plugin reads frontmatter with Node
-// built-ins alone. On this definition they must produce the same permissions and the same warnings.
-test('the YAML exporter and the built-in reader agree on one definition', (t) => {
+// built-ins alone. Each fixture below is run through both, accepted forms and refused ones alike, because the refusals
+// are where they drifted: a block list whose second item is indented deeper reads as one folded scalar in YAML and as
+// two tools in a reader that trims each line, which granted a shell the source never carried (R1-1), and a definition
+// with no `name` was refused by one and written by the other. Two rules hold, and neither is "the same message":
+//   - where both accept, the permissions and the warnings are equal;
+//   - where the exporter refuses, the plugin refuses too. The other direction is allowed, and is the whole design: the
+//     built-in reader is the stricter of the two, and refuses an anchor or a folded value YAML resolves.
+// A newly accepted form belongs in this table, which is what keeps the two from drifting again.
+const FIXTURES = [
+  { title: 'tools as one comma-separated string, with ignored keys and skills', accepted: true, lines: [
+    'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql', 'model: sonnet',
+    'skills:', '  - knowledge', '  - nothing:here', 'mcpServers:', '  supabase:', '    command: ["npx", "supabase"]'] },
+  { title: 'a flow sequence of quoted and plain tools', accepted: true, lines: ['tools: [Read, "Grep", \'Glob\']'] },
+  { title: 'a block list at one indentation', accepted: true, lines: ['tools:', '  - Read', '  - Grep'] },
+  { title: 'a block list at column zero', accepted: true, lines: ['tools:', '- Read', '- Grep'] },
+  { title: 'an exclusion that closes editing', accepted: true, lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools: [Edit]'] },
+  { title: 'no tools at all', accepted: true, lines: [] },
+  { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
+  { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
+  { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },
+  { title: 'skills indented deeper on the second item', lines: ['skills:', '  - knowledge', '    - lesson'] },
+  { title: 'a scoped tool rule', lines: ['tools: [Bash(git diff:*)]'] },
+  { title: 'a nondefault permission mode', lines: ['permissionMode: acceptEdits'] },
+  { title: 'a frontmatter key no reader can name plainly', lines: ['"a key": value'] },
+  { title: 'no name at all', omit: ['name'], lines: [] },
+  { title: 'no description', omit: ['description'], lines: [] },
+  { title: 'no instructions below the frontmatter', body: '', lines: [] },
+  { title: 'a name that is not the file name', lines: [], nameValue: 'elsewhere' },
+];
+
+// What each reader makes of one definition: { permissions, warnings } or { problem }.
+const exportedVerdict = (project, id) => {
+  try {
+    const { definition, warnings } = specialist(sources(project), id);
+    return { permissions: definition.permissions, warnings };
+  } catch (error) {
+    return { problem: error.message };
+  }
+};
+
+const builtInVerdict = (id, text) => {
+  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text });
+  return read.problem ? { problem: read.problem } : { permissions: read.permissions, warnings: read.warnings };
+};
+
+test('the YAML exporter and the built-in reader reach one verdict on every fixture', (t) => {
   const project = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-files-'));
   t.after(() => rmSync(project, { force: true, recursive: true }));
   mkdirSync(path.join(project, PROJECT_AGENTS), { recursive: true });
-  const text = [
-    '---',
-    'name: local-reviewer',
-    'description: Reviews a change against the project rules.',
-    'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql',
-    'model: sonnet',
-    'skills:',
-    '  - knowledge',
-    '  - nothing:here',
-    'mcpServers:',
-    '  supabase:',
-    '    command: ["npx", "supabase"]',
-    '---',
-    '',
-    'Review the change.',
-    '',
-  ].join('\n');
-  writeFileSync(path.join(project, PROJECT_AGENTS, 'local-reviewer.md'), text);
-  const exported = specialist(sources(project), 'local-reviewer');
-
-  const { fields, ignored, problem } = definitionFields(text, { needed: NEEDED });
-  assert.equal(problem, null);
-  assert.deepEqual(ignored, exported.ignored);
-  const { mapped, warnings: unresolved } = declaredSkills(fields.skills, 'local-reviewer', projectSkillId);
-  const { permissions, warnings: restricted, unmapped } = permissionsFor({ tools: fields.tools, disallowedTools: fields.disallowedTools, skills: mapped });
-  const { warnings: preload } = systemPrompt({ body: 'Review the change.', skills: fields.skills, mapped: [...mapped], permissions });
-  const warnings = [...ignored.map((key) => `ignored: ${key}`), ...unresolved, ...restricted, ...preload];
-  assert.deepEqual(permissions, exported.definition.permissions);
-  assert.deepEqual(warnings, exported.warnings);
-  assert.deepEqual(unmapped, ['ToolSearch', 'mcp__supabase__execute_sql']);
-  assert.deepEqual([...mapped], exported.mapped);
+  const id = 'local-reviewer';
+  let accepted = 0;
+  for (const fixture of FIXTURES) {
+    const omit = fixture.omit ?? [];
+    const head = [
+      ...(omit.includes('name') ? [] : [`name: ${fixture.nameValue ?? id}`]),
+      ...(omit.includes('description') ? [] : ['description: Reviews a change against the project rules.']),
+    ];
+    const text = `---\n${[...head, ...fixture.lines].join('\n')}\n---\n\n${fixture.body ?? 'Review the change.'}\n`;
+    writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), text);
+    const exported = exportedVerdict(project, id);
+    const built = builtInVerdict(id, text);
+    if (fixture.accepted) {
+      assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
+      assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
+      assert.deepEqual(built.permissions, exported.permissions, fixture.title);
+      assert.deepEqual(built.warnings, exported.warnings, fixture.title);
+      accepted += 1;
+    } else {
+      assert.ok(built.problem, `${fixture.title}: the built-in reader accepted a form the table refuses`);
+      if (!exported.problem) assert.fail(`${fixture.title}: the exporter accepted it while the built-in reader refused`);
+    }
+  }
+  assert.ok(accepted >= 6, 'the table holds accepted forms as well as refused ones');
 });

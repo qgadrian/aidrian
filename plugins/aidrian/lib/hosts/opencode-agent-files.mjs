@@ -17,7 +17,19 @@
 // 2.6.7; nothing here re-proves it.
 
 import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestration.mjs';
+import { quoteName } from '../fs.mjs';
 import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
+
+// A name a project's own file gave, plain: a frontmatter key, a tool, or a file stem this output may carry as it stands.
+const PLAIN = /^[\w:.-]{1,200}$/u;
+
+// A value a project's own file gave, as one line of output may carry it: a plain name as it stands, anything else
+// quoted (quoteName, lib/fs.mjs), which escapes every C0 and C1 control, DEL, and the line separators. A double-quoted
+// YAML scalar decodes JSON escapes, so a project's frontmatter `name` can hold a real ESC; printed raw it retitles or
+// repaints the terminal of whoever reads a refusal from `aidrian check` or `aidrian agents`. Every message of this
+// feature that carries a decoded scalar, a key, or a file stem goes through here: it is the one place a project's own
+// text reaches that output, since no definition's body is ever printed.
+export const shownValue = (value) => (PLAIN.test(String(value)) ? String(value) : quoteName(value));
 
 // The folder `aidrian agents sync` generates into: the one the adapter declares as the project's OpenCode agents folder.
 export const TARGET_FOLDER = PROJECT_AGENT_FOLDER;
@@ -44,8 +56,11 @@ export const ACTIONS = new Map([
 ]);
 
 // The plain tool names of a `tools` or `disallowedTools` field, written as a list or as one comma-separated string.
-// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become.
+// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An empty `tools:` is
+// the empty list, the project's own `no tools at all`, and not a rule this cannot read: refusing it for a wildcard it
+// does not hold would name nothing in the file. An absent `tools` is the caller's own question, not this one's.
 export function toolList(value) {
+  if (typeof value === 'string' && value.trim() === '') return [];
   const list = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
   if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && /^[\w-]+$/.test(item))) {
     throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
@@ -76,6 +91,11 @@ export function declaredSkills(skills, id, resolve) {
 // first, then each mapped action is asked for; edit, shell and delegation each need both Write and Edit, since
 // OpenCode's edit rule also covers whole-file writes and patches. `unmapped` names every tool that carried nothing
 // over, which the role's own prompt then names to it.
+//
+// **Deny first, and never `allow`.** `deniedFirstAsks` holds it, and a test asserts it of every table this function
+// returns, because the residual that lets a sync run unattended at all rests on it: a generated role can read, edit or
+// run nothing without a permission answer, and a session no Human attends is precisely the one that cannot give one.
+// An `allow` effect here, or a `*`/`*` deny no longer first, would remove that leg in silence, so it fails a test instead.
 export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
   const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
   const warnings = [];
@@ -99,20 +119,71 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
   if (excluded.includes('Skill')) {
     if (skills.size) warnings.push('Skill excluded; declared skills unresolved');
   } else if (!permitted.has('skill')) {
+    // The reading this takes, stated rather than left to be found again: a skill the source itself declared gets an
+    // `ask` rule for that exact ID, even when the source's own `tools` list leaves `Skill` off. On Claude Code such a
+    // list is the whole allowlist, so the source could not load that skill and the generated role can, which is a
+    // widening, and a loaded skill brings its own instruction text into the role's context. It stands because the
+    // declaration is the source's own, the rule is scoped to that one ID, and it is `ask` behind the deny-first table;
+    // it warns because `preview` must say it rather than leave a reader of the generated file to notice.
     for (const resource of skills) permissions.push({ action: 'skill', resource, effect: 'ask' });
+    if (skills.size && tools !== undefined && !requested.includes('Skill')) {
+      warnings.push(`${WIDENED_SKILLS}${[...skills].map(shownValue).join(', ')}`);
+    }
   }
   return { permissions, warnings, unmapped };
 }
 
+// What a generated role's rules do to a denial the project configured, in the one wording every surface that reports
+// them uses: `aidrian agents` in each of its four modes, the gap `aidrian check` names, and the checkout exporter's own
+// line before an installation. Every rule is `ask`, so one can turn a configured global denial into a prompt rather
+// than a refusal, which is the one thing a reader must weigh before installing a generated definition
+// (docs/providers/opencode.md#export-project-roles). It never widens a denial into an allowance: no rule this mapping
+// writes carries the `allow` effect (deniedFirstAsks).
+export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: an agent\'s ask rules can override global denials.';
+
+// What else a reader of those rules must know, each said only where it applies: every rule is `ask`, so a run no person
+// attends cannot answer one and the dispatch fails there (`permission.rejected`, `non-interactive run cannot ask`), and
+// OpenCode does not sandbox the shell a `shell` rule opens.
+export const ATTENDED_CAVEAT = 'Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there.';
+export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
+
+// What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it
+// treats `not mapped:`, a fact about the mapping rather than a reason to stop (scripts/opencode-specialist-comparison.mjs).
+export const WIDENED_SKILLS = 'declared skills widen its tools list, which does not hold Skill: ';
+
+// Whether `permissions` is a table this mapping may return: the `*`/`*` deny first, and no `allow` anywhere.
+export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && permissions.length > 0
+  && permissions[0].action === '*' && permissions[0].resource === '*' && permissions[0].effect === 'deny'
+  && permissions.every((rule, index) => (index === 0 ? rule.effect === 'deny' : rule.effect === 'ask'));
+
+// What a project's definition must say before either reader's mapping runs: the one verdict the plugin's built-in
+// reader (lib/agent-registration.mjs) and the checkout exporter's YAML reader (scripts/opencode-specialist-source.mjs)
+// both reach, so only the reader differs between them and never the answer. `fields` holds the needed keys as that
+// reader decoded them, `ignored` the name of every other key, `body` the instructions below the frontmatter, and `id`
+// the file's own stem. One line naming why the role carries nothing over, or null.
+export function acceptDefinition({ fields = {}, ignored = [], body, id }) {
+  if (fields.name === undefined) return 'no name in its frontmatter';
+  if (fields.name !== id) return `its frontmatter name ${quoteName(fields.name)} is not "${id}", its file name`;
+  if (typeof body !== 'string' || body.trim() === '') return 'no instructions below its frontmatter';
+  if (typeof fields.description !== 'string' || fields.description.trim() === '') return 'no description in its frontmatter';
+  if ((fields.permissionMode ?? 'default') !== 'default') return `permissionMode ${quoteName(fields.permissionMode)} has no OpenCode equivalent`;
+  // A key neither reader can name plainly is refused rather than reported as ignored: the role's own output names
+  // every setting it lost, and a key that cannot be named cannot be named there.
+  const unnamed = ignored.find((key) => !PLAIN.test(String(key)));
+  if (unnamed !== undefined) return 'a frontmatter key this reader cannot name plainly';
+  return null;
+}
+
 // What a definition's tools grant, for the comparison of an exported role against a native one:
-// { requested, excluded, granted }.
+// { requested, excluded, granted }. `granted` is read back out of `permissionsFor`, never computed again: the gate that
+// catches a native entry wider than its source (scripts/opencode-specialist-comparison.mjs) must hold the source to the
+// very rule the generated role is written from. Reading it again is how the two drifted, with `shell` and `subagent`
+// granted here for a source whose own tools never carried them.
 export function capabilitiesOf(meta) {
   const requested = toolList(meta.tools);
   const excluded = toolList(meta.disallowedTools ?? []);
-  const selected = requested.filter(name => !excluded.includes(name));
-  const granted = new Set(selected.map(name => ACTIONS.get(name)));
-  // OpenCode's edit rule also covers whole-file writes and patches.
-  if (!selected.includes('Edit') || !selected.includes('Write')) granted.delete('edit');
+  const { permissions } = permissionsFor({ tools: requested, disallowedTools: excluded });
+  const granted = new Set(permissions.filter((rule) => rule.effect === 'ask' && rule.resource === '*').map((rule) => rule.action));
   return { requested, excluded, granted };
 }
 

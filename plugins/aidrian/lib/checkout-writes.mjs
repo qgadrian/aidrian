@@ -18,23 +18,46 @@ export function stat(file) {
   }
 }
 
-// Refuses `directory` under `root` when something that is not a directory holds its name, so a write below it never
-// follows a file or a link where a folder belongs.
-export function checkDirectory(root, directory) {
-  const info = stat(path.join(root, directory));
-  if (info && !info.isDirectory()) throw new Error(`${directory}: expected a regular directory`);
+// The first part of the path `directory` under `root` that is there and is not a regular directory, as its path from
+// `root`: { segment } for a file or a link where a folder belongs, { problem } for a read that failed for any other
+// reason than the path being absent, and neither when every part of it is a directory or absent.
+// Every part, not the last alone: `.claude/agents` may be a real directory under a `.claude` that is a link to a
+// personal configuration folder, and every read below follows that link, so a check of the leaf alone would read one
+// person's private definitions and copy them into files a project is told to commit.
+export function blockingSegment(root, directory) {
+  let at = root;
+  for (const part of directory.split('/')) {
+    at = path.join(at, part);
+    const relative = path.relative(root, at);
+    let info;
+    try {
+      info = stat(at);
+    } catch (error) {
+      return { problem: `${relative}: cannot be read (${error.code ?? 'unreadable'})` };
+    }
+    if (info && !info.isDirectory()) return { segment: relative };
+  }
+  return {};
 }
 
-// The checkout the command runs in: { root, gitDir }. The message names no one command, because every command that
-// writes a generated file shares this check.
-export function checkout() {
+// Refuses `directory` under `root` when something that is not a directory holds its name, or the name of a folder above
+// it, so a write below it never follows a file or a link where a folder belongs.
+export function checkDirectory(root, directory) {
+  const { segment, problem } = blockingSegment(root, directory);
+  if (problem) throw new Error(problem);
+  if (segment) throw new Error(`${segment}: expected a regular directory`);
+}
+
+// The checkout the command runs in: { root, gitDir }. `command` is the caller's own name, such as `aidrian agents`, so
+// a refusal in a scrollback of several commands says which one refused.
+export function checkout(command = 'this command') {
   const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
   try {
     const root = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trimEnd();
     const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], options).trimEnd();
     return { root, gitDir };
   } catch {
-    throw new Error('Run this command inside a Git checkout');
+    throw new Error(`Run ${command} inside a Git checkout`);
   }
 }
 

@@ -82,9 +82,14 @@ export function definitionFields(text, { needed = [] } = {}) {
       at += 1;
       continue;
     }
-    const field = /^([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$/.exec(lines[start]);
+    const field = FIELD.exec(lines[start]);
     if (!field) return { fields, ignored, problem: `line ${fileLine(start)}: this reader cannot read a frontmatter line that is no "key: value"` };
-    const [, key, rest] = field;
+    const [, bare, doubled, singled, rest] = field;
+    // A quoted key is a key: YAML reads `"name": x` as `name`, and so does every host, so a reader that saw only the
+    // bare spelling would miss the field that decides which role a definition claims.
+    const decodedKey = bare === undefined ? decodeScalar(doubled ?? singled) : { value: bare };
+    if (decodedKey.problem) return { fields, ignored, problem: `line ${fileLine(start)}: its key is ${decodedKey.problem}` };
+    const key = decodedKey.value;
     if (seen.has(key)) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(start)}): the key appears twice` };
     seen.add(key);
     at = endOfField(lines, start + 1, rest === '');
@@ -101,6 +106,9 @@ export function definitionFields(text, { needed = [] } = {}) {
   }
   return { fields, ignored, problem: null };
 }
+
+// A top-level `key: value` line, with the key bare, double-quoted, or single-quoted, as YAML accepts all three.
+const FIELD = /^(?:([A-Za-z_][\w-]*)|("(?:[^"\\]|\\.)*")|('(?:[^']|'')*')):[ \t]*(.*?)[ \t]*$/;
 
 const blank = (line) => line.trim() === '' || /^\s*#/.test(line);
 // The file's own line number of block line `index`: line 1 of the file is the opening `---`.
@@ -129,9 +137,14 @@ function endOfField(lines, from, empty) {
 function valueOf(rest, own) {
   if (rest === '') {
     if (!own.length) return { value: '' };
-    const items = own.map(({ text, index }) => ({ raw: text.trim(), index }));
+    const items = own.map(({ text, index }) => ({ indent: /^[ ]*/.exec(text)[0].length, raw: text.trim(), index }));
     const first = items.find(({ raw }) => !/^-(\s|$)/.test(raw));
     if (first) return { problem: 'a needed key cannot carry a nested map; it takes a scalar or a list of scalars', at: first.index };
+    // Every item sits at one indentation, or this is no list of scalars: YAML folds a `- b` indented deeper than the
+    // `- a` above it into that item's own plain scalar, reading the two lines as the one item "a - b", while a reader
+    // that trimmed each line first would hand two tools or two skills to the caller and grant both.
+    const uneven = items.find(({ indent }) => indent !== items[0].indent);
+    if (uneven) return { problem: 'a list item indented differently from the first, which YAML folds into the item above it; put every item at one indentation', at: uneven.index };
     return sequence(items.map(({ raw, index }) => ({ raw: raw.slice(1).trim(), index })));
   }
   if (/^[&*]/.test(rest)) return { problem: 'an anchor or an alias, which this reader does not resolve' };

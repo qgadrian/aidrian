@@ -1,21 +1,25 @@
 // `aidrian agents`: a project's own agents, and their state on a host that does not read the folder they live in.
 //   preview                          one line per source with its state and what it lost; writes nothing, exits 0
 //   sync --opencode                  writes .opencode/agents/<id>.md per supported source, and removes a generated
-//                                    definition whose source is gone; exits 1 when any role was refused
+//                                    definition whose source is gone or is no longer one the translation carries over;
+//                                    exits 1 when any role was refused
 //   sync --opencode --dry-run        what it would write; writes nothing
-//   sync --opencode --check          what is out of sync, refused or ambiguous; writes nothing, exits 1 when anything is
+//   sync --opencode --check          what is out of sync, refused, conflicting or ambiguous; writes nothing, exits 1
+//                                    when anything is
 // A definition already there under the same ID is never overwritten: it is kept and reported, which is also how a
 // project keeps one agent off this host or shapes it differently. The state itself is lib/agent-registration.mjs, and
 // what a definition becomes is lib/hosts/opencode-agent-files.mjs.
+// Every mode ends with the same caveat about the rules a generated role carries (PERMISSION_CAVEAT), so a preview, a
+// dry run, a write and a check all say the same thing about the same state.
 
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
-import { checkDirectory, checkout, stat, writeText } from './checkout-writes.mjs';
+import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
-import { TARGET_FOLDER } from './hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
 const usage = 'preview | sync --opencode [--dry-run | --check]';
@@ -26,10 +30,16 @@ const WORDS = {
   'out-of-sync': 'out of sync',
   unregistered: 'not registered',
 };
+// What a retired generated definition is retired for, in each mode's own words.
+const RETIRED = {
+  gone: 'generated with no source left',
+  refused: 'generated for a source the translation no longer carries over',
+};
 
 // The one line a role's state reads as, without ever printing a definition's body.
 function stateLine({ id, state, reason, target }) {
   if (state === 'refused') return `${id}: refused: ${reason}`;
+  if (state === 'conflict') return `${id}: defined twice; ${reason}`;
   if (SETTLED.includes(state)) return `${id}: ${state === 'hand-written' ? 'hand-written' : 'also defined in a config file'}; ${reason}`;
   return `${id}: ${WORDS[state]}${state === 'registered' ? '' : ` (${target})`}`;
 }
@@ -40,9 +50,19 @@ function preview(root) {
   const { stop, roles, removals } = registration(root);
   if (stop) throw new Error(stop);
   for (const role of roles) console.log(report(role).join('\n'));
-  for (const { id, target } of removals) console.log(`${id}: generated with no source left (${target})`);
+  for (const { id, target, why } of removals) console.log(`${id}: ${RETIRED[why]} (${target})`);
   if (!roles.length && !removals.length) console.log(`No project agents found in ${SOURCE_FOLDER}`);
+  else console.log(caveats(roles));
   return 0;
+}
+
+// What every mode says about the rules the roles it reported carry, so a preview, a dry run, a write and a check all
+// say the same thing about the same state. The person who runs the sync is the one who will dispatch the role, so the
+// attended-session limit is said here and not only in the docs; the shell line is said only where a role got that rule.
+function caveats(roles) {
+  const lines = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
+  if (roles.some((role) => (role.actions ?? []).includes('shell'))) lines.push(SHELL_CAVEAT);
+  return lines.join('\n');
 }
 
 // Reads the file again before replacing or removing it, so a definition another writer changed is never overwritten.
@@ -79,6 +99,7 @@ function sync(root, values) {
   const { stop, roles, removals } = registration(root);
   if (stop) throw new Error(stop);
   const refused = roles.filter((role) => role.state === 'refused');
+  const conflicts = roles.filter((role) => role.state === 'conflict');
   const updates = changed(roles);
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
@@ -88,11 +109,12 @@ function sync(root, values) {
   }
   for (const removal of removals) {
     if (writing) remove(root, removal);
-    else console.log(`${removal.id}: ${values.check ? 'generated with no source left' : 'would remove'} (${removal.target})`);
+    else console.log(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
   }
-  if (!updates.length && !removals.length && !(values.check && refused.length)) console.log('Project agents are up to date for OpenCode');
-  const drift = updates.length + removals.length + refused.length;
-  return (values.check && drift) || refused.length ? 1 : 0;
+  const drift = updates.length + removals.length + refused.length + conflicts.length;
+  if (!drift) console.log('Project agents are up to date for OpenCode');
+  console.log(caveats(roles));
+  return (values.check && drift) || refused.length || conflicts.length ? 1 : 0;
 }
 
 function run(args) {
@@ -111,7 +133,7 @@ function run(args) {
     const inventory = action === 'preview' && !rest.length;
     const validSync = action === 'sync' && values.opencode && !(values['dry-run'] && values.check);
     if (!inventory && !validSync) throw new Error(help);
-    const { root, gitDir } = checkout();
+    const { root, gitDir } = checkout('aidrian agents');
     for (const folder of [SOURCE_FOLDER, path.dirname(TARGET_FOLDER), TARGET_FOLDER]) checkDirectory(root, folder);
     if (inventory) return preview(root);
     if (values.check || values['dry-run']) return sync(root, values);

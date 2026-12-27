@@ -1,0 +1,64 @@
+// What `aidrian check` says of the agents a project keeps that a host it is set up for cannot dispatch: the wording of
+// that one warning, over the state lib/agent-registration.mjs reads. It sits beside the check rather than in the state
+// module, which holds no wording of any command, and apart from the other setup-probe warnings in lib/tracker-check.mjs,
+// which the merge gate loads: what that gate loads keeps auto-merge off, and the readers behind this inventory have no
+// part in a merge decision.
+
+import { registration } from './agent-registration.mjs';
+import { HOSTS, probedSetUp } from './hosts/index.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, TARGET_FOLDER } from './hosts/opencode-agent-files.mjs';
+
+// The lines `aidrian check` prints where a host this project is set up for cannot dispatch the agents it keeps: one
+// per such host, naming the sources it has no definition for, each refused source with its reason, each generated
+// definition a sync would retire, each ID two layers define, and the one command that fixes it. A project no host's own
+// setup probe answers for adds nothing, and so does one with every source registered, kept by hand, or left to a config
+// entry. The gap is a warning: the check's exit code does not change, so this reports the inventory's own refusals,
+// including a read that failed, rather than raising them.
+// It asks for the inventory by name alone (`names`), since none of these lines needs a definition rendered.
+// The state itself is lib/agent-registration.mjs, which holds no wording of this check or of `aidrian agents`.
+export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
+  const targets = hosts.filter((host) => host.projectFolders.agents === TARGET_FOLDER && probedSetUp(host, { env, root }));
+  if (!targets.length) return [];
+  let state;
+  try {
+    state = registration(root, { names: true });
+  } catch (error) {
+    return targets.map((host) => `${host.name} is set up here, and the agents this project keeps could not be read: ${error.code ?? error.message}`);
+  }
+  const { stop, roles, removals } = state;
+  if (stop) return targets.map((host) => `${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`);
+  const missing = roles.filter((role) => role.state === 'unregistered').map((role) => role.id);
+  const refused = roles.filter((role) => role.state === 'refused');
+  const conflicts = roles.filter((role) => role.state === 'conflict');
+  const gone = removals.filter((each) => each.why === 'gone').map((each) => each.id);
+  const retired = removals.filter((each) => each.why === 'refused').map((each) => each.id);
+  if (!missing.length && !refused.length && !conflicts.length && !removals.length) return [];
+  return targets.map((host) => [
+    `${host.name} is set up here, and ${agentsCounted({ missing, refused, conflicts, gone, retired })}.`,
+    ...(missing.length ? [` Not registered: ${atMostTen(missing)}.`] : []),
+    ...refused.map((role) => ` Refused: ${role.id} (${role.reason}).`),
+    ...conflicts.map((role) => ` Defined twice: ${role.id} (${role.reason}).`),
+    ...(gone.length ? [` Generated with no source left: ${atMostTen(gone)}.`] : []),
+    ...(retired.length ? [` Still generated for a refused source: ${atMostTen(retired)}.`] : []),
+    ` ${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`,
+    ' Run aidrian agents sync --opencode to bring them in line',
+  ].join(''));
+}
+
+// What the first sentence counts, so a refused source is never counted as merely unregistered.
+function agentsCounted({ missing, refused, conflicts, gone, retired }) {
+  const parts = [];
+  if (missing.length) {
+    parts.push(missing.length === 1
+      ? '1 of its own agents is registered for no host but the one whose folder it lives in'
+      : `${missing.length} of its own agents are registered for no host but the one whose folder they live in`);
+  }
+  if (refused.length) parts.push(`${refused.length} ${refused.length === 1 ? 'is' : 'are'} refused by the translation`);
+  if (conflicts.length) parts.push(`${conflicts.length} ${conflicts.length === 1 ? 'is' : 'are'} defined in two layers at once`);
+  if (gone.length) parts.push(`${gone.length} generated definition${gone.length === 1 ? ' has' : 's have'} no source left`);
+  if (retired.length) parts.push(`${retired.length} generated definition${retired.length === 1 ? ' is' : 's are'} still installed for a refused source`);
+  return parts.join(', and ');
+}
+
+// At most ten IDs, so one folder of agents cannot fill the check's output.
+const atMostTen = (ids) => (ids.length > 10 ? `${ids.slice(0, 10).join(', ')} and ${ids.length - 10} more` : ids.join(', '));

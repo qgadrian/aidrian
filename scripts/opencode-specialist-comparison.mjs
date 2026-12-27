@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -50,7 +51,7 @@ function compare(folder, agents, catalog, id) {
   const notCarried = ignored.filter(key => cosmetic.includes(key));
   const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
-    !notCarried.some(key => message === `ignored: ${key}`));
+    !message.startsWith(WIDENED_SKILLS) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
   const { requested, excluded, granted } = capabilities(meta);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||

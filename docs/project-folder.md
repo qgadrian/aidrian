@@ -174,8 +174,10 @@ Where no shell runs it, use `node <plugin folder>/lib/cli.mjs`, and `node <plugi
   the [amend rule](hooks.md#bash-rules) refuses it, so the dispatch that asked is wasted. Ask for a new commit instead.
   A prohibition passes when it governs the amend directly, as "never `git commit --amend`", "instead of amending",
   or "`git commit --amend` is blocked"; write any other one that way.
-- `agents`: each `.claude/agents/*.md` has `name` equal to its file name, a `description`, and a known `model` and `effort`,
-  and asks for no amend.
+- `agents`: each project agents folder of every host, `.claude/agents/*.md` and `.opencode/agents/*.md`, by that host's own
+  vocabulary: a `description`, no amend asked for, and, where the host names the models and efforts a definition may ask
+  for, as Claude Code does, a `name` equal to the file name and a known `model` and `effort`. OpenCode names neither, and
+  takes a role's ID from the file name, so a definition there needs no `name`.
 - `paths`: no tracked file holds a personal home folder such as `/Users/<name>/`; `--staged` checks the staged files only, as the index holds them.
 - `budget`: the [knowledge budgets](config.md#knowledge-budgets) that `aidrian check` also holds. It prints the `always` bytes per bucket.
   `aidrian lint budget --pin` writes the docs over budget into `knowledge.budgets.baseline`: [Enforcing the budgets](config.md#enforcing-the-budgets).
@@ -183,7 +185,9 @@ Where no shell runs it, use `node <plugin folder>/lib/cli.mjs`, and `node <plugi
   a `Success:` line under every `### <task>`, and no two tasks with one title.
   A `Success:` paragraph that holds a span in double quotes or backticks passes with a warning. A project with no personas passes.
 
-`aidrian lint skills <folder>` and `aidrian lint agents <folder>` check other folders.
+`aidrian lint skills <folder>` and `aidrian lint agents <folder>` check other folders. A folder named there that is one
+host's own agents folder, such as `.opencode/agents`, is held to that host's vocabulary, the same as the run above holds
+it: a definition that passes one of the two passes the other.
 
 ## Shared MCP servers
 
@@ -285,12 +289,31 @@ local-reviewer: wrote .opencode/agents/local-reviewer.md
 
 - `preview` prints one line per source with its state and everything it lost on the way, never a definition's body.
   It writes nothing and exits 0, even where a source is unregistered or refused.
-- `sync --opencode` writes `.opencode/agents/<id>.md` for every supported source and removes a generated definition
-  whose source is gone. It exits 1 when any role was refused; the roles it did write stand, because the rest must not
-  wait on one refusal.
-- `--dry-run` prints what it would write and writes nothing. `--check` prints what is out of sync, refused or
-  ambiguous, writes nothing, and exits 1 when anything is: that is the line for a project's own checks. The two flags
-  together are a usage error.
+- `sync --opencode` writes `.opencode/agents/<id>.md` for every supported source, and removes a generated definition
+  whose source is gone or whose source the translation no longer carries over. It exits 1 when any role was refused or
+  is defined twice; the roles it did write stand, because the rest must not wait on one refusal.
+- `--dry-run` prints what it would write and writes nothing. `--check` prints what is out of sync, refused, defined
+  twice or ambiguous, writes nothing, and exits 1 when anything is: that is the line for a project's own checks. The
+  two flags together are a usage error.
+
+Every one of the four says the same thing about the same state, and each ends with what the rules a generated role
+carries mean:
+
+```console
+$ aidrian agents sync --opencode --check
+local-reviewer: not registered (.opencode/agents/local-reviewer.md)
+Review the permissions these definitions carry: an agent's ask rules can override global denials.
+Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there.
+A shell rule is not sandboxed on OpenCode.
+```
+
+**Every granted action is written as `ask`, never `allow`.** A generated role can read, edit or run nothing without a
+permission answer, so a session no person attends cannot dispatch one: the load or the call fails there with
+`permission.rejected` and `non-interactive run cannot ask`, which is measured in
+[Project specialists](providers/opencode.md#project-specialists). Dispatch a registered role from an attended session.
+Those `ask` rules can also turn a global denial the project configured into a prompt rather than a refusal, which is
+why every mode says so; they never turn one into an allowance, since no rule the translation writes is an `allow`.
+The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
 
 Run it anywhere in the Git checkout or worktree; it writes only inside that checkout, under a lock in its git folder.
 Commit the sources and the generated definitions together.
@@ -306,19 +329,42 @@ as unregistered, so a project that already registered a role by hand gets no dup
 
 An ID that an `agents` entry in `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json` or
 `.opencode/opencode.jsonc` also defines stops that ID alone, naming the file: which layer wins for one ID is proven by
-nothing here, so the command refuses rather than guesses. A definition whose frontmatter `name` claims a role other
+nothing here, so the command neither writes nor retires that ID and never guesses. With no generated definition there,
+that is the project's own answer for the ID and every mode exits 0 on it; where a generated definition for the same ID
+still stands, two layers claim the role, which is a conflict: the file is left exactly as it is, both `sync` and
+`--check` exit 1, and the fix is to remove one of the two. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
-one such file makes discovery ambiguous for every role.
+one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
-non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, a stem that does not
-match its `name`, no description, or an ID OpenCode reserves. A role that only loses tools **is** written, and the loss
-is named both in the output and inside the role's own prompt, so a session that dispatches it is told by the role
-itself. MCP tools never carry over: the calling session makes the MCP call and passes the result on
-([Export project roles](providers/opencode.md#export-project-roles)).
+non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
+not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
+most 64 KiB, or an ID OpenCode reserves. The verdict on a source is one verdict: the exporter below reads YAML and the
+sync reads the frontmatter with Node built-ins alone, and a definition one of them refuses is refused by the other.
+**A source that becomes refused retires the definition an earlier sync generated for it**, so a grant the project has
+since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to be.
+A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
+so a session that dispatches it is told by the role itself. MCP tools never carry over: the calling session makes the
+MCP call and passes the result on ([Export project roles](providers/opencode.md#export-project-roles)).
+
+Nothing is read through a link where a folder belongs: a `.claude`, `.opencode`, or either folder below them that is a
+link or a file refuses the run by name, since a `.claude` pointing at a personal configuration folder would otherwise
+have one person's private definitions copied into files the project commits. A run whose writes would leave the folders
+OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
+cannot read holds no check, no update and no retirement of any role.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
-about it at check time instead of mid-task.
+about it at check time instead of mid-task. It asks for the inventory by name alone, rendering no definition, and the
+gap stays a warning: a read of the inventory that fails is reported with the path and the check's exit code is unchanged.
+
+Two ownership markers for OpenCode roles exist on a machine that runs both tools, and neither reads the other's:
+this command's `# Generated by aidrian agents sync` first frontmatter line in `.opencode/agents/<id>.md`, and the
+`# aidrian-managed <id> <digest>` line the plugin's own `scripts/opencode-agent-setup.mjs` writes. A file carrying one is not claimed by
+the other tool, so a project that uses both keeps each tool's files apart.
+
+`.opencode/` is a [guarded path](config.md#auto-merge), as `.codex/` and `.claude/` are, so committing generated
+definitions keeps auto-merge off for that pull request exactly as committing their `.claude/agents/` sources already
+does, and a person reviews it.
 
 ## Local state
 

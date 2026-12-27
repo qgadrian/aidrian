@@ -19,7 +19,7 @@ import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
 import { unseenScreenWarnings } from './screen-check.mjs';
-import { projectAgentWarnings } from './agent-registration.mjs';
+import { projectAgentWarnings } from './agent-check.mjs';
 import { laterPluginWarnings, trackerWarnings, unguardedWarnings, unreadWarnings } from './tracker-check.mjs';
 import { loadTerms } from './terms.mjs';
 import { bannedFileProblems } from './banned-terms.mjs';

@@ -1,31 +1,33 @@
 // What a project's own agents are, and what each one's state on OpenCode is: the data `aidrian agents`
-// (lib/agents-cli.mjs) and `aidrian check` (lib/check.mjs) both read. The mapping to an OpenCode role, and every fact
-// about the folders that host reads, live in lib/hosts/opencode-agent-files.mjs; this file reads the checkout.
+// (lib/agents-cli.mjs) and `aidrian check` (lib/agent-check.mjs projectAgentWarnings) both read. The mapping to an
+// OpenCode role, the verdict on a source, and every fact about the folders that host reads, live in
+// lib/hosts/opencode-agent-files.mjs; this file reads the checkout and holds no wording of either command.
 // A read that fails never passes off an empty value as the answer: `stop` carries the read that failed, and the whole
 // run then registers nothing, because a folder this scan cannot read whole may hold the definition that decides.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { stat } from './checkout-writes.mjs';
-import { decodeScalar, definitionFields, frontmatter, frontmatterBody } from './frontmatter.mjs';
+import { blockingSegment, stat } from './checkout-writes.mjs';
+import { definitionFields, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
-import { DEFINITION_CAP, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
-import { HOSTS, probedSetUp } from './hosts/index.mjs';
+import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, TARGET_FOLDER, declaredSkills, generatedByUs, permissionsFor, renderDefinition, systemPrompt,
+  DISCOVERY_FOLDERS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, permissionsFor, renderDefinition,
+  shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
-import { projectSkillId } from '../opencode/install.mjs';
+import { projectSkillId } from '../opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../opencode/orchestration.mjs';
 
-// Where a project keeps its own agents, whichever host it dispatches them on. A test holds it equal to the Claude Code
-// adapter's PROJECT_AGENTS, so the neutral source and that host's folder cannot drift apart; it is no host's fact, so
-// no adapter is imported for it.
-export const SOURCE_FOLDER = '.claude/agents';
+// Where a project keeps its own agents, whichever host it dispatches them on: the folder the Claude Code adapter
+// already declares, so the neutral source and that host's folder cannot drift apart.
+export const SOURCE_FOLDER = PROJECT_AGENTS;
 
 // The frontmatter keys the mapping reads. Every other key is reported as ignored and its value never read.
 const NEEDED = Object.freeze(['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills']);
+// The keys that say which role a definition already there claims, which is all a discovery read needs of it.
+const IDENTITY = Object.freeze(['name', 'id']);
 
 // Every config file whose `agents` map can claim a role's ID for the project.
 const CONFIG_FILES = Object.freeze(['opencode.json', 'opencode.jsonc', '.opencode/opencode.json', '.opencode/opencode.jsonc']);
@@ -34,6 +36,9 @@ const CONFIG_FILES = Object.freeze(['opencode.json', 'opencode.jsonc', '.opencod
 // is not a `.md` file is left out. `text` is null for a source that could not be read, which refuses that role alone;
 // a scan that would pass SCAN_BUDGET stops with a named refusal and registers nothing.
 export function agentSources(root) {
+  const linked = blockingSegment(root, SOURCE_FOLDER);
+  if (linked.problem) return { sources: [], problem: linked.problem };
+  if (linked.segment) return { sources: [], problem: `${SOURCE_FOLDER}: ${linked.segment} is not a regular directory; nothing is read through a link where a folder belongs` };
   const folder = path.join(root, SOURCE_FOLDER);
   if (!isDirectory(folder)) return { sources: [], problem: null };
   let entries;
@@ -62,9 +67,14 @@ const overBudget = (where, what) => `${where}: ${what}; nothing is registered fr
 // The state of every project agent on OpenCode: { stop, roles, removals }.
 //   stop      the one read or ambiguity that stops the whole run, or null: nothing is written while it stands
 //   roles     [{ id, file, target, state, reason, warnings, text }], one per source, in file-name order, with `state`
-//             one of registered, out-of-sync, unregistered, hand-written, also-in-config, refused
-//   removals  [{ id, target, current }], the generated definitions whose source is gone
-export function registration(root) {
+//             one of registered, out-of-sync, unregistered, hand-written, also-in-config, conflict, refused
+//   removals  [{ id, target, current, why }], the generated definitions a sync retires: `gone`, their source removed,
+//             and `refused`, their source no longer one this mapping carries over, whose old rules must not stay
+//             available (`aidrian agents sync --opencode` removes both; the other three modes only say so)
+// `names` leaves out what only a write needs: no definition is rendered and no generated file is compared, so the
+// states a reader gets are `registered` rather than `out-of-sync`, and every role's `text` is null. `aidrian check`
+// asks that way, since it reports only the unregistered, the refused, the retired, and the ambiguous.
+export function registration(root, { names = false } = {}) {
   const { sources, problem } = agentSources(root);
   if (problem) return { stop: problem, roles: [], removals: [] };
   const found = discover(root);
@@ -74,28 +84,46 @@ export function registration(root) {
   const config = configAgents(root);
   if (config.problem) return { stop: config.problem, roles: [], removals: [] };
   const ids = new Set(sources.map((source) => source.id));
-  const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config.ids));
+  const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config.ids, names));
   const removals = [...found.byId.values()]
-    .filter((entry) => entry.generated && entry.file === `${TARGET_FOLDER}/${entry.stem}.md` && !ids.has(entry.stem))
-    .map((entry) => ({ id: entry.stem, target: entry.file, current: entry.text }));
+    .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !ids.has(entry.stem))
+    .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, why: 'gone' }));
+  // A source this mapping no longer carries over leaves rules of an earlier sync in place, so its generated file is
+  // retired with the same mechanism: the role itself reports the refusal, and the removal reports the file.
+  for (const role of roles.filter((each) => each.state === 'refused' && each.retire)) {
+    removals.push({ id: role.id, target: role.target, current: role.retire, why: 'refused' });
+  }
+  const over = inventoryProblem(found, roles, removals);
+  if (over) return { stop: over, roles: [], removals: [] };
   return { stop: null, roles, removals };
 }
 
+// Whether a definition already there is one this command generated at `target`, and so its own to rewrite or retire.
+const owned = (entry, target) => Boolean(entry?.generated) && entry.file === target;
+
 // One source's state. A definition already there under the same ID is never overwritten, whichever of the folders the
-// host reads holds it, and a config entry claiming the ID stops that role alone rather than guessing which layer wins.
-function roleOf(source, existing, configured) {
+// host reads holds it, and a config entry claiming the ID leaves that role to the project rather than guessing which
+// layer wins.
+function roleOf(source, existing, configured, names) {
   const target = `${TARGET_FOLDER}/${source.id}.md`;
-  const role = { id: source.id, file: source.file, target, warnings: [], reason: '', text: null };
+  const role = { id: shownValue(source.id), file: source.file, target, warnings: [], reason: '', text: null };
+  const ours = owned(existing, target);
   if (configured.has(source.id)) {
+    // Both layers define the ID. Which one OpenCode gives the role is proven by nothing here, so the generated file is
+    // neither rewritten nor retired: a conflict is reported, and `--check` fails on it like any other drift.
+    if (ours) return { ...role, state: 'conflict', reason: `also defined in ${configured.get(source.id)} while ${existing.file} is still generated here; remove one of the two, then run again` };
     return { ...role, state: 'also-in-config', reason: `also defined in ${configured.get(source.id)}: review which definition should win` };
   }
-  if (existing && !(existing.generated && existing.file === target)) {
-    return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
+  if (existing && !ours) return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
+  const built = translate(source, names);
+  if (built.problem) {
+    return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...(ours ? { retire: existing.text } : {}) };
   }
-  const built = build(source);
-  if (built.problem) return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [] };
-  const state = stateOf(existing, built.text);
-  return { ...role, state, text: built.text, warnings: built.warnings, current: existing?.text };
+  // The actions the role would be asked for, so a caller can say what a session dispatching it must know, such as that
+  // OpenCode does not sandbox a shell.
+  const actions = built.permissions.filter((rule) => rule.effect === 'ask').map((rule) => rule.action);
+  if (names) return { ...role, state: existing ? 'registered' : 'unregistered', warnings: built.warnings, actions };
+  return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions, current: existing?.text };
 }
 
 // Whether the generated definition at the target is what this source makes now.
@@ -104,40 +132,48 @@ function stateOf(existing, text) {
   return existing.text === text ? 'registered' : 'out-of-sync';
 }
 
-// The OpenCode definition one source becomes: { text, warnings }, or { problem } naming why the role carries nothing
-// over. Every refusal is this role's alone.
-function build({ id, file, text }) {
+// The OpenCode definition one source becomes: { text, permissions, warnings }, or { problem } naming why the role
+// carries nothing over. Every refusal is this role's alone. With `names` the text is not rendered: the caller asked
+// only what state the role is in, and the render is the one part of this no reader of that answer uses.
+// Exported for the equivalence table that holds this reader against the checkout exporter's YAML one
+// (test/opencode-agent-files.test.mjs): a table that rebuilt these steps itself could not catch them drifting.
+export function translate({ id, file, text }, names = false) {
   if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes` };
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
   const { fields, ignored, problem } = definitionFields(source, { needed: NEEDED });
   if (problem) return { problem };
   const body = frontmatterBody(source);
-  const description = typeof fields.description === 'string' ? fields.description.trim() : '';
-  if (!body) return { problem: 'no instructions below its frontmatter' };
-  if (!description) return { problem: 'no description in its frontmatter' };
-  if (fields.name !== undefined && fields.name !== id) return { problem: `its frontmatter name "${fields.name}" is not "${id}", its file name` };
-  if ((fields.permissionMode ?? 'default') !== 'default') return { problem: `permissionMode "${fields.permissionMode}" has no OpenCode equivalent` };
+  const refused = acceptDefinition({ fields, ignored, body, id });
+  if (refused) return { problem: refused };
   try {
     const skills = fields.skills ?? [];
     const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
     const { permissions, warnings: restricted, unmapped } = permissionsFor({ tools: fields.tools, disallowedTools: fields.disallowedTools, skills: mapped });
     const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
-    const warnings = [...ignored.map((key) => `ignored: ${key}`), ...unresolved, ...restricted, ...preload];
-    return { text: renderDefinition({ id, description, permissions, prompt: system, lostTools: unmapped, lostSettings: ignored }), warnings };
+    const warnings = [...ignored.map((key) => `ignored: ${shownValue(key)}`), ...unresolved, ...restricted, ...preload];
+    if (names) return { text: null, permissions, warnings };
+    const description = fields.description.trim();
+    return { text: renderDefinition({ id, description, permissions, prompt: system, lostTools: unmapped, lostSettings: ignored }), permissions, warnings };
   } catch (error) {
     return { problem: error.message };
   }
 }
 
-// Every definition the host would load for this project, by the ID it would carry: { byId, problem }. Both spellings of
-// the agents folder, their subfolders, and the mode folders are walked, because a definition in any of them claims the
-// ID and a source whose ID is already taken is not unregistered (lib/hosts/opencode-agent-files.mjs).
+// Every definition the host would load for this project, by the ID it would carry: { byId, folders, problem }. Both
+// spellings of the agents folder, their subfolders, and the mode folders are walked, because a definition in any of them
+// claims the ID and a source whose ID is already taken is not unregistered (lib/hosts/opencode-agent-files.mjs).
+// `folders` carries what the next such scan would face: the entries each folder listed, and the bytes and the count of
+// the definitions read.
 function discover(root) {
   const byId = new Map();
+  const folders = new Map();
   let left = SCAN_BUDGET.bytes;
   let files = 0;
   for (const { folder, recursive } of DISCOVERY_FOLDERS) {
+    const linked = blockingSegment(root, folder);
+    if (linked.problem) return { problem: linked.problem };
+    if (linked.segment) return { problem: `${folder}: ${linked.segment} is not a regular directory; nothing is read through a link where a folder belongs` };
     const base = path.join(root, folder);
     if (!isDirectory(base)) continue;
     let entries;
@@ -147,6 +183,7 @@ function discover(root) {
       return { problem: `${folder}: cannot be listed (${error.code ?? 'unreadable'})` };
     }
     if (entries.length > SCAN_BUDGET.entries) return { problem: overBudget(folder, `${entries.length} entries, over ${SCAN_BUDGET.entries}`) };
+    folders.set(folder, { entries: entries.length });
     for (const entry of entries.filter((each) => each.isFile() && each.name.endsWith('.md'))) {
       const full = path.join(entry.parentPath, entry.name);
       const file = `${folder}/${path.relative(base, full).split(path.sep).join('/')}`;
@@ -158,23 +195,25 @@ function discover(root) {
       const claim = claimedId(read.text, file.replace(/\.md$/u, '').slice(folder.length + 1), file);
       if (claim.problem) return { problem: claim.problem };
       const taken = byId.get(claim.id);
-      if (taken) return { problem: `${taken.file} and ${file} both define the role "${claim.id}"; keep one, then run again` };
-      byId.set(claim.id, { file, stem: claim.stem, claimed: claim.claimed, text: read.text, generated: generatedByUs(read.text) });
+      if (taken) return { problem: `${taken.file} and ${file} both define the role ${shownValue(claim.id)}; keep one, then run again` };
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, bytes: read.bytes, generated: generatedByUs(read.text) });
     }
   }
-  return { byId, problem: null };
+  return { byId, folders, files, bytes: SCAN_BUDGET.bytes - left, problem: null };
 }
 
 // The ID the host gives a definition: its path stem below the folder, unless a string `name` in its frontmatter
-// overrides it, which an `id` is read as too. A `name` this reader cannot decode stops the run: which ID the file
-// claims is then unknown, and a definition claiming another role's ID makes discovery ambiguous for every role.
+// overrides it, which an `id` is read as too. A frontmatter this reader cannot read whole stops the run: which ID the
+// file claims is then unknown, and a definition claiming another role's ID makes discovery ambiguous for every role.
+// It is read with the same reader as a source, so a quoted `"name"` key, which YAML and the host both read as `name`,
+// claims its role here too rather than falling back to the file name.
 function claimedId(text, stem, file) {
-  const meta = frontmatter(text) ?? {};
-  for (const key of ['name', 'id']) {
-    if (meta[key] === undefined) continue;
-    const decoded = decodeScalar(meta[key]);
-    if (typeof decoded.value === 'string' && decoded.value !== '') return { id: decoded.value, stem, claimed: decoded.value };
-    if (key === 'name') return { problem: `${file}: its \`name\` is ${decoded.problem}, so which role it defines is unknown` };
+  const { fields, problem } = definitionFields(text, { needed: IDENTITY });
+  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown` };
+  for (const key of IDENTITY) {
+    const value = fields[key];
+    if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };
+    if (key === 'name' && value !== undefined) return { problem: `${file}: its \`name\` is no plain string, so which role it defines is unknown` };
   }
   return { id: stem, stem, claimed: null };
 }
@@ -184,18 +223,53 @@ function claimedId(text, stem, file) {
 export function ambiguousDefinition(byId) {
   for (const entry of byId.values()) {
     if (entry.claimed !== null && entry.claimed !== entry.stem) {
-      return `${entry.file}: its frontmatter claims the role "${entry.claimed}", not "${entry.stem}", its file name, so discovery is ambiguous for every role; rename or move it, then run again`;
+      return `${entry.file}: its frontmatter claims the role ${quotedValue(entry.claimed)}, not "${entry.stem}", its file name, so discovery is ambiguous for every role; rename or move it, then run again`;
     }
   }
   return null;
 }
 
+// A value this output puts in quotes of its own: `shownValue` quotes only what is not a plain name, so a message whose
+// own wording supplies the quotes asks for them here.
+const quotedValue = (value) => (shownValue(value) === String(value) ? `"${value}"` : shownValue(value));
+
+// What the next discovery scan would face once this run has written and removed what it plans, against the budget that
+// scan holds: the one line that stops the run, or null. A render adds its metadata, its permissions and its prompt to
+// a source that passed the input cap on its own, so a sync that only checked its input could leave a folder the next
+// run refuses to read, and then no later check, update or retirement of any role happens at all.
+function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, removals) {
+  const written = roles.filter((role) => typeof role.text === 'string' && ['unregistered', 'out-of-sync'].includes(role.state));
+  if (!written.length) return null;
+  const added = written.filter((role) => role.state === 'unregistered');
+  const removed = removals.filter((each) => typeof each.current === 'string');
+  const plannedFiles = files + added.length - removed.length;
+  const plannedBytes = bytes
+    + written.reduce((total, role) => total + Buffer.byteLength(role.text, 'utf8'), 0)
+    - written.filter((role) => role.state === 'out-of-sync').reduce((total, role) => total + Buffer.byteLength(role.current ?? '', 'utf8'), 0)
+    - removed.reduce((total, each) => total + Buffer.byteLength(each.current, 'utf8'), 0);
+  const inTarget = (folders.get(TARGET_FOLDER)?.entries ?? 0) + added.length
+    - removed.filter((each) => each.target.startsWith(`${TARGET_FOLDER}/`)).length;
+  const over = plannedBytes > SCAN_BUDGET.bytes ? `${plannedBytes} bytes, over the ${SCAN_BUDGET.bytes} a scan reads`
+    : plannedFiles > SCAN_BUDGET.files ? `${plannedFiles} definitions, over the ${SCAN_BUDGET.files} a scan reads`
+    : inTarget > SCAN_BUDGET.entries ? `${inTarget} entries in ${TARGET_FOLDER}, over ${SCAN_BUDGET.entries}`
+    : null;
+  return over === null ? null
+    : `writing them would leave the folders OpenCode reads at ${over}, which the next run could not read whole; nothing is written, so split or shorten the sources first`;
+}
+
 // The IDs the project's OpenCode config files already define, each with the file that defines it: { ids, problem }.
-// A config file that exists and cannot be read stops the run: it could be the one that claims a role's ID.
+// A config file that exists and cannot be read stops the run: it could be the one that claims a role's ID. A read that
+// fails for any other reason, such as a `.opencode` that is a regular file, is that same refusal and never an
+// exception: `aidrian check` reports this whole inventory as a warning, and a warning never fails the check.
 function configAgents(root) {
   const ids = new Map();
   for (const file of CONFIG_FILES) {
-    const info = stat(path.join(root, file));
+    let info;
+    try {
+      info = stat(path.join(root, file));
+    } catch (error) {
+      return { problem: `${file}: cannot be read (${error.code ?? 'unreadable'})` };
+    }
     if (!info) continue;
     if (!info.isFile()) return { problem: `${file}: expected a regular file` };
     let text;
@@ -215,39 +289,6 @@ function configAgents(root) {
   }
   return { ids, problem: null };
 }
-
-// The lines `aidrian check` prints where a host this project is set up for cannot dispatch the agents it keeps: one
-// per such host, naming the sources it has no definition for, each refused source with its reason, and the one command
-// that fixes it. A project no host's own setup probe answers for adds nothing, and so does one with every source
-// registered, kept by hand, or left to a config entry. The gap is a warning: the check's exit code does not change.
-export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
-  const targets = hosts.filter((host) => host.projectFolders.agents === TARGET_FOLDER && probedSetUp(host, { env, root }));
-  if (!targets.length) return [];
-  const { stop, roles, removals } = registration(root);
-  if (stop) return targets.map((host) => `${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`);
-  const missing = roles.filter((role) => role.state === 'unregistered').map((role) => role.id);
-  const refused = roles.filter((role) => role.state === 'refused');
-  if (!missing.length && !refused.length && !removals.length) return [];
-  return targets.map((host) => [
-    `${host.name} is set up here, and ${counted(missing, refused, removals)}.`,
-    ...(missing.length ? [` Not registered: ${named(missing)}.`] : []),
-    ...refused.map((role) => ` Refused: ${role.id} (${role.reason}).`),
-    ...(removals.length ? [` Generated with no source left: ${named(removals.map((each) => each.id))}.`] : []),
-    ' Run aidrian agents sync --opencode to bring them in line',
-  ].join(''));
-}
-
-// What the first sentence counts, so a refused source is never counted as merely unregistered.
-function counted(missing, refused, removals) {
-  const parts = [];
-  if (missing.length) parts.push(`${missing.length} of its own agents ${missing.length === 1 ? 'is' : 'are'} registered for no host but the one whose folder they live in`);
-  if (refused.length) parts.push(`${refused.length} ${refused.length === 1 ? 'is' : 'are'} refused by the translation`);
-  if (removals.length) parts.push(`${removals.length} generated definition${removals.length === 1 ? ' has' : 's have'} no source left`);
-  return parts.join(', and ');
-}
-
-// At most ten IDs, so one folder of agents cannot fill the check's output.
-const named = (ids) => (ids.length > 10 ? `${ids.slice(0, 10).join(', ')} and ${ids.length - 10} more` : ids.join(', '));
 
 function parsed(text) {
   try {

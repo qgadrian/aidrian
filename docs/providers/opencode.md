@@ -193,7 +193,16 @@ a role from this folder, on 2.6.6 and 2.6.7:
   marker is a comment line rather than a field.
 
 Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
-nothing here, so an ID both define stops that ID alone and names the file.
+nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
+still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
+
+Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
+four modes ends with the same two lines the exporter below warns with: that an agent's `ask` rules can override a
+global denial the project configured, turning a refusal into a prompt, and that only an attended session can answer
+one — the measured `permission.rejected` and `non-interactive run cannot ask` above is what an unattended dispatch of
+such a role gets. A third line, printed only where a role was granted a shell, says that a shell is not sandboxed here.
+A test holds the deny-first, ask-only property of every table the mapping returns, since the sync's own safety under an
+unattended session rests on it.
 
 #### Export project roles
 
@@ -218,8 +227,12 @@ Duplicate IDs or any failed selection leave stdout empty.
 The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
 plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
 things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
-registration reads frontmatter with Node built-ins — so a definition form outside the fixtures their equivalence test
-shares may be accepted by one and refused by the other.
+registration reads frontmatter with Node built-ins — and the verdict on a source is shared too, so what they can differ
+in is what each reader can read at all. Their equivalence test runs a table of fixtures through both, the refused forms
+as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
+whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
+anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
+newly accepted by either belongs in that table.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.
@@ -234,9 +247,14 @@ V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, th
 mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
 Glob and Grep. Edit and Write must both be present for editing (including patch), shell or
 delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
-and non-default permission modes stop export. Each successful export warns on stderr to review
-permissions before installation: agent `ask` rules can override global denials. Shell access
-is not sandboxed. No live dispatch is part of this check.
+and non-default permission modes stop export. An empty `tools:` is the empty list, the source's own "no tools at all",
+and not a rule the reader refuses. Each successful export warns on stderr in the one wording every surface uses
+(`PERMISSION_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these definitions carry, an
+agent's `ask` rules can override global denials. Shell access is not sandboxed. No live dispatch is part of this check.
+Whether a source is accepted at all is the plugin's own verdict (`acceptDefinition` in the same file), which the sync
+applies too, so this reader and that one cannot accept or refuse different definitions; what a source grants is read
+back out of the permission table itself, so the comparison below cannot hold a native entry to a wider rule than the
+one a generated role is written from.
 
 Declared `skills` get exact `ask` rules unless `Skill` is already available generally or
 explicitly excluded. Plain IDs keep their names. Only skills in the plugin's OpenCode catalog

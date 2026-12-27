@@ -41,6 +41,37 @@ test('definitionFields records a key it does not need and never reads its nested
   assert.deepEqual(result.fields, { name: 'reviewer' });
 });
 
+// YAML folds a `- b` indented deeper than the `- a` above it into that item's own plain scalar, so the two lines are
+// the one item "a - b". A reader that trimmed each line first handed two tools to the caller and the sync then asked
+// for both, with no warning: for `tools: [Edit, Bash]` that is an edit and a shell permission the source never granted.
+test('definitionFields refuses a block list whose items sit at different indentations', () => {
+  for (const key of ['tools', 'disallowedTools', 'skills']) {
+    for (const body of [`${key}:\n- Read\n  - Bash`, `${key}:\n  - Read\n    - Bash`, `${key}:\n  - Read\n   - Bash`]) {
+      const result = read(`name: reviewer\n${body}`);
+      assert.match(result.problem ?? '', /^`\w+` \(line 5\): a list item indented differently from the first/u, body);
+      assert.equal(result.fields[key], undefined, body);
+    }
+  }
+  // One indentation reads as the list it is, at column zero or indented.
+  assert.deepEqual(read('name: reviewer\ntools:\n- Read\n- Bash').fields.tools, ['Read', 'Bash']);
+  assert.deepEqual(read('name: reviewer\ntools:\n    - Read\n    - Bash').fields.tools, ['Read', 'Bash']);
+});
+
+// YAML reads `"name": x` as `name`, and so does every host. A reader that saw the bare spelling alone would read no
+// `name` at all, and a definition claiming another role's ID would pass as one claiming its own file name.
+test('definitionFields reads a quoted key as the key it is', () => {
+  const quoted = read('"name": reviewer\n\'description\': Reviews.\n"tools": [Read]');
+  assert.equal(quoted.problem, null);
+  assert.deepEqual(quoted.fields, { name: 'reviewer', description: 'Reviews.', tools: ['Read'] });
+
+  assert.match(read('name: reviewer\n"name": other').problem ?? '', /^`name` \(line 3\): the key appears twice/u);
+  const odd = read('name: reviewer\n"a key": value');
+  assert.equal(odd.problem, null);
+  assert.deepEqual(odd.ignored, ['a key']);
+  assert.match(read('name: reviewer\n"unterminated: value').problem ?? '', /^line 3: this reader cannot read a frontmatter line that is no "key: value"/u);
+  assert.match(read('name: reviewer\n"\\q": value').problem ?? '', /^line 3: its key is an escape this check cannot read/u);
+});
+
 test('definitionFields reports nothing for a text with no frontmatter block', () => {
   assert.deepEqual(definitionFields('# Just a heading\n', { needed: NEEDED }), { fields: {}, ignored: [], problem: null });
   assert.deepEqual(definitionFields('', { needed: NEEDED }), { fields: {}, ignored: [], problem: null });

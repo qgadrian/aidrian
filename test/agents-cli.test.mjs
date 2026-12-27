@@ -3,13 +3,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { SOURCE_FOLDER } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { PROJECT_AGENTS, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { SOURCE_FOLDER, registration } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -42,8 +42,39 @@ function fixture(t) {
   return { cwd, put, get, run, source };
 }
 
-test('the neutral source folder is the folder the Claude Code adapter reads', () => {
-  assert.equal(SOURCE_FOLDER, PROJECT_AGENTS);
+// `aidrian check` reads this inventory in every project an OpenCode install answers for, so what it loads to do it is
+// the check's own start-up cost, and any import-time fault in what it loads is the check's failure. The skill-ID
+// reading it needs is four lines over a literal map, and taking it from the bridge's entry point pulled the bridge,
+// its session hooks, its output reader and its briefs in behind it.
+const SPECIFIERS = /^\s*(?:import|export)\b[^'"]*?\bfrom\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|\bimport\(\s*['"`]([^'"`]+)/gmu;
+const PLUGIN = path.resolve(import.meta.dirname, '../plugins/aidrian');
+
+// Every file of this plugin the module `from` loads, directly or through another, by its path from the plugin folder.
+function loadedBy(from) {
+  const seen = new Set();
+  const left = [path.resolve(PLUGIN, from)];
+  while (left.length) {
+    const file = left.pop();
+    const relative = path.relative(PLUGIN, file);
+    if (seen.has(relative)) continue;
+    seen.add(relative);
+    for (const match of readFileSync(file, 'utf8').matchAll(SPECIFIERS)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (specifier.startsWith('.')) left.push(path.resolve(path.dirname(file), specifier));
+    }
+  }
+  return seen;
+}
+
+test('reading a project`s agents loads no part of the OpenCode bridge', () => {
+  const loaded = loadedBy('lib/agent-registration.mjs');
+  assert.equal(loaded.has('opencode/skill-catalog.mjs'), true, 'the skill-ID reading comes from the leaf that holds the catalog');
+  for (const each of ['opencode/install.mjs', 'opencode/bridge.mjs', 'opencode/session-hooks.mjs', 'opencode/output.mjs', 'opencode/briefs.mjs', 'opencode/agents.mjs']) {
+    assert.equal(loaded.has(each), false, `${each} is loaded to read a project's agents`);
+  }
+  // The leaf itself imports nothing, so nothing can come in behind it either.
+  assert.deepEqual([...loadedBy('opencode/skill-catalog.mjs')], ['opencode/skill-catalog.mjs']);
+  assert.equal(loadedBy('opencode/install.mjs').has('opencode/bridge.mjs'), true, 'the walk does find what is there');
 });
 
 test('sync writes a definition OpenCode loads, reports it up to date, and rewrites it when the source changes', async (t) => {
@@ -82,6 +113,21 @@ test('sync writes a definition OpenCode loads, reports it up to date, and rewrit
   assert.match(again.stdout, /local-reviewer: rewrote/);
   assert.match(get(target('local-reviewer')), /Review only the diff\./);
   assert.doesNotMatch(get(target('local-reviewer')), /"action":"grep"/);
+});
+
+// `aidrian check` asks for this inventory in every project an OpenCode install answers for, and reports only names,
+// refusals and retirements from it, so the render every write needs is left out of that answer.
+test('the inventory a check asks for renders no definition', async (t) => {
+  const { cwd, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  const named = registration(cwd, { names: true });
+  assert.deepEqual(named.roles.map((role) => [role.id, role.state, role.text]), [['local-reviewer', 'unregistered', null]]);
+  assert.deepEqual(named.roles[0].actions, ['read', 'edit', 'shell']);
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const after = registration(cwd, { names: true });
+  assert.deepEqual(after.roles.map((role) => [role.state, role.text]), [['registered', null]]);
+  // The writing answer renders it, and that is the only difference between the two.
+  assert.match(registration(cwd).roles[0].text ?? '', /"action":"shell"/);
 });
 
 test('a generated definition whose source is gone is removed, and the removal is reported first', async (t) => {
@@ -232,6 +278,136 @@ test('a folder the scan cannot read whole stops the run and registers nothing', 
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 });
 
+// A source the translation stops carrying over leaves the rules of an earlier sync installed, so its generated file is
+// retired. Tightening a Bash grant to a scoped rule is the shape that found it: the role is refused from then on, and
+// the shell permission of the earlier sync would otherwise stay available to every session that dispatches it.
+test('a generated definition whose source became refused is retired, and every mode says so', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+
+  source('local-reviewer', { extra: ['tools: Read, Bash(git diff:*)'] });
+  const previewed = await run('preview');
+  assert.equal(previewed.status, 0);
+  assert.match(previewed.stdout, /local-reviewer: refused: Expected plain tool names/);
+  assert.match(previewed.stdout, /local-reviewer: generated for a source the translation no longer carries over \(\.opencode\/agents\/local-reviewer\.md\)/);
+  const checked = await run('sync', '--opencode', '--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stdout, /local-reviewer: generated for a source the translation no longer carries over/);
+  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would remove \(\.opencode\/agents\/local-reviewer\.md\)/);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+
+  const written = await run('sync', '--opencode');
+  assert.equal(written.status, 1);
+  assert.match(written.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+});
+
+// A config entry added after a sync generated the same ID leaves two definitions for one role. Which one the host gives
+// the role is proven by nothing here, so neither is rewritten or retired and `--check` fails on it, rather than
+// reporting the project up to date while two layers claim the ID.
+test('an ID a config file defines while a generated definition stands is a conflict in every mode', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const written = get(target('local-reviewer'));
+  put('opencode.json', `${JSON.stringify({ agents: { 'local-reviewer': { mode: 'subagent' } } }, null, 2)}\n`);
+  for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
+    const result = await run(...args);
+    assert.equal(result.status, args.includes('preview') ? 0 : 1, args.join(' '));
+    assert.match(result.stdout, /local-reviewer: defined twice; also defined in opencode\.json while \.opencode\/agents\/local-reviewer\.md is still generated here; remove one of the two/, args.join(' '));
+    assert.equal(get(target('local-reviewer')), written, args.join(' '));
+  }
+});
+
+// `.claude/agents` may be a real folder under a `.claude` that is a link to a personal configuration folder, and every
+// read below follows that link, so a check of the leaf alone would read one person's private definitions and write
+// their descriptions and prompts into files a project is told to commit.
+test('a linked folder above the sources is refused, and nothing below it is read', async (t) => {
+  const { cwd, get, run } = fixture(t);
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'aidrian-agents-home-'));
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+  mkdirSync(path.join(elsewhere, 'agents'), { recursive: true });
+  writeFileSync(path.join(elsewhere, 'agents', 'private-reviewer.md'), definition({ name: 'private-reviewer', body: 'A private prompt.' }));
+  rmSync(path.join(cwd, '.claude'), { force: true, recursive: true });
+  symlinkSync(elsewhere, path.join(cwd, '.claude'));
+  for (const args of [['preview'], ['sync', '--opencode'], ['sync', '--opencode', '--check']]) {
+    const result = await run(...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /\.claude: expected a regular directory/, args.join(' '));
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /private-reviewer|A private prompt/, args.join(' '));
+  }
+  assert.throws(() => get(target('private-reviewer')), { code: 'ENOENT' });
+});
+
+// The render adds metadata, permissions and a prompt to a source that passed the input cap on its own, so a sync that
+// judged its input alone could leave the folders OpenCode reads larger than the next scan reads, and then no later
+// check, update or retirement of any role happens at all.
+test('a sync that would leave the agents folders over the scan budget writes nothing', async (t) => {
+  const { get, put, run } = fixture(t);
+  // Each source is exactly the largest definition a scan reads, and sixteen of them are exactly the bytes one scan
+  // reads: the sources are read whole, and only the generated copies, each longer than its source, pass the budget.
+  const ids = Array.from({ length: 16 }, (each, index) => `local-reviewer-${index}`);
+  for (const id of ids) {
+    const head = definition({ name: id, body: '' });
+    put(`${SOURCE_FOLDER}/${id}.md`, head + 'x'.repeat(SCAN_BUDGET.bytes / 16 - Buffer.byteLength(head)));
+  }
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /writing them would leave the folders OpenCode reads at \d+ bytes, over the 1048576 a scan reads, which the next run could not read whole; nothing is written/);
+  for (const id of ids) assert.throws(() => get(target(id)), { code: 'ENOENT' }, id);
+  assert.equal((await run('preview')).status, 1);
+});
+
+// The one place a project's own text reaches this output, which never prints a definition's body: a double-quoted YAML
+// scalar decodes JSON escapes, so a frontmatter `name` can carry a real ESC, and an operator reading a verdict from
+// `aidrian agents` or `aidrian check` would have their terminal retitled or repainted by it.
+test('a control character in a project`s frontmatter is escaped before it reaches the terminal', async (t) => {
+  const { put, run, source } = fixture(t);
+  source('local-reviewer');
+  put('.opencode/agents/other.md', '---\nname: "\\u001b[31mEVIL\\u001b]0;title\\u0007"\ndescription: "Claims a name."\n---\n\nBody.\n');
+  const result = await run('preview');
+  assert.equal(result.status, 1);
+  const output = `${result.stdout}${result.stderr}`;
+  assert.doesNotMatch(output, /[\u0000-\u0008\u000b-\u001f]/u, 'no raw control character reaches the output');
+  assert.match(result.stderr, /its frontmatter claims the role "\\u001b\[31mEVIL\\u001b\]0;title\\u0007", not "other"/);
+});
+
+// Every folder the host reads a role from is searched before a source counts as unregistered. The mode folders are no
+// echo of a constant: a definition in one claims the ID, so the source it names is kept, not regenerated.
+test('a hand-written definition in a mode folder claims its role, and no target is written', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  source('local-editor');
+  const own = '---\ndescription: "Ours."\nmode: primary\n---\n\nOurs alone.\n';
+  put('.opencode/mode/local-reviewer.md', own);
+  put('.opencode/modes/local-editor.md', own);
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /local-reviewer: hand-written; kept, not regenerated: \.opencode\/mode\/local-reviewer\.md/);
+  assert.match(result.stdout, /local-editor: hand-written; kept, not regenerated: \.opencode\/modes\/local-editor\.md/);
+  for (const id of ['local-reviewer', 'local-editor']) assert.throws(() => get(target(id)), { code: 'ENOENT' }, id);
+  assert.equal(get('.opencode/mode/local-reviewer.md'), own);
+  assert.equal((await run('sync', '--opencode', '--check')).status, 0);
+});
+
+// What a reader of these definitions must weigh before installing them, said by every mode about the same state: the
+// rules are `ask`, so one can turn a configured global denial into a prompt, and only an attended session answers it.
+// The shell line is said only where a role was actually granted one.
+test('every mode says what the rules a generated role carries mean', async (t) => {
+  const { run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read'] });
+  for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
+    const { stdout } = await run(...args);
+    assert.match(stdout, /Review the permissions these definitions carry: an agent's ask rules can override global denials\./, args.join(' '));
+    assert.match(stdout, /Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./, args.join(' '));
+    assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));
+  }
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.match((await run('preview')).stdout, /A shell rule is not sandboxed on OpenCode\./);
+});
+
 test('preview reports a project with no agents, and the command refuses to run outside a checkout', async (t) => {
   const { cwd, run } = fixture(t);
   const empty = await run('preview');
@@ -244,6 +420,6 @@ test('preview reports a project with no agents, and the command refuses to run o
   t.after(() => rmSync(outside, { force: true, recursive: true }));
   const result = await cliCall(['agents', 'preview'], { cwd: outside, env: { ...process.env, GIT_CEILING_DIRECTORIES: outside } });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Run this command inside a Git checkout/);
+  assert.match(result.stderr, /Run aidrian agents inside a Git checkout/);
   assert.equal(typeof cwd, 'string');
 });

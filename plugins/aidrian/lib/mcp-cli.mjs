@@ -308,7 +308,7 @@ function run(args) {
     if (action === 'init') {
       const { values } = parseArgs({ args: rest, options: { from: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
       if (!Object.hasOwn(importers, values.from)) throw new Error(help);
-      const { root, gitDir } = checkout();
+      const { root, gitDir } = checkout('aidrian mcp');
       const importer = importers[values.from];
       if (values['dry-run']) return init(root, importer, true);
       return withLocks([path.join(gitDir, 'aidrian-mcp-sync')], () => init(root, importer, false));
@@ -324,7 +324,7 @@ function run(args) {
     const validSync = action === 'sync' && (values.claude || values.opencode)
       && !(values['dry-run'] && values.check) && !(values['adopt-claude'] && (!values.claude || values.check));
     if (!inventory && !validSync) throw new Error(help);
-    const { root, gitDir } = checkout();
+    const { root, gitDir } = checkout('aidrian mcp');
     if (inventory || values.opencode) checkDirectory(root, '.opencode');
     if (inventory) return preview(root);
     if (values.check || values['dry-run']) return sync(root, values);

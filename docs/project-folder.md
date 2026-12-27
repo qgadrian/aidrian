@@ -325,9 +325,10 @@ so what is left is the part this plugin owns.
 
 **One effect of installing such a definition is worth weighing before you do.** OpenCode appends an agent's rules after
 the ordinary config rules and takes the last match, so an `ask` here lands after a global `permission` deny for the same
-action and resource and replaces it: an operator who relied on that global rule gets a prompt where they had a refusal,
-and an approval then permits the operation. It stops at a managed hard denial — a `policies` `tool.use` deny is
-terminal, and no agent rule overrides it — which is the line between this warning and the over-broad reading of it.
+action and resource and **replaces** it: an operator who relied on that global rule no longer has a refusal there, and
+what stands in its place is the host's own resolution — a prompt, or a saved approval satisfying the `ask` without one.
+It stops at a managed hard denial — a `policies` `tool.use` deny is terminal, and no agent rule overrides it — which is
+the line between this warning and the over-broad reading of it.
 
 Two further things follow for a reader of generated roles. The table bounds what a role's own definition grants, never
 what the session dispatching it grants; and a call can resolve to an allowance even though no rule in the file carries
@@ -335,7 +336,8 @@ what the session dispatching it grants; and a call can resolve to an allowance e
 An unattended dispatch with nothing else in play does fail with `permission.rejected` and
 `non-interactive run cannot ask`, measured in [Project specialists](providers/opencode.md#project-specialists) — read
 that as one measurement, not as the rule. Dispatch a registered role from a session whose own permissions you know.
-The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
+Three lines are always printed; the fourth, above, only where a role was actually granted a shell, which OpenCode does
+not sandbox.
 
 Run it anywhere in the Git checkout or worktree; it writes only inside that checkout, under a lock in its git folder.
 Commit the sources and the generated definitions together.

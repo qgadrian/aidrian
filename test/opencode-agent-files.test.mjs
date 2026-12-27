@@ -176,9 +176,12 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
     // A server OpenCode's own tools use, one whose name cannot be told apart, and a tool name it would respell.
     ['mcp__opencode__list_mcp_resources', /no name this rule could be told apart by/u],
     ['mcp__supabase__execute.sql', /no name this rule could be told apart by/u],
-    // `external_directory` takes a role outside the workspace: a server named `external` must not reach it.
-    ['mcp__external__directory', /the action "external_directory", which is one of OpenCode's own tools/u],
   ];
+  // `external_directory` takes a role outside the workspace, and a server named `external` must not reach it -- but
+  // that is a refusal of the **rule**, not of the name, so it is asserted where a rule is emitted (R8-21) rather than
+  // here, where a name from `disallowedTools` arrives too.
+  assert.deepEqual(mcpAction('mcp__external__directory').action, 'external_directory');
+  assert.throws(() => permissionsFor({ tools: ['mcp__external__directory'] }), /which is one of OpenCode's own/u);
   for (const [tool, expected] of refusals) {
     assert.throws(() => mcpAction(tool), expected, tool);
     assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
@@ -381,23 +384,55 @@ test('the caveats state the guarantee, the precedence risk, and nothing more of 
   assert.deepEqual(permissions.filter((rule) => rule.effect === 'allow'), []);
 });
 
-// R7-16: the reserved-action refusal has to cover every split of every name OpenCode's own tools ask under, not the one
-// case that was tested. A list cannot be complete, so the namespace half carries the general guard.
-test('a flattened name matching one of OpenCode`s own actions is refused, whatever the split', () => {
-  const reserved = ['mcp__external__directory', 'mcp__artifact__publish', 'mcp__doom__loop', 'mcp__generate__image',
-    'mcp__generate__video', 'mcp__opencode_list__mcp_resources', 'mcp__opencode_read__mcp_resource',
-    'mcp__machine_learning__run', 'mcp__automation_job__create', 'mcp__browser_tab__open'];
-  for (const tool of reserved) {
-    assert.throws(() => mcpAction(tool), /which is one of OpenCode's own tools|which is in "[a-z]+", a namespace of OpenCode's own tools/u, tool);
+// R7-16, corrected by R8-20: a rule whose action is one of OpenCode's own is refused, by an **exact** match on the
+// action, which covers every split that reaches that name because the action is the whole of what a rule says. The
+// previous round refused by prefix instead -- any action starting with a namespace of OpenCode's own -- which refused
+// real MCP identities that merely share a prefix, and a test of this name enshrined that. Both directions are held
+// here now, the refusals and the carries.
+test('a flattened name matching one of OpenCode`s own actions is refused, by the action and not by a prefix', () => {
+  // Every split that derives a built-in action, refused where the rule would be emitted.
+  for (const tool of ['mcp__external__directory', 'mcp__artifact__publish', 'mcp__doom__loop', 'mcp__generate__image',
+    'mcp__generate__video', 'mcp__opencode_list__mcp_events', 'mcp__opencode_list__mcp_resources',
+    'mcp__opencode_read__mcp_resource', 'mcp__opencode_watch__mcp_event']) {
     assert.throws(() => permissionsFor({ tools: ['Read', tool] }), /OpenCode would read its rule as the action/u, tool);
   }
-  for (const action of ['generate_image', 'generate_video', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource',
-    'doom_loop', 'artifact_publish', 'external_directory']) {
+  // R8-20: a distinct MCP action that overlaps a namespace's prefix carries, with its `Read` grant intact. The host has
+  // no `browser_tools_render_report`, the adapter accepts the identity, and refusing the role retired working rules.
+  for (const [tool, action] of [['mcp__browser_tools__render_report', 'browser_tools_render_report'],
+    ['mcp__machine_learning__run', 'machine_learning_run'], ['mcp__automation_job__create', 'automation_job_create'],
+    ['mcp__browser_tab__open', 'browser_tab_open'], ['mcp__opencoder__run_task', 'opencoder_run_task'],
+    ['mcp__machinery__run', 'machinery_run']]) {
+    assert.deepEqual(mcpAction(tool).action, action, tool);
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool] }).permissions), ['read:*', `${action}:*`], tool);
+  }
+  // The actions this reserves, as read from the host: the ones holding `_` are the only ones a rule can collide with.
+  for (const action of ['external_directory', 'artifact_publish', 'doom_loop', 'machine_forward',
+    'opencode_list_mcp_events', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource', 'opencode_watch_mcp_event',
+    'generate_image', 'generate_video']) {
     assert.ok(HOST_ACTIONS.includes(action), action);
   }
-  // A server whose name merely starts like one of OpenCode's namespaces still carries: the `_` boundary decides.
-  assert.deepEqual(mcpAction('mcp__opencoder__run_task').action, 'opencoder_run_task');
-  assert.deepEqual(mcpAction('mcp__machinery__run').action, 'machinery_run');
+});
+
+// R8-21: a source that **excludes** a tool is stating the safe intent. Refusing its whole role for naming the tool it
+// does not want inverts that, and the wildcard deny already covers what the exclusion names. The identity is still
+// parsed, so the collision checks keep it; only a grant about to be emitted is held to the reserved set.
+test('a reserved or excluded MCP name in disallowedTools refuses nothing', () => {
+  for (const tool of ['mcp__generate__image', 'mcp__external__directory', 'mcp__opencode_list__mcp_events']) {
+    const { permissions, warnings } = permissionsFor({ tools: ['Read'], disallowedTools: [tool] });
+    assert.deepEqual(asked(permissions), ['read:*'], tool);
+    assert.deepEqual(warnings, [], tool);
+    // Granting the same name still refuses, which is the half that must not have moved.
+    assert.throws(() => permissionsFor({ tools: ['Read', tool] }), /OpenCode would read its rule as the action/u, tool);
+    // Granted and excluded together: nothing is emitted, so nothing is refused.
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool], disallowedTools: [tool] }).permissions), ['read:*'], tool);
+  }
+  // The exclusion's identity still reaches the collision checks: a grant whose action it shares is refused by it.
+  assert.throws(() => permissionsFor({ tools: ['Read', 'mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__read'] }),
+    /which names "?mcp__team_docs__read"? as well, a tool this source excludes/u);
+  // And a malformed name in either list is still refused by its own shape, wherever it stands.
+  for (const list of ['tools', 'disallowedTools']) {
+    assert.throws(() => permissionsFor({ tools: ['Read'], [list]: ['mcp__supabase__*'] }), /a glob would carry every tool/u, list);
+  }
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.

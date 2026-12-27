@@ -13,6 +13,7 @@ const COMMANDS = {
   'commit-msg': './commit-message.mjs',
   'pre-commit': './main-commits.mjs',
   lint: './lint.mjs',
+  agents: './agents-cli.mjs',
   lesson: './lesson-cli.mjs',
   audits: './audits-cli.mjs',
   handoff: './handoff-brief.mjs',

@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { linkSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { checkDirectory, checkout, stat, writeText } from './checkout-writes.mjs';
 import { withLocks } from './jsonl.mjs';
 import { configPathIn } from './project.mjs';
 import { claudeMcpServer, comparableClaudeMcp, importClaudeMcpServer } from './hosts/claude-code-mcp.mjs';
@@ -33,15 +32,6 @@ function httpUrl(value) {
   return Boolean(url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password);
 }
 
-function stat(file) {
-  try {
-    return lstatSync(file);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    return undefined;
-  }
-}
-
 function read(root, file, jsonc = false) {
   const absolute = path.join(root, file);
   const info = stat(absolute);
@@ -58,11 +48,6 @@ function read(root, file, jsonc = false) {
   return { text, config };
 }
 
-function checkDirectory(root, directory) {
-  const info = stat(path.join(root, directory));
-  if (info && !info.isDirectory()) throw new Error(`${directory}: expected a regular directory`);
-}
-
 function validateCredentials(headers, auth, label) {
   for (const [name, value] of Object.entries(headers)) {
     if (credentialHeader.test(name) && !usesCredentialReferences(value)) {
@@ -71,17 +56,6 @@ function validateCredentials(headers, auth, label) {
   }
   if (auth === 'headers' && !Object.values(headers).some(usesCredentialReferences)) {
     throw new Error(`${label}: header authentication needs an environment-backed header`);
-  }
-}
-
-function checkout() {
-  const options = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
-  try {
-    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trimEnd();
-    const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], options).trimEnd();
-    return { root, gitDir };
-  } catch {
-    throw new Error('Run aidrian mcp inside a Git checkout');
   }
 }
 
@@ -291,22 +265,10 @@ function preview(root) {
   return 0;
 }
 
-function writeOutput(root, { file, current, text }) {
-  const absolute = path.join(root, file);
-  const temporary = `${absolute}.${randomUUID()}.tmp`;
-  mkdirSync(path.dirname(absolute), { recursive: true });
-  try {
-    writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
-    if (current === undefined) {
-      linkSync(temporary, absolute);
-    } else {
-      if (read(root, file, file === opencodeFile).text !== current) throw new Error('file changed during sync');
-      renameSync(temporary, absolute);
-    }
-  } finally {
-    if (stat(temporary)) unlinkSync(temporary);
-  }
-}
+// The shared write (checkout-writes.mjs), with this command's own re-read of the file: JSON, or JSONC for the overlay.
+const writeOutput = (root, output) => writeText({
+  root, ...output, read: () => read(root, output.file, output.file === opencodeFile).text,
+});
 
 function sync(root, values) {
   const source = manifestPath(root);
@@ -346,7 +308,7 @@ function run(args) {
     if (action === 'init') {
       const { values } = parseArgs({ args: rest, options: { from: { type: 'string' }, 'dry-run': { type: 'boolean' } } });
       if (!Object.hasOwn(importers, values.from)) throw new Error(help);
-      const { root, gitDir } = checkout();
+      const { root, gitDir } = checkout('aidrian mcp');
       const importer = importers[values.from];
       if (values['dry-run']) return init(root, importer, true);
       return withLocks([path.join(gitDir, 'aidrian-mcp-sync')], () => init(root, importer, false));
@@ -362,7 +324,7 @@ function run(args) {
     const validSync = action === 'sync' && (values.claude || values.opencode)
       && !(values['dry-run'] && values.check) && !(values['adopt-claude'] && (!values.claude || values.check));
     if (!inventory && !validSync) throw new Error(help);
-    const { root, gitDir } = checkout();
+    const { root, gitDir } = checkout('aidrian mcp');
     if (inventory || values.opencode) checkDirectory(root, '.opencode');
     if (inventory) return preview(root);
     if (values.check || values['dry-run']) return sync(root, values);

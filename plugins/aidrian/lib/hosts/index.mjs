@@ -288,6 +288,25 @@ export function fileReadOf(input) {
 // The folders a project keeps `kind` (skills or agents) in, on every host that reads them.
 export const projectFolders = (kind) => HOSTS.flatMap((host) => host.projectFolders[kind] ?? []);
 
+// Each host's project agents folder with the model vocabulary that host declares: [{ host, folder, models }], from the
+// `projectFolders.agents` and `modelChoices` the adapters already declare. A lint of one of those folders is held to
+// its own host's vocabulary, never to another's: a host whose `modelChoices.model` is a list names the models and
+// efforts a definition there may ask for, and one whose `model` is null takes free text, so there is nothing to check.
+export const projectAgentFolders = (hosts = HOSTS) => hosts
+  .filter((host) => typeof host.projectFolders.agents === 'string')
+  .map((host) => ({ host: host.id, folder: host.projectFolders.agents, models: host.modelChoices }));
+
+// Whether `host`'s own probe of its config files, `capabilities.setUp({ env, root })`, finds it set up to run this
+// plugin for the project at `root`. A host without one, or one that throws, is not found so. The probe reads files
+// alone, so a check gives one answer whichever host's shell runs it.
+export function probedSetUp(host, ask) {
+  try {
+    return host.capabilities?.setUp?.(ask) === true;
+  } catch {
+    return false;
+  }
+}
+
 // `models` in config.json, per host: { <key>: { model, effort } }.
 export const modelChoices = () => Object.fromEntries(HOSTS.map((host) => [host.modelsKey, host.modelChoices]));
 

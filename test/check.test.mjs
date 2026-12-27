@@ -8,7 +8,9 @@ import test from 'node:test';
 
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
+import { projectAgentWarnings } from '../plugins/aidrian/lib/agent-check.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -289,6 +291,97 @@ test('check warns of OpenCode\'s unguarded tracker route once the project\'s Ope
   assert.equal(status, 0, stderr);
   assert.match(stderr, /^warning: tracker\.enabled: on OpenCode, a write through any MCP tool without active session guards passes unchecked: the sessionGuards plugin option defaults to false$/mu);
   assert.match(stderr, /^warning: tracker\.enabled: coverage of all tracker writes on OpenCode is unverified, so writes may pass unchecked: the bridge records tracker reads by default; checking tracker writes requires sessionGuards: true and successful guard setup$/mu);
+});
+
+// The gap a session would otherwise find mid-task: a project's own agents work on the host whose folder they live in,
+// and are invisible on one that reads another folder. The check names it only where that host's own setup probe
+// answers for this project, and the exit code never changes for it.
+test('check names the project agents a host it is set up for cannot dispatch', async (t) => {
+  const dir = exampleRepo(t);
+  const agent = (id, head = '') => {
+    mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+    writeFileSync(path.join(dir, `.claude/agents/${id}.md`), `---\nname: ${id}\ndescription: Reviews a change.\n${head}---\n\nReview it.\n`);
+  };
+  agent('local-reviewer');
+  agent('local-editor', 'permissionMode: acceptEdits\n');
+  const unset = await run(['check'], dir);
+  assert.deepEqual([unset.status, unset.stderr], [0, ''], 'no host setup probe answers');
+
+  writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const warned = await run(['check'], dir);
+  assert.equal(warned.status, 0, warned.stderr);
+  const line = warned.stderr.split('\n').find((each) => each.includes('aidrian agents sync'));
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder it lives in, and 1 is refused by the translation\./u);
+  assert.match(line ?? '', / Not registered: local-reviewer\./u);
+  assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
+  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./u);
+  assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+
+  const synced = await run(['agents', 'sync', '--opencode'], dir);
+  assert.equal(synced.status, 1, synced.stderr);
+  const after = await run(['check'], dir);
+  assert.equal(after.status, 0, after.stderr);
+  const left = after.stderr.split('\n').find((each) => each.includes('aidrian agents sync'));
+  assert.match(left ?? '', /^warning: OpenCode is set up here, and 1 is refused by the translation\. Refused: local-editor \(/u);
+  assert.doesNotMatch(left ?? '', /Not registered/u);
+
+  rmSync(path.join(dir, '.claude/agents/local-editor.md'));
+  const clean = await run(['check'], dir);
+  assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+});
+
+// `aidrian check` inventories the project it was pointed at; `aidrian agents` reads the whole checkout from its top
+// level. Where the project sits below that top level, the command would register another set of roles and leave these
+// untouched, so the warning says what makes it unusable here instead of offering it.
+test('check does not offer the sync command where it would act on another set of roles', async (t) => {
+  const repo = exampleRepo(t);
+  const nested = path.join(repo, 'packages', 'notes');
+  mkdirSync(path.join(nested, '.claude/agents'), { recursive: true });
+  for (const entry of ['.aidrian', 'docs']) cpSync(path.join(repo, entry), path.join(nested, entry), { recursive: true });
+  writeFileSync(path.join(nested, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(nested, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const result = await run(['check', '--project', nested], nested);
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stderr.split('\n').find((each) => each.includes('Not registered:'));
+  assert.match(line ?? '', / Not registered: local-reviewer\./u);
+  assert.match(line ?? '', /This project is not the top of its checkout \(.*\), which is the only folder aidrian agents reads, so that command would register another set of roles and not these/u);
+  assert.doesNotMatch(line ?? '', /Run aidrian agents sync/u);
+  // At the top of its own checkout the same project gets the command.
+  const own = exampleRepo(t);
+  mkdirSync(path.join(own, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(own, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(own, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const top = await run(['check'], own);
+  assert.match(top.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+});
+
+// The inventory's own fallback line leaves through the same escape as every other line this check returns. No project
+// reaches it -- every read on that path returns a `problem` instead of throwing -- so the inventory is replaced here to
+// hold the claim the file's comment makes, rather than leaving the next throw added there to discover it.
+test('a thrown inventory read is reported as one escaped line', () => {
+  const host = { name: 'OpenCode', projectFolders: { agents: TARGET_FOLDER }, capabilities: { setUp: () => true } };
+  const read = () => {
+    throw new Error('broke at /tmp/we\nird/.claude/agents\u001b[31m');
+  };
+  const [line, ...rest] = projectAgentWarnings({ env: {}, hosts: [host], root: '/tmp/project', read });
+  assert.deepEqual(rest, []);
+  assert.equal(line.includes('\n'), false, JSON.stringify(line));
+  assert.match(line, /^OpenCode is set up here, and the agents this project keeps could not be read: broke at \/tmp\/we\\u000aird\/\.claude\/agents\\u001b\[31m$/u);
+});
+
+// The project-agent inventory is a warning, so a read of it that fails is reported and never raised: with `.opencode`
+// a regular file, statting `.opencode/opencode.json` fails with ENOTDIR, and an exception there would turn a
+// warning-only check into a failing command.
+test('check reports an unreadable project-agent inventory as a warning, and still exits 0', async (t) => {
+  const dir = exampleRepo(t);
+  mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  writeFileSync(path.join(dir, '.opencode'), 'not a folder\n');
+  const result = await run(['check'], dir);
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stderr.split('\n').find((each) => each.includes('no agent of this project can be registered'));
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and no agent of this project can be registered for it: \.opencode\/agent: \.opencode is not a regular directory/u);
 });
 
 // Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is

@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import { PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { sources, specialist } from './opencode-specialist-source.mjs';
 
 export function projectSpecialists(project, ids, warn) {
@@ -9,7 +10,7 @@ export function projectSpecialists(project, ids, warn) {
     if (warnings.length) warn(`${id}: ${warnings.join('; ')}`);
     return [id, definition];
   }));
-  warn('Review permissions before installation: agent ask rules can override global denials.');
+  warn(PERMISSION_CAVEAT);
   return { agents };
 }
 

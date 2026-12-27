@@ -17,6 +17,13 @@ import { responseObjects } from './response.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+// The folder a project keeps its OpenCode agent definitions in, the one `aidrian agents sync` generates into and the
+// lint and the review check read. Declared here, where `projectFolders` is, so the one constant costs a hook's load of
+// this file nothing: lib/hosts/opencode-agent-files.mjs, which the sync reads the whole mapping from, imports it.
+// The host loads a role from this folder on 2.6.6 and 2.6.7 (scripts/opencode-agent-defaults-proof.mjs), and its
+// config-agent scan on 2.6.7 reads the `agent` spelling of the name too (lib/hosts/opencode-agent-files.mjs).
+export const PROJECT_AGENT_FOLDER = '.opencode/agents';
+
 // The bridge puts the mark at the top level of the payload, where only the host process writes; a tool's own input sits
 // under `tool_input`, so no tool call can add it.
 const payloadMark = (input) => isObject(input?.opencode);
@@ -275,7 +282,7 @@ export default {
   // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
   // (lib/handoff-guard.mjs hostServiceDenial).
   localService: { ports: [49374] },
-  projectFolders: {},
+  projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
   // into the next session there, either config file can name plugins, and 2.4.0 loads skills from the `skills` folder of
   // `.agents` (its opencode.config.compatibility plugin), held whole (lib/unattended-write.mjs).

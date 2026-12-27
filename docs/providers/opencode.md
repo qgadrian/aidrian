@@ -195,6 +195,41 @@ OS isolation or remote concurrency. Each generator or check has a five-minute de
 has no deadline, including Git hooks and transport. Trusted scripts and hooks can start other processes
 and affect ignored files. Keep this path out of unattended workflows.
 
+#### Register project roles
+
+`aidrian agents sync --opencode` is the supported path: it writes a generated `.opencode/agents/<id>.md` per
+`.claude/agents/<id>.md` source, so a project's own agents dispatch here the way they already do on Claude Code,
+with no JSON pasted in by hand. `aidrian agents preview` reports each source's state and everything it loses on
+the way, `--dry-run` writes nothing, and `--check` exits nonzero on drift. The command, its refusals, and what it
+never overwrites are in [A project's own agents](../project-folder.md#a-projects-own-agents). It runs from an
+installed plugin, with no `npm ci`: it reads the frontmatter with Node built-ins alone
+([Agents](../agent-sources.md)). The exporter below stays the review and comparison tool.
+
+What the host does with such a file was read on 2026-12-26 from the scan patterns of the config-agent plugin
+(`opencode.config.agent`) of the installed OpenCode 2.6.7 binary, not from a live dispatch, and nothing in that
+change re-proved the dispatch itself; `scripts/opencode-agent-defaults-proof.mjs` is what showed the host dispatches
+a role from this folder, on 2.6.6 and 2.6.7:
+
+- it loads `{agent,agents}/**/*.md` as a subagent and `{mode,modes}/*.md` as a primary mode, from the config folder,
+  so both spellings of the agents folder are real and a definition in a subfolder of one is loaded too;
+- a role's ID is its path stem with the `agent`, `agents`, `mode` or `modes` prefix stripped, unless the frontmatter
+  sets a string `name`, which wins — which is why a file whose `name` claims another stem makes discovery ambiguous
+  for every role, and why the sync stops the whole run on one instead of guessing;
+- a frontmatter field outside the host's own set is logged and ignored, which is why the generated file's ownership
+  marker is a comment line rather than a field.
+
+Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
+nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
+still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
+
+Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
+four modes ends with the same two lines the exporter below warns with: that an agent's `ask` rules can override a
+global denial the project configured, turning a refusal into a prompt, and that only an attended session can answer
+one — the measured `permission.rejected` and `non-interactive run cannot ask` above is what an unattended dispatch of
+such a role gets. A third line, printed only where a role was granted a shell, says that a shell is not sandboxed here.
+A test holds the deny-first, ask-only property of every table the mapping returns, since the sync's own safety under an
+unattended session rests on it.
+
 #### Export project roles
 
 From a checkout with `npm ci` complete, print selected `.claude/agents/<name>.md` files
@@ -215,6 +250,19 @@ Use a trusted, stable project root. Both directories below it must be real direc
 each source must be a readable regular file of at most 64 KiB, not a symbolic or hard link.
 Duplicate IDs or any failed selection leave stdout empty.
 
+The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
+plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
+things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
+registration reads frontmatter with Node built-ins — and the verdict on a source is shared too, so what they can differ
+in is what each reader can read at all. Their equivalence test runs a table of fixtures through both, the refused forms
+as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
+whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
+anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
+newly accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader
+accepts is a grammar, so what the table holds is checked and what it omits cannot be. A key the mapping does not read is still a key the host parses, so a
+value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
+host all reject.
+
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.
 Review stderr for omitted tools, model settings, MCP servers
@@ -228,9 +276,18 @@ V2 [permissions](https://opencode.ai/docs/permissions) deny everything first, th
 mapped tools on the explicit list minus exclusions. Without `tools`, the base list is Read,
 Glob and Grep. Edit and Write must both be present for editing (including patch), shell or
 delegation; shell and delegation also require Bash and Agent respectively. Scoped tool rules
-and non-default permission modes stop export. Each successful export warns on stderr to review
-permissions before installation: agent `ask` rules can override global denials. Shell access
-is not sandboxed. No live dispatch is part of this check.
+and non-default permission modes stop export. A key with nothing after it is refused by both readers alike,
+since YAML gives it `null` and the built-in reader `''`: write `tools: []` for an empty list, and leave a key out to
+inherit. A declared skill that the source's own `tools` list does not cover is named in the comparison's report as a widening,
+and a native entry may carry that skill only as an `ask`, the effect the generated policy writes: an `allow` for it
+loads the skill with no approval where the generated role asks for one, and is reported as wider than the source.
+Each successful export warns on stderr in the one wording every surface uses
+(`PERMISSION_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these definitions carry, an
+agent's `ask` rules can override global denials. Shell access is not sandboxed. No live dispatch is part of this check.
+Whether a source is accepted at all is the plugin's own verdict (`acceptDefinition` in the same file), which the sync
+applies too, so this reader and that one cannot accept or refuse different definitions; what a source grants is read
+back out of the permission table itself, so the comparison below cannot hold a native entry to a wider rule than the
+one a generated role is written from.
 
 Declared `skills` get exact `ask` rules unless `Skill` is already available generally or
 explicitly excluded. Plain IDs keep their names. Only skills in the plugin's OpenCode catalog

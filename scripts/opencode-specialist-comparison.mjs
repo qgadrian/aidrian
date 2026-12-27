@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -30,11 +31,16 @@ function rule(value) {
 }
 
 // The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
+// The effect decides as much as the action does, for every action and not for skills alone: the generated policy asks
+// for everything it grants and allows nothing, so a native `allow` acts with no approval where the generated role
+// stops for one, whatever the action and however narrow the resource. A declared skill is the one widening that policy
+// permits, and it permits it as `ask` too.
 function wider(permissions, granted, excluded, mapped) {
   for (const { action, effect, resource } of permissions) {
     const name = aliases[action] ?? action;
-    if (effect === 'deny' || name === 'external_directory' || granted.has(name)) continue;
-    if (name === 'skill' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
+    if (effect === 'deny' || name === 'external_directory') continue;
+    if (effect === 'ask' && granted.has(name)) continue;
+    if (name === 'skill' && effect === 'ask' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
     return name;
   }
 }
@@ -49,8 +55,12 @@ function compare(folder, agents, catalog, id) {
   const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id);
   const notCarried = ignored.filter(key => cosmetic.includes(key));
   const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
+  // The skills a declared list widens the source's own tools by: a fact about the mapping, as `not mapped:` is, and so
+  // no reason to stop the comparison — but it is carried into the report rather than dropped, since a reader of that
+  // report is deciding whether to install rules the source's own tool list did not ask for.
+  const widened = warnings.filter(message => message.startsWith(WIDENED_SKILLS)).map(message => message.slice(WIDENED_SKILLS.length));
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
-    !notCarried.some(key => message === `ignored: ${key}`));
+    !message.startsWith(WIDENED_SKILLS) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
   const { requested, excluded, granted } = capabilities(meta);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
@@ -77,7 +87,7 @@ function compare(folder, agents, catalog, id) {
   const extra = wider(permissions, granted, excluded, mapped);
   if (extra) return `permission wider than the source: ${extra}`;
   return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
-    notCarried, notExported, requested, excluded, skills, mapped, permissions: role.permissions };
+    notCarried, notExported, widened, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {

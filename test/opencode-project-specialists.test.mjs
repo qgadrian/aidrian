@@ -7,13 +7,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PREFIX } from '../scripts/build.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
+import { PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
 import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
-const review = 'Review permissions before installation: agent ask rules can override global denials.';
+const review = PERMISSION_CAVEAT;
 
 const releases = ['2.6.4', '2.6.6', '2.12.34'];
 const invalidVersions = ['2.06.4', '2.6', '2.6.6-beta', '1.9.9', '3.0.0'];
@@ -143,12 +144,12 @@ test('exportable project names survive native inspection without admitting packa
 test('a nondefault permission mode on the second role leaves CLI stdout empty', t => {
   const { project, dir, run } = setup(t);
   writeFileSync(join(dir, 'other.md'), '---\nname: other\ndescription: Check\npermissionMode: plan\n---\nInstructions');
-  assert.throws(() => run('local', 'other'), /other: unsupported permissionMode/);
+  assert.throws(() => run('local', 'other'), /other: permissionMode "plan" has no OpenCode equivalent/);
   // process-proof: a late refusal must exit 1 without leaking even the first valid definition to stdout.
   const result = spawnSync(process.execPath, [script, project, 'local', 'other'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, /^local: .*no skill preload\nother: unsupported permissionMode\n$/);
+  assert.match(result.stderr, /^local: .*no skill preload\nother: permissionMode "plan" has no OpenCode equivalent\n$/);
 });
 
 test('rejects invalid and reserved IDs before lookup', t => {
@@ -167,7 +168,8 @@ test('duplicate, missing, mismatched and oversized selections never emit partial
   const file = join(dir, 'other.md');
   const text = '---\nname: other\ndescription: Check\n---\nInstructions';
   writeFileSync(file, text.replace('other', 'different'));
-  assert.throws(() => run('local', 'other'), /matching name/);
+  // The verdict on a source is the plugin's own (acceptDefinition), so both readers refuse it in the same words.
+  assert.throws(() => run('local', 'other'), /other: its frontmatter name "different" is not "other", its file name/);
   writeFileSync(file, text.padEnd(65_536));
   assert.ok(run('local', 'other').agents.other.system.endsWith('Instructions'));
   writeFileSync(file, text.padEnd(65_537));

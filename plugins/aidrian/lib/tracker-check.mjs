@@ -8,10 +8,12 @@
 // Only `aidrian check` loads this for all hosts; the start hook asks for one host, so no other hook pays to read a host's files.
 // It also says, by the same setup probe, of a host set up here whose sessions no guard holds at all (unguardedWarnings),
 // and names the plugin entries such a host's config files order after this plugin's, each of which loads after it
-// (laterPluginWarnings).
+// (laterPluginWarnings). The agents a project keeps that such a host cannot dispatch are the same kind of warning,
+// from the same setup probe, in lib/agent-check.mjs: they sit apart because the merge gate loads this file, and what it
+// loads keeps auto-merge off (test/auto-merge-guard.test.mjs), which the inventory's own readers have no part in.
 
 import { nameMatches } from './agent-gates.mjs';
-import { detectHost, HOSTS, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
+import { detectHost, HOSTS, probedSetUp, trackerGuards, UNKNOWN_HOST } from './hosts/index.mjs';
 import { trackerOfEndpoint } from './tracker-guard.mjs';
 import { serversOn, TRACKERS, trackerById, trackerOfTools } from './trackers/index.mjs';
 
@@ -110,16 +112,6 @@ export function unwatchedLine(tracker, host, trackers = TRACKERS) {
   const servers = unwatchedOn(tracker, adapter, host).map(({ server }) => server);
   if (!servers.length) return null;
   return `Tracker guard: on ${host.name}, tracker.writeTools leaves out ${adapter.name} tools on ${servers.join(', ')}, so a write through them passes unchecked. Tell the Human; aidrian check says the fix, and do not edit the key.`;
-}
-
-// Whether `host`'s own probe of its config files, `capabilities.setUp({ env, root })`, finds it set up to run this plugin
-// for the project at `root`. A host without one, or one that throws, is not found so.
-function probedSetUp(host, ask) {
-  try {
-    return host.capabilities?.setUp?.(ask) === true;
-  } catch {
-    return false;
-  }
 }
 
 // The clause the unguarded warning adds for what `host`'s own install asks of those guards, from its reader of its

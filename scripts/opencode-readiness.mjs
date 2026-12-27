@@ -6,7 +6,7 @@ import { parseArgs, promisify } from 'node:util';
 import { validProfileName } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
+import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { deliveredBody, requiredRoles } from './opencode-required-roles.mjs';
 

@@ -1,0 +1,192 @@
+// `aidrian agents`: a project's own agents, and their state on a host that does not read the folder they live in.
+//   preview                          one line per source with its state and what it lost; writes nothing, exits 0
+//   sync --opencode                  retires a generated definition whose source is gone or is no longer one the
+//                                    translation carries over, then writes .opencode/agents/<id>.md per supported
+//                                    source; exits 1 when any role was refused, is defined twice, or could not be written
+//   sync --opencode --dry-run        what it would write; writes nothing
+//   sync --opencode --check          what is out of sync, refused, conflicting or ambiguous; writes nothing, exits 1
+//                                    when anything is
+// A definition already there under the same ID is never overwritten: it is kept and reported, which is also how a
+// project keeps one agent off this host or shapes it differently. The state itself is lib/agent-registration.mjs, and
+// what a definition becomes is lib/hosts/opencode-agent-files.mjs.
+// Two orders matter, and both are about a run that fails part way:
+//   - the caveats about the rules a generated role carries are printed before the first write, never after the last,
+//     so a run that throws between them cannot install a role and say nothing about what its rules mean;
+//   - the retirements run before the writes, and one write that fails stops neither the rest nor them, so a grant the
+//     project has narrowed is gone even where an unrelated role could not be written.
+
+import { unlinkSync } from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
+import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
+import { readRegularFile } from './fs.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
+import { withLocks } from './jsonl.mjs';
+
+const usage = 'preview | sync --opencode [--dry-run | --check]';
+// The states a sync leaves alone, because the project already answered for that ID.
+const SETTLED = ['hand-written', 'also-in-config'];
+const WORDS = {
+  registered: 'up to date',
+  'out-of-sync': 'out of sync',
+  unregistered: 'not registered',
+};
+// What a retired generated definition is retired for, in each mode's own words.
+const RETIRED = {
+  gone: 'generated with no source left',
+  refused: 'generated for a source the translation no longer carries over',
+  budget: 'generated for a source this run refuses to rewrite',
+};
+
+// Everything this command prints, one line per argument, each escaped whole before anything is joined (shownLine): a
+// project's own file names, frontmatter keys and values reach these lines, and both a path and a decoded quoted key may
+// hold a newline, which the escape turns into `\u000a` like any other control character. The line breaks of this output
+// are the caller's, passed as separate arguments; a value never supplies one. Escaping after a split would make a
+// value's own newline a split point instead, which is how a frontmatter key once printed a line of its own.
+const print = (...parts) => console.log(lines(parts).join('\n'));
+const lines = (parts) => parts.map(shownLine);
+
+// The one line a role's state reads as, without ever printing a definition's body.
+function stateLine({ id, state, reason, target }) {
+  if (state === 'refused') return `${id}: refused: ${reason}`;
+  if (state === 'conflict') return `${id}: defined twice; ${reason}`;
+  if (SETTLED.includes(state)) return `${id}: ${state === 'hand-written' ? 'hand-written' : 'also defined in a config file'}; ${reason}`;
+  return `${id}: ${WORDS[state]}${state === 'registered' ? '' : ` (${target})`}`;
+}
+
+const report = (role) => [stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)];
+
+function preview(root) {
+  const { stop, roles, removals } = registration(root);
+  if (stop) throw new Error(stop);
+  for (const role of roles) print(...report(role));
+  for (const { id, target, why } of removals) print(`${id}: ${RETIRED[why]} (${target})`);
+  if (!roles.length && !removals.length) print(`No project agents found in ${SOURCE_FOLDER}`);
+  else print(...caveats(roles));
+  return 0;
+}
+
+// What every mode says about the rules the roles it reported carry, so a preview, a dry run, a write and a check all
+// say the same thing about the same state. The person who runs the sync is the one who will dispatch the role, so the
+// attended-session limit is said here and not only in the docs; the shell line is said only where a role got that rule.
+function caveats(roles) {
+  const said = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
+  if (roles.some((role) => (role.actions ?? []).includes('shell'))) said.push(SHELL_CAVEAT);
+  return said;
+}
+
+// Reads the file again before replacing or removing it, so a definition another writer changed is never overwritten.
+const reread = (root, file) => readRegularFile(path.join(root, file)) ?? undefined;
+
+// A failed write names the file it was for: the roles written before it keep their own lines above, and so do the
+// roles after it, which this run still writes.
+function write(root, { target, current, text }) {
+  try {
+    writeText({ root, file: target, current, text, read: () => reread(root, target) });
+  } catch (error) {
+    throw new Error(`${target}: not written (${error.code ?? error.message}); rerun sync after resolving it`);
+  }
+}
+
+function remove(root, { target, current }) {
+  if (reread(root, target) !== current) throw new Error(`${target}: file changed during sync`);
+  try {
+    unlinkSync(path.join(root, target));
+  } catch (error) {
+    throw new Error(`${target}: not removed (${error.code ?? error.message}); rerun sync after resolving it`);
+  }
+}
+
+// The roles a sync would write: an unregistered one, and one whose generated definition no longer matches its source.
+const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'].includes(role.state));
+
+// What a run says it did or would do to a role it writes, so a dry run never reads as a write and a check never reads
+// as either: a state alone for `--check`, and the file for the other two.
+function wording(values) {
+  if (values.check) return (role) => `${WORDS[role.state]} (${role.target})`;
+  const verb = values['dry-run'] ? ['would write', 'would rewrite'] : ['wrote', 'rewrote'];
+  return (role) => `${role.state === 'unregistered' ? verb[0] : verb[1]} ${role.target}`;
+}
+
+function sync(root, values) {
+  const { stop, roles, removals } = registration(root);
+  if (stop) throw new Error(stop);
+  const refused = roles.filter((role) => role.state === 'refused');
+  const conflicts = roles.filter((role) => role.state === 'conflict');
+  const updates = changed(roles);
+  const writing = !values.check && !values['dry-run'];
+  const said = wording(values);
+  const failures = [];
+  // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
+  // carry rules nothing had said anything about.
+  if (writing && (updates.length || removals.length)) print(...caveats(roles));
+  for (const removal of removals) {
+    if (!writing) {
+      print(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
+      continue;
+    }
+    try {
+      remove(root, removal);
+      print(`${removal.id}: removed ${removal.target}`);
+    } catch (error) {
+      failures.push(error.message);
+      print(`${removal.id}: still there (${removal.target})`);
+    }
+  }
+  for (const role of roles) {
+    let wrote = updates.includes(role);
+    if (wrote && writing) {
+      try {
+        write(root, role);
+      } catch (error) {
+        failures.push(error.message);
+        wrote = false;
+      }
+    }
+    print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
+  }
+  const drift = updates.length + removals.length + refused.length + conflicts.length;
+  if (!drift) print('Project agents are up to date for OpenCode');
+  if (!writing || !(updates.length || removals.length)) print(...caveats(roles));
+  if (failures.length) throw Object.assign(new Error(failures.join('\n')), { lines: failures });
+  return (values.check && drift) || refused.length || conflicts.length ? 1 : 0;
+}
+
+function run(args) {
+  const [action, ...rest] = args;
+  const help = `usage: aidrian agents ${usage}`;
+  if (action === '--help' || action === '-h') {
+    console.log(help);
+    return 0;
+  }
+  try {
+    const { values } = parseArgs({ args: rest, options: {
+      opencode: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      check: { type: 'boolean' },
+    } });
+    const inventory = action === 'preview' && !rest.length;
+    const validSync = action === 'sync' && values.opencode && !(values['dry-run'] && values.check);
+    if (!inventory && !validSync) throw new Error(help);
+    const { root, gitDir } = checkout('aidrian agents');
+    for (const folder of [SOURCE_FOLDER, path.dirname(TARGET_FOLDER), TARGET_FOLDER]) checkDirectory(root, folder);
+    if (inventory) return preview(root);
+    if (values.check || values['dry-run']) return sync(root, values);
+    return withLocks([path.join(gitDir, 'aidrian-agents-sync')], () => sync(root, values));
+  } catch (error) {
+    // One line per failure where the run collected several (`lines`), and the whole message as one line otherwise: a
+    // path in it may hold a newline, and only the command knows which breaks are its own.
+    console.error(lines(error.lines ?? [error.message]).join('\n'));
+    return 1;
+  }
+}
+
+export const commands = {
+  agents: {
+    usage,
+    about: 'Review a project\'s own agents and register them for OpenCode as generated definitions it loads.',
+    run,
+  },
+};

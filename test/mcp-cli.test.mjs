@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -314,6 +315,36 @@ test('imports Claude project servers without changing either client, then sync a
   assert.equal(generated['supabase-staging'].oauth, false);
   assert.equal(Object.hasOwn(generated.supabase, 'oauth'), false);
   assert.equal(get('opencode.json'), opencode);
+});
+
+// The shared checkout write (lib/checkout-writes.mjs writeText) re-reads the file it is about to replace and refuses
+// when its text changed since the command read it, so a sync never overwrites another writer's file.
+test('sync refuses a generated file that changed between the read and the rename', async (t) => {
+  const { cwd, put, get, run } = fixture(t);
+  put('.aidrian/mcp.json', { servers: { ads: servers.ads } });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const before = get(overlay);
+  const saved = fs.readFileSync;
+  t.after(() => {
+    fs.readFileSync = saved;
+    syncBuiltinESMExports();
+  });
+  let reads = 0;
+  // The first read of the overlay is the one that gives `current`; another writer lands right after it.
+  fs.readFileSync = function readFileSync(file, ...rest) {
+    const text = saved.call(this, file, ...rest);
+    if (typeof file === 'string' && file.endsWith(path.join(cwd, overlay)) && (reads += 1) === 1) {
+      writeFileSync(file, `${text}// another writer\n`);
+    }
+    return text;
+  };
+  syncBuiltinESMExports();
+  put('.aidrian/mcp.json', { servers: { ads: servers.ads, database: servers.database } });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /update failed \(file changed or could not be read\)/);
+  assert.equal(get(overlay), `${before}// another writer\n`);
+  assert.doesNotMatch(get(overlay), /database/);
 });
 
 test('init refuses unsupported sources, missing files, literal credentials, and existing manifest links', async (t) => {

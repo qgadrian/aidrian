@@ -40,8 +40,23 @@ const BUDGET_FILE = path.join('test', 'child-process-budget.json');
 const DEFAULT_BUDGET = 300;
 // Keep output location independent of TMPDIR: changing TMPDIR also relocates test fixtures.
 const evidence = runEvidence({ outputDir: process.env.AIDRIAN_TEST_OUTPUT_DIR ?? tmpdir() });
+let captureFailed = false;
+function capture(text) {
+  if (captureFailed) return;
+  try {
+    evidence.append(text);
+  } catch {
+    captureFailed = true;
+    // Never route this warning through the failed capture path, or interrupt terminal forwarding.
+    try {
+      process.stderr.write(`Test run evidence is incomplete: could not append to ${evidence.file}.\n`);
+    } catch {
+      // Stderr is gone too; the runner must still settle and clean up.
+    }
+  }
+}
 const writeError = (text, done) => {
-  evidence.append(text);
+  capture(text);
   return process.stderr.write(text, done);
 };
 attempt('name the output file', () => writeError(`Run output: ${evidence.file}\n`));
@@ -175,7 +190,7 @@ const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...reporter
 for (const [source, target] of [[runner.stdout, process.stdout], [runner.stderr, process.stderr]]) {
   // A test seam may supply no streams. A real spawned runner always supplies both.
   if (!source) continue;
-  source.on('data', chunk => evidence.append(chunk));
+  source.on('data', capture);
   source.pipe(target, { end: false });
   target.on('error', () => source.resume());
 }

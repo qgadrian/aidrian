@@ -92,6 +92,9 @@ test fixtures. The runner does not pass that setting to its tests or their neste
 the working directory, arguments, process and interval. Read that output file as evidence, not a caller's
 shared redirection. The process-count scratch log is still removed; retained output is not automatically
 removed and may contain private test output. Remove a finished run's folder when its evidence is no longer needed.
+If appending retained output fails, the runner stops capture and warns once directly on stderr that evidence
+is incomplete. Child output, the final summary, interval settlement and scratch cleanup still proceed;
+the exit status remains the child's result or the budget failure, not the capture failure.
 
 Interval records also stay in the system temporary directory when output is moved elsewhere, so sessions
 with different output folders still see one another. Runs sharing that temporary directory compare their

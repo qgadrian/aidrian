@@ -183,6 +183,43 @@ test('a failed run retains its own complete output independently of a caller red
   assert.match(saved, /a failure/u);
 });
 
+test('capture append failures preserve terminal output, summary, child status and cleanup', t => {
+  const where = folder(t);
+  const preload = path.join(where.dir, 'capture-failure.mjs');
+  writeFileSync(preload, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const append = fs.appendFileSync;
+    fs.appendFileSync = (file, text, ...args) => {
+      if (String(file).endsWith('/output.log') && String(text).includes(process.env.CAPTURE_FAIL_AT)) {
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      }
+      return append(file, text, ...args);
+    };
+    syncBuiltinESMExports();
+  `);
+  for (const phase of ['does nothing', 'Result: exit']) {
+    // process-proof: an ENOSPC in the wrapper's output listener or final summary must not abort its child or exit path.
+    const ran = runTests(where, ['quiet.test.mjs'], ['--import', preload], { CAPTURE_FAIL_AT: phase });
+    assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, /does nothing/u);
+    assert.match(ran.stderr, /Result: exit 0/u);
+    assert.equal(ran.stderr.match(/Test run evidence is incomplete:/gu)?.length, 1);
+    assert.deepEqual(scratch(where.temp), []);
+    const file = /^Run output: (.+)$/mu.exec(ran.stderr)?.[1];
+    assert.ok(file);
+    assert.equal(typeof JSON.parse(readFileSync(path.join(path.dirname(file), 'run.json'))).ended, 'number');
+    assert.ok(!readFileSync(file, 'utf8').includes(phase), 'failed capture must not be presented as complete');
+  }
+  // process-proof: failed capture must preserve a real failing child's nonzero status and final diagnostic.
+  const failed = runTests(where, ['fails.test.mjs'], ['--import', preload], { CAPTURE_FAIL_AT: 'fails' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /a failure/u);
+  assert.match(failed.stderr, /Result: exit 1, the test runner failed/u);
+  assert.equal(failed.stderr.match(/Test run evidence is incomplete:/gu)?.length, 1);
+  assert.deepEqual(scratch(where.temp), []);
+});
+
 test('overlapping runner processes report contention without excusing a failed test', { timeout: 60_000 }, async t => {
   const where = folder(t);
   const release = path.join(where.dir, 'release');

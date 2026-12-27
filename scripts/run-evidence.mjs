@@ -3,19 +3,21 @@
 import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { macAcl } from './mac-acl.mjs';
 
-function privateRoot(temp) {
+function privateRoot(temp, hasAcl) {
   const root = path.join(temp, `aidrian-test-runs-${process.getuid()}`);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const stat = lstatSync(root);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('test evidence directory is not private');
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077) || hasAcl(root)) throw new Error('test evidence directory is not private');
   return root;
 }
 
-export function runEvidence({ temp = tmpdir(), outputDir = temp, now = Date.now, pid = process.pid, cwd = process.cwd(), args = process.argv.slice(2) } = {}) {
-  const root = privateRoot(temp);
+export function runEvidence({ temp = tmpdir(), outputDir = temp, now = Date.now, pid = process.pid, cwd = process.cwd(), args = process.argv.slice(2) } = {}, hasAcl = macAcl) {
+  const root = privateRoot(temp, hasAcl);
+  const outputRoot = outputDir === temp ? root : privateRoot(outputDir, hasAcl);
   const folder = mkdtempSync(path.join(root, 'run-'));
-  const output = outputDir === temp ? folder : mkdtempSync(path.join(privateRoot(outputDir), 'run-'));
+  const output = outputRoot === root ? folder : mkdtempSync(path.join(outputRoot, 'run-'));
   const file = path.join(output, 'output.log');
   const record = path.join(folder, 'run.json');
   const records = [...new Set([record, path.join(output, 'run.json')])];

@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util';
 import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
 const usage = 'preview | sync --opencode [--dry-run | --check]';
@@ -111,11 +111,13 @@ const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'
 // a failure, an interruption -- leaves the folders larger than the finished run would.
 function publish(root, updates, folders, failures) {
   const written = new Set();
+  const retired = new Set();
   for (const role of [...updates].sort((a, b) => writeChange(a).bytes - writeChange(b).bytes)) {
     const change = writeChange(role);
     const over = folders.over(change);
     if (over) {
       failures.push(`${role.target}: not written (it would leave the folders OpenCode reads at ${over}, which the next run could not read whole); rerun sync after resolving it`);
+      staleGrant(root, role, folders, failures, retired);
       continue;
     }
     try {
@@ -124,9 +126,29 @@ function publish(root, updates, folders, failures) {
       written.add(role);
     } catch (error) {
       failures.push(error.message);
+      staleGrant(root, role, folders, failures, retired);
     }
   }
-  return written;
+  return { written, retired };
+}
+
+// A write that did not happen leaves the installed definition exactly where it was, and with it every rule the source
+// no longer yields: a role narrowed from a shell to a read-only one keeps asking OpenCode to run commands its source
+// stopped granting. That is the state a run refused whole already answers for (agent-registration.mjs budgetAnswer), by
+// the same rule, so a file that grants more than its source now does is retired here too, whether the write was refused
+// for the budget or failed outright. A file that asks for nothing new keeps the definition it has, since retiring that
+// buys no safety and costs a project a working role. The removal re-reads the file and compares it with the one the
+// scan read, so a definition another writer has since changed is never the one this takes away.
+function staleGrant(root, role, folders, failures, retired) {
+  if (typeof role.current !== 'string' || !grantsMoreThan(role.current, role.permissions)) return;
+  const removal = { target: role.target, current: role.current, bytes: role.currentBytes };
+  try {
+    remove(root, removal);
+    folders.apply(removalChange(removal));
+    retired.add(role);
+  } catch (error) {
+    failures.push(error.message);
+  }
 }
 
 // What a run says it did or would do to a role it writes, so a dry run never reads as a write and a check never reads
@@ -164,10 +186,11 @@ function sync(root, values) {
       print(`${removal.id}: still there (${removal.target})`);
     }
   }
-  const written = writing ? publish(root, updates, folders, failures) : new Set(updates);
+  const { written, retired } = writing ? publish(root, updates, folders, failures) : { written: new Set(updates), retired: new Set() };
   for (const role of roles) {
     const wrote = written.has(role);
     print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
+    if (retired.has(role)) print(`${role.id}: removed ${role.target}`);
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;
   if (!drift) print('Project agents are up to date for OpenCode');

@@ -101,15 +101,18 @@ export function registration(root, { names = false } = {}) {
   const ids = new Set(sources.map((source) => source.id));
   const inventory = inventoryState(found);
   const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config.ids));
-  const orphans = [...found.byId.values()]
-    .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !ids.has(entry.stem));
-  roles.push(...orphans.filter((entry) => config.ids.has(entry.stem)).map((entry) => claimedTwice(entry, config.ids)));
-  const removals = orphans.filter((entry) => !config.ids.has(entry.stem))
-    .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, why: 'gone' }));
+  // Every definition the host would load whose ID no source claims: a config entry for one of them is the second claim
+  // on that role whatever wrote the file, so the conflict is reported for a hand-written definition as much as for a
+  // generated one. Only a generated one at this command's own target is ever retired.
+  const sourceless = [...found.byId.values()].filter((entry) => !ids.has(entry.stem));
+  roles.push(...sourceless.filter((entry) => config.ids.has(entry.stem)).map((entry) => claimedTwice(entry, config.ids)));
+  const removals = sourceless
+    .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !config.ids.has(entry.stem))
+    .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, bytes: entry.sized, why: 'gone' }));
   // A source this mapping no longer carries over leaves rules of an earlier sync in place, so its generated file is
   // retired with the same mechanism: the role itself reports the refusal, and the removal reports the file.
   for (const role of roles.filter((each) => each.state === 'refused' && each.retire)) {
-    removals.push({ id: role.id, target: role.target, current: role.retire, why: 'refused' });
+    removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, why: 'refused' });
   }
   const over = inventoryProblem(found, roles, removals);
   if (over) return { stop: null, ...budgetAnswer(roles, removals, over, names), inventory };
@@ -135,7 +138,7 @@ export function registration(root, { names = false } = {}) {
 function budgetAnswer(roles, removals, over, names) {
   for (const role of roles.filter((each) => each.state === 'out-of-sync' && typeof each.current === 'string')) {
     if (!grantsMoreThan(role.current, role.permissions)) continue;
-    removals.push({ id: role.id, target: role.target, current: role.current, why: 'budget' });
+    removals.push({ id: role.id, target: role.target, current: role.current, bytes: role.currentBytes, why: 'budget' });
   }
   const refused = roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role));
   return { roles: names ? refused.map(unrendered) : refused, removals };
@@ -186,7 +189,7 @@ function roleOf(source, existing, configured) {
     // can read the source to judge. `discover` answers the same failure on a definition it finds with a whole-run
     // `stop`, and the two differ on purpose: a source speaks for its own role alone, while a definition already there
     // claims an ID, so a file whose claim cannot be read leaves every role's state unknown, not just its own.
-    const retire = ours && !built.unread ? { retire: existing.text } : {};
+    const retire = ours && !built.unread ? { retire: existing.text, currentBytes: existing.sized } : {};
     return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...retire };
   }
   // The actions the role would be asked for, so a caller can say what a session dispatching it must know, such as that
@@ -194,7 +197,8 @@ function roleOf(source, existing, configured) {
   const actions = built.permissions.filter((rule) => rule.effect === 'ask').map((rule) => rule.action);
   // `permissions` is the table the source yields now, which a run that cannot write compares against the table the
   // installed file carries before it retires anything. No output of either command prints it.
-  return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions, permissions: built.permissions, current: existing?.text };
+  return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions,
+    permissions: built.permissions, current: existing?.text, currentBytes: existing?.sized };
 }
 
 // Whether the generated definition at the target is what this source makes now, read with its line endings normalized:
@@ -300,11 +304,23 @@ function discover(root) {
       // `normal` is what ownership and drift are judged by, `text` what the file holds: a write re-reads the file and
       // compares it byte for byte, so the raw text is the only text that may answer for a concurrent writer.
       const normal = read.text.replaceAll('\r\n', '\n');
-      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal, bytes: read.bytes, generated: generatedByUs(normal) });
+      const generated = generatedByUs(normal);
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal, bytes: read.bytes, generated, sized: sizedAt(read, normal, generated) });
     }
   }
-  return { byId, folders, files, bytes: SCAN_BUDGET.bytes - left, problem: null };
+  // The projection's baseline is what the next scan would read, every definition at the one size the budget holds it
+  // to (`sized`), not what this scan happened to read off this checkout.
+  const bytes = [...byId.values()].reduce((total, entry) => total + entry.sized, 0);
+  return { byId, folders, files, bytes, problem: null };
 }
+
+// The one number every budget question uses for a definition already in those folders: what it takes in the largest
+// checkout it can be read in. A definition this command generated is held to the CRLF size of its own text, whichever
+// line endings this checkout gave it, so a file it keeps carries the same allowance as one it writes and a run of LF
+// syncs cannot leave the folders over the cap a CRLF checkout then reads them at. Everything else is the size the scan
+// measured, never a re-encoding of it: decoding a byte no encoding claims yields a replacement character three bytes
+// wide, and a projection that credited that on removal would free bytes the file never took.
+const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, definitionBytes(normal)) : read.bytes);
 
 // The ID the host gives a definition: its path stem below the folder, unless a string `name` in its frontmatter
 // overrides it, which an `id` is read as too. A frontmatter this reader cannot read whole stops the run: which ID the
@@ -360,18 +376,19 @@ export const inventoryState = ({ folders = new Map(), files = 0, bytes = 0 } = {
   files, bytes, entries: folders.get(TARGET_FOLDER)?.entries ?? 0,
 });
 
-// What one write does to those counts, and what one retirement does. A generated file is counted at the size a CRLF
-// checkout gives it (definitionBytes), the largest the scan that reads it back can find, and the file it replaces at
-// the bytes discovery measured, which is that same checkout's.
+// What one write does to those counts, and what one retirement does. Every generated file, written now or kept from
+// before, counts at the size a CRLF checkout gives it (definitionBytes), the largest the scan that reads it back can
+// find; the file a write replaces and the file a retirement removes each give back the very number discovery charged
+// them (`sized`), so no operation credits a byte the folder never held.
 export const writeChange = (role) => ({
   files: role.state === 'unregistered' ? 1 : 0,
-  bytes: definitionBytes(role.text) - Buffer.byteLength(role.current ?? '', 'utf8'),
+  bytes: definitionBytes(role.text) - (role.currentBytes ?? 0),
   entries: role.state === 'unregistered' && inTarget(role.target) ? 1 : 0,
 });
 
 export const removalChange = (removal) => ({
   files: -1,
-  bytes: -Buffer.byteLength(removal.current, 'utf8'),
+  bytes: -(removal.bytes ?? 0),
   entries: inTarget(removal.target) ? -1 : 0,
 });
 

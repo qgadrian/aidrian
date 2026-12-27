@@ -340,9 +340,11 @@ nothing here, so the command neither writes nor retires that ID and never guesse
 that is the project's own answer for the ID and every mode exits 0 on it; where a Markdown definition for the same ID
 still stands, generated here or written by hand, two layers claim the role, which is a conflict: the file is left
 exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two.
-That holds whether or not the ID still has a source: a project that removed the source in the same change
-that added the ID to config gets the conflict and keeps the file, not the retirement a generated definition
-with no source left would otherwise get. A definition whose frontmatter `name` claims a role other
+That holds whether or not the ID still has a source, and whatever wrote the Markdown definition.
+A project that removed the source in the same change that added the ID to config gets the conflict and keeps
+the file, not the retirement a generated definition with no source left would otherwise get, and a hand-written
+definition with a config entry and no source is reported the same way.
+Only a generated definition at this command's own target is ever retired. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
 A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run for the same
@@ -360,6 +362,11 @@ write `tools: []` for an empty list, and leave a key out to inherit. A key the m
 host has to parse, so a value neither reader can vouch for, such as an unterminated `[` or quote or a YAML tag, refuses
 the role as well. The verdict on a source is one verdict: the exporter below reads YAML and the
 sync reads the frontmatter with Node built-ins alone, and a definition one of them refuses is refused by the other.
+That verdict is held in both directions over a corpus generated from YAML's own constructs, not from a list of shapes:
+a value the sync accepts is one the host's own loader reads, and a value it refuses that the loader reads is one of the
+few forms it resolves nothing of — an anchor, a tag or an alias as a whole value, and an alias inside a collection.
+Both directions are faults, and the second is the worse of the two: refusing a definition every other reader accepts
+retires the role an earlier sync generated from it.
 **A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
 project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
 be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
@@ -381,10 +388,19 @@ claims no role at all and is passed over, because the host's own scan is a file 
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
 cannot read holds no check, no update and no retirement of any role.
 Every generated definition is measured at the size a CRLF checkout gives it, against the per-file cap and that folder
-budget alike: the scan that reads one back reads the file as the checkout holds it, not as the write left it, so a
-definition sized at its own line endings alone could pass both on the way out and be rejected on the way back.
+budget alike, and whether this run writes it or keeps one an earlier run wrote: the scan that reads one back reads the
+file as the checkout holds it, not as the write left it, so a definition sized at its own line endings alone could pass
+both on the way out and be rejected on the way back, and reserving that allowance only for the files of one invocation
+let each run of LF syncs accept a little more than the next CRLF checkout can read. Every other definition in those
+folders counts at the bytes the scan measured, and a file a run replaces or retires gives back the very number it was
+charged, so no operation credits a byte the folder never held.
 Each write is also held against what the run has already **completed**, not against the plan: a removal or a shrink
 that fails frees nothing, so the write that counted on it is refused by name and the rest of the run still stands.
+A write that is refused that way, or that fails outright, still retires the definition it was to replace where that
+file grants something its source no longer yields, by the rule a run refused whole already follows: a role narrowed
+from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
+The file is re-read and compared with the one the scan read first, so a definition another writer has changed since is
+never the one a run takes away.
 The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
 larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run

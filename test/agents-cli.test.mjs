@@ -493,7 +493,7 @@ test('ordinary punctuation in a value is no unterminated value, in a source or i
 // A file whose frontmatter block never closes is a file this reader could not frame, which is not the same answer as a
 // file with no frontmatter at all. Read as the latter it reported "no name in its frontmatter" -- a verdict on a source
 // that was read, which retires the role an earlier sync generated for it.
-test('a frontmatter block that never closes retires nothing, and stops the run where the host would load it', async (t) => {
+test('a frontmatter block that never closes retires nothing, and claims its stem where the host would load it', async (t) => {
   const { cwd, get, put, run, source } = fixture(t);
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
   assert.equal((await run('sync', '--opencode')).status, 0);
@@ -537,22 +537,38 @@ test('every spelling of an emptied tool list retires the grant it revokes', asyn
 // the first spaced hash as a comment cut the collection in half and refused `tools` as an unterminated sequence, which
 // is a false refusal on the keys the mapping actually reads -- the half of this reader that measures clean against a
 // real parser.
-test('a hash inside a quoted item is part of it, and a comment after the collection is not', async (t) => {
+// Both spellings of a quoted item, because only the double-quoted one was covered when this was first fixed and the
+// single-quoted one kept its bug: YAML's only escape inside single quotes is the doubled apostrophe, and reading the
+// first of that pair as the closing quote cut the value at a hash after it, or left the collection open over one.
+test('a hash inside a quoted item is part of it, in either quote, and a comment after the collection is not', async (t) => {
   const { get, run, source } = fixture(t);
-  source('local-reviewer', { extra: ['tools: [Read, Grep] # the usual', 'models: ["a #1", b] # a note'] });
+  const asked = (text) => JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action);
+  source('local-reviewer', { extra: [
+    'tools: [Read, Grep] # the usual',
+    'models: ["a #1", b] # a note',
+    "notes: ['it'' #one', 'two'] # and one more",
+    "aside: 'it'' #one'",
+  ] });
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const text = get(target('local-reviewer'));
-  assert.deepEqual(JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action),
-    ['read', 'grep'], 'the comment went, the tools stayed');
+  assert.deepEqual(asked(get(target('local-reviewer'))), ['read', 'grep'], 'the comment went, the tools stayed');
 
   // The item's own hash reaches the mapping, which refuses it for what it is -- no plain tool name -- rather than for a
-  // sequence this reader cut short.
-  source('local-reviewer', { extra: ['tools: ["Read #1", "Grep"]'] });
-  const refused = await run('sync', '--opencode');
-  assert.equal(refused.status, 1);
-  assert.match(refused.stdout, /local-reviewer: refused: Expected plain tool names/);
-  assert.doesNotMatch(refused.stdout, /unterminated flow sequence/u, 'the value was read whole');
+  // sequence this reader cut short. A scoped rule spelled with the doubled apostrophe must reach it too: that refusal
+  // is what retires a definition whose source has narrowed, and a value cut short never gets there.
+  for (const tools of ['tools: ["Read #1", "Grep"]', "tools: ['Bash(git diff:*)'' #scoped']", "tools: ['Read'' #1']"]) {
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, tools);
+    assert.ok(asked(get(target('local-reviewer'))).includes('shell'), tools);
+    source('local-reviewer', { extra: [tools] });
+    const refused = await run('sync', '--opencode');
+    assert.equal(refused.status, 1, tools);
+    assert.match(refused.stdout, /local-reviewer: refused: Expected plain tool names/, tools);
+    assert.doesNotMatch(refused.stdout, /unterminated flow sequence|does not end on its own line/u, `${tools}: the value was read whole`);
+    // And because the mapping reached its verdict, the wider rules of the earlier sync are gone.
+    assert.match(refused.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/, tools);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, tools);
+  }
 });
 
 // Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands. A source
@@ -1339,12 +1355,13 @@ test('a flow mapping whose quoted key is followed straight by its value is a val
   assert.doesNotMatch(`${result.stdout}${result.stderr}`, /does not end on its own line/u);
 });
 
-// A definition already there whose value does not end on its own line stops the whole run: it carries on to the next
-// line and swallows the `name:` below it, so the role it claims is unknown, and an unknown claim leaves every role's
-// state unknown. The line names the file and the line and ends with what clears it. Framing is the whole of what this
-// asks of such a file: whether the host can load it is the host's own answer, and a value this reader simply does not
-// resolve, such as an anchor or a tag, claims the file's own stem like any other.
-test('a discovered definition whose value does not end on its own line stops the run, and says what clears it', async (t) => {
+// A definition already there whose value does not end on its own line costs it the fields this reader would have taken
+// from it, and nothing else: its role is its file name, so the run reports the read that failed and goes on. Framing is
+// the whole of what this asks of such a file -- whether the host can load it is the host's own answer, and a value this
+// reader does not resolve, such as an anchor or a tag, ends where its line does.
+// Every fixture here is a document no YAML loader reads, so none of them is a file OpenCode loads as a role: what a
+// valid `name` this reader cannot read would do is the open question of R5-24, not something these cases cover.
+test('a discovered definition whose value does not end on its own line is kept and reported, not refused', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
   // A definition already there claims its own file name, so a value that does not end on its line costs it the fields

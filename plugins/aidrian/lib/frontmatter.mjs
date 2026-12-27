@@ -142,6 +142,12 @@ const unframed = (text) => (OPENING_FENCE.test(text) ? 'line 1: its frontmatter 
 // Every spelling YAML reads as no value at all, once a comment is off the line.
 const NOTHING = /^(?:~|null|Null|NULL|""|'')$/u;
 
+// Whether the quote at `at` is YAML's doubled apostrophe, which is one character of a single-quoted scalar and not its
+// end: `'it''s # one'` holds an apostrophe and a hash, and both scanners read the first of the pair as the closing
+// quote -- one then cut the value at that hash, the other reported a collection still open over it. A single-quoted
+// scalar has no other escape, so this pair is the whole of what either has to know about it.
+const doubled = (text, at, quote) => quote === "'" && text[at] === "'" && text[at + 1] === "'";
+
 // `raw` with the comment that ends it taken off, which is no part of the value YAML reads: after a closing quote, after
 // the items of a flow collection, or at the first "#" that follows a space in a plain scalar.
 function withoutComment(raw) {
@@ -166,6 +172,7 @@ function withoutFlowComment(raw) {
     const char = raw[at];
     if (quote) {
       if (char === '\\' && quote === '"') at += 1;
+      else if (doubled(raw, at, quote)) at += 1;
       else if (char === quote) {
         quote = null;
         opens = false;
@@ -239,6 +246,7 @@ function scanLine(line, state) {
     const char = line[at];
     if (state.quote) {
       if (char === '\\' && state.quote === '"') at += 1;
+      else if (doubled(line, at, state.quote)) at += 1;
       else if (char === state.quote) {
         state.quote = null;
         state.opens = false;

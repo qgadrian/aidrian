@@ -18,9 +18,10 @@ import test from 'node:test';
 
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
+import { SCHEMA } from '../plugins/aidrian/lib/config-schema.mjs';
 import { CONSENT_STATES, grantUntil, mergeConsent } from '../plugins/aidrian/lib/merge-consent.mjs';
 import { POLICY_PATHS } from '../plugins/aidrian/lib/project.mjs';
-import { pathsProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { CEILING_KEYS, pathsProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 
 // A branch's config as the forge's copy of it reads, with `until` set or unset.
 const committed = (until, errors = []) => configFromText(JSON.stringify({ version: 1, github: { autoMerge: { ...(until === undefined ? {} : { unattendedGrant: { until } }) } } }), '.aidrian/config.json', errors);
@@ -31,6 +32,8 @@ const reads = (mainUntil, baseUntil, { base = 'feat/stack', repo = 'acme/notes' 
   const policy = committed(mainUntil, policyErrors);
   return { repo, main: 'main', base, policy, basePolicy: base === 'main' ? policy : committed(baseUntil, baseErrors), policyErrors, baseErrors: base === 'main' ? policyErrors : baseErrors };
 };
+// How every `unreadable` line opens, so a case names only the read that failed.
+const GRANT_WAS_NOT_READ = 'github.autoMerge.unattendedGrant was not read: ';
 // 2027-03-01, and the days either side of it, as this machine's clock.
 const DAY = Date.parse('2027-03-01');
 const before = { now: DAY - 1 };
@@ -126,6 +129,26 @@ test('unreadable: a config error that names the key is a read that failed, never
   assert.equal(mergeConsent({ ...reads('2027-03-01', undefined, { base: 'main' }), baseErrors: wrong }, before).state, 'granted', 'the base is the default branch');
 });
 
+test('unreadable: a branch whose whole config could not be read outranks every value, including a grant the other branch commits', () => {
+  const said = '".aidrian/config.json" on acme/notes main does not parse as a config of this folder version, so no key of it was read';
+  // Such a read gives the defaults with no error of its own, so every value below it reads as unset: the state must come
+  // from the failure and not from what the defaults happen to say, whatever the other branch or the clock holds.
+  for (const [name, input, clock] of [
+    ['neither branch commits a grant', reads(undefined, undefined), before],
+    ['the other branch commits one', reads(undefined, '2027-03-01'), before],
+    ['both commit one', reads('2027-03-01', '2027-03-01'), before],
+    ['the committed day has passed', reads('2020-01-01', '2020-01-01'), on],
+  ]) {
+    const answer = mergeConsent({ ...input, unread: said }, clock);
+    assert.deepEqual([answer.state, answer.until, answer.failedRead], ['unreadable', null, said], name);
+    assert.equal(answer.why, `${GRANT_WAS_NOT_READ}${said}.`, name);
+    assert.doesNotMatch(answer.why, /not committed|lapsed/u, name);
+  }
+  // It outranks a config error that names the key too, since the error is about a key of a file that was read whole.
+  const both = mergeConsent({ ...reads(undefined, undefined), unread: said, policyErrors: ['x: "github.autoMerge.unattendedGrant.until" must be a date'] }, before);
+  assert.equal(both.failedRead, said, 'the whole file comes before one key of it');
+});
+
 test('no expiry path turns an absent grant into a present one, at any clock, and the machine half gains nothing', () => {
   for (const now of [0, DAY - 1, DAY, Date.parse('2099-01-01'), Date.now()]) {
     for (const [mainUntil, baseUntil] of [[undefined, undefined], ['2027-03-01', undefined], [undefined, '2027-03-01'], [null, null]]) {
@@ -138,6 +161,26 @@ test('no expiry path turns an absent grant into a present one, at any clock, and
   const states = [['granted', reads('2027-03-01', '2027-03-01')], ['none', reads(undefined, undefined)], ['lapsed', reads('2020-01-01', '2020-01-01')], ['unreadable', { ...reads(undefined, undefined), policyErrors: ['x: "github.autoMerge.unattendedGrant.until" must be a date'] }]];
   for (const [state, input] of states) assert.equal(mergeConsent(input, before).state, state, state);
   assert.deepEqual(states.map(([state]) => state).filter((state) => state === 'granted'), ['granted'], 'one state and no other says a grant is in force');
+});
+
+// A comment beside the ceiling entry said `until` is the only field the key takes. A second field added later would
+// fall outside the ceiling key with nothing failing: the schema change would be reviewed, and the reviewer would have to
+// remember. This is that rule as a script, so the comment stops being the only thing holding it.
+test('every field the schema takes under the grant is registered as a ceiling key, each as a scalar', () => {
+  const prefix = 'github.autoMerge.unattendedGrant.';
+  const fields = Object.keys(SCHEMA.github.autoMerge.unattendedGrant);
+  const registered = CEILING_KEYS.filter(([key]) => key.startsWith(prefix));
+  assert.ok(fields.length > 0, 'the key takes at least one field, or there is nothing to hold');
+  assert.deepEqual(registered.map(([key]) => key.slice(prefix.length)).sort(), [...fields].sort(),
+    'a field that joins the key without joining the ceiling escapes it, and a head could then change it and merge itself');
+  // Each is registered as the scalar it is, never as the object around it: the ceiling compares by JSON.stringify,
+  // which reads two objects with the same fields in another key order as changed, and would wait for the Human with
+  // nothing changed.
+  assert.deepEqual(CEILING_KEYS.filter(([key]) => key === 'github.autoMerge.unattendedGrant').map(([key]) => key), [], 'the object itself is not registered');
+  for (const [key, read] of registered) {
+    const value = read(committed('2027-03-01'));
+    assert.ok(value === null || typeof value !== 'object', `${key} reads a scalar, not an object`);
+  }
 });
 
 // The leaf costs no forge call at any site that resolves consent, and it reads nothing the write path writes. Both are

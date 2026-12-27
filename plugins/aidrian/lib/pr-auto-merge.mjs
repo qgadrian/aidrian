@@ -139,7 +139,7 @@
 
 import path from 'node:path';
 
-import { configFromText, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
+import { configFromText, DEFAULTS, loadConfig, resolveAutoMerge, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
 import { resolvedPath, shownPath } from './fs.mjs';
@@ -209,7 +209,7 @@ const CHECK_LISTS = ['requiredChecks', 'conditionalChecks', 'ignoreCancelledChec
 // The keys that set how far a session may go without the Human, each as a dotted name and its reader: a pull request
 // that changed one and merged by itself would raise its own ceiling for every later one, so headPolicyProblem keeps a
 // change to any of them the Human's, as it does the check lists.
-const CEILING_KEYS = Object.freeze([
+export const CEILING_KEYS = Object.freeze([
   ['solo', (config) => config.solo],
   ['autonomy.full.allow', (config) => config.autonomy?.full?.allow],
   ['github.reviewer', (config) => config.github?.reviewer],
@@ -358,13 +358,35 @@ export function branchPolicies(forge, pr, prefix = '') {
   const main = defaultBranch(forge, pr);
   const base = pr.base ?? main;
   const texts = [];
-  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: (text, file) => configFromText(text, file, policyErrors) });
+  // The default branch's failure is named first, since a reader that has only one sentence should get the branch every
+  // key is read from.
+  let unread = null;
+  const readConfig = (errors, branch) => (text, file) => {
+    const config = configFromText(text, file, errors);
+    unread ??= unreadConfig(config, text, file, `${pr.repo} ${branch}`);
+    return config;
+  };
+  const policy = branchConfig(forge, pr, main, prefix, { seen, texts, parse: readConfig(policyErrors, main) });
   // branchConfig reads the located config.json last.
   const configFile = seen.at(-1);
   const baseErrors = base === main ? policyErrors : [];
-  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: (text, file) => configFromText(text, file, baseErrors) });
-  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts };
+  const basePolicy = base === main ? policy : branchConfig(forge, pr, base, prefix, { seen, texts, parse: readConfig(baseErrors, base) });
+  return { main, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
 }
+
+// Why one branch's config.json could not be read, or null, for a read that gave `config` from `text`. `configFromText`
+// returns the frozen DEFAULTS object *itself*, and pushes no error, on exactly three paths: text that does not parse,
+// text that is no JSON object, and text of another folder version. Identity is the whole test, since every other read
+// builds its own object. Without this a caller passes those defaults on as the team's values, every key of that branch
+// reads as unset, and a surface says the team committed none of them when the read is what failed
+// (docs/working-agreement.md#rules-for-every-change). A branch with no such file gives the defaults too and is not this:
+// it has nothing to read, so there is no failure to report. `where` names the branch, as "<repo> <branch>".
+// Today only the reported state of the team's committed half of merge consent reads it (lib/merge-consent.mjs); the
+// rows that read a key of these configs still report such a branch's keys as unset, which is the config reader's shape
+// and not this one's.
+const unreadConfig = (config, text, file, where) => (config === DEFAULTS && typeof text === 'string'
+  ? `${JSON.stringify(file)} on ${where} does not parse as a config of this folder version, so no key of it was read`
+  : null);
 
 // The paths a review trail reads each branch's policy files at (project.mjs trailPaths), for the merge guard.
 export { trailPaths };
@@ -389,16 +411,21 @@ export function trailPolicies(trail, pr, prefix = '') {
       return text;
     };
     const file = configPathIn(read);
-    return configFromText(read(file), file, errors);
+    const text = read(file);
+    const config = configFromText(text, file, errors);
+    // The same read failure the branch reads report, for the guard, which reaches its policies through the trail.
+    unread ??= unreadConfig(config, text, file, `${pr.repo} ${name}`);
+    return config;
   };
   const seen = [];
   const policyErrors = [];
+  let unread = null;
   try {
     const policy = configOf(main, policyErrors, seen);
     const configFile = seen.at(-1);
     const baseErrors = branch === main.name ? policyErrors : [];
     const basePolicy = branch === main.name ? policy : configOf(base, baseErrors, seen);
-    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts };
+    return { main: main.name, policy, basePolicy, policyFiles: [...new Set(seen)], policyErrors, baseErrors, configFile, texts, unread };
   } catch (error) {
     if (error instanceof TrailMiss) return null;
     throw error;

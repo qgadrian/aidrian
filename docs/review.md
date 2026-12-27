@@ -2193,7 +2193,11 @@ withdrawal that holds; the file's presence is not proof of the Human's consent, 
 **The team's committed half.** `github.autoMerge.unattendedGrant.until` is a day the team commits in
 `.aidrian/config.json` ([the key](config.md#keys)), read from the forge on the repository's default branch and on the
 pull request's base, both, and never from the working copy. `aidrian pr auto-merge --check --json` reports it as
-`unattendedGrant`, in one of four states: `granted`, `none`, `lapsed`, or `unreadable`. **In this release it is
+`unattendedGrant`, in one of four states: `granted`, `none`, `lapsed`, or `unreadable`. `none` says the team committed
+no grant, which is a different thing from a branch whose `config.json` could not be read: text that does not parse, is
+no JSON object, or carries another folder version gives the whole defaults, so every key of that branch reads as unset
+although nothing of it was read, and the state is `unreadable`, naming the file and the branch. A branch with no
+`config.json` at all has nothing to read, and is `none`. **In this release it is
 reported and nothing requires it**; a release after this one makes a merge no Human asks for need it in addition to the
 machine's switch, which keeps exactly the scope above and gains nothing from it. `aidrian check` and
 `aidrian project preflight` report nothing about it, and not because it does not matter there: neither makes a forge

@@ -418,6 +418,34 @@ test('every forge call after the view names the host of the pull request\'s URL'
   for (const call of api) assert.equal(call.at(-1), 'ghe.acme.io', call[0]);
 });
 
+// A branch whose config.json does not parse gives the whole defaults and pushes no error: `configFromText` returns the
+// frozen DEFAULTS object itself on exactly three paths - text that does not parse, text that is no JSON object, and
+// text of another folder version. Every key of that branch then reads as unset, which for the team's committed half of
+// merge consent would say the team did not commit it when the read is what failed. A branch with no such file at all is
+// a different thing: it has nothing to read, and stays the defaults with no failure to report.
+test('a branch config that does not parse reports the committed grant as unreadable, naming the read, and never as not committed', (t) => {
+  const r = repo(t);
+  r.record((state) => finished(state));
+  const grantOf = (files) => json(run(t, r, ['7', '--json'], { files })).unattendedGrant;
+  for (const [name, text] of [
+    ['text that does not parse', '{ not json'],
+    ['text that is no JSON object', '[]'],
+    ['text of another folder version', JSON.stringify({ version: 99, github: { autoMerge: { unattendedGrant: { until: '2027-03-01' } } } })],
+  ]) {
+    const state = grantOf({ 'acme/notes@main:.aidrian/config.json': text });
+    assert.deepEqual([state.state, state.until], ['unreadable', null], name);
+    assert.equal(state.why, 'github.autoMerge.unattendedGrant was not read: ".aidrian/config.json" on acme/notes main does not parse as a config of this folder version, so no key of it was read.', name);
+    assert.doesNotMatch(state.why, /not committed/u, name);
+  }
+  // The base is read the same way, and the default branch's own read still holds where only the base failed.
+  const onBase = { view: { baseRefName: 'feat/stack', files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], changedFiles: 1 }, files: { 'acme/notes@main:.aidrian/config.json': configText({ ...TEAM, unattendedGrant: { until: '2027-03-01' } }), 'acme/notes@feat/stack:.aidrian/config.json': '{ not json' } };
+  const base = json(run(t, r, ['7', '--json'], onBase)).unattendedGrant;
+  assert.deepEqual([base.state, base.until], ['unreadable', null], 'the base branch');
+  assert.equal(base.why, 'github.autoMerge.unattendedGrant was not read: ".aidrian/config.json" on acme/notes feat/stack does not parse as a config of this folder version, so no key of it was read.');
+  // No config.json on the branch at all: nothing was read because there is nothing to read, and no grant is committed.
+  assert.deepEqual([grantOf({}).state, grantOf({}).failedRead], ['none', null], 'no config.json on the branch');
+});
+
 test('the team keys come from the base on GitHub, never the working copy: a branch allowing it over a base that does not is off (team)', (t) => {
   const r = repo(t, { working: { ...TEAM, allow: true, strategy: 'merge' } });
   r.record((state) => finished(state));

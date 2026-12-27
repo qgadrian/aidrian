@@ -3521,6 +3521,10 @@ between a dispatch and its resume changes what the resumed turn runs, down to th
 the caller reads names only the child session, never which definition answered
 ([the trial](#export-project-roles)). The host refuses nothing and no mechanism here covers it, so a session that
 cannot vouch for a role's definition dispatches it afresh rather than resuming it.
+The ordinary cause of such a change is a correct `aidrian agents sync --opencode` rewriting its own generated
+definition because the source changed, and nothing refuses that write because OpenCode emits no signal that a child can
+no longer be resumed, which is the one thing a refusal would have to read
+([the operator's side](../project-folder.md#a-projects-own-agents)).
 
 **An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the `question` tool
 whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,

@@ -1074,6 +1074,11 @@ Linux host left on the `--standalone` readings; a managed-service run takes
 only in the command's environment left no trace at all; and no case here held two copies open in one session, since
 each project folder's service loads one.
 
+It establishes nothing about the [optional terminal cockpit](#optional-terminal-cockpit), and no run of it could: the
+published entry for that component installs it by absolute path into a trusted, stable checkout, so verifying it from
+outside one is a contradiction rather than a run left undone. Its own trial runs inside a checkout, which is a different
+claim from every reading above.
+
 Without a checkout, verify an install with these three, which need nothing from this repository:
 
 ```sh

@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { remove } from '../plugins/aidrian/lib/agents-cli.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -448,6 +449,87 @@ test('a source is registered whatever the values of the keys the mapping does no
   assert.match(text, /Settings of your source that do not apply here: model, thresholds, escapes, servers\./);
   assert.doesNotMatch(text, /sonnet|haiku|one|two/u, 'no text of a value the mapping dropped reaches the definition');
   assert.equal((await run('sync', '--opencode', '--check')).status, 0);
+});
+
+// Where a value ends is a question both readers of a definition must ask, and it is not the question of whether the
+// value is YAML. The plugin reads the source's own keys, and those keys decide what the role may do: an unclosed
+// `model: [` above a `tools: Read, Bash` leaves that `tools` a line YAML reads as data inside the collection, so a
+// reader that took it for the field would grant a role from a line that is no field at all. The source is refused by
+// the span rule, and because the refusal is this reader's own limit it retires nothing.
+test('a mapped key below a value that does not end on its own line grants nothing', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('settled-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('settled-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model: [', 'tools: Read, Bash', '---', '', 'Review.', '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: `model` \(line 4\): a value that does not end on its own line/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'no definition is written from the swallowed line');
+  // A limit of this reader retires nothing, and no other role is disturbed by it.
+  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed);
+});
+
+// The other half of that rule, and the destructive half: punctuation inside a plain scalar is not syntax. An
+// apostrophe in a description, a stray bracket in one, or a quote inside an item of a flow sequence all read as the
+// characters they are. Reading them as openers refused the definition, and on a file the host loads it stopped the
+// whole run, so one apostrophe anywhere in a project would have cost it every role.
+test('ordinary punctuation in a value is no unterminated value, in a source or in a definition already there', async (t) => {
+  const { get, put, run } = fixture(t);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', "description: Reviewer's notes [draft], \"as written\"",
+    'tools: [Read, Grep]', 'models: [a, a"b]', 'notes: Review tasks [draft', '---', '', 'Review.', '',
+  ].join('\n'));
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nnotes: Reviewer\'s own [draft\n---\n\nTheirs.\n');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.match(get(target('local-reviewer')), /description: "Reviewer's notes \[draft\], \\"as written\\""/);
+  assert.match(get(target('local-reviewer')), /Settings of your source that do not apply here: models, notes\./);
+});
+
+// A file whose frontmatter block never closes is a file this reader could not frame, which is not the same answer as a
+// file with no frontmatter at all. Read as the latter it reported "no name in its frontmatter" -- a verdict on a source
+// that was read, which retires the role an earlier sync generated for it.
+test('a frontmatter block that never closes retires nothing, and stops the run where the host would load it', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('local-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, '---\nname: local-reviewer\ndescription: Reviews.\n\nReview.\n');
+  const refused = await run('sync', '--opencode');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /local-reviewer: refused: line 1: its frontmatter block is opened by "---" and never closed/);
+  assert.doesNotMatch(refused.stdout, /local-reviewer: removed/, refused.stdout);
+  assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
+
+  // The same file in a folder the host reads claims no role by its stem: which role it defines is unknown, and an
+  // unknown claim leaves every role's state unknown, so the run stops.
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\n\nTheirs.\n');
+  const stopped = await run('sync', '--opencode');
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed/);
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'nothing is written or removed while the run is stopped');
+});
+
+// Clearing a tool list is the plainest revocation a source can carry, and both spellings of it must revoke. A bare
+// `tools:` was refused as a value this reader could not establish, which preserves the installed definition, while
+// `tools: ""` reached the verdict that retires it: one spelling kept the shell grant the other took away.
+test('either spelling of an emptied tool list retires the grant it revokes', async (t) => {
+  for (const cleared of ['tools:', 'tools: ""']) {
+    const { get, run, source } = fixture(t);
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, cleared);
+    assert.match(get(target('local-reviewer')), /"action":"shell"/, cleared);
+    source('local-reviewer', { extra: [cleared] });
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, cleared);
+    assert.match(result.stdout, /local-reviewer: refused: `tools` has an empty value; write a value, or leave the key out/, cleared);
+    assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/, cleared);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, cleared);
+  }
 });
 
 // Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands. A source
@@ -908,28 +990,56 @@ test('a shrinking rewrite runs while the folders are over the budget, and brings
   assert.equal(typeof cwd, 'string');
 });
 
-// What a definition is recognised by before it is removed. Decoded text was not enough: two byte sequences that are no
-// UTF-8 at all decode to the same replacement character, so a file replaced by a different malformed one compared equal
-// to the one the scan read. The bytes are matched instead.
-test('a definition is recognised by its bytes, not by text two malformed files share', async (t) => {
-  const { cwd, put, run } = fixture(t);
+// What a definition is recognised by before it is removed, exercised on a file that **changed after the scan read it**:
+// anything less cannot tell the check from no check at all. Decoded text was not enough, because two byte sequences
+// that are no UTF-8 decode to the same replacement character, so a file replaced by a different malformed one compared
+// equal to the one the scan read and was removed in its place.
+test('a definition replaced after the scan is left where it is, however its bytes decode', async (t) => {
+  const { cwd, put } = fixture(t);
   const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\ncaf`;
+  const bytes = (byte) => Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from([byte]), Buffer.from('\n', 'utf8')]);
   put(target('legacy-reviewer'), `${head}\n`);
   const file = path.join(cwd, target('legacy-reviewer'));
-  const recorded = (byte) => {
-    writeFileSync(file, Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from([byte]), Buffer.from('\n', 'utf8')]));
-    const [removal] = registration(cwd).removals;
-    return removal;
-  };
-  const first = recorded(0xff);
-  const second = recorded(0xfe);
-  assert.equal(first.current, second.current, 'decoded, the two files read as the very same text');
-  assert.notEqual(first.digest, second.digest, 'as bytes, they are two different files');
-  assert.match(first.digest, /^[0-9a-f]{64}$/u);
-  // The removal still runs on the file it did read, so the identity it matches is the one the scan recorded.
-  const result = await run('sync', '--opencode');
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.match(result.stdout, /legacy-reviewer: removed \.opencode\/agents\/legacy-reviewer\.md/);
+  writeFileSync(file, bytes(0xff));
+
+  // What the scan recorded of the file as it was then.
+  const [recorded] = registration(cwd).removals;
+  assert.match(recorded.digest, /^[0-9a-f]{64}$/u);
+
+  // Another writer replaces it with different bytes that decode to the very same text, and the removal must refuse.
+  writeFileSync(file, bytes(0xfe));
+  assert.equal(readFileSync(file, 'utf8'), recorded.current, 'decoded, the replacement reads as the file that was scanned');
+  assert.throws(() => remove(cwd, recorded), /legacy-reviewer\.md: file changed during sync/u);
+  assert.deepEqual(readFileSync(file), bytes(0xfe), 'the replacement is still there, byte for byte');
+
+  // Put the scanned bytes back, and the same call removes the file it did read.
+  writeFileSync(file, bytes(0xff));
+  remove(cwd, recorded);
+  assert.throws(() => readFileSync(file), { code: 'ENOENT' });
+});
+
+// A path replaced by something a plain read would block on, or by more bytes than a definition may hold: the retirement
+// reads with the scan's own reader, so it turns such a path away instead of hanging with the sync lock in its hand or
+// reading a replacement of any size before looking at it.
+test('a retirement turns away a path that is no readable definition of its size', async (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  put(target('legacy-reviewer'), `${head}Old.\n`);
+  const file = path.join(cwd, target('legacy-reviewer'));
+  const [recorded] = registration(cwd).removals;
+
+  for (const [what, replace] of [
+    // process-proof: a FIFO is the one replacement whose read blocks, and only a real one shows the open does not.
+    ['a FIFO', () => execFileSync('mkfifo', [file])],
+    ['a definition past the cap', () => writeFileSync(file, head + 'x'.repeat(DEFINITION_CAP))],
+    ['a directory', () => mkdirSync(file)],
+  ]) {
+    rmSync(file, { force: true, recursive: true });
+    replace();
+    assert.throws(() => remove(cwd, recorded), /file changed during sync/u, what);
+    rmSync(file, { force: true, recursive: true });
+  }
+  assert.equal(typeof cwd, 'string');
 });
 
 // The other half of the same rule: a write that makes room runs before one that takes it, so no moment of a run that

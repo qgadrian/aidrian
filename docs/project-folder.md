@@ -350,17 +350,24 @@ one such file makes discovery ambiguous for every role. A `name` is read the way
 A definition already there whose value does not end on its own line stops the whole run for the same reason, naming the
 file and the line: an open quote or flow collection carries on to the next line and swallows the `name:` below it, so
 what role the file claims is unknown, and an unknown claim leaves every role's state unknown. The line ends with what
-clears it — put the value on one line — and this is about the definitions `.opencode/` already holds, not about a
-source, which is refused by itself. Framing is all that is asked of such a file: whether the host can load it is the
-host's own answer, and a value this reader does not resolve, such as an anchor or a tag, claims the file's own stem
-like any other.
+clears it — put the value on one line. A source is asked the same question and refused by itself for it, because the
+sync reads the source's own keys and those keys decide what the role may do: a `tools:` below an unclosed `model: [`
+is a line YAML reads as data inside that collection, so granting from it would grant from no field at all.
+Where a value ends is all that is asked, of either file. Whether it is YAML the host loads is the host's own answer, a
+value this reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain
+scalar is no syntax at all: `description: Reviewer's notes [draft]` ends on its line like any other value.
+A frontmatter block opened by `---` and never closed is a file this reader could not frame: a source carrying one is
+refused and its generated definition is kept, and one in a folder the host reads stops the run, since the role it
+claims is then as unknown as the rest of its fields.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
 non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
 not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
 most 64 KiB, a generated definition that would be larger than that, since the render adds to what the source holds, or
 an ID OpenCode reserves. A key the mapping reads with nothing after it is refused too, in one verdict for both readers:
-write `tools: []` for an empty list, and leave a key out to inherit.
+write `tools: []` for an empty list, and leave a key out to inherit: `tools:` and `tools: ""` are the same refusal in
+both readers, and both retire the definition an earlier sync generated, since clearing a tool list revokes a grant
+whichever way it is written.
 **A key the mapping does not read is recorded by name, and its value is never read or judged**, whatever it holds: no
 host loads a source, since every folder a host reads a role from is under `.opencode/` and the sources are in
 `.claude/agents`, and the definition the sync generates carries the names of the dropped keys and none of their text.
@@ -375,8 +382,8 @@ Which refusals retire the definition an earlier sync generated, and which leave 
 
 | The refusal | The generated definition |
 | --- | --- |
-| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
+| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
+| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its own line, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
 | The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
 | The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
 

@@ -17,14 +17,14 @@
 //   - the writes that make room run before the ones that take it, and each is held against what the run has completed
 //     rather than what it planned, so a removal or a shrink that failed cannot let a later write pass the budget.
 
-import { readFileSync, unlinkSync } from 'node:fs';
+import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
-import { fileDigest } from './hosts/claude-code-agents.mjs';
+import { DEFINITION_CAP, readDefinition } from './hosts/claude-code-agents.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
@@ -103,24 +103,18 @@ function write(root, { target, current, text }) {
 // does rule out is the common case -- a file changed before this run reached it -- and the lock in the git folder
 // rules out another run of this command. Neither covers an editor or a checkout writing at that moment
 // (docs/project-folder.md).
-function remove(root, { target, digest }) {
-  const found = rereadBytes(root, target);
-  if (typeof digest !== 'string' || found === null || fileDigest(found) !== digest) {
+export function remove(root, { target, digest }) {
+  // Read with the same reader the scan used: it opens nonblocking, so a path replaced by a FIFO never hangs this run
+  // with the sync lock in its hand, and it reads nothing larger than a definition, so a replacement of any size is
+  // turned away before its bytes are read rather than after. A plain read of the path gave up both.
+  const found = readDefinition(path.join(root, target), DEFINITION_CAP, { digest: true });
+  if (typeof digest !== 'string' || !found?.digest || found.digest !== digest) {
     throw new Error(`${target}: file changed during sync`);
   }
   try {
     unlinkSync(path.join(root, target));
   } catch (error) {
     throw new Error(`${target}: not removed (${error.code ?? error.message}); rerun sync after resolving it`);
-  }
-}
-
-// The bytes at `file` now, or null where there is nothing to read them from.
-function rereadBytes(root, file) {
-  try {
-    return readFileSync(path.join(root, file));
-  } catch {
-    return null;
   }
 }
 

@@ -53,6 +53,8 @@ export function decodeScalar(raw) {
 // The text of the frontmatter block of `text`, or null without one. The block ends at the first column-0 `---` line.
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const blockOf = (text) => BLOCK.exec(text)?.[1] ?? null;
+// A file that opens a frontmatter block, whether or not it closes one.
+const OPENING_FENCE = /^---\r?\n/u;
 
 // The frontmatter block of `text`, or null without one: what a reader that asks about one field alone reads, so it
 // reads the fields the host registers and never a line of the instructions below them.
@@ -81,12 +83,15 @@ export const frontmatterBody = (text) => String(text).replace(BLOCK, '').trim();
 // Nor can a mis-framed value forge a role: the ID is the file's own stem, and acceptDefinition requires the
 // frontmatter `name` to equal it.
 //
-// `spans` is for the one caller where framing does decide something: a definition already in a folder the host reads,
-// whose `name:` says which role it claims (lib/agent-registration.mjs claimedId). There a value that does not end on
-// its own line can swallow the line below it, so that caller asks for the span check and stops the whole run on it.
+// `spans` is a different question from validating a value, and both readers of a definition ask it: **where does this
+// value end?** A value that does not end on its own line swallows the line below it, and the line below is a field one
+// of them reads -- the `name:` that says which role a definition already there claims (claimedId), or the `tools:` that
+// decides what a source's role may do. An unclosed `model: [` above a `tools: Read, Bash` leaves that `tools` a line
+// YAML reads as data inside the collection, so a reader that took it for the field would grant from a line that is no
+// field at all. Asking where a value ends is not asking whether it is YAML, which this reader stopped asking.
 export function definitionFields(text, { needed = [], spans = false } = {}) {
   const block = blockOf(String(text));
-  if (block === null) return { fields: {}, ignored: [], problem: null };
+  if (block === null) return { fields: {}, ignored: [], problem: unframed(String(text)) };
   const lines = block.split(/\r?\n/);
   const fields = {};
   const ignored = [];
@@ -128,6 +133,12 @@ export function definitionFields(text, { needed = [], spans = false } = {}) {
   return { fields, ignored, problem: null };
 }
 
+// What a text with no readable frontmatter block is: an opening `---` with no closing fence is a file this reader could
+// not frame, which is not the same answer as a file with no frontmatter at all. Read as the latter, such a file
+// reported as one that frames cleanly and holds no `name` -- a verdict on a source that was read, which retires the
+// role an earlier sync generated from it, and on a file the host loads a fall back to its own stem.
+const unframed = (text) => (OPENING_FENCE.test(text) ? 'line 1: its frontmatter block is opened by "---" and never closed' : null);
+
 // A top-level `key: value` line, with the key bare, double-quoted, or single-quoted, as YAML accepts all three.
 const FIELD = /^(?:([A-Za-z_][\w-]*)|("(?:[^"\\]|\\.)*")|('(?:[^']|'')*')):[ \t]*(.*?)[ \t]*$/;
 
@@ -163,15 +174,37 @@ function endOfField(lines, from, empty) {
 export function unterminatedValue(rest) {
   let depth = 0;
   let quote = null;
+  // Whether the next character stands where YAML can open a token: the value's own start, and inside a flow collection
+  // after its `[`, `{`, `,` or `key:`. Anywhere else a quote or a bracket is an ordinary character of a plain scalar --
+  // `Reviewer's notes` and `Review tasks [draft` are plain scalars, and reading their punctuation as syntax refused a
+  // description for an apostrophe and stopped a whole sync for it.
+  let opens = true;
   for (let at = 0; at < rest.length; at += 1) {
     const char = rest[at];
     if (quote) {
       if (char === '\\' && quote === '"') at += 1;
-      else if (char === quote) quote = null;
-    } else if (char === '"' || char === "'") quote = char;
-    else if (char === '#' && (at === 0 || /[ \t]/u.test(rest[at - 1]))) break;
-    else if (char === '[' || char === '{') depth += 1;
-    else if (char === ']' || char === '}') depth = Math.max(0, depth - 1);
+      else if (char === quote) {
+        quote = null;
+        opens = false;
+      }
+      continue;
+    }
+    if (char === ' ' || char === '\t') continue;
+    if (char === '#' && /[ \t]/u.test(rest[at - 1] ?? ' ')) break;
+    if (opens && (char === '&' || char === '!')) {
+      // An anchor or a tag is a property of the node after it, so what follows still opens that node: `&x [a` opens a
+      // collection as surely as `[a` does. This reader resolves neither, and does not need to: it asks where the value
+      // ends, and these say the value has not started yet.
+      while (at + 1 < rest.length && !/[ \t]/u.test(rest[at + 1])) at += 1;
+      continue;
+    }
+    if (opens && (char === '"' || char === "'")) quote = char;
+    else if (opens && (char === '[' || char === '{')) depth += 1;
+    else if (depth > 0 && (char === ']' || char === '}')) {
+      depth -= 1;
+      opens = false;
+    } else if (depth > 0 && (char === ',' || (char === ':' && /^[\s,\]}]?$/u.test(rest[at + 1] ?? '')))) opens = true;
+    else opens = false;
   }
   return quote !== null || depth > 0;
 }
@@ -179,10 +212,13 @@ export function unterminatedValue(rest) {
 // A needed key's value from its own text `rest` and the lines `own` below it: { value } or { problem, at }.
 function valueOf(rest, own) {
   if (rest === '') {
-    // An explicit empty value is refused rather than read as anything: YAML gives the key `null`, which is no list, no
-    // name and no mode, and the checkout exporter's reader hands that `null` on while this one would hand on `''`.
+    // An explicit empty value is **recognised**, and handed on as `''` for acceptDefinition to refuse by name, exactly
+    // as the exporter's reader hands on the `null` YAML gives it. Refusing it here instead made it a problem of this
+    // reader, which is the class that preserves an installed definition rather than retiring it, so clearing a tool
+    // list to `tools:` kept the shell grant the project had just revoked while `tools: ""` revoked it. One spelling
+    // must not preserve what the other retires: both are a source that was read, and both say "no value".
     // `[]` says "no tools at all" in both readers, and leaving the key out says "whatever the host gives me".
-    if (!own.length) return { problem: 'an empty value; write a value, or leave the key out ([] is the empty list)' };
+    if (!own.length) return { value: '' };
     const items = own.map(({ text, index }) => ({ indent: /^[ ]*/.exec(text)[0].length, raw: text.trim(), index }));
     const first = items.find(({ raw }) => !/^-(\s|$)/.test(raw));
     if (first) return { problem: 'a needed key cannot carry a nested map; it takes a scalar or a list of scalars', at: first.index };

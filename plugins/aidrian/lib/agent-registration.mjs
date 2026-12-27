@@ -237,7 +237,9 @@ export function translate({ id, file, text, kept }) {
   if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes`, unread: true };
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
-  const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS });
+  // `spans`: this reader is the one that reads the source's keys, and a mapped key below a value that does not end on
+  // its own line is a line YAML reads as part of that value, not as the field this mapping would grant from.
+  const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS, spans: true });
   // A frontmatter this reader cannot establish says nothing about what the source grants, so the role is refused and
   // its installed definition is left alone (roleOf). Every refusal below it is a verdict on a source that was read.
   if (problem) return { problem, unestablished: true };

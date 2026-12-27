@@ -11,6 +11,7 @@ import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugin
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
+import { declaredServers } from '../scripts/opencode-specialist-source.mjs';
 import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
@@ -247,6 +248,27 @@ test('only a role carrying an MCP rule depends on the project OpenCode config', 
     { action: 'supabase_execute_sql', resource: '*', effect: 'ask' },
   ]);
   assert.doesNotMatch(warnings, /not configured/);
+});
+
+// F6: the comment said the inventory is read once, and the exporter read it once per role -- N roles statting and
+// parsing the same four config files N times. The reader is a parameter because that is the only way to hold the claim:
+// an ESM named import of `node:fs` inside the reader cannot be patched from a test, so counting calls needs a seam.
+// The comparison memoises the same way, through the same reader.
+test('the project inventory is read once per run, not once per role', t => {
+  const { project, dir } = setup(t, 'tools: [Read, mcp__supabase__execute_sql]');
+  for (const id of ['second', 'third']) {
+    writeFileSync(join(dir, `${id}.md`), `---\nname: ${id}\ndescription: Check\ntools: [Read, mcp__supabase__execute_sql]\n---\nInstructions`);
+  }
+  let reads = 0;
+  const read = (root) => { reads += 1; return declaredServers(root); };
+  const { agents } = projectSpecialists(project, ['local', 'second', 'third'], () => {}, read);
+  assert.deepEqual(Object.keys(agents), ['local', 'second', 'third']);
+  assert.equal(reads, 1, 'three roles, one inventory read');
+  // A run whose roles carry no MCP rule reads nothing at all, as before.
+  let none = 0;
+  writeFileSync(join(dir, 'plain.md'), '---\nname: plain\ndescription: Check\ntools: [Read]\n---\nInstructions');
+  projectSpecialists(project, ['plain'], () => {}, (root) => { none += 1; return declaredServers(root); });
+  assert.equal(none, 0);
 });
 
 test('scoped exclusions fail without a snippet', t => {

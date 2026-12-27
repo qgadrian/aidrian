@@ -387,6 +387,26 @@ server offers now or later — a name with no server or no tool, a name OpenCode
 namespace of OpenCode's own tools, and a name whose OpenCode action would be one of OpenCode's own, such as
 `mcp__external__directory` reaching `external_directory`.
 
+**Which of those apply to `disallowedTools`, which is a different question.** Nothing is carried from that list, so the
+refusals that exist to stop a rule widening have nothing to act on there, and an author who writes one is narrowing by
+intent. So a name there is read for its identity and bars rather than refuses:
+
+| In `disallowedTools` | What happens |
+| --- | --- |
+| A plain name, including one whose action is a built-in such as `mcp__external__directory` | Bars that tool. The role is **not** refused — the reserved-action refusal is a `tools` rule only. |
+| A glob in the tool position, `mcp__<server>__*` or `mcp__<server>__execute_*` | Bars that server's tools whose own name starts with the literal part. A grant it covers is dropped and the rest of the role stands; a grant of another server whose flattened action reaches into the barred space is refused, as an exact excluded twin is. |
+| A glob in the server position, a `?`, or a pattern in parentheses | Refused, because which tools it bars cannot be named, so no grant can be checked against it. The reason says that rather than speaking of carrying. |
+
+Everything else — no server, no tool, a name the registry would respell, a server sharing a namespace of OpenCode's own
+— is refused from either list, since an exclusion whose own identity cannot be read bars an unknown set.
+
+The reserved actions are the ones OpenCode 2.6.7 asks under, read from its binary on 2026-12-28: each built-in tool's
+`permission` key, the actions its asserts and rule literals carry, the set its permission renderer switches on, and the
+tool-name-to-action normalizer that makes `generate_image` and `generate_video` actions rather than tool names.
+**Nothing holds that list against a running host.** The probe below reads a rule back, not the host's action set, so a
+built-in added in a later release with an underscore in its action is carried until someone reads the binary again —
+the one gap in this refusal, and the reason the list carries its provenance rather than a claim of completeness.
+
 The action flattens the boundary between server and tool, so two tools of two servers can share one: `mcp__team__docs_read`
 and `mcp__team_docs__read` are both `team_docs_read`, and a rule for either answers for both. Every action holding a `_`
 splits more than one way in the abstract, so what is refused is the ambiguity that is reachable, and the condition is

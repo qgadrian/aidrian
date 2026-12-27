@@ -76,10 +76,16 @@ const MCP = 'mcp__';
 // the set `nativeRoles` reads (plugins/aidrian/opencode/orchestration.mjs).
 //
 // **Actions, not tools.** A host's tools cannot be enumerated and kept current; its permission **actions** can, because
-// the action is what the permission system matches on and every one of them is a literal in the binary. These were read
-// on 2026-12-28 from the installed OpenCode 2.6.7: each built-in tool's own `permission` key, the actions its asserts
-// and rule literals carry, and the set its permission renderer switches on. The namespaced resource tools assert under
-// their own effective names, which is why `opencode_list_mcp_resources` and its three neighbours are here.
+// the action is what the permission system matches on and every one of them is a literal in the binary.
+//
+// **Provenance, once.** Every entry was read on 2026-12-28 from the installed OpenCode 2.6.7 binary, from four places in
+// it: each built-in tool's own `permission` key; the actions its asserts and `{action, resource, effect}` rule literals
+// carry; the set its permission renderer switches on; and the tool-name-to-action normalizer `Sn`, whose branches fold
+// `write`, `patch` and `apply_patch` into `edit`, `task` into `subagent` and `bash` into `shell`, and whose last branch
+// `WRe` maps `experimental_image_generate` to `generate_image` and `experimental_video_generate` to `generate_video` --
+// which is what makes those two actions and not tool names, there being no `image` or `video` assert literal. The
+// namespaced resource tools assert under their own effective names, which is why `opencode_list_mcp_resources` and its
+// three neighbours are here. No claim in this block rests on a different read or a different date.
 //
 // An **exact** match on the derived action is all this needs, and all it may do. The action is the whole of what a rule
 // says, so every split that reaches one of these names reaches it as the same string: `mcp__opencode__list_mcp_events`
@@ -88,19 +94,12 @@ const MCP = 'mcp__';
 // `browser_tools_render_report`, a real MCP identity with no built-in of that name, and took the whole role with it.
 //
 // Only a name holding `_` can collide at all, since a derived action always carries one; the single words are here so a
-// reader sees the set whole, and some of them -- `write`, `patch`, `bash` -- are the pre-normalization spellings the
-// host folds into `edit` and `shell` rather than actions in their own right. They are inert either way.
+// reader sees the set whole, and some of them -- `write`, `patch`, `bash` -- are the pre-normalization spellings named
+// above rather than actions in their own right. They are inert either way.
 //
-// `generate_image` and `generate_video` **are** permission actions, confirmed on 2026-12-28 in the same binary: the
-// tool-name-to-action normalizer (`Sn`, whose other branches fold `write`, `patch` and `apply_patch` into `edit`, `task`
-// into `subagent` and `bash` into `shell`) ends in a branch (`WRe`) mapping `experimental_image_generate` to
-// `generate_image` and `experimental_video_generate` to `generate_video`, and its result is the `action` of the
-// `{action, resource, effect}` rules built right there. There is no `image` or `video` assert literal. An earlier
-// comment here had this backwards -- it called the two unconfirmed tool names kept as a harmless superset -- which
-// would have invited a later reader to delete two correct entries.
-//
-// The gap stays the one already accepted: a built-in added in a later release, with an underscore in its action, is
-// carried until this list catches up.
+// **The gap, which no test closes.** Nothing here holds this list against the host: the probe reads a rule back, not
+// the host's action set, and a built-in added in a later release with an underscore in its action is carried until
+// someone reads the binary again. Both guides say so too, so a reader meets it outside this file.
 export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'glob', 'grep', 'shell', 'subagent',
   'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'bash', 'codemode', 'image', 'video', 'list',
   'lsp', 'execute', 'fetch', 'external_directory', 'artifact_publish', 'doom_loop', 'machine_forward',
@@ -177,6 +176,45 @@ export function mcpAction(tool) {
 // string for both.
 const identity = ({ server, name }) => `${server}\u0000${name}`;
 
+// What an entry of `disallowedTools` means, which is not what the same text means in `tools`: nothing is carried from
+// an exclusion, so the refusals that exist to keep a rule from widening have nothing to act on there.
+//   - a plain name is that one tool's identity, as in `tools` (mcpAction);
+//   - a glob in the **tool** position -- `mcp__supabase__*`, `mcp__supabase__execute_*` -- is a project locking a role
+//     out of a server or a family of its tools, the safest declaration there is, and the one this reader refused. It
+//     now bars every tool of that server whose own name starts with the literal part, which is the pattern's own
+//     meaning and narrows nothing further: a grant it covers is dropped, and a grant whose flattened action reaches
+//     into the barred space is refused by the collision check, as an exact exclusion's is.
+//   - a glob in the **server** position, a `?`, or a pattern in parentheses still throws, with a reason true of an
+//     exclusion: which tools it bars cannot be named, so no grant can be checked against it.
+// Returns { kind: 'exact', ...identity } or { kind: 'pattern', server, prefix }, or null for no MCP name at all.
+export function mcpExclusion(tool) {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  if (!/[*?()]/u.test(tool)) {
+    const parsed = mcpAction(tool);
+    return parsed && { kind: 'exact', ...parsed };
+  }
+  const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
+  if (/[()]/u.test(tool)) refuse('an MCP exclusion carries no pattern in parentheses; this reader cannot say which tools it bars, so it can check no grant against it');
+  const match = /^mcp__([A-Za-z0-9_-]+)__([A-Za-z0-9_-]*)\*$/u.exec(tool);
+  if (!match) refuse('an MCP exclusion bars a server\'s tools as mcp__<server>__<prefix>*; with a glob or a `?` anywhere else, this reader cannot say which tools it bars, so it can check no grant against it');
+  const [, server, prefix] = match;
+  // The server must be a server this mapping could name, by the same identity rule a grant is held to: an exclusion
+  // whose server cannot be told from another's bars an unknown set.
+  if (standardToolName(`${server}_x`, { name: 'x', namespace: server }) !== `${MCP}${server}__x`) {
+    refuse('OpenCode gives this server no namespace this exclusion could be told apart by, so which tools it bars is unknown');
+  }
+  return { kind: 'pattern', server, prefix, tool };
+}
+
+// Whether an exclusion pattern bars this tool, by the pattern's own meaning: the same server, and a tool name starting
+// with the literal part before the `*`. Compared as an identity, never as a flattened name.
+const barsTool = ({ server, prefix }, mcp) => mcp.server === server && mcp.name.startsWith(prefix);
+
+// Whether an exclusion pattern bars an action, which is wider than the tools it names and deliberately so: a grant of
+// another server whose flattened action reaches into `<server>_<prefix>...` answers for tools this source excluded, so
+// it is refused for the same reason an exact excluded twin refuses it.
+const barsAction = ({ server, prefix }, action) => action.startsWith(`${server}_${prefix}`);
+
 // The MCP servers a caller knows the project declares: namespace to the config keys that declare it, read from a Map,
 // from a plain set of namespaces, or from a function returning either, which is called only where a carried MCP rule
 // needs the answer. A role granting no MCP tool therefore depends on no config beyond the one its own reader already
@@ -229,14 +267,18 @@ const declaredServers = (value) => {
 // nothing in this plugin reads one: that list comes from the running server, which only the host connects to. So the
 // case needs no second server and no unread config layer, and no check here can detect it
 // (docs/providers/opencode.md#export-project-roles records it with the rest of the residual).
-function ambiguousAction(action, grants, barred, declared, granted) {
-  // Every grant of this action names the refusal, sorted: one rule is refused, the source may have asked for it under
-  // more than one name, and naming the first by source order would make the wording of a refused role depend on the
-  // order its source listed the pair in -- the same order dependence the verdict itself must not have.
-  const named = grants.map((grant) => shownRule(grant.tool)).sort().join(', ');
+// `namedRule` is the caller's own naming of the grants behind this action -- every one of them, sorted -- passed in
+// rather than rebuilt here, so the two cannot drift. Nothing in this function derives a value it then reads.
+function ambiguousAction(action, grants, namedRule, { barred, patterns, declared, granted }) {
   const excluded = barred.get(action);
   if (excluded !== undefined) {
-    return `${named}: OpenCode would read its rule as the action "${action}", which names ${shownRule(excluded)} as well, a tool this source excludes`;
+    return `${namedRule}: OpenCode would read its rule as the action "${action}", which names ${shownRule(excluded)} as well, a tool this source excludes`;
+  }
+  // A pattern exclusion bars an action space, so a grant of another server reaching into it answers for tools this
+  // source excluded, exactly as an exact twin does.
+  const pattern = patterns.find((each) => barsAction(each, action));
+  if (pattern !== undefined) {
+    return `${namedRule}: OpenCode would read its rule as the action "${action}", which reaches the tools ${shownRule(pattern.tool)} bars on ${shownValue(pattern.server)}`;
   }
   const claimants = new Set(grants.map((grant) => grant.server));
   for (const name of declared.keys()) {
@@ -246,13 +288,13 @@ function ambiguousAction(action, grants, barred, declared, granted) {
   for (const name of [...claimants].sort()) {
     const keys = declared.get(name) ?? [];
     if (keys.length > 1) {
-      return `${named}: this project declares the MCP server ${shownValue(name)} under ${keys.length} config keys (${keys.map(shownValue).join(', ')}), so which server's tool its rule reaches is unknown`;
+      return `${namedRule}: this project declares the MCP server ${shownValue(name)} under ${keys.length} config keys (${keys.map(shownValue).join(', ')}), so which server's tool its rule reaches is unknown`;
     }
     // A claimant whose own tool the action would name, unless the source granted that very tool: one rule for two tools
     // the source itself granted reaches nothing it did not name, and is no widening. A claimant the project does not
     // declare at all is reached by nothing here, so only a grant's own server arrives undeclared, and that is granted.
     if (!granted.has(identity({ server: name, name: action.slice(name.length + 1) }))) {
-      return `${named}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(name)} as well, an MCP server this project declares`;
+      return `${namedRule}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(name)} as well, an MCP server this project declares`;
     }
   }
   return null;
@@ -265,7 +307,10 @@ function ambiguousAction(action, grants, barred, declared, granted) {
 // rather than a wildcard it does not: the built-in reader hands such a field over as `''` and YAML as `null`, and `[]`
 // is how a definition says "no tools at all".
 // An absent `tools` is the caller's own question, not this one's.
-export function toolList(value) {
+// `parse` reads an MCP name by the meaning its list gives it: `mcpAction` for `tools`, where a name is a rule to be
+// written, and `mcpExclusion` for `disallowedTools`, where it is a bar on what may be written and a glob in the tool
+// position is a project's safest declaration rather than a rule that would widen.
+export function toolList(value, parse = mcpAction) {
   if (value === null || (typeof value === 'string' && value.trim() === '')) {
     throw new Error('Expected a list of tools; write a value, or leave the key out ([] is the empty list).');
   }
@@ -275,7 +320,7 @@ export function toolList(value) {
   }
   for (const item of list) {
     if (item.startsWith(MCP)) {
-      mcpAction(item);
+      parse(item);
       continue;
     }
     if (!/^[\w-]+$/.test(item)) throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
@@ -326,11 +371,26 @@ export function declaredSkills(skills, id, resolve) {
 // project has not declared, and whether a rule whose flattened action a second tool could claim stands at all, which is
 // one condition and is stated in full at `ambiguousAction`. It is read once, and only where a carried MCP rule needs it.
 export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcpServers = new Set() }) {
-  const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
+  const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools, mcpExclusion);
   const warnings = [];
   if (tools === undefined) warnings.push('inherited tools narrowed to local discovery');
   const requested = toolList(tools === undefined ? ['Read', 'Glob', 'Grep'] : tools);
-  const selected = new Set(requested.filter(tool => !excluded.includes(tool)));
+  // Every MCP tool the source excludes, by the action OpenCode would ask it under for an exact name, and as a bar on a
+  // server's tools for a pattern: what a grant of another tool must not answer for (ambiguousAction).
+  const barred = new Map();
+  const patterns = [];
+  for (const tool of excluded) {
+    const mcp = mcpExclusion(tool);
+    if (mcp?.kind === 'exact') barred.set(mcp.action, tool);
+    if (mcp?.kind === 'pattern') patterns.push(mcp);
+  }
+  // A grant an exclusion names is dropped, by its exact text as before and by a pattern's own meaning: a project that
+  // locks a role out of a server keeps the role and loses those tools, which is what it asked for.
+  const selected = new Set(requested.filter((tool) => {
+    if (excluded.includes(tool)) return false;
+    const mcp = mcpAction(tool);
+    return !(mcp && patterns.some((pattern) => barsTool(pattern, mcp)));
+  }));
   const writable = selected.has('Write') && selected.has('Edit');
   const permitted = new Set();
   const unmapped = [];
@@ -341,13 +401,6 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
   const carried = new Map();
   const granted = new Set();
   const named = new Set();
-  // Every MCP tool the source excludes, by the action OpenCode would ask it under: what a grant of another tool must
-  // not answer for (ambiguousAction).
-  const barred = new Map();
-  for (const tool of excluded) {
-    const mcp = mcpAction(tool);
-    if (mcp) barred.set(mcp.action, tool);
-  }
   for (const tool of selected) {
     // An MCP tool carries as the rule for that one tool, which is why it is no longer named as lost: its action is the
     // host's own name for it and its resource stays `*`, so it joins the actions below rather than forming a rule of
@@ -373,10 +426,13 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
   // and for the warning about the one thing a definition cannot declare.
   const declared = carried.size ? declaredServers(mcpServers) : new Map();
   for (const [action, grants] of carried) {
-    const named = grants.map((grant) => shownRule(grant.tool)).sort().join(', ');
+    // Every grant of this action names a refusal about it, sorted: one rule is refused, the source may have asked for
+    // it under more than one name, and naming the first by source order would make the wording of a refused role depend
+    // on the order its source listed the pair in -- the same order dependence the verdict itself must not have.
+    const namedRule = grants.map((grant) => shownRule(grant.tool)).sort().join(', ');
     const reserved = reservedAction(action);
-    if (reserved) throw new RuleRefusal(`${named}: ${reserved}`);
-    const ambiguous = ambiguousAction(action, grants, barred, declared, granted);
+    if (reserved) throw new RuleRefusal(`${namedRule}: ${reserved}`);
+    const ambiguous = ambiguousAction(action, grants, namedRule, { barred, patterns, declared, granted });
     if (ambiguous) throw new RuleRefusal(ambiguous);
     permitted.add(action);
   }
@@ -522,12 +578,19 @@ export function acceptDefinition({ fields = {}, ignored = [], body, id }) {
 // catches a native entry wider than its source (scripts/opencode-specialist-comparison.mjs) must hold the source to the
 // very rule the generated role is written from. Reading it again is how the two drifted, with `shell` and `subagent`
 // granted here for a source whose own tools never carried them. An MCP tool's rule is granted under the host's own
-// action name for it, like any other, so the gate sees those too; the permission table does not depend on which servers
-// the project configures, so none is passed in here.
-export function capabilitiesOf(meta) {
+// action name for it, like any other, so the gate sees those too.
+//
+// `mcpServers` is the project's declared inventory, and it is **not** optional in spirit: the table does depend on it,
+// since `ambiguousAction` refuses a second declared claimant rather than returning a table at all. A caller that read
+// an inventory for the export and then called this without it would compute the gate's input under a different
+// inventory than the export used -- the one-path-fixed-and-not-the-others shape this feature has hit repeatedly -- so
+// the comparison passes the same Map it read once for the run (scripts/opencode-specialist-comparison.mjs). Omitting it
+// is strictly more permissive and refuses nothing extra, which is why nothing breaks today where the exporter's own
+// refusal runs first.
+export function capabilitiesOf(meta, mcpServers = new Set()) {
   const requested = toolList(meta.tools);
-  const excluded = toolList(meta.disallowedTools ?? []);
-  const { permissions } = permissionsFor({ tools: requested, disallowedTools: excluded });
+  const excluded = toolList(meta.disallowedTools ?? [], mcpExclusion);
+  const { permissions } = permissionsFor({ tools: requested, disallowedTools: excluded, mcpServers });
   const granted = new Set(permissions.filter((rule) => rule.effect === 'ask' && rule.resource === '*').map((rule) => rule.action));
   return { requested, excluded, granted };
 }

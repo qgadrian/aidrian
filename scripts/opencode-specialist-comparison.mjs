@@ -4,7 +4,7 @@ import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { MISSING_SERVER, RuleRefusal, WIDENED_SKILLS, shownLine } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
-import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
+import { capabilities, declaredServers, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -56,8 +56,8 @@ function ownSource(system, project, file) {
   return Boolean(match) && resolve(project, match[1]) === file;
 }
 
-function compare(folder, agents, catalog, id) {
-  const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id);
+function compare(folder, agents, catalog, id, servers) {
+  const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id, servers);
   const notCarried = ignored.filter(key => cosmetic.includes(key));
   const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
   // The skills a declared list widens the source's own tools by: a fact about the mapping, as `not mapped:` is, and so
@@ -72,7 +72,9 @@ function compare(folder, agents, catalog, id) {
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
     !message.startsWith(WIDENED_SKILLS) && !message.startsWith(MISSING_SERVER) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
-  const { requested, excluded, granted } = capabilities(meta);
+  // The same inventory the export was judged under: the table depends on it (capabilitiesOf), so reading it twice --
+  // or here not at all -- would compute this gate's input under one inventory and the export under another.
+  const { requested, excluded, granted } = capabilities(meta, servers());
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
       new Set([...requested, ...excluded]).size !== requested.length + excluded.length) return 'invalid source or conflicting declarations';
   if ([...folder.files].filter(name => name.toLowerCase() === `${id}.md`).length !== 1) return 'ambiguous source';
@@ -123,10 +125,14 @@ function main(project, ...ids) {
   } catch {
     return `${ids.join(', ')}: check source directory, catalog and unlinked strict opencode.json (no duplicate keys)`;
   }
+  // Read once for the run, like the exporter's own: every role is judged against one inventory, and the four config
+  // files are statted and parsed once rather than once per role.
+  let read;
+  const servers = () => (read ??= declaredServers(folder.project));
   const reports = [];
   for (const id of ids) {
     try {
-      const report = compare(folder, agents, catalog, id);
+      const report = compare(folder, agents, catalog, id, servers);
       if (typeof report === 'string') return `${id}: ${report}`;
       reports.push(report);
     } catch (error) {

@@ -12,7 +12,7 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
   acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -186,7 +186,17 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
     assert.throws(() => mcpAction(tool), expected, tool);
     assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
     assert.throws(() => toolList(['Read', tool]), expected, `${tool} beside a plain tool`);
-    assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }), expected, `${tool} in disallowedTools`);
+    // F1: `disallowedTools` refuses the shapes whose barred set cannot be named, by a reason true of an exclusion --
+    // nothing is carried from that list, so no reason there may speak of carrying. A glob in the **tool** position is
+    // not among them: it is a project locking a role out of a server, and it bars rather than refuses (below).
+    const barsAServer = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]*\*$/u.test(tool);
+    if (barsAServer) {
+      assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: [tool] }).permissions), ['read:*'], `${tool} in disallowedTools`);
+    } else {
+      assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }),
+        /cannot say which tools it bars|an MCP rule names a server and a tool|no name this rule could be told apart by|one of OpenCode's own/u,
+        `${tool} in disallowedTools`);
+    }
     const named = shownRule(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     assert.throws(() => mcpAction(tool), new RegExp(`^Error: ${named}:`, 'u'), `${tool} is named in its own refusal`);
   }
@@ -305,7 +315,9 @@ test('a refused rule is named without its parenthesised value', () => {
   assert.equal(shownRule(scoped), '"mcp__files__read(...)"');
   for (const where of [{ tools: ['Read', scoped] }, { tools: ['Read'], disallowedTools: [scoped] }]) {
     assert.throws(() => permissionsFor(where), (error) => {
-      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses/u);
+      // The reason differs by list -- a grant's speaks of carrying, an exclusion's of what it bars -- and the redaction
+      // does not: both name the rule through `shownRule`, and neither prints the value.
+      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)": an MCP (rule|exclusion) carries no pattern in parentheses/u);
       assert.doesNotMatch(error.message, /private|customer/u, 'the scope is not printed');
       return true;
     }, JSON.stringify(where));
@@ -429,10 +441,37 @@ test('a reserved or excluded MCP name in disallowedTools refuses nothing', () =>
   // The exclusion's identity still reaches the collision checks: a grant whose action it shares is refused by it.
   assert.throws(() => permissionsFor({ tools: ['Read', 'mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__read'] }),
     /which names "?mcp__team_docs__read"? as well, a tool this source excludes/u);
-  // And a malformed name in either list is still refused by its own shape, wherever it stands.
-  for (const list of ['tools', 'disallowedTools']) {
-    assert.throws(() => permissionsFor({ tools: ['Read'], [list]: ['mcp__supabase__*'] }), /a glob would carry every tool/u, list);
+  // A shape whose barred set cannot be named is still refused from either list, by each list's own reason.
+  for (const [list, expected] of [['tools', /a glob would carry every tool/u], ['disallowedTools', /cannot say which tools it bars/u]]) {
+    assert.throws(() => permissionsFor({ tools: ['Read'], [list]: ['mcp__*__read'] }), expected, list);
   }
+});
+
+// F1: a glob in the tool position of `disallowedTools` is a project locking a role out of a server -- the safest
+// declaration a source can make -- and this reader refused the role for it, retiring the definition an earlier sync had
+// written, with a reason about carrying that nothing in that list does. It bars instead, by the pattern's own meaning.
+test('a glob in disallowedTools bars the server it names instead of refusing the role', () => {
+  const servers = new Set(['supabase', 'team']);
+  // Server-wide: the role keeps everything else and loses that server's tools.
+  const wide = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql', 'mcp__team__docs_read'], disallowedTools: ['mcp__supabase__*'], mcpServers: servers });
+  assert.deepEqual(asked(wide.permissions), ['read:*', 'team_docs_read:*']);
+  assert.deepEqual(wide.warnings, []);
+  assert.equal(deniedFirstAsks(wide.permissions), true);
+  // A prefix bars that family and nothing beyond it, so no grant is silently narrowed away.
+  const family = permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__supabase__read_rows'], disallowedTools: ['mcp__supabase__execute_*'], mcpServers: servers });
+  assert.deepEqual(asked(family.permissions), ['supabase_read_rows:*']);
+  // A grant of another server whose flattened action reaches into the barred space is refused, as an exact twin is.
+  assert.throws(() => permissionsFor({ tools: ['mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__*'], mcpServers: new Set(['team', 'team_docs']) }),
+    /which reaches the tools "?mcp__team_docs__\*"? bars on "?team_docs"?/u);
+  // Barring a server the source never granted changes nothing, and barring every tool of a granted server leaves the
+  // role with its other grants rather than no role at all.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: ['mcp__supabase__*'] }).permissions), ['read:*']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__*'] }).permissions), ['read:*']);
+  // The exclusion's own identity is still read: a server it cannot name bars an unknown set, so it is refused.
+  assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: ['mcp__opencode__*'] }), /no namespace this exclusion could be told apart by/u);
+  assert.deepEqual(mcpExclusion('mcp__supabase__execute_*'), { kind: 'pattern', server: 'supabase', prefix: 'execute_', tool: 'mcp__supabase__execute_*' });
+  assert.equal(mcpExclusion('mcp__supabase__execute_sql').kind, 'exact');
+  assert.equal(mcpExclusion('Read'), null);
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.
@@ -555,7 +594,10 @@ const FIXTURES = [
   { title: 'an MCP rule with a pattern in parentheses', lines: ['tools: [Read, "mcp__supabase__execute_sql(select *)"]'] },
   { title: 'an MCP rule with no server', lines: ['tools: [Read, mcp__]'] },
   { title: 'an MCP rule whose action is one of OpenCode\'s own', lines: ['tools: [Read, mcp__external__directory]'] },
-  { title: 'an MCP rule excluded by a glob', lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
+  { title: 'an MCP grant excluded by a server-wide glob', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
+  { title: 'an MCP grant excluded by a tool-prefix glob', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__execute_*]'] },
+  { title: 'an exclusion whose server position holds a glob', lines: ['tools: [Read]', 'disallowedTools: [mcp__*__execute_sql]'] },
+  { title: 'an exclusion with a pattern in parentheses', lines: ['tools: [Read]', 'disallowedTools: ["mcp__files__read(/x)"]'] },
   { title: 'an MCP rule whose action names a tool the same source excludes', lines: ['tools: [Read, mcp__team__docs_read]', 'disallowedTools: [mcp__team_docs__read]'] },
   { title: 'two MCP tools of two servers sharing one action, both granted', accepted: true, lines: ['tools: [mcp__team__docs_read, mcp__team_docs__read]'] },
   { title: 'an MCP tool whose own name starts with an underscore', accepted: true, lines: ['tools: [Read, mcp__team___read]'] },

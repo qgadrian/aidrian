@@ -387,8 +387,9 @@ no `mcpServers` of its own, so the rule reaches a tool only where that server is
 and a role whose source names a server this project does not declare says so, naming the server and
 `aidrian mcp sync --opencode`. A server is matched by the namespace OpenCode gives it, so one configured as `team.docs`
 is the `team_docs` a rule names. A project that declares the server gets no warning for that tool at all. A rule this
-mapping cannot carry exactly refuses that role by name: a pattern in parentheses, a glob in any position, a name with no
-server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`,
+mapping cannot carry exactly refuses that role by name — **in `tools`**: a pattern in parentheses, a glob in any
+position, a name with no server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as
+`mcp__external__directory`,
 and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool:
 `mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`. That last one is one condition rather than a
 list of cases, and it is the same condition the provider guide states:
@@ -398,6 +399,19 @@ list of cases, and it is the same condition the provider guide states:
 > of — is declared under **two config keys**, such as `team.docs` beside `team docs`, or where a declared claimant's own
 > identity is **not granted**. Where the source grants every identity sharing the action and neither of the other two
 > holds, the one rule they share carries, since it then reaches nothing the source did not name.
+
+In `disallowedTools` those refusals do not apply, because nothing is carried from that list and an author writing one is
+narrowing by intent. A plain name there bars that tool, a built-in action among them, and refuses nothing. A glob in the
+tool position — `mcp__supabase__*`, or `mcp__supabase__execute_*` — bars that server's tools whose own name starts with
+the literal part: a grant it covers is dropped and the rest of the role stands, and a grant of another server whose
+flattened action reaches into the barred space is refused as an exact excluded twin is. Only a shape whose barred set
+cannot be named is refused there — a glob in the server position, a `?`, a pattern in parentheses, or a server this
+mapping cannot tell from another's — and the reason says that rather than speaking of carrying
+([Export project roles](providers/opencode.md#export-project-roles) tabulates both lists).
+
+The reserved actions are the ones OpenCode 2.6.7 asks under, read from its binary, and nothing holds that list against a
+running host: a built-in added in a later release, with an underscore in its action, is carried until someone reads the
+binary again.
 
 A server only a user or global OpenCode config declares is
 invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never

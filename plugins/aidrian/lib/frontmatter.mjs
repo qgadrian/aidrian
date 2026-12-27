@@ -142,14 +142,42 @@ const unframed = (text) => (OPENING_FENCE.test(text) ? 'line 1: its frontmatter 
 // Every spelling YAML reads as no value at all, once a comment is off the line.
 const NOTHING = /^(?:~|null|Null|NULL|""|'')$/u;
 
-// `raw` with the comment that ends it taken off, which is no part of the value YAML reads: after a closing quote, or
-// at the first "#" that follows a space in a plain scalar. A "#" inside quotes is a character of the scalar.
+// `raw` with the comment that ends it taken off, which is no part of the value YAML reads: after a closing quote, after
+// the items of a flow collection, or at the first "#" that follows a space in a plain scalar.
 function withoutComment(raw) {
   if (/^["']/u.test(raw)) {
     const quoted = (raw[0] === '"' ? /^"(?:[^"\\]|\\.)*"/u : /^'(?:[^']|'')*'/u).exec(raw);
     return quoted && /^[ \t]+#/u.test(raw.slice(quoted[0].length)) ? quoted[0] : raw;
   }
+  if (/^[[{]/u.test(raw)) return withoutFlowComment(raw);
+  // In a plain scalar a quote is an ordinary character, so only the space before a "#" decides: `Reviewer's notes # a
+  // note` loses its comment and keeps its apostrophe.
   return raw.replace(/(?:^|[ \t])#.*$/u, '').trimEnd();
+}
+
+// A flow collection's own comment, found past the items' quotes: `["Read #1", "Grep"]` keeps the hash its first item
+// holds, and `[Read] # a note` loses the one after it. Stripping at the first spaced "#" without reading the quotes cut
+// the collection in half and refused `tools` the host reads whole -- a false refusal on the half of this reader that
+// the mapping depends on. A quote opens an item only where an item may start.
+function withoutFlowComment(raw) {
+  let quote = null;
+  let opens = true;
+  for (let at = 0; at < raw.length; at += 1) {
+    const char = raw[at];
+    if (quote) {
+      if (char === '\\' && quote === '"') at += 1;
+      else if (char === quote) {
+        quote = null;
+        opens = false;
+      }
+      continue;
+    }
+    if (char === ' ' || char === '\t') continue;
+    if (char === '#' && /[ \t]/u.test(raw[at - 1] ?? ' ')) return raw.slice(0, at).trimEnd();
+    if (opens && (char === '"' || char === "'")) quote = char;
+    else opens = '[{,:'.includes(char);
+  }
+  return raw;
 }
 
 // A top-level `key: value` line, with the key bare, double-quoted, or single-quoted, as YAML accepts all three.

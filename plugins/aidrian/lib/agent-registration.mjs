@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { blockingSegment, stat } from './checkout-writes.mjs';
-import { definitionFields, frontmatterBlock, frontmatterBody } from './frontmatter.mjs';
+import { definitionFields, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
@@ -165,7 +165,9 @@ const claimedTwice = (entry, configured) => ({
 // What a definition kept under its own stem reads as, with the read that failed named: the one wording every surface
 // uses for it (docs/project-folder.md).
 const keptUnread = (entry) => `kept, not regenerated: ${entry.file}${unreadNote(entry)}`;
-const unreadNote = (entry) => (entry.unread ? `; its frontmatter could not be read (${entry.unread})` : '');
+// A file whose frontmatter could not be read carries no fields here, and its role is its own file name: the line says
+// so, since there is nothing for a project to resolve, only a file it may want to fix.
+const unreadNote = (entry) => (entry.unread ? `; its frontmatter could not be read (${entry.unread}), so it carries no fields here and its role is its file name` : '');
 
 // A role as a reader that asked by name receives it: the render is what the projection and the drift needed, and no
 // line of either command prints it, so neither it nor the text of the file it would replace is handed on.
@@ -331,7 +333,7 @@ function discover(root) {
       if (read?.over) return { problem: overBudget(file, `more bytes than the ${SCAN_BUDGET.bytes}-byte scan leaves`) };
       if (!read) return { problem: `${file}: cannot be read, so which role it defines is unknown` };
       left -= read.bytes;
-      const claim = claimedId(read.text, file.replace(/\.md$/u, '').slice(folder.length + 1), file);
+      const claim = claimedId(read.text, file.replace(/\.md$/u, '').slice(folder.length + 1));
       if (claim.problem) return { problem: claim.problem };
       const taken = byId.get(claim.id);
       if (taken) return { problem: `${taken.file} and ${file} both define the role ${shownValue(claim.id)}; keep one, then run again` };
@@ -357,48 +359,25 @@ function discover(root) {
 // wide, and a projection that credited that on removal would free bytes the file never took.
 const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, definitionBytes(normal)) : read.bytes);
 
-// The ID the host gives a definition: its path stem below the folder, unless a string `name` in its frontmatter
-// overrides it, which an `id` is read as too. A frontmatter this reader cannot read whole stops the run: which ID the
-// file claims is then unknown, and a definition claiming another role's ID makes discovery ambiguous for every role.
-// It is read with the same reader as a source, so a quoted `"name"` key, which YAML and the host both read as `name`,
-// claims its role here too rather than falling back to the file name.
-function claimedId(text, stem, file) {
+// **A definition's role is its file name.** Discovery keys every definition by its path stem below the folder, and
+// reads no frontmatter to decide it, so nothing about a role's identity depends on reading YAML this plugin reads by
+// hand. Everything else the sync needs of a file already asked no YAML either: ownership is the marker on its first
+// line, drift is a byte comparison against the render, its size is measured, and a permission table this reader cannot
+// read back counts as wider (carriedPermissions).
+// The host takes a role's ID from a string `name` in the frontmatter when there is one, so a definition whose `name`
+// differs from its stem is one the host gives another ID than this does. `ambiguousDefinition` catches that where the
+// frontmatter can be read, and nothing catches it where it cannot -- the residual stated in docs/project-folder.md,
+// which was reachable before this as well: the guard that stood here could not see `"na\x6de":` or an explicit
+// `? name`, both of which a real parser resolves to a `name` key, so it never covered the case it was written for.
+// What it did cover was a false alarm on every other unreadable file, which stopped a project's entire sync.
+function claimedId(text, stem) {
   const { fields, problem } = definitionFields(text, { needed: IDENTITY, spans: true });
-  // A frontmatter this reader cannot read leaves the file's claim unknown **only if the file could carry a `name` at
-  // all**. The host takes a role's ID from that field when it holds a string and from the path stem otherwise, so a
-  // file with no `name` key anywhere claims its stem whatever else this reader could not read, and everything the sync
-  // needs of such a file is framing-free: its ID is the stem, its ownership is the marker on its first frontmatter
-  // line, its drift is a byte comparison against the render, its size is measured, and a permission table this reader
-  // cannot read back already counts as wider (carriedPermissions). So it is read like any other definition.
-  // Where a `name` key could be there, the claim really is unknown: such a file may claim any role, and nothing
-  // downstream would catch it. `linkSync` refuses a second file at one **path**, not a second claim on one **role** --
-  // a file secretly claiming `local-reviewer` leaves `.opencode/agents/local-reviewer.md` free, so the write succeeds
-  // and the project ends with two definitions for one role, with nothing refusing and nothing saying so. That is the
-  // case the whole-run stop is for, and the only one it is for.
-  if (problem) {
-    // Asked of the frontmatter where this reader knows where the frontmatter is, and of the whole file where it does
-    // not. A prompt is no place a role's ID can be set, so a `name: example` inside a YAML snippet in one said nothing
-    // about the role and stopped every sync in the project all the same. Where the block has no closing fence the
-    // frame is exactly what could not be established, so there the whole file stays the conservative answer.
-    if (nameKey(frontmatterBlock(text) ?? text)) {
-      return { problem: `${file}: ${problem}, and a \`name\` key could stand in it, so which role it defines is unknown; put its value on one line, then run again` };
-    }
-    return { id: stem, stem, claimed: null, unread: problem };
-  }
-  for (const key of IDENTITY) {
-    const value = fields[key];
-    if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };
-    if (key === 'name' && value !== undefined) return { problem: `${file}: its \`name\` is no plain string, so which role it defines is unknown` };
-  }
-  return { id: stem, stem, claimed: null };
+  // The read that failed is carried, never a refusal: a file this reader cannot read claims its stem like any other.
+  if (problem) return { id: stem, stem, claimed: null, unread: problem };
+  // `claimed` is read for one purpose only, the cross-check below (ambiguousDefinition), and never as the role's ID.
+  const claimed = IDENTITY.map((key) => fields[key]).find((value) => typeof value === 'string' && value !== '') ?? null;
+  return { id: stem, stem, claimed };
 }
-
-// Whether a `name` key could stand anywhere in the frontmatter it is given: the question a file this reader could not
-// read is held to, and the one it has to err generously on. A key spelled bare or quoted, at the start of a line or
-// inside a flow mapping, counts, and so does the word in a value or a comment, since a reader that could not frame the
-// block cannot say which it is. Over-counting costs the run a stop it could have done without; under-counting would
-// let a file claim another role's ID with nothing to catch it.
-const nameKey = (text) => /(?:^|[\s[{,])(?:name|"name"|'name'|id|"id"|'id')[ \t]*:/mu.test(String(text));
 
 // Whether any definition claims an ID that is not its own file name, which makes discovery ambiguous for every role:
 // the one line that stops the run, or null.

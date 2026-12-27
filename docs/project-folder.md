@@ -347,30 +347,39 @@ definition with a config entry and no source is reported the same way.
 Only a generated definition at this command's own target is ever retired. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
-A definition already there whose frontmatter this reader cannot read **claims its own file name**, like any other, and
-is kept and reported with the reading that failed, wherever it stands: with a source of the same ID, with a config entry
-claiming it, and with neither, where it is the only thing the run has to say. The host takes a role's ID from a frontmatter `name` when it holds a
-string and from the path stem otherwise, so a file with no `name` key claims its stem whatever else could not be read,
-and everything the sync needs of such a file is settled without reading its fields: its ID, the ownership marker on its
-first line, a byte comparison against the render for drift, and its measured size.
-**Where a `name` key could stand in its frontmatter, the whole run stops**, naming the file and the line, because that file
-may claim any role and nothing downstream would catch it: a second definition for one role is a collision on the role,
-not on a path, so the write of the other one succeeds and leaves two definitions the host chooses between. The line
-ends with what clears it — put the value on one line. The frontmatter is where a role's ID is set, so that is where the
-question is asked: a `name:` in a prompt, in a YAML example say, claims nothing. Where the block has no closing fence
-there is no frontmatter to ask, and the whole file is searched instead, since the frame is what could not be read.
+**A definition's role is its file name.** Discovery keys every definition in those folders by its path stem and reads
+no frontmatter to decide it, so a definition this reader cannot read claims its stem like any other, stops nothing, and
+is kept and reported with the reading that failed — with a source of the same ID, with a config entry claiming it, and
+with neither, where it is the only thing the run has to say. Everything else the sync needs of such a file is settled
+without reading its fields: the ownership marker on its first line, a byte comparison against the render for drift, and
+its measured size.
 
-A source is asked the same question, and refused by itself for it, because the sync reads the source's own keys and
+**The residual that makes explicit.** OpenCode takes a role's ID from a frontmatter `name` where it holds a string, so
+a definition whose `name` differs from its file name is one the host gives another ID than this does, and the sync can
+then write a second definition for that role: the two collide on the **role**, not on a path, so no write refuses and
+the host chooses between them. Keep a definition's file name and its `name` equal. Where the frontmatter can be read,
+that mismatch stops the run (above); where it cannot, nothing catches it. This was reachable before this rule as well:
+the guard that stood here searched for a `name` key by hand and could not see `"na\x6de":` or an explicit `? name`,
+both of which a real parser resolves to a `name` key, so it never covered the case it was written for — while it did
+stop a project's entire sync for every other file this reader could not read.
+
+A source is asked a narrower question, and refused by itself for it, because the sync reads the source's own keys and
 those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so
-granting from it would grant from a file no loader loads. The question is asked of the key's whole span, its own line
-and the lines below it, since a collection can open on either.
-Where a value ends is all that is asked, of either file. Whether it is YAML the host loads is the host's own answer, a
-value this reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain
-scalar is no syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their
-line like any other value.
-A frontmatter block opened by `---` and never closed is a file this reader could not frame, and is refused by the rules
-above; a block opened and closed with nothing between the fences is a definition with no fields, which is read and
-judged like any other.
+granting from it would grant from a source no host can load. **That is what the span rule does, and all it does** — it
+is no claim that this reader and YAML agree about what a field is, and it keeps nothing else safe. The question is
+asked of the key's whole span, its own line and the lines below it, since a collection can open on either, and a source
+refused for it keeps the definition an earlier sync generated, so it costs one role until the source is fixed.
+Where a value ends is all that is asked. Whether it is YAML the host loads is the host's own answer, a value this
+reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain scalar is no
+syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their line like any
+other value.
+A frontmatter block opened by `---` and never closed is a file this reader could not frame; a block opened and closed
+with nothing between the fences is a definition with no fields, which is read and judged like any other.
+
+**A source need not be YAML at all**, which follows from the same rule: no host loads a source, so a definition whose
+frontmatter a loader would reject — a flow collection closed by the other kind of bracket, say — can still be read here
+for the keys the mapping needs and registered from them. The role it generates is valid; the source it came from is
+the project's to keep well formed, and the checkout exporter below, which does read YAML, is where that shows.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
 non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is

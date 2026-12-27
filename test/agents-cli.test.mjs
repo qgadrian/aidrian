@@ -505,14 +505,12 @@ test('a frontmatter block that never closes retires nothing, and stops the run w
   assert.doesNotMatch(refused.stdout, /local-reviewer: removed/, refused.stdout);
   assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
 
-  // The same shape in a folder the host reads, carrying a `name` key: which role it claims is unknown, and an unknown
-  // claim leaves every role's state unknown, so the run stops. Without that key it claims its own stem (see
-  // 'a definition the reader cannot read claims its stem').
+  // The same shape in a folder the host reads claims that file's own stem, and the run reports it and goes on.
   put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: something\n\nTheirs.\n');
-  const stopped = await run('sync', '--opencode');
-  assert.equal(stopped.status, 1);
-  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed, and a `name` key could stand in it/);
-  assert.equal(typeof get(target('local-reviewer')), 'string', 'nothing is written or removed while the run is stopped');
+  const discovered = await run('sync', '--opencode');
+  assert.equal(discovered.status, 1, 'the source above is still refused, which is what this exit says');
+  assert.match(discovered.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(line 1: its frontmatter block is opened by "---" and never closed\)/);
+  assert.doesNotMatch(discovered.stderr, /theirs/u, 'no file stops the run for what its frontmatter might have held');
 });
 
 // Clearing a tool list is the plainest revocation a source can carry, and both spellings of it must revoke. A bare
@@ -533,6 +531,28 @@ test('every spelling of an emptied tool list retires the grant it revokes', asyn
     assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/, cleared);
     assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, cleared);
   }
+});
+
+// A comment after a flow collection is a comment; a hash inside one of its quoted items is part of that item. Reading
+// the first spaced hash as a comment cut the collection in half and refused `tools` as an unterminated sequence, which
+// is a false refusal on the keys the mapping actually reads -- the half of this reader that measures clean against a
+// real parser.
+test('a hash inside a quoted item is part of it, and a comment after the collection is not', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: [Read, Grep] # the usual', 'models: ["a #1", b] # a note'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  const text = get(target('local-reviewer'));
+  assert.deepEqual(JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action),
+    ['read', 'grep'], 'the comment went, the tools stayed');
+
+  // The item's own hash reaches the mapping, which refuses it for what it is -- no plain tool name -- rather than for a
+  // sequence this reader cut short.
+  source('local-reviewer', { extra: ['tools: ["Read #1", "Grep"]'] });
+  const refused = await run('sync', '--opencode');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /local-reviewer: refused: Expected plain tool names/);
+  assert.doesNotMatch(refused.stdout, /unterminated flow sequence/u, 'the value was read whole');
 });
 
 // Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands. A source
@@ -1194,30 +1214,25 @@ test('a control character in a path is escaped in every line the command prints'
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
 });
 
-// A definition already there that this reader cannot read stops the whole run **only where a `name` key could stand in
-// it**. The host takes a role's ID from that field when it holds a string and from the path stem otherwise, so a file
-// with no `name` key claims its stem whatever else could not be read, and everything the sync needs of it is
-// framing-free: the stem, the marker on its first line, a byte comparison for drift, a measured size. Stopping every
-// role for such a file was the reason four rounds of scanner bugs were catastrophic rather than merely wrong.
-test('a definition the reader cannot read claims its stem, and stops the run only where a name could stand in it', async (t) => {
+// **A definition's role is its file name**, so a definition this reader cannot read claims its stem like any other and
+// stops nothing. Everything the sync needs of such a file asks no YAML: the stem, the marker on its first line, a byte
+// comparison for drift, a measured size. The guard that used to stop the whole run here was the reason four rounds of
+// scanner bugs were catastrophic rather than merely wrong, and it never covered the case it was written for: it could
+// not see `"na\x6de":` or an explicit `? name`, both of which a real parser resolves to a `name` key.
+test('a definition the reader cannot read claims its stem, whatever its frontmatter might have held', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
   source('local-editor');
-  // Hand-written, unreadable, and carrying no `name`: it claims `local-editor` by its own file name, so that source is
-  // kept rather than registered, and every other role is synced.
-  put('.opencode/mode/local-editor.md', '---\ndescription: "Theirs."\nmodel: [\n---\n\nTheirs.\n');
-  const kept = await run('sync', '--opencode');
-  assert.equal(kept.status, 0, `${kept.stdout}${kept.stderr}`);
-  assert.match(kept.stdout, /local-editor: hand-written; kept, not regenerated: \.opencode\/mode\/local-editor\.md; its frontmatter could not be read \(`model` \(line 3\): a value that does not end on its own line\)/);
-  assert.match(kept.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
-  assert.throws(() => get(target('local-editor')), { code: 'ENOENT' }, 'the ID it claims is its own, so nothing is written for it');
-
-  // The same file with a `name` key in it: which role it claims is unknown, it could be any of them, and nothing
-  // downstream would catch a second claim on one role, so the run stops and writes nothing.
-  put('.opencode/mode/local-editor.md', '---\ndescription: "Theirs."\nmodel: [\nname: something\n---\n\nTheirs.\n');
-  const stopped = await run('sync', '--opencode');
-  assert.equal(stopped.status, 1);
-  assert.match(stopped.stderr, /\.opencode\/mode\/local-editor\.md: `model` \(line 3\): a value that does not end on its own line, and a `name` key could stand in it, so which role it defines is unknown/);
+  // Hand-written and unreadable: it claims `local-editor` by its own file name, so that source is kept rather than
+  // registered, and every other role is synced.
+  for (const frontmatter of ['model: [', 'model: [\nname: something', 'model: [\n"na\\x6de": something', 'model: [\n? name']) {
+    put('.opencode/mode/local-editor.md', `---\ndescription: "Theirs."\n${frontmatter}\n---\n\nTheirs.\n`);
+    const kept = await run('sync', '--opencode');
+    assert.equal(kept.status, 0, `${frontmatter}: ${kept.stdout}${kept.stderr}`);
+    assert.match(kept.stdout, /local-editor: hand-written; kept, not regenerated: \.opencode\/mode\/local-editor\.md; its frontmatter could not be read \(/, frontmatter);
+    assert.match(kept.stdout, /local-reviewer: (wrote|up to date)/, frontmatter);
+    assert.throws(() => get(target('local-editor')), { code: 'ENOENT' }, frontmatter);
+  }
 });
 
 // A role's ID is set in its frontmatter and nowhere else, so a `name:` line in a prompt -- a YAML snippet in the
@@ -1226,20 +1241,23 @@ test('a definition the reader cannot read claims its stem, and stops the run onl
 test('a name in a prompt is no claim on a role, and stops nothing', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
+  // A source whose ID is the one the prompt below names: if anything read that prompt, this role would read as taken
+  // and go unregistered.
+  source('example');
   const prompt = ['Theirs.', '', 'Write the frontmatter like this:', '', '```yaml', 'name: example', 'id: example', '```', ''];
   put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n---\n\n${prompt.join('\n')}`);
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.match(result.stdout, /example: wrote \.opencode\/agents\/example\.md/);
   assert.match(result.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read/);
-  assert.equal(typeof get(target('local-reviewer')), 'string');
+  assert.equal(typeof get(target('example')), 'string', 'the prompt named no role, so this one was free to register');
 
-  // Where the frame itself could not be established there is no frontmatter to search, so the whole file stays the
-  // conservative answer and a `name:` anywhere in it still stops the run.
+  // Nor where the frame itself could not be established: the file claims its stem there too, and is reported.
   put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n\n${prompt.join('\n')}`);
-  const stopped = await run('sync', '--opencode');
-  assert.equal(stopped.status, 1, `${stopped.stdout}${stopped.stderr}`);
-  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed, and a `name` key could stand in it/);
+  const unframed = await run('sync', '--opencode');
+  assert.equal(unframed.status, 0, `${unframed.stdout}${unframed.stderr}`);
+  assert.match(unframed.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(/u);
 });
 
 // A definition this reader could not read is reported wherever it stands, including where no source and no config
@@ -1329,19 +1347,13 @@ test('a flow mapping whose quoted key is followed straight by its value is a val
 test('a discovered definition whose value does not end on its own line stops the run, and says what clears it', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
-  // With a `name` key below it, the value carries the key away and which role the file claims is unknown.
-  for (const value of ['model: [', 'extra: "unterminated', 'extra: {a: [b', "extra: 'unterminated"]) {
-    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\nname: something\n---\n\nTheirs.\n`);
-    const result = await run('sync', '--opencode');
-    assert.equal(result.status, 1, value);
-    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: `\w+` \(line \d\): a value that does not end on its own line, and a `name` key could stand in it, so which role it defines is unknown; put its value on one line, then run again$/mu, value);
-    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, value);
-  }
-  // With no `name` key anywhere, the file claims its own stem whatever this reader could not read, and the run goes on.
-  for (const value of ['model: [', 'extra: "unterminated']) {
+  // A definition already there claims its own file name, so a value that does not end on its line costs it the fields
+  // this reader would have taken from it and nothing else: the run reports the read that failed and goes on.
+  for (const value of ['model: [', 'extra: "unterminated', 'extra: {a: [b', "extra: 'unterminated", 'model: [\nname: something']) {
     put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
     const result = await run('sync', '--opencode');
     assert.equal(result.status, 0, `${value}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stdout, /other: hand-written; kept, not regenerated: \.opencode\/mode\/other\.md; its frontmatter could not be read \(/u, value);
     assert.equal(typeof get(target('local-reviewer')), 'string', value);
   }
   // A value this reader does not resolve ends where its line ends, so the file claims its own stem and the run goes on.

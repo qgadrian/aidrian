@@ -394,7 +394,39 @@ The resumed turn's prompt is read on its own, never together with the first turn
 the role's prompt is not covered by what the dispatch already carried. Each run requires all of it: a resume that
 reaches another session, reaches none, arrives before its dispatch, loses the role's prompt, gains the packaged
 role's, or names the packaged role instead all fail, and the covering test mutates a correct record set each way.
-Attended approval and a resume across a changed definition stay unverified.
+A resume across a changed definition stays unverified; an attended approval of a resumed role is below.
+
+**An attended approval of the resumed role.** Those trials run with nobody attending, where
+[a question is cancelled](#limits), so none of them shows a resumed role reaching a step that must ask and that
+step being answered as the resumed role. On macOS, `node scripts/opencode-resume-approval-proof.mjs` runs that
+step in a real terminal: a disposable home, a scripted loopback model, and `opencode --standalone` under a
+pseudo-terminal whose keystrokes are the only answers given. The project role is the exporter's own
+(`tools: [Read, Glob, Grep, AskUserQuestion]`), so its `question` rule is the exporter's `ask`, and the attended
+approval is two steps. On OpenCode 2.6.7 the root dispatched `synthetic-approver`, resumed it with the child
+session ID from that dispatch's background result, and the resumed turn called the host's own `question` tool.
+Both steps surfaced in the **root's** session view, not the role's: the terminal showed `Permission required`,
+`Call tool question` and `Allow once | Reject`, a keystroke granted it, the form then showed the question and
+its options, and a keystroke moved off the option the form had selected and submitted the other one. The host's
+tool events put both halves in the resumed child itself — the question was asked and answered with
+`agent: synthetic-approver` and that child's session ID, under the root — and the resumed turn's next request
+carried `User has answered your questions: "…"="ApprovedByHuman"`, the option the keystroke chose and not the
+one the form offered first. Without that one keystroke the same run answers with the default and fails.
+The form belongs to the asking session ([`question.ts`](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
+raises it on `context.sessionID`), and read in the 2.6.7 source on 2026-12-27, not driven here: the root's
+session route lists its own forms and its descendants', while a child's own route lists only global ones, so a
+descendant's question is answerable at the root and nowhere else.
+Nothing in either dialog names the role or the session that asked: the form renders only its title, `Questions`,
+and the host's own held-step notice in the terminal names the **root's** session ID for both the permission and
+the question, never the child's. A step that must identify its asker has to say so in the question text.
+Each run requires all of it: a fresh second child, a resume naming the packaged rival, a question asked in
+another session or as another role, an answer delivered elsewhere, a cancelled or still-open question, a screen
+without the grant or the question, the default accepted, or a held-step notice that names another session all
+fail, and the covering test mutates a correct record set each way.
+What stays unverified is who answered: the keystrokes are the probe's own, and
+[any client with the server's password may reply to a form](#limits) while neither the result nor `form.replied`
+records the answerer, so no probe and no installed run can attest that the Human, rather than the session,
+answered. This adapter declares no `humanAnswer`, so every shared rule that needs the Human's own answer
+refuses here, resumed role or not. Settling it needs a different host record: an answerer identity on the reply.
 
 **A role requiring a real packaged skill.** That trial declares `skills: [aidrian:knowledge]`, with no fixture
 of that name and the plugin installed from a Git snapshot, so `knowledge` is the packaged skill itself.

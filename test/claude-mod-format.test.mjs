@@ -6,11 +6,13 @@ import test from 'node:test';
 
 import {
   alertText, bandSegments, changeRows, changesHeading, changesParts, COLORS, DISPLAY_CAPS, displayText, FORGES, handoffParts, harnessParts,
-  isIssueLink, LISTED_TICKETS, MAX_TICKETS, NOTICES, noticeOf, plainText, SUMMARY_BUDGET, ticketRow, ticketRows, ticketsOf,
-  ticketsSummary,
+  isIssueLink, LISTED_TICKETS, MAX_TICKETS, NOTICES, noticeOf, plainText, SECTION_COUNT, SUMMARY_BUDGET, ticketRow, ticketRows,
+  ticketsOf, ticketsSummary, unavailableParts,
 } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { SUMMARY_BUDGET as LINE_BUDGET } from '../plugins/aidrian/lib/session-prs.mjs';
-import { DISPLAY_CAPS as SNAPSHOT_CAPS, displayText as snapshotText, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import {
+  DISPLAY_CAPS as SNAPSHOT_CAPS, displayText as snapshotText, SECTIONS as SNAPSHOT_SECTIONS, snapshotLine,
+} from '../plugins/aidrian/lib/session-snapshot.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const MOD_LIB = path.join(ROOT, 'plugins/aidrian-claude-mod/lib');
@@ -333,10 +335,39 @@ test('null sections, and absent ones, draw no segment and no zero', () => {
   assert.equal(ticketRow(null), null);
 });
 
+test('the sections `errors` names open the band, in the line`s words', () => {
+  assert.equal(SECTION_COUNT, SNAPSHOT_SECTIONS.length, 'the mod`s copy of how many sections a snapshot holds');
+  const cases = [
+    [['decisions'], '⚠️ unavailable: decisions'],
+    [['handoff', 'prs'], '⚠️ unavailable: handoff, prs'],
+    [[...SNAPSHOT_SECTIONS], '⚠️ unavailable: every section'],
+    [[...SNAPSHOT_SECTIONS].slice(0, -1), `⚠️ unavailable: ${[...SNAPSHOT_SECTIONS].slice(0, -1).join(', ')}`],
+  ];
+  for (const [errors, words] of cases) {
+    const unread = snap({ errors, handoff: handoff({}), lessons: { open: 1, byTier: { P1: 1, P2: 0, P3: 0 } } });
+    assert.deepEqual(unavailableParts(errors), [{ text: words, color: COLORS.unavailable }], words);
+    assert.equal(COLORS.unavailable, 'warning');
+    const segments = bandSegments(unread);
+    assert.equal(segments[0].id, 'unavailable', words);
+    assert.equal(plainText(segments), snapshotLine(unread), words);
+    assert.match(plainText(segments), /^⚠️ unavailable: .* · 1\.4x · 📥 1 P1$/u, 'the sections that did read still show, after it');
+  }
+  const only = snap({ errors: ['prs'] });
+  assert.equal(plainText(bandSegments(only)), snapshotLine(only), 'a refusal with every other section empty');
+  assert.notEqual(plainText(bandSegments(only)), '', 'a refused read never reads as a clean session');
+  for (const value of [[], null, undefined, 'prs', 42]) {
+    assert.deepEqual(unavailableParts(value), [], String(value));
+    assert.deepEqual(bandSegments(snap({ errors: value })), [], String(value));
+  }
+  const junk = snap({ errors: ['prs', 42, null] });
+  assert.equal(plainText(bandSegments(junk)), snapshotLine(junk), 'a name that is no string reads as the line reads it');
+});
+
 test('no hidden character reaches the band or the pane', () => {
   const dirty = HOSTILE.join('');
   const row = pull(5, { title: `Fix${dirty} it`, repo: `acme/notes${dirty}`, host: `github.com${dirty}`, url: `https://github.com/acme/notes/pull/5${dirty}` });
-  const shown = [...bandSegments(snap({ prs: [row], handoff: handoff({}) })).flatMap((segment) => segment.parts), ...changeRows([row])[0].parts];
+  const dirtySnap = snap({ prs: [row], handoff: handoff({}), errors: [`prs${dirty}`, 42, null] });
+  const shown = [...bandSegments(dirtySnap).flatMap((segment) => segment.parts), ...changeRows([row])[0].parts];
   const ticket = ticketRow({ key: `ABC-1${dirty}`, source: 'branch' }, { title: `Issue${dirty} title`, status: `In${dirty} Progress`, url: `https://linear.app/acme/issue/ABC-1${dirty}` });
   for (const each of [...shown, ...ticket.parts]) {
     assert.match(each.text, CLEAN, JSON.stringify(each.text));

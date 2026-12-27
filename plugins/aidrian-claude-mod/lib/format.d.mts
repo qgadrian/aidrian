@@ -1,13 +1,15 @@
 // The types of format.mjs, for the hooks' type check.
 
 export type Part = { text: string; color: string }
-export type Segment = { id: 'handoff' | 'changes' | 'harness'; parts: Part[] }
+export type Segment = { id: 'unavailable' | 'handoff' | 'changes' | 'harness'; parts: Part[] }
 export type Row = { parts: Part[]; link: string | null }
 
 export const DISPLAY_CAPS: Readonly<{ title: number; name: number; path: number }>
 export function displayText(text: unknown, cap?: number): string
-export const COLORS: Readonly<Record<'quiet' | 'offer' | 'due' | 'reminded' | 'ceiling' | 'armed' | 'text' | 'muted' | 'passed' | 'failed' | 'pending' | 'merged', string>>
+export const COLORS: Readonly<Record<'quiet' | 'offer' | 'due' | 'reminded' | 'ceiling' | 'armed' | 'text' | 'muted' | 'passed' | 'failed' | 'pending' | 'merged' | 'unavailable', string>>
 export const FORGES: Readonly<Record<string, Readonly<{ change: string; one: string; many: string; isLink: (row: Record<string, unknown>) => boolean }>>>
+export const SECTION_COUNT: number
+export function unavailableParts(errors: unknown): Part[]
 export function handoffParts(handoff: unknown): Part[]
 export const SUMMARY_BUDGET: number
 export function changesParts(prs: unknown): Part[]

@@ -1752,7 +1752,7 @@ cockpit shows is the host's own reported cost passed through. `child_token_total
 from that count would be invented. `Session tokens` hides its line on a fork or an active revert, provider usage stops at
 each revert boundary, and the breakdown's reading applies no boundary at all, so no surface reports what a resumed, forked
 or reverted session has used, and adding two of these figures counts the same replies twice instead of totalling a session.
-<!-- aidrian:decision id=opencode-usage-reconciliation status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=1292 -->
+<!-- aidrian:decision id=opencode-usage-reconciliation status=confirmed class=product-behaviour domain=product date=2026-12-26 pr=1292 -->
 <!-- aidrian:decision-new id=opencode-usage-reconciliation text="**What nothing here measures.** A root session's cost, a child session's cost, and a session's usage after a fork, a revert\n" -->
 <!-- aidrian:decision-new id=opencode-usage-reconciliation text="or an applied profile have no source of truth on this host, and each surface says so rather than showing a figure.\n" -->
 <!-- aidrian:decision-new id=opencode-usage-reconciliation text="No reader of these counters holds a price table, so nothing here prices a root's own replies, and every dollar amount the\n" -->

@@ -109,7 +109,9 @@ async function trial(dir) {
     await runTerminal(dir, terminal);
     const { sessionID, version } = JSON.parse(readFileSync(join(dir, 'release'), 'utf8'));
     verify(events, sessionID, child);
-    console.log(`OpenCode ${version}: Running agents · 1, ◐ Run WORKER, child and root idle.`);
+    console.log(`OpenCode ${version}: the plugin's own event records hold one running child, Run WORKER, ` +
+      'then child and root idle. Release was paced on `Running agents · 1` and `◐ Run WORKER` reaching ' +
+      'accumulated output; whether one frame held both rows is not read.');
   } finally {
     abort.abort();
     server.close();
@@ -249,8 +251,10 @@ async function concurrentTrial(dir) {
     const shown = verifyConcurrent(readFileSync(rows, 'utf8').trim().split('\n').map(JSON.parse));
     const delivered = events.filter(e => !e.parentID && e.background?.length === 2).length;
     assert.ok(delivered > 0, 'The root never held both dispatches at once');
-    console.log(`OpenCode ${version}: Running agents · 2 with both child rows at 140 columns, ` +
-      'then one row after the first release, then none.');
+    console.log(`OpenCode ${version}: the list the rows render from held both child rows, then one after the ` +
+      'first release, then none. The first release was paced on `Running agents · 2`, `◐ Run ALPHA` and ' +
+      '`◐ Run BETA` reaching the accumulated output of the 140-column terminal; whether one frame carried them ' +
+      'is not read.');
     console.log(`Each row's model and effort while its first reply is held: ${shown
       .map(([title, model, variant]) => `${title} ${model ?? 'no model row'} ${variant ?? 'no effort'}`).join(', ')}.`);
   } finally {

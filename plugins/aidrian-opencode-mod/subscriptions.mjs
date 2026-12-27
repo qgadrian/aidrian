@@ -103,6 +103,11 @@ export function ageLabel(ms) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+export function readingLabel(age, stale) {
+  const prefix = stale ? 'Stale · last' : 'Last';
+  return `${prefix} read ${age} ago`;
+}
+
 // A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed
 // out or had nothing to say leaves its last reading on display, where its age tells the reader how
 // old it is. `limitRefresh` clears them for a new location, limit setting or enabled source, and

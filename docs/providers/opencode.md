@@ -1494,12 +1494,15 @@ Subscription meters are independent of the Context meter:
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
-Meters show the percentage used and time to reset, one blank line between providers. Warning, orange
-and error start at 40%, 60% and 85%. Refresh runs every two minutes while mounted. Only reported
+Meters show the percentage used and time to reset, one blank line between providers. Fresh filled bars
+use a four-step green-to-red ramp: success below 40%, warning from 40%, orange from 60%, and error from
+85%. A current 69% reading is orange, not gray. Colours come from the theme, with orange mixed halfway
+between warning and error; this is a threshold ramp, not a per-cell rainbow. The empty bar stays muted.
+Context gauges keep their separate 20/40/70 thresholds. Refresh runs every two minutes while mounted. Only reported
 five-hour and weekly windows appear, and a window that has already reset disappears, since a
 percentage for it describes nothing.
 
-A reading older than ten minutes stays on display and says how old it is, as `Last read 26m ago`
+A reading at least ten minutes old stays on display and explicitly says `Stale · last read 26m ago`
 under its meters, with the meters in muted text so a stale percentage is never read as the account's
 current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age

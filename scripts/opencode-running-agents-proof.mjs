@@ -15,7 +15,7 @@ import { checkParents, stream } from './opencode-proof.mjs';
 export const terminal = driver(String.raw`[
     (b"CockpitTrial", b""),
     (re.compile(r"Running agents · 1(?=\s)".encode()), b""),
-    (re.compile(r"◐ Run WORKER(?=\s)".encode()), lambda: open("rendered", "x").close()),
+    (re.compile(r"(?:◐|◓|◑|◒) Running · Run WORKER(?=\s)".encode()), lambda: open("rendered", "x").close()),
     (b"CockpitIdle", b"")
 ]`);
 
@@ -110,7 +110,7 @@ async function trial(dir) {
     const { sessionID, version } = JSON.parse(readFileSync(join(dir, 'release'), 'utf8'));
     verify(events, sessionID, child);
     console.log(`OpenCode ${version}: the plugin's own event records hold one running child, Run WORKER, ` +
-      'then child and root idle. Release was paced on `Running agents · 1` and `◐ Run WORKER` reaching ' +
+      'then child and root idle. Release was paced on `Running agents · 1` and a spinner beside `Running · Run WORKER` reaching ' +
       'accumulated output; whether one frame held both rows is not read.');
   } finally {
     abort.abort();
@@ -125,8 +125,8 @@ async function trial(dir) {
 export const concurrentTerminal = driver(String.raw`[
     (b"CockpitTrial", b""),
     (re.compile(r"Running agents · 2(?=\s)".encode()), b""),
-    (re.compile(r"◐ Run ALPHA(?=\s)".encode()), b""),
-    (re.compile(r"◐ Run BETA(?=\s)".encode()), lambda: open("release-ALPHA", "x").close()),
+    (re.compile(r"(?:◐|◓|◑|◒) Running · Run ALPHA(?=\s)".encode()), b""),
+    (re.compile(r"(?:◐|◓|◑|◒) Running · Run BETA(?=\s)".encode()), lambda: open("release-ALPHA", "x").close()),
     (b"CockpitIdle", b"")
 ]`);
 

@@ -6,8 +6,8 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
-import { meter } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
   const primary = { windowDurationMins: 10080, usedPercent: 0, resetsAt: 3000 };
@@ -27,6 +27,34 @@ test('show only the applicable window with a distinct icon, including weekly-onl
   assert.deepEqual(labels({ secondary: { ...sample, windowDurationMins: 10080 } }), ['📅 7d']);
   assert.deepEqual(labels({ primary: { ...sample, windowDurationMins: 300 } }), ['⏳ 5h']);
   assert.deepEqual(labels({}), []);
+});
+
+test('fresh Claude usage keeps the risk ramp, including orange at 69%, and stale readings stay muted', () => {
+  const at = 1700000000000;
+  const limits = [{ kind: 'seven_day', percent: 69, resetsAt: at + 86400000, at }];
+  const tone = (percent, stale = false) => meterTones(meter(percent, usageThresholds).level, stale);
+  assert.deepEqual([0, 39, 40, 59, 60, 69, 84, 85, 100].map(percent => tone(percent).filled),
+    ['success', 'success', 'warning', 'warning', 'orange', 'orange', 'orange', 'error', 'error']);
+  const shown = now => providerGroups({
+    usage: [], groups: [{ id: 'anthropic', name: 'Anthropic · Claude', limits }],
+    providers: [], options: { shareLimits: true }, showEmpty: false, loaded: true, now,
+  })[0];
+  const fresh = shown(at + 599999);
+  assert.equal(fresh.age, undefined);
+  assert.deepEqual(tone(fresh.limits[0].percent, fresh.stale), { filled: 'orange', label: 'orange', empty: 'muted' });
+  const stale = shown(at + 600000);
+  assert.equal(stale.age, '10m');
+  assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last read 10m ago');
+  assert.equal(readingLabel('1m', false), 'Last read 1m ago', 'a freshly expired window is not stale');
+  assert.deepEqual(tone(stale.limits[0].percent, stale.stale), { filled: 'muted', label: 'muted', empty: 'muted' });
+  limits[0].at = at + 600000;
+  const refreshed = shown(at + 600001);
+  assert.deepEqual(tone(refreshed.limits[0].percent, refreshed.stale), { filled: 'orange', label: 'orange', empty: 'muted' });
+  assert.deepEqual(tone(10), { filled: 'success', label: 'base', empty: 'muted' });
+  assert.deepEqual(meterTones(meter(69).level), { filled: 'orange', label: 'orange', empty: 'muted' },
+    'context gauges retain their separate 20/40/70 thresholds');
+  assert.equal(meterTones(meter(70).level).filled, 'error');
+  assert.equal(tone(70).filled, 'orange');
 });
 
 test('disabled sources do no work and unavailable providers leave Go visible', async () => {

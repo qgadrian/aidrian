@@ -56,11 +56,11 @@ test('only the exact cockpit heading and marked child title release the child',
     if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0)
       return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
     for (const [row, rendered] of [
-      ['Running agents · 1 ◐ Run WORKER', true],
-      ['Running agents · 1 Run WORKER', false],
+      ['Running agents · 1 ◓ Running · Run WORKER', true],
+      ['Running agents · 1 Running · Run WORKER', false],
       ['Run WORKER', false],
-      ['Running agents · 10 ◐ Run WORKER', false],
-      ['Running agents · 1 ◐ Run WORKERS', false],
+      ['Running agents · 10 ◐ Running · Run WORKER', false],
+      ['Running agents · 1 ◐ Running · Run WORKERS', false],
     ]) {
       await withHome(tmpdir(), async dir => {
         const result = spawnSync('python3', ['-c', terminal, '1', 'python3', '-c',
@@ -79,11 +79,11 @@ test('only the exact two-agent heading with both child titles releases the first
     if (spawnSync('python3', ['-I', '-c', 'from termios import tcsetwinsize']).status !== 0)
       return t.skip(`${SKIP_REQUIRES}python3 with termios.tcsetwinsize`);
     for (const [row, released] of [
-      ['Running agents · 2 ◐ Run ALPHA ◐ Run BETA', true],
-      ['Running agents · 2 ◐ Run ALPHA', false],
-      ['Running agents · 20 ◐ Run ALPHA ◐ Run BETA', false],
-      ['Agents · 2 ◐ Run ALPHA ◐ Run BETA', false],
-      ['Running agents · 2 Run ALPHA ◐ Run BETA', false],
+      ['Running agents · 2 ◑ Running · Run ALPHA ◒ Running · Run BETA', true],
+      ['Running agents · 2 ◐ Running · Run ALPHA', false],
+      ['Running agents · 20 ◐ Running · Run ALPHA ◐ Running · Run BETA', false],
+      ['Agents · 2 ◐ Running · Run ALPHA ◐ Running · Run BETA', false],
+      ['Running agents · 2 Run ALPHA ◐ Running · Run BETA', false],
     ]) {
       await withHome(tmpdir(), async dir => {
         // process-proof: only a pseudo-terminal reader decides which markers it accepted before the release.

@@ -7,8 +7,8 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, profileLabel, snapshotLines } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { codexEnabled, countdown, limitRefresh, providerGroups, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -60,22 +60,21 @@ export default Plugin.define({
     // colour, so a stale percentage is never mistaken for what the account shows now.
     function Gauge(props: { percent: number, thresholds?: number[], muted?: boolean }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
-      const shade = () => {
+      const tones = createMemo(() => meterTones(bar().level, props.muted))
+      const shade = (tone: string) => {
         const { base, feedback, muted } = context.theme.text
-        if (props.muted) return muted
+        if (tone === "muted") return muted
+        if (tone === "base") return base
+        if (tone !== "orange") return accent(feedback[tone].base)
         const a = feedback.warning.base
         const b = feedback.error.base
         const orange = RGBA.fromValues((a.r + b.r) / 2, (a.g + b.g) / 2, (a.b + b.b) / 2)
-        return [base, accent(a), accent(orange), accent(b)][bar().level]
-      }
-      const filled = () => {
-        if (props.muted || bar().level) return shade()
-        return accent(context.theme.text.feedback.success.base)
+        return accent(orange)
       }
       return (
-        <text fg={shade()}>
-          <span style={{ fg: filled() }}>{bar().filled}</span>
-          <span style={{ fg: context.theme.text.muted }}>{bar().empty}</span>{` ${bar().label}`}
+        <text fg={shade(tones().label)}>
+          <span style={{ fg: shade(tones().filled) }}>{bar().filled}</span>
+          <span style={{ fg: shade(tones().empty) }}>{bar().empty}</span>{` ${bar().label}`}
         </text>
       )
     }
@@ -220,7 +219,7 @@ export default Plugin.define({
                     <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
                   </box>
                 )}</For>
-                <Show when={group.age}>{age => <text fg={context.theme.text.muted}>{`Last read ${age()} ago`}</text>}</Show>
+                <Show when={group.age}>{age => <text fg={context.theme.text.muted}>{readingLabel(age(), group.stale)}</text>}</Show>
               </box>
             )}</For>
           </box>

@@ -242,6 +242,13 @@ export function meter(percent, thresholds = [20, 40, 70]) {
   return { filled: '━'.repeat(cells), empty: '─'.repeat(16 - cells), level, label: `${Math.round(percent)}%` };
 }
 
+// Keep freshness separate from utilization: old readings retain their number, not a live risk colour.
+export function meterTones(level, stale = false) {
+  if (stale) return { filled: 'muted', label: 'muted', empty: 'muted' };
+  const tone = ['success', 'warning', 'orange', 'error'][level];
+  return { filled: tone, label: level ? tone : 'base', empty: 'muted' };
+}
+
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 export function sessionTokenLabel(session) {
   if (!session || session.fork != null || session.revert != null) return;

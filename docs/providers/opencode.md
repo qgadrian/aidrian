@@ -334,7 +334,9 @@ and ordered native actions and effects, not scoped resources. It neither compare
 or `ask` against `allow` with the export nor proves effective permissions, skill availability or
 profile consent. Review actual inherited and role rules including scopes, skill resolution
 and model in the running host. Reload stale state and preview and reapply the profile while
-idle after review. Do not dispatch an unverifiable role or resume across a definition change.
+idle after review. Do not dispatch an unverifiable role, and do not resume across a definition change: on 2.6.7 the
+resumed turn runs the definition on disk at the moment of the resume, not the one its dispatch ran, and nothing in the
+result says which ([the trial](#export-project-roles)).
 Nothing is installed, registered, launched or written.
 
 OpenCode loads a role whose referenced prompt file is missing with an empty prompt and no error. A named profile
@@ -394,7 +396,40 @@ The resumed turn's prompt is read on its own, never together with the first turn
 the role's prompt is not covered by what the dispatch already carried. Each run requires all of it: a resume that
 reaches another session, reaches none, arrives before its dispatch, loses the role's prompt, gains the packaged
 role's, or names the packaged role instead all fail, and the covering test mutates a correct record set each way.
-A resume across a changed definition stays unverified; an attended approval of a resumed role is below.
+A resume across a changed definition is next; an attended approval of a resumed role is below.
+
+**A resume across a changed definition.** Those trials leave each role's definition as it was, so none of them shows
+which definition a resume reaches once the role's own file changed between the dispatch and the resume. The hazard is
+not a refusal but a silent swap: a session resuming a role by name receiving a different role than it dispatched, where
+the name in its report still reads right. `node scripts/opencode-changed-definition-proof.mjs` runs that, with a
+disposable home, a scripted loopback model and one project role in `.opencode/agents/`, rendered by
+`renderDefinition` and `permissionsFor` so the file is the one `aidrian agents sync --opencode` itself writes. The two
+definitions differ in their prompt body and in their tools: only the second asks for `edit`. The root dispatches the
+role, the probe rewrites that file while the root sits between the two dispatches, and the root then resumes the child
+its dispatch opened. The host re-reads a project definition from disk lazily and not on a fixed schedule, so the
+rewrite alone would be a race: the resume is instead held in `execute.before` until the host's own `agent.list`
+returns the second definition, and the trial fails by name if it never does, so what follows is not a cold cache.
+
+On OpenCode 2.6.7 the dispatched turn carried the first prompt and was offered no `edit` tool. After the rewrite the
+host's agent list still returned the first definition on an untouched read and moved to the second only after five
+`agent.reload()` calls. The resume then reopened that same child, still under the root — and **the resumed turn carried
+the second prompt and was offered the `edit` tool, which only the second definition grants**. So a resume does not pin
+the definition its dispatch ran, and the host refuses nothing. What the root reads back is a `<background-result>`
+naming the child session and the description the caller itself wrote, and neither the role nor either definition, so
+the two runs are indistinguishable from the root's own transcript: a session cannot detect the swap after the fact, it
+can only not cause it. Each run requires all of it: a dispatch that already carried the second definition or its tool,
+a host that never held the first or never came to hold the second, a reloaded catalog without the new tool, a fresh
+second child, a resume outside the root, a child that never received the resume or received it before its dispatch, a
+resumed turn that kept the first definition or lost the new tool, and a result that named another session, the role or
+a definition all fail, and the covering test mutates a correct record set each way.
+
+No mechanism covers this. The conflict `aidrian agents sync --opencode`
+[exits 1 on](#register-project-roles) is two layers claiming one ID, read from the checkout alone; the command looks at
+no running session, and the ordinary case it is built for — rewriting its own generated definition because the source
+changed — is exactly the write that changes what an already dispatched child's next turn runs. A hand edit or another
+tool's write is the same. So the rule above, not to resume across a definition change, is the only thing between a
+session and the swap, and a session that must resume a role whose definition may have moved dispatches it afresh
+instead, which at least reports the definition it ran under a child of its own.
 
 **An attended approval of the resumed role.** Those trials run with nobody attending, where
 [a question is cancelled](#limits), so none of them shows a resumed role reaching a step that must ask and that
@@ -683,7 +718,8 @@ Supply its original agent ID and session ID. The bridge checks the
 stored agent even when the call omits the agent, rejects conflicting names or native model
 choices and never rewrites a correction or starts a replacement. Packaged children keep their
 native model behavior. Consent checks the current live role, not files on disk or the child's
-history. Do not resume across a definition change, even after confirming a new profile.
+history. Do not resume across a definition change, even after confirming a new profile: the resumed turn runs the
+definition on disk at that moment, and nothing in the result says which ([the trial](#export-project-roles)).
 
 The usual location is the coordinator's directory, and creation keeps it there: on OpenCode 2.6.7 a child
 created with an explicit linked directory starts in the coordinator's main checkout through the plugin and
@@ -3479,6 +3515,12 @@ In the editor trial, OpenCode offered the tool, but the editor never requested r
 An offered tool is not an approval. At call time, OpenCode matches the action
 and resource: the file for an edit, the resolved worktree directory for removal. A blanket `edit` grant
 can allow both. Avoid blanket approvals. Before approving once, check the exact operation and target path.
+
+**A resume runs the definition on disk, not the one it dispatched.** On OpenCode 2.6.7 a role's own file changing
+between a dispatch and its resume changes what the resumed turn runs, down to the tools it is offered, and the result
+the caller reads names only the child session, never which definition answered
+([the trial](#export-project-roles)). The host refuses nothing and no mechanism here covers it, so a session that
+cannot vouch for a role's definition dispatches it afresh rather than resuming it.
 
 **An unattended question is cancelled, not held.** OpenCode 2.6.7 offers the `question` tool
 whether or not anyone is there to answer. Its unattended runner cancels the form with a message of its own,

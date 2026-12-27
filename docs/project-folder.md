@@ -367,8 +367,10 @@ A source is asked a narrower question, and refused by itself for it, because the
 those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so
 granting from it would grant from a source no host can load. **That is what the span rule does, and all it does** — it
 is no claim that this reader and YAML agree about what a field is, and it keeps nothing else safe. The question is
-asked of the key's whole span, its own line and the lines below it, since a collection can open on either, and a source
-refused for it keeps the definition an earlier sync generated, so it costs one role until the source is fixed.
+asked of the key's whole span, its own line and the lines below it, since a collection can open on either. **A source
+refused for it loses the definition an earlier sync generated**, by the rule below: the bytes were read and this reader
+is what could not read them, so the installed grant goes rather than standing on the reader's say-so. That is the cost
+of this rule, and it falls on an edit a real loader was happy with.
 Where a value ends is all that is asked. Whether it is YAML the host loads is the host's own answer, a value this
 reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain scalar is no
 syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their line like any
@@ -467,8 +469,8 @@ role whose grants narrowed, since the rules in that file are wider than the ones
 cannot replace them; a role that is merely out of sync, by a changed description or a reordered tool list, keeps the
 definition it has and is reported as refused. Where the installed file's own `permissions:` line cannot be read back,
 its grants are unknown and it is retired: an installed file that cannot be read says nothing about what it already
-grants, which is the opposite case from a **source** that cannot be read, where nothing is known about what to install
-and the installed role is therefore left exactly as it stands.
+grants, which is the same answer reached for a source this reader could not establish. Only a source whose **bytes**
+are unavailable leaves the installed role exactly as it stands.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

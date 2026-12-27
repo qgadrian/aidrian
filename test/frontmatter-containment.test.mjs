@@ -45,6 +45,7 @@ import { projectMeta } from '../scripts/opencode-specialist-source.mjs';
 const ATOMS = ['a', '"a"', "'a'", '"a b"', '"a:b"', '1', 'true', 'null', '~', 'yes', 'a:b', 'a b', 'a"b', 'a#b', '*x',
   '&x a', '!!str a', ''];
 const SEPARATORS = [', ', ',', ' ', ''];
+const COMMENTS = ['', ' #c', ' # c: d', ' # only read'];
 const SUFFIXES = ['', ' #c', ' # c: d', '#c', ' x', ' "q"', ',', '\t'];
 // Every shape a key the mapping reads can carry its value in, since that value is what the two must agree on.
 const VALUES = ['Read', 'Read, Grep', '[Read, Grep]', '["Read", \'Grep\']', '[]', 'Read, "Grep"', '"Read"', "'Read'",
@@ -78,29 +79,72 @@ function* corpus() {
       }
     }
   }
-  // Every key the mapping does read, in every shape its value can take.
+  // Every key the mapping does read, in every shape its value can take, **crossed with** every comment position and
+  // every continuation below it. Those crossings are what this generator kept missing: each round of review found a
+  // shape that is one table's row times another's -- a comment above an indentless list, a continuation that opens a
+  // collection -- and the generator produced each table separately and never the product.
   for (const key of ['tools', 'disallowedTools', 'skills', 'description', 'name', 'permissionMode']) {
     for (const value of VALUES) {
       yield* one([`${key}: ${value}`], seen);
       yield* one([`${key}: ${value}`, 'model: sonnet # a note'], seen);
+      for (const own of CONTINUATIONS) yield* one([`${key}: ${value}`, ...own], seen);
     }
-    for (const list of LISTS) yield* one([`${key}:`, ...list], seen);
+    for (const comment of COMMENTS) {
+      for (const list of LISTS) yield* one([`${key}:${comment === '' ? '' : ` ${comment.trim()}`}`, ...list], seen);
+      yield* one([`${key}:${comment === '' ? '' : ` ${comment.trim()}`}`, '  a value below'], seen);
+    }
   }
   for (const value of VALUES) yield* one([`tools: ${value}`, 'disallowedTools: [Edit]', 'skills: [knowledge]'], seen);
+  // An inline value with a line under it that opens a collection or a quote, for both kinds of key.
+  for (const key of ['tools', 'description', 'model', 'notes']) {
+    for (const opener of ['  [draft', '  {draft', '  "draft', "  'draft", '  - draft', '  draft']) {
+      yield* one([`${key}: First line`, opener], seen);
+      yield* one([`${key}: First line`, opener, 'tools: Read'], seen);
+    }
+  }
 }
 
+// Each row, under the two keys every definition carries -- **except where the row varies one of them**. Prepending
+// `name:` and `description:` unconditionally made every row that varied either one a document with that key twice,
+// which a real loader rejects, so every such row was dropped from the comparison before it was made. The measurement
+// below was blind to `description` that way, and a folded or commented description is the most ordinary shape there is.
 function* one(lines, seen) {
   const key = lines.join('\n');
   if (seen.has(key)) return;
   seen.add(key);
-  yield [`name: local-reviewer\ndescription: Reviews a change.\n${key}\n`, key];
+  const defines = (name) => lines.some((line) => line.startsWith(`${name}:`) || line.startsWith(`? ${name}`));
+  const head = [
+    ...(defines('name') ? [] : ['name: local-reviewer']),
+    ...(defines('description') ? [] : ['description: Reviews a change.']),
+  ];
+  yield [`${[...head, key].join('\n')}\n`, key];
 }
 
 // What each reader makes of one block: its fields and the names it ignored, or null where it refuses.
 function builtInReads(block) {
-  const { fields, ignored, problem } = definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS });
+  const { fields, ignored, problem } = definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS, spans: true });
   return problem ? null : { fields, ignored: [...ignored].sort() };
 }
+
+// Why the built-in reader refused a document, or null where it read it.
+function builtInRefusal(block) {
+  return definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS, spans: true }).problem ?? null;
+}
+
+// What a refused document looks like, by the construct that makes it ordinary or exotic. A project writing YAML by
+// hand writes the first group; the second is what a reader may refuse without costing anyone a role.
+const SHAPES = [
+  ['an anchor, an alias or a tag', (lines) => /(?:^|[\s[{,:])(?:[&*]\w|!!?\w)/u.test(lines.join('\n')), 'exotic'],
+  ['an explicit `? key`', (lines) => lines.some((line) => /^\?[ \t]/u.test(line)), 'exotic'],
+  ['an escape in a quoted key', (lines) => lines.some((line) => /^"[^"]*\\/u.test(line)), 'exotic'],
+  ['a comment on a key the mapping reads', (lines) => lines.some((line) => /^(?:tools|disallowedTools|skills|description|name|permissionMode):[^#]*#/u.test(line)), 'ordinary'],
+  ['a block sequence at column zero', (lines) => lines.slice(1).some((line) => /^-[ \t]/u.test(line)), 'ordinary'],
+  ['a value continued on a line below', (lines) => lines.slice(1).some((line) => /^[ \t]+\S/u.test(line)), 'ordinary'],
+  ["a doubled apostrophe", (lines) => lines.join('\n').includes("''"), 'ordinary'],
+  ['a block scalar', (lines) => lines.some((line) => /:[ \t]*[|>]/u.test(line)), 'ordinary'],
+  ['a comment anywhere else', (lines) => lines.join('\n').includes('#'), 'ordinary'],
+];
+const shapeOf = (lines) => SHAPES.find(([, matches]) => matches(lines)) ?? ['something else', null, 'exotic'];
 
 function yamlReads(block) {
   try {
@@ -136,6 +180,39 @@ test('the two readers yield the same mapped values and the same ignored key name
   assert.deepEqual(divergent.slice(0, 20), [], `${divergent.length} documents both readers accept and map differently`);
   // A floor against a corpus that stopped generating documents both readers accept at all.
   assert.ok(compared.length > 500, `only ${compared.length} documents were read by both readers`);
+});
+
+// **The refusal boundary, measured rather than assumed.** The contract above compares only documents both readers
+// accept, so it is silent by construction about the one thing six rounds of review kept finding: documents a real
+// loader reads and this reader refuses. On a source such a refusal now takes the installed definition with it, so each
+// one is a role a project loses for an edit a loader was happy with.
+//
+// This is a measurement and not a gate. It asserts only that the corpus still produces documents both readers speak
+// about, and prints the rate and the shapes behind it on stderr for whoever reads a run. A ratchet on the number would
+// be a gate, and the number is for a decision about vendoring a parser, not for blocking a branch.
+// Read it as a **floor**: the corpus is generated from construct tables crossed with each other, and every round of
+// review has found a shape the tables did not reach, so the real rate is at least this.
+test('the refusal boundary is measured: what a real loader reads and this reader refuses', () => {
+  const counts = new Map();
+  let loaded = 0;
+  let refused = 0;
+  for (const [block, shown] of corpus()) {
+    if (yamlReads(block) === null) continue;
+    loaded += 1;
+    if (builtInRefusal(block) === null) continue;
+    refused += 1;
+    const [shape, , kind] = shapeOf(shown.split('\n'));
+    const seen = counts.get(shape) ?? { count: 0, kind, sample: shown.replaceAll('\n', ' / ') };
+    counts.set(shape, { ...seen, count: seen.count + 1 });
+  }
+  const ordinary = [...counts.values()].filter(({ kind }) => kind === 'ordinary').reduce((all, { count }) => all + count, 0);
+  const lines = [`refusal boundary: ${refused} of ${loaded} documents a real loader reads are refused here`
+    + ` (${((refused / loaded) * 100).toFixed(1)}%), of which ${ordinary} are ordinary YAML`];
+  for (const [shape, { count, kind, sample }] of [...counts].sort((a, b) => b[1].count - a[1].count)) {
+    lines.push(`  ${String(count).padStart(5)}  ${kind.padEnd(8)} ${shape}\n           e.g. ${JSON.stringify(sample)}`);
+  }
+  console.error(lines.join('\n'));
+  assert.ok(loaded > 500, `only ${loaded} documents were read by a real loader, so the boundary went unmeasured`);
 });
 
 // The direction the contract above deliberately leaves open, held so that it is a fact of this suite rather than a

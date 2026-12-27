@@ -206,7 +206,11 @@ function sync(root, values) {
   if (writing && (updates.length || removals.length)) print(...caveats(roles));
   for (const removal of removals) {
     if (!writing) {
-      print(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
+      // A dry run is the mode whose whole purpose is reading a deletion before it happens, so it says why: `would
+      // remove` alone told a reader nothing about which claim the removal makes, least of all that the source's own
+      // changes are not installed either. Every mode now names the reason.
+      const reason = RETIRED[removal.why];
+      print(`${removal.id}: ${values.check ? reason : `would remove: ${reason}`} (${removal.target})`);
       continue;
     }
     try {

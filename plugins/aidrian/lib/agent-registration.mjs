@@ -273,8 +273,9 @@ export function translate({ id, file, text, kept }) {
   // `spans`: this reader is the one that reads the source's keys, and a mapped key below a value that does not end on
   // its own line is a line YAML reads as part of that value, not as the field this mapping would grant from.
   const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS, spans: true });
-  // A frontmatter this reader cannot establish says nothing about what the source grants, so the role is refused and
-  // its installed definition is left alone (roleOf). Every refusal below it is a verdict on a source that was read.
+  // A frontmatter this reader cannot establish is this reader failing, not the source: the bytes are in hand. The role
+  // is refused and its installed definition goes with it, since that grant would otherwise stand on an untrusted
+  // reader's say-so (roleOf, `retirement`). Every refusal below this line is a verdict on a source that was read.
   if (problem) return { problem, unestablished: true };
   const body = frontmatterBody(source);
   const refused = acceptDefinition({ fields, ignored, body, id });

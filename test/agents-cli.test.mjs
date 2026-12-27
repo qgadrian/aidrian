@@ -279,7 +279,8 @@ test('a folder the scan cannot read whole stops the run and registers nothing', 
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 });
 
-// A read that failed is not a verdict on what a source grants, so it retires nothing: the definition an earlier sync
+// A source whose **bytes** could not be read is the source failing, not this reader, so it retires nothing: the
+// definition an earlier sync
 // wrote from a source that was readable then is working state, and removing it on an unreadable source would destroy
 // that state on no evidence. The role is still refused, by itself, and the run still exits 1.
 test('a source that cannot be read leaves its generated definition exactly where it is', async (t) => {
@@ -455,7 +456,8 @@ test('a source is registered whatever the values of the keys the mapping does no
 // value is YAML. The plugin reads the source's own keys, and those keys decide what the role may do: an unclosed
 // `model: [` above a `tools: Read, Bash` leaves that `tools` a line YAML reads as data inside the collection, so a
 // reader that took it for the field would grant a role from a line that is no field at all. The source is refused by
-// the span rule, and because the refusal is this reader's own limit it retires nothing.
+// the span rule, and because the bytes were read and this reader is what could not read them, the definition an
+// earlier sync generated for **that** role goes with the refusal. Another role's definition is untouched by it.
 test('a mapped key below a value that does not end on its own line grants nothing', async (t) => {
   const { cwd, get, put, run, source } = fixture(t);
   source('settled-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
@@ -468,7 +470,7 @@ test('a mapped key below a value that does not end on its own line grants nothin
   assert.equal(result.status, 1);
   assert.match(result.stdout, /local-reviewer: refused: `model` \(line 4\): a value that does not end on its own line/);
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'no definition is written from the swallowed line');
-  // A limit of this reader retires nothing, and no other role is disturbed by it.
+  // The refusal takes this role's own definition and no other: `settled-reviewer` is untouched by it.
   assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed);
 });
 
@@ -662,6 +664,10 @@ test('a source this reader cannot establish loses its installed grant, in either
     const checked = await run('sync', '--opencode', '--check');
     assert.equal(checked.status, 1, what);
     assert.match(checked.stdout, /local-reviewer: generated for a source this reader could not establish/, what);
+    const dry = await run('sync', '--opencode', '--dry-run');
+    assert.equal(dry.status, 1, `${what}: the role is refused, which this exit says`);
+    assert.match(dry.stdout, /local-reviewer: would remove: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/, what);
+    assert.equal(typeof get(target('local-reviewer')), 'string', `${what}: a dry run removes nothing`);
 
     const result = await run('sync', '--opencode');
     assert.equal(result.status, 1, what);
@@ -688,7 +694,9 @@ test('a generated definition whose source became refused is retired, and every m
   const checked = await run('sync', '--opencode', '--check');
   assert.equal(checked.status, 1);
   assert.match(checked.stdout, /local-reviewer: generated for a source the translation no longer carries over/);
-  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would remove \(\.opencode\/agents\/local-reviewer\.md\)/);
+  // Every mode means every mode, `--dry-run` included: it is the one whose purpose is reading a deletion before it
+  // happens, so it names the reason rather than saying only that something would go.
+  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would remove: generated for a source the translation no longer carries over \(\.opencode\/agents\/local-reviewer\.md\)/);
   assert.match(get(target('local-reviewer')), /"action":"shell"/);
 
   const written = await run('sync', '--opencode');
@@ -1398,7 +1406,7 @@ test('a collection that opens below the key carries the field under it, whicheve
   assert.equal(result.status, 1);
   assert.match(result.stdout, /local-reviewer: refused: `model` \(line 4\): a value that does not end on its own line/);
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
-  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed, 'a reader`s limit retires nothing');
+  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed, 'another role is untouched by it');
   // A collection that opens below the key and closes there is a value like any other.
   put(`${SOURCE_FOLDER}/local-reviewer.md`, [
     '---', 'name: local-reviewer', 'description: Reviews.', 'model:', '  [a, b]', 'tools: Read', '---', '', 'Review.', '',

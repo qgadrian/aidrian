@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { projectAgentFolders } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { projectAgentFolders, projectFolders } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { cliCall } from './cli-call.mjs';
 import { amendAsks, decodeScalar, frontmatter, lintAgents, lintPaths, lintSkills } from '../plugins/aidrian/lib/lint.mjs';
 
@@ -203,6 +203,37 @@ test('agents: a folder is judged by the vocabulary its own host declares', (t) =
   assert.deepEqual(problems, [`wide.md: description is 161 characters; the limit is ${LIMITS.descriptionChars}`]);
   writeFileSync(path.join(over, 'wide.md'), '---\ndescription: Fine.\n---\n\nThen amend the commit.\n');
   assert.match(lintAgents([{ dir: over, models: free.models }], LIMITS).problems[0], /asks for `git commit --amend`/);
+});
+
+// `aidrian lint agents <folder>` is documented, and a project runs it on the folder the sync writes. Read as a bare
+// string it was held to Claude Code's vocabulary, so every generated file failed with `name must be ...` while the
+// same file passed the default lint, which reads each folder by its own host's.
+test('aidrian lint agents holds a named host folder to that host`s own vocabulary', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-named-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  for (const folder of projectAgentFolders().map(({ folder: each }) => each)) mkdirSync(path.join(dir, folder), { recursive: true });
+  // What `aidrian agents sync --opencode` writes: no `name`, since OpenCode takes the ID from the file name.
+  writeFileSync(path.join(dir, '.opencode/agents/local-reviewer.md'), '---\ndescription: "Reviews a change."\nmode: subagent\n---\n\nReview it.\n');
+  const named = await cliCall(['lint', 'agents', '.opencode/agents', '--project', dir], { cwd: dir });
+  assert.deepEqual([named.status, named.stderr], [0, ''], named.stdout);
+  assert.match(named.stdout, /agents: 1 agents/);
+  const everything = await cliCall(['lint', 'agents', '--project', dir], { cwd: dir });
+  assert.deepEqual([everything.status, everything.stderr], [0, ''], everything.stdout);
+  // A folder no host declares is still read by the stricter vocabulary, which is what a project's own folder asks for.
+  mkdirSync(path.join(dir, 'elsewhere'), { recursive: true });
+  writeFileSync(path.join(dir, 'elsewhere/local-reviewer.md'), '---\ndescription: "Reviews a change."\n---\n\nReview it.\n');
+  const other = await cliCall(['lint', 'agents', 'elsewhere', '--project', dir], { cwd: dir });
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /local-reviewer\.md: name must be "local-reviewer", the file name/);
+});
+
+// Declaring OpenCode's project agents folder widens every shared reader of that list, the review lint included: a flow
+// that requires an agent is satisfied by a definition in either host's folder.
+test('the project agent folders are every host`s, and both are offered to the shared readers', () => {
+  assert.deepEqual(projectAgentFolders().map(({ folder }) => folder), ['.claude/agents', '.opencode/agents']);
+  assert.deepEqual(projectFolders('agents'), ['.claude/agents', '.opencode/agents']);
 });
 
 test('frontmatter reads top-level keys only', () => {

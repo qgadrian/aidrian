@@ -81,7 +81,7 @@ export const commands = {
       const at = (rel) => path.join(project.root, rel);
       const runs = {
         skills: () => lintSkills(dirs.length ? dirs : projectFolders('skills').map(at), config.skills),
-        agents: () => lintAgents(dirs.length ? dirs : projectAgentFolders().map(({ folder, models }) => ({ dir: at(folder), models })), config.skills),
+        agents: () => lintAgents(dirs.length ? dirs.map(namedFolder) : projectAgentFolders().map(({ folder, models }) => ({ dir: at(folder), models })), config.skills),
         paths: () => lintPaths(project.root, values.staged),
         budget: () => checkBudgets(project.root, buckets, config.knowledge.budgets),
         terms: () => lintTerms(project, config, values.staged, values.rule ?? null),
@@ -194,6 +194,16 @@ export function lintAgents(folders, { descriptionChars }) {
 
 // A folder to lint and whether its host names the models and efforts a definition there may ask for.
 const folderOf = (each) => (typeof each === 'string' ? { dir: each, named: true } : { dir: each.dir, named: Array.isArray(each.models?.model) });
+
+// A folder named on the command line, read as the host folder it is: a path that resolves to one host's own project
+// agents folder is held to that host's vocabulary, the same as the default run holds it. Without this, the documented
+// `aidrian lint agents .opencode/agents` would make a problem of every definition `aidrian agents sync --opencode`
+// writes there, since a file that passes the default lint must pass the targeted one.
+function namedFolder(dir) {
+  const resolved = path.resolve(dir);
+  const host = projectAgentFolders().find(({ folder }) => resolved.endsWith(`${path.sep}${folder.split('/').join(path.sep)}`));
+  return host ? { dir, models: host.models } : dir;
+}
 
 // The problems of the fields only a host with a declared vocabulary has: the name, the model and the effort.
 function agentFields(meta, file, name) {

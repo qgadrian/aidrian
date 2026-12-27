@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -13,6 +13,18 @@ const agent = (title, extra = {}) => ({ title, status: 'running', owned: true,
   model: 'localprobe/probe', variant: null, ...extra });
 const alpha = agent('Run ALPHA');
 const beta = agent('Run BETA');
+
+test('current proof reports and instructions describe the animated Running marker', () => {
+  const proof = readFileSync(new URL('../scripts/opencode-running-agents-proof.mjs', import.meta.url), 'utf8');
+  const docs = readFileSync(new URL('../docs/providers/opencode.md', import.meta.url), 'utf8');
+  const report = proof.slice(proof.indexOf('console.log(`OpenCode ${version}: the list'));
+  for (const title of ['ALPHA', 'BETA']) assert.ok(report.includes(`Running · Run ${title}`));
+  for (const text of [proof, docs]) {
+    assert.doesNotMatch(text, /◐ Run (?:WORKER|ALPHA|BETA)/u);
+    for (const title of ['ALPHA', 'BETA']) assert.ok(text.includes(`Running · Run ${title}`));
+  }
+  assert.ok(docs.includes('Running · Run WORKER'));
+});
 
 test('the agent list must rise to both children and then fall one at a time to none', () => {
   const states = [[], [alpha], [alpha, beta], [beta], []];

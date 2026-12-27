@@ -1182,7 +1182,9 @@ The scrollable panel also lists other idle descendants last, as muted **○ Idle
 so old sessions cannot fill it. Each descendant counts once, with host family order preserved within
 each state. The sidebar shows up to four rows and an overflow count; the panel shows all known descendants,
 with a context gauge, model and effort variant when available. A large family can therefore make the
-panel long; this is not a bounded completion history.
+panel long; this is not a bounded completion history. Idle rows use only cached messages for those
+details, so opening the panel does not fetch historical transcripts. A mounted row that becomes
+running or shell-waiting synchronizes its messages if its cache is empty.
 
 OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
 exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
@@ -1564,7 +1566,7 @@ Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the plugin's own event records hold the
 root with one running background child, `Run WORKER`. After release, the root received the completed result and
-both sessions went idle. The probe paces that release on `Running agents · 1` and `◐ Run WORKER` reaching
+both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Running · Run WORKER` reaching
 accumulated terminal output; whether one frame held both rows is **not read**, and that output cannot show
 whether the row disappeared either.
 Populated change lists have fixture coverage.
@@ -1573,7 +1575,7 @@ Populated change lists have fixture coverage.
 at once in the same disposable 140-column terminal. On 2.6.7 the list the rows render from, read in the
 terminal through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one
 and to none as each reply was released; every row it held was a running descendant of that root. The probe
-waits on `Running agents · 2`, `◐ Run ALPHA` and `◐ Run BETA` reaching accumulated output before it releases
+now waits on `Running agents · 2` and spinners beside `Running · Run ALPHA` and `Running · Run BETA` reaching accumulated output before it releases
 the first reply; that one frame carried the heading and both rows is **not read**. Neither held
 child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
 selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,

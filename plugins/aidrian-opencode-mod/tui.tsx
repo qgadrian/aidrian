@@ -233,7 +233,11 @@ export default Plugin.define({
       const percent = createMemo(() => contextUsage(
         messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       )?.percent)
-      if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
+      // Idle history stays cache-only; a mounted row can become active again.
+      createEffect(() => {
+        if (props.state === "idle") return
+        if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
+      })
       const state = () => agentStatus(props.state, props.frame)
       const shade = () => state().tone === "muted"
         ? context.theme.text.muted

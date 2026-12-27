@@ -17,6 +17,37 @@ const binary = fileURLToPath(new URL('../plugins/aidrian/bin/aidrian', import.me
 const session = 'ses_CockpitTest';
 const plain = lines => lines.map(line => line.map(part => part.text).join(''));
 
+test('idle agent rows use cached details and synchronize only after becoming active', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
+  // Execute the row's setup, without JSX; replay effects as the host changes reactive inputs.
+  const setup = row.slice(row.indexOf('const session ='), row.indexOf('const state ='));
+  const mount = new Function('props', 'sessions', 'createMemo', 'createEffect', setup);
+  const calls = [];
+  const cache = new Map();
+  const sessions = {
+    message: { list: id => cache.get(id) ?? [], sync: async id => { calls.push(id); } },
+  };
+  const effects = [];
+  const props = { id: 'idle-child', state: 'idle', frame: 0 };
+  mount(props, sessions, fn => fn, fn => { effects.push(fn); fn(); });
+  assert.deepEqual(calls, [], 'opening an uncached idle row must not fetch its transcript');
+  assert.ok(effects.length, 'the mounted row must observe a later activity change');
+  const update = () => effects.forEach(fn => fn());
+  props.state = 'running';
+  update();
+  assert.deepEqual(calls, ['idle-child']);
+  cache.set(props.id, [{ id: 'cached' }]);
+  update();
+  props.state = 'idle';
+  update();
+  assert.deepEqual(calls, ['idle-child'], 'cached and idle rows need no further sync');
+  props.state = 'waiting';
+  cache.clear();
+  update();
+  assert.deepEqual(calls, ['idle-child', 'idle-child'], 'waiting is active too');
+});
+
 test('only a configured absolute CLI and a session in the launch directory qualify', () => {
   const directory = process.cwd();
   assert.deepEqual(localTarget(binary, directory, session), { binary, directory, session });

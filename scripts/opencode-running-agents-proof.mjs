@@ -252,8 +252,8 @@ async function concurrentTrial(dir) {
     const delivered = events.filter(e => !e.parentID && e.background?.length === 2).length;
     assert.ok(delivered > 0, 'The root never held both dispatches at once');
     console.log(`OpenCode ${version}: the list the rows render from held both child rows, then one after the ` +
-      'first release, then none. The first release was paced on `Running agents · 2`, `◐ Run ALPHA` and ' +
-      '`◐ Run BETA` reaching the accumulated output of the 140-column terminal; whether one frame carried them ' +
+      'first release, then none. The first release was paced on `Running agents · 2` and spinners beside ' +
+      '`Running · Run ALPHA` and `Running · Run BETA` reaching the accumulated output of the 140-column terminal; whether one frame carried them ' +
       'is not read.');
     console.log(`Each row's model and effort while its first reply is held: ${shown
       .map(([title, model, variant]) => `${title} ${model ?? 'no model row'} ${variant ?? 'no effort'}`).join(', ')}.`);

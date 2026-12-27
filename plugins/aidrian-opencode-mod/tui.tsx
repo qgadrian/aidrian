@@ -5,9 +5,10 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
-import { codexEnabled, countdown, limitRefresh, providerGroups, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
+import { agentEntries, profileLabel, snapshotLines } from "./rows.mjs"
+import { agentAnimation, agentStatus } from "./agent-status.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
 
@@ -59,22 +60,21 @@ export default Plugin.define({
     // colour, so a stale percentage is never mistaken for what the account shows now.
     function Gauge(props: { percent: number, thresholds?: number[], muted?: boolean }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
-      const shade = () => {
+      const tones = createMemo(() => meterTones(bar().level, props.muted))
+      const shade = (tone: string) => {
         const { base, feedback, muted } = context.theme.text
-        if (props.muted) return muted
+        if (tone === "muted") return muted
+        if (tone === "base") return base
+        if (tone !== "orange") return accent(feedback[tone].base)
         const a = feedback.warning.base
         const b = feedback.error.base
         const orange = RGBA.fromValues((a.r + b.r) / 2, (a.g + b.g) / 2, (a.b + b.b) / 2)
-        return [base, accent(a), accent(orange), accent(b)][bar().level]
-      }
-      const filled = () => {
-        if (props.muted || bar().level) return shade()
-        return accent(context.theme.text.feedback.success.base)
+        return accent(orange)
       }
       return (
-        <text fg={shade()}>
-          <span style={{ fg: filled() }}>{bar().filled}</span>
-          <span style={{ fg: context.theme.text.muted }}>{bar().empty}</span>{` ${bar().label}`}
+        <text fg={shade(tones().label)}>
+          <span style={{ fg: shade(tones().filled) }}>{bar().filled}</span>
+          <span style={{ fg: shade(tones().empty) }}>{bar().empty}</span>{` ${bar().label}`}
         </text>
       )
     }
@@ -219,24 +219,31 @@ export default Plugin.define({
                     <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
                   </box>
                 )}</For>
-                <Show when={group.age}>{age => <text fg={context.theme.text.muted}>{`Last read ${age()} ago`}</text>}</Show>
+                <Show when={group.age}>{age => <text fg={context.theme.text.muted}>{readingLabel(age(), group.stale)}</text>}</Show>
               </box>
             )}</For>
           </box>
         </Show>
       )
     }
-    function AgentRow(props: { id: string }) {
+    function AgentRow(props: { id: string, state: string, frame: number }) {
       const session = () => sessions.get(props.id)
       const messages = () => sessions.message.list(props.id)
       const model = createMemo(() => agentModel(messages(), session()))
       const percent = createMemo(() => contextUsage(
         messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       )?.percent)
-      if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
-      const state = () => sessions.status(props.id) === "running" ? "◐" : "Waiting · shell ·"
+      // Idle history stays cache-only; a mounted row can become active again.
+      createEffect(() => {
+        if (props.state === "idle") return
+        if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
+      })
+      const state = () => agentStatus(props.state, props.frame)
+      const shade = () => state().tone === "muted"
+        ? context.theme.text.muted
+        : accent(context.theme.text.feedback[state().tone].base)
       return <box flexDirection="column">
-        <text fg={accent(context.theme.text.feedback.info.base)}>{`${state()} ${session()?.title || "Agent"}`}</text>
+        <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
@@ -252,15 +259,21 @@ export default Plugin.define({
       const active = createMemo(() => {
         if (!prefs().agents) return []
         const root = sessions.root(props.id)
-        return agentRows(context.data, root)
+        return agentEntries(context.data, root, props.detail)
       })
       const shown = createMemo(() => props.detail ? active() : active().slice(0, 4))
-      const heading = () => active().some(id => sessions.status(id) === "idle") ? "Agents" : "Running agents"
+      const ids = createMemo(() => shown().map(row => row.id))
+      const states = createMemo(() => new Map(shown().map(row => [row.id, row.state])))
+      const [frame, setFrame] = createSignal(0)
+      const animation = agentAnimation(setFrame)
+      createEffect(() => animation.update(shown().some(row => row.state === "running")))
+      onCleanup(animation.dispose)
+      const heading = () => active().some(row => row.state !== "running") ? "Agents" : "Running agents"
       return (
         <Show when={shown().length}>
           <box flexDirection="column" gap={1} marginBottom={1}>
             <text fg={context.theme.text.base}><b>{`${heading()} · ${active().length}`}</b></text>
-            <For each={shown()}>{id => <AgentRow id={id} />}</For>
+            <For each={ids()}>{id => <AgentRow id={id} state={states().get(id)!} frame={frame()} />}</For>
             <Show when={shown().length < active().length}>
               <text fg={context.theme.text.muted}>{`+${active().length - shown().length} more · /cockpit`}</text>
             </Show>

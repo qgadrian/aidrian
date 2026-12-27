@@ -1181,11 +1181,28 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session. **Agents** lists
-running descendants first, then idle descendants with a running background shell as **Waiting · shell**.
-Each agent counts once. The sidebar shows up to four agents; the panel shows all of them, with a
-context gauge, model and effort variant when available. OpenCode's experimental job cache supplies
-the waiting state without polling or displaying shell commands or output. When the cache is unavailable,
-only running agents appear.
+running descendants first, then idle descendants with a running background shell as **◷ Waiting · shell**
+in the warning colour. Running rows cycle `◐ ◓ ◑ ◒` every 160 ms beside **Running**, in the info colour.
+The scrollable panel also lists other idle descendants last, as muted **○ Idle**; the sidebar omits them
+so old sessions cannot fill it. Each descendant counts once, with host family order preserved within
+each state. The sidebar shows up to four rows and an overflow count; the panel shows all known descendants,
+with a context gauge, model and effort variant when available. A large family can therefore make the
+panel long; this is not a bounded completion history. Idle rows use only cached messages for those
+details, so opening the panel does not fetch historical transcripts. A mounted row that becomes
+running or shell-waiting synchronizes its messages if its cache is empty.
+
+OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
+exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
+inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.
+The experimental job cache supplies the shell-wait distinction without polling or displaying shell
+commands or output. When that cache is unavailable, the sidebar shows only running agents and the panel
+labels other known idle agents **Idle**, without claiming whether a shell remains.
+
+Each mounted agent list owns one animation timer, only while a displayed row is running. It stops when
+no displayed row is running, when agents are disabled, or when that view is disposed (including hiding
+the sidebar or closing the panel). Ticks change only the glyph: they make no server requests or shell calls.
+`test/opencode-cockpit.test.mjs` checks state transitions, ordering, timer lifecycle with a controlled
+clock, and the Solid view wiring. These checks do not verify terminal rendering or glyph widths live.
 OpenCode hashes every file a local terminal plugin imports before it finishes loading, so the cockpit
 loads the handoff commands' modules on first use. Restart the terminal after editing those modules.
 It uses the latest assistant reply for model and variant, falling back to the child session's
@@ -1484,12 +1501,15 @@ Subscription meters are independent of the Context meter:
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
-Meters show the percentage used and time to reset, one blank line between providers. Warning, orange
-and error start at 40%, 60% and 85%. Refresh runs every two minutes while mounted. Only reported
+Meters show the percentage used and time to reset, one blank line between providers. Fresh filled bars
+use a four-step green-to-red ramp: success below 40%, warning from 40%, orange from 60%, and error from
+85%. A current 69% reading is orange, not gray. Colours come from the theme, with orange mixed halfway
+between warning and error; this is a threshold ramp, not a per-cell rainbow. The empty bar stays muted.
+Context gauges keep their separate 20/40/70 thresholds. Refresh runs every two minutes while mounted. Only reported
 five-hour and weekly windows appear, and a window that has already reset disappears, since a
 percentage for it describes nothing.
 
-A reading older than ten minutes stays on display and says how old it is, as `Last read 26m ago`
+A reading at least ten minutes old stays on display and explicitly says `Stale · last read 26m ago`
 under its meters, with the meters in muted text so a stale percentage is never read as the account's
 current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
@@ -1551,7 +1571,7 @@ Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the plugin's own event records hold the
 root with one running background child, `Run WORKER`. After release, the root received the completed result and
-both sessions went idle. The probe paces that release on `Running agents · 1` and `◐ Run WORKER` reaching
+both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Running · Run WORKER` reaching
 accumulated terminal output; whether one frame held both rows is **not read**, and that output cannot show
 whether the row disappeared either.
 Populated change lists have fixture coverage.
@@ -1560,7 +1580,7 @@ Populated change lists have fixture coverage.
 at once in the same disposable 140-column terminal. On 2.6.7 the list the rows render from, read in the
 terminal through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one
 and to none as each reply was released; every row it held was a running descendant of that root. The probe
-waits on `Running agents · 2`, `◐ Run ALPHA` and `◐ Run BETA` reaching accumulated output before it releases
+now waits on `Running agents · 2` and spinners beside `Running · Run ALPHA` and `Running · Run BETA` reaching accumulated output before it releases
 the first reply; that one frame carried the heading and both rows is **not read**. Neither held
 child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
 selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,

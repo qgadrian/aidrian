@@ -1,6 +1,7 @@
 // Both entries install the same hooks and skills. Only the embedded entry supplies a usage client.
 
 import { setup } from './bridge.mjs';
+import { projectSkillId, SKILL_SOURCES } from './skill-catalog.mjs';
 import { applyChoices, emptyRoles, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
 import { linkedCheckout } from '../lib/linked-checkout.mjs';
 import { readCatalog } from './agents.mjs';
@@ -8,48 +9,6 @@ import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// Literal sources keep the full catalog visible to the auto-merge dependency check.
-const skills = {
-  knowledge: new URL('../skills/knowledge/SKILL.md', import.meta.url),
-  'adr-writer': new URL('../skills/adr-writer/SKILL.md', import.meta.url),
-  lesson: new URL('../skills/lesson/SKILL.md', import.meta.url),
-  'harness-health': new URL('../skills/harness-health/SKILL.md', import.meta.url),
-  'session-handoff': new URL('../skills/session-handoff/SKILL.md', import.meta.url),
-  'session-continue': new URL('../skills/session-continue/SKILL.md', import.meta.url),
-  'worktree-new': new URL('../skills/worktree-new/SKILL.md', import.meta.url),
-  'worktree-cleanup': new URL('../skills/worktree-cleanup/SKILL.md', import.meta.url),
-  challenge: new URL('../skills/challenge/SKILL.md', import.meta.url),
-  'persona-audit': new URL('../skills/persona-audit/SKILL.md', import.meta.url),
-  'planning-agent': new URL('../skills/planning-agent/SKILL.md', import.meta.url),
-  'initiative-agent': new URL('../skills/initiative-agent/SKILL.md', import.meta.url),
-  'agent-issue-writer': new URL('../skills/agent-issue-writer/SKILL.md', import.meta.url),
-  'plan-review': new URL('../skills/plan-review/SKILL.md', import.meta.url),
-  quorum: new URL('../skills/quorum/SKILL.md', import.meta.url),
-  'design-import': new URL('../skills/design-import/SKILL.md', import.meta.url),
-  'knowledge-update': new URL('../skills/knowledge-update/SKILL.md', import.meta.url),
-  'specialist-review': new URL('../skills/specialist-review/SKILL.md', import.meta.url),
-  'issue-verify-ac': new URL('../skills/issue-verify-ac/SKILL.md', import.meta.url),
-  'pr-write': new URL('../skills/pr-write/SKILL.md', import.meta.url),
-  'pr-screenshot': new URL('../skills/pr-screenshot/SKILL.md', import.meta.url),
-  'pr-review-loop': new URL('../skills/pr-review-loop/SKILL.md', import.meta.url),
-  'worktree-integrate': new URL('../skills/worktree-integrate/SKILL.md', import.meta.url),
-  'pr-review': new URL('../skills/pr-review/SKILL.md', import.meta.url),
-  'pr-review-fix': new URL('../skills/pr-review-fix/SKILL.md', import.meta.url),
-  orchestration: new URL('../skills/orchestration/SKILL.md', import.meta.url),
-  'issue-implement': new URL('../skills/issue-implement/SKILL.md', import.meta.url),
-  'plan-implement': new URL('../skills/plan-implement/SKILL.md', import.meta.url),
-  'pr-product-feedback': new URL('../skills/pr-product-feedback/SKILL.md', import.meta.url),
-  'issue-plan': new URL('../skills/issue-plan/SKILL.md', import.meta.url),
-  'visual-brief': new URL('../skills/visual-brief/SKILL.md', import.meta.url),
-  'decision-review': new URL('../skills/decision-review/SKILL.md', import.meta.url),
-  'harness-setup': new URL('../skills/harness-setup/SKILL.md', import.meta.url),
-  'persona-audit-triage': new URL('../skills/persona-audit-triage/SKILL.md', import.meta.url),
-  'skill-writer': new URL('../skills/skill-writer/SKILL.md', import.meta.url),
-  'pr-auto-merge': new URL('../skills/pr-auto-merge/SKILL.md', import.meta.url),
-  'pr-merge-when-green': new URL('../skills/pr-merge-when-green/SKILL.md', import.meta.url),
-  'lesson-triage': new URL('../skills/lesson-triage/SKILL.md', import.meta.url),
-  autopilot: new URL('../skills/autopilot/SKILL.md', import.meta.url),
-};
 
 // The body OpenCode receives in place of the shared steps, for a skill whose shared steps run something this host
 // cannot guard. On this host a tool guard stops the call that text describes only where the install turned tool guards
@@ -178,11 +137,9 @@ No brief written here resumes by itself, so the report carries what a resume nee
 It hands no command over, ever, builds none, and runs none.`,
 };
 
-export function projectSkillId(source) {
-  if (/^[\w-]+$/.test(source)) return source;
-  const id = source.slice('aidrian:'.length);
-  return source.startsWith('aidrian:') && Object.hasOwn(skills, id) ? id : null;
-}
+// The catalog and the ID reading live in skill-catalog.mjs, a module that imports nothing, so a caller of the reading
+// alone does not load this file's graph (lib/agent-registration.mjs).
+export { projectSkillId };
 
 export async function install(context, client) {
   const guards = context?.options?.sessionGuards === true ? SESSION_GUARDS : undefined;
@@ -203,7 +160,7 @@ export async function install(context, client) {
   try {
     await context.skill.transform((editor) => {
       // Only translate the known manual marker. Unknown fields still skip the entry.
-      for (const [id, url] of Object.entries(skills)) {
+      for (const [id, url] of Object.entries(SKILL_SOURCES)) {
         try {
           if (editor.get(id)) continue;
           const path = fileURLToPath(url);

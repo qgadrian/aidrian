@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { validProfileName } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { projectSkillId } from '../plugins/aidrian/opencode/install.mjs';
+import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const usage = 'Usage: node scripts/opencode-readiness.mjs /absolute/directory [--agent ID]... [--skill ID]... [--session ses_ID] (select at least one agent or skill)';

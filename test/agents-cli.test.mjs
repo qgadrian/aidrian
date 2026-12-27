@@ -770,7 +770,7 @@ test('every mode says what the rules a generated role carries mean', async (t) =
   for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
     const { stdout } = await run(...args);
     assert.match(stdout, /Review the permissions these definitions carry: an agent's ask rules can override global denials\./, args.join(' '));
-    assert.match(stdout, /Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./, args.join(' '));
+    assert.match(stdout, /Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag\./, args.join(' '));
     assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));
   }
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });

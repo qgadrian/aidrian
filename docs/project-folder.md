@@ -309,14 +309,21 @@ mean — a writing run before it touches the first file, the other three after t
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
 Review the permissions these definitions carry: an agent's ask rules can override global denials.
-Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there.
+Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag.
 A shell rule is not sandboxed on OpenCode.
 ```
 
-**Every granted action is written as `ask`, never `allow`.** A generated role can read, edit or run nothing without a
-permission answer, so a session no person attends cannot dispatch one: the load or the call fails there with
-`permission.rejected` and `non-interactive run cannot ask`, which is measured in
-[Project specialists](providers/opencode.md#project-specialists). Dispatch a registered role from an attended session.
+**The leading `*`/`*` deny is the control; `ask` is not.** Every granted action is written as `ask` and never `allow`,
+and the deny that stands before them is the only terminal effect this host has: an agent ruleset's `deny` short-circuits
+ahead of every other layer, so a tool no rule below it asks for is refused outright and nothing downstream lifts that.
+An `ask` is weaker than it reads. Before it reaches a person it is exposed, in order, to the config and managed policy
+layer, to the project's **saved approvals** — the "Always allow" answer, merged as an `allow` for that action — to the
+`permission.evaluate` plugin hook, and to the auto-approval ruleset that `--auto`, `--yolo` and
+`--dangerously-skip-permissions` all set; a saved allow upgrades an `ask` and cannot touch a `deny`. So an `ask` prompts
+only where a person attends, no saved approval covers that action, and no auto-approve flag is in use. Where none of
+those applies, an unattended dispatch fails with `permission.rejected` and `non-interactive run cannot ask`, which is
+measured in [Project specialists](providers/opencode.md#project-specialists) — the common case, not the rule. Dispatch a
+registered role from an attended session, and treat a saved approval as the durable grant it is.
 Those `ask` rules can also turn a global denial the project configured into a prompt rather than a refusal, which is
 why every mode says so; they never turn one into an allowance, since no rule the translation writes is an `allow`.
 The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
@@ -383,7 +390,11 @@ list of cases, and it is the same condition the provider guide states:
 
 A server only a user or global OpenCode config declares is
 invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never
-depend on one person's machine ([Export project roles](providers/opencode.md#export-project-roles)).
+depend on one person's machine. The residual that leaves is bounded on both sides: such a server can claim a rule's
+action, and one "Always allow" answer then allows the colliding tool project-wide with no further prompt — but the
+host's own registry collapses those two tools as well, under one effective name, so reading further configs could only
+refuse the role and never write a correct rule
+([Export project roles](providers/opencode.md#export-project-roles)).
 Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
 `{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
 ([Export project roles](providers/opencode.md#export-project-roles)).

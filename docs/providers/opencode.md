@@ -224,11 +224,23 @@ still installed, two layers claim the role and the sync reports a conflict and e
 
 Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
 four modes ends with the same two lines the exporter below warns with: that an agent's `ask` rules can override a
-global denial the project configured, turning a refusal into a prompt, and that only an attended session can answer
-one — the measured `permission.rejected` and `non-interactive run cannot ask` above is what an unattended dispatch of
-such a role gets. A third line, printed only where a role was granted a shell, says that a shell is not sandboxed here.
-A test holds the deny-first, ask-only property of every table the mapping returns, since the sync's own safety under an
-unattended session rests on it.
+global denial the project configured, turning a refusal into a prompt, and that the leading deny is what refuses
+outright while an `ask` only prompts a person who attends. A third line, printed only where a role was granted a shell,
+says that a shell is not sandboxed here. A test holds the deny-first, ask-only property of every table the mapping
+returns, and pins that wording.
+
+**An `ask` is not a gate on this host.** Read from the installed OpenCode 2.6.7's evaluator: an agent ruleset's `deny`
+short-circuits as the first thing consulted, which makes it the only terminal effect — a tool no rule below the leading
+`*`/`*` deny asks for is refused outright, and nothing downstream can lift it. An `ask` that ruleset returns is then
+exposed, in order, to the config and managed policy layer, to the project's **saved approvals** (the "Always allow"
+answer every prompt offers, merged as `{action, resource, effect: "allow"}`), to the `permission.evaluate` plugin hook,
+and to the non-interactive auto-approval ruleset that `--auto`, `--yolo` and `--dangerously-skip-permissions` all set.
+The merge's resolver returns a base rule whose effect is not `ask` unchanged, so a saved allow **upgrades an `ask` and
+cannot touch a `deny`**. An `ask` therefore prompts only where a person attends, no saved project approval covers that
+action, and no auto-approve flag is in use. The measured `permission.rejected` and `non-interactive run cannot ask`
+above is what an unattended dispatch gets where none of those applies — the common case, and not the rule. Earlier text
+here, and in two pull request bodies, inferred from the deny-first table that a generated role could act only with
+someone watching; the table is sound and stays, that inference was not.
 
 #### Export project roles
 
@@ -280,7 +292,9 @@ and non-default permission modes stop export. A key with nothing after it is ref
 since YAML gives it `null` and the built-in reader `''`: write `tools: []` for an empty list, and leave a key out to
 inherit. A declared skill that the source's own `tools` list does not cover is named in the comparison's report as a widening,
 and a native entry may carry that skill only as an `ask`, the effect the generated policy writes: an `allow` for it
-loads the skill with no approval where the generated role asks for one, and is reported as wider than the source.
+loads the skill with no approval of any kind, where the generated role's `ask` needs at least a first one — a person's,
+or a saved project approval or an auto-approve flag standing in for it, which is a real difference even though an `ask`
+is no gate in itself (below) — and is reported as wider than the source.
 Each successful export warns on stderr in the one wording every surface uses
 (`PERMISSION_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these definitions carry, an
 agent's `ask` rules can override global denials. Shell access is not sandboxed. No live dispatch is part of this check.
@@ -378,9 +392,21 @@ server is reported as one this project does not declare — the warning says exa
 see it as a second claimant of an action either. Reading those files is refused rather than left undone: a project's
 committed definitions would then depend on one person's machine, where a role generated because one developer's global
 config declares a server is a role that is wrong for everyone else, and a personal configuration folder deciding a
-project's generated output is what the linked-folder refusal exists to prevent. The residual is the narrow one it leaves:
-a second server visible only to the host can still claim a rule's action, which no deterministic check here can catch
-short of refusing every action holding a `_`, which is nearly every MCP tool there is.
+project's generated output is what the linked-folder refusal exists to prevent.
+
+The residual that leaves, in full. A second server visible only to the host can claim a rule's action, and because every
+MCP prompt offers "Always allow" and the saved approval is keyed by that same flattened action, **one approval of the
+tool the source did grant durably allows the colliding tool project-wide, with no further prompt** — where the leading
+`*`/`*` deny would have refused it terminally. What bounds it is the host's own naming: a tool's effective name is
+`<namespace>_<normalized name>`, so the two tools collapse in the **registry**, not only in the permission action. The
+host itself cannot tell them apart, registration order decides which survives, and the model cannot address them
+separately. Reading further configs could therefore only ever *refuse* the role; it could never write a correct rule, so
+there is no gate to add here and none is added.
+
+Reaching it takes all of: a project-declared `S1`; a source granting `mcp__S1__T1` where `S1` or `T1` holds a `_`; a
+second server visible to the host but absent from the project's four files whose namespace is a `_`-boundary variant of
+the first; that server offering the tool that completes the same action; and a person answering "Always allow" once.
+Nothing routine produces the middle two.
 
 Those rule shapes were read on 2026-12-27 from the installed OpenCode 2.6.7 binary, not from a live dispatch: an MCP
 tool's own `execute` asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, where the namespace is the server's

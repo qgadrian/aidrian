@@ -12,7 +12,7 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
   acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -74,9 +74,11 @@ test('what a source grants is what the permission table asks for, for every shap
   assert.deepEqual([...capabilitiesOf({ tools: ['Read', 'Bash'] }).granted], ['read'], 'Bash alone opens no shell');
 });
 
-// The leg the unattended-write residual rests on: nothing this mapping writes can act without a permission answer, and
-// a session no Human attends is the one that cannot give one. An `allow` effect, or a `*`/`*` deny no longer first,
-// removes that leg, so it fails here rather than shifting the residual in silence.
+// The one terminal leg: the leading `*`/`*` deny, which an agent ruleset's `deny` short-circuits on ahead of every
+// other layer. An `ask` is no such gate on this host -- it reaches a saved project approval and an auto-approve flag
+// before it reaches a person -- so what this holds is the deny and the absence of `allow`, never that a role can act
+// only with someone watching. An `allow` effect, or a `*`/`*` deny no longer first, removes the terminal leg, so it
+// fails here rather than shifting the residual in silence.
 test('every permission table is denied first and asks for the rest, never allowing', () => {
   const skills = new Set(['knowledge']);
   const shapes = [
@@ -340,6 +342,22 @@ test('every granted MCP tool names its own server, whichever order the source li
 test('the missing-server warning says the project, not the host', () => {
   assert.match(MISSING_SERVER, /^MCP server not declared by this project for OpenCode: $/u);
   assert.match(`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`, /this project.*aidrian mcp sync --opencode/u);
+});
+
+// W1: the caveat every surface prints said that every rule being `ask` means a run no person attends cannot answer one
+// and the dispatch fails there. On this host only the leading deny is terminal, and an `ask` reaches a saved project
+// approval, the `permission.evaluate` hook and the auto-approve rulesets of `--auto`, `--yolo` and
+// `--dangerously-skip-permissions` before it reaches a person. The line is pinned here so the false claim cannot come
+// back as a convenient shorthand, and because the same sentence was shipped.
+test('the caveat names the deny as what refuses, and never an ask as a gate', () => {
+  assert.match(ATTENDED_CAVEAT, /^Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag\.$/u);
+  for (const claim of [/no person attends cannot/u, /attended session answers/u, /dispatch fails there/u, /without a permission answer/u]) {
+    assert.doesNotMatch(ATTENDED_CAVEAT, claim, 'the ask-is-a-gate claim is not to come back');
+  }
+  // The invariant itself is unchanged: the deny is first and nothing is allowed.
+  const { permissions } = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(permissions[0], { action: '*', resource: '*', effect: 'deny' });
+  assert.equal(deniedFirstAsks(permissions), true);
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.

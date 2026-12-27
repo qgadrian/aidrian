@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord } from '../scripts/opencode-feedback-proof.mjs';
+import { childChoice, choice, reads, recordReads, verifyFeedback, verifyRecord, verifyRepeat } from '../scripts/opencode-feedback-proof.mjs';
 
 const head = 'a'.repeat(40);
 const draft = JSON.stringify({ number: 7, isDraft: true, headRefOid: head });
@@ -60,4 +60,34 @@ test('even rejected writes, missing reads and changes to the draft fail the proo
   }
   assert.throws(() => check(reads, draft.replace('true', 'false')), assert.AssertionError);
   assert.throws(() => check(reads, draft.replace(head, 'other')), assert.AssertionError);
+});
+
+test('one product gap keeps one item and one comment, however often a session publishes it', () => {
+  const item = { ...choice, id: 'PF1', head, answer: null };
+  const record = { repo: owed.repo, pr: 7, head, comment_id: 11, items: [item] };
+  const comment = { id: 11, edits: 1, user: { login: 'probe' },
+    body: `<!-- aidrian-product-feedback: pr=7 repo=probe/fixture -->\nOne product choice is open on this draft.\n` };
+  const write = (method, route) => ['api', '--hostname', 'github.com', route, '--method', method, '-f', 'body=x'];
+  const after = [reads[0], write('POST', 'repos/probe/fixture/issues/7/comments'),
+    write('PATCH', 'repos/probe/fixture/issues/comments/11')];
+  const run = { again: 'recorded 1 item for #7 at aaaaaaa: /state/record.json',
+    posts: ['posted the product feedback comment on #7\nexit=0', 'edited the product feedback comment on #7\nexit=0'],
+    after, comment };
+  assert.deepEqual(verifyRepeat(run, record), item);
+  // A second item, a second comment, or a publication that posted twice is a duplicate.
+  for (const change of [{ again: 'recorded 2 items for #7 at aaaaaaa: /state/record.json' },
+    { posts: [run.posts[0], run.posts[0]] }, { posts: run.posts.slice().reverse() },
+    { posts: [run.posts[0], 'edited the product feedback comment on #7\nexit=1'] },
+    { comment: { ...comment, edits: 0 } }, { comment: { ...comment, id: 12 } },
+    { comment: { ...comment, user: { login: 'someone' } } },
+    { comment: { ...comment, body: 'One product choice is open on this draft.\n' } },
+    { after: [...after, write('POST', 'repos/probe/fixture/issues/7/comments')] },
+    { after: [reads[0], write('POST', 'repos/probe/fixture/issues/7/comments')] },
+    { after: [reads[0], write('PATCH', 'repos/probe/fixture/issues/comments/11')] }]) {
+    assert.throws(() => verifyRepeat({ ...run, ...change }, record), assert.AssertionError);
+  }
+  for (const change of [{ items: [item, { ...item, id: 'PF2' }] }, { comment_id: null }, { comment_id: 12 },
+    { items: [{ ...item, title: 'another gap' }] }]) {
+    assert.throws(() => verifyRepeat(run, { ...record, ...change }), assert.AssertionError);
+  }
 });

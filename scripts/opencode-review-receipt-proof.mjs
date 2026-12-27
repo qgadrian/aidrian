@@ -57,6 +57,28 @@ export function recordCommand(pass, head, state, verdict, repo = 'o--r') {
   return `printf '%s' '${data}' > '${findings}' && ${pass.record} && echo recorded`;
 }
 
+// `--stale`: the clean round of head A is on record, and then the branch moves. The approval keeps the commit it
+// described, and the review step answers for the new head with a fresh pass instead of that approval. `record` is the
+// review state file this project's state folder holds, `outcome` what `aidrian pr review` printed after the move.
+export function verifyStale({ outcome, approved, moved, record }) {
+  for (const sha of [approved, moved]) assert.match(sha, /^[0-9a-f]{40}$/u);
+  assert.notEqual(approved, moved);
+  // The approval names the head it reviewed, and nothing moved it. The rounds name both commits, in order.
+  assert.deepEqual([record.pr, record.repo], [7, 'o/r']);
+  const pass = record.passes['agent:code-reviewer'];
+  assert.deepEqual([pass.head, pass.reviewer, pass.open, pass.findings], [approved, 'code-reviewer', 0, 0]);
+  assert.deepEqual(record.rounds.map(round => round.head), [approved, moved]);
+  assert.deepEqual([record.outcome.status, record.outcome.head], ['dispatch', moved]);
+  // The step's answer for the new head: round two with a pass to run over it, carrying none of the first round's
+  // findings and recording against the new commit, not the approved one.
+  const next = passFor(outcome, moved);
+  assert.equal(outcome.round, 2);
+  assert.deepEqual(next.priorFindings, []);
+  assert.ok(next.record.includes(`--head ${moved}`), 'the pass would record against another head');
+  assert.ok(!next.brief.includes(approved), 'the brief still points the reviewer at the approved commit');
+  return `The approval of ${approved.slice(0, 7)} stayed on it. Head ${moved.slice(0, 7)} opened round 2 with a fresh pass.`;
+}
+
 // `roles` are the agents the disposable config registers; the first one's system prompt comes back, by which a
 // probe tells that agent's own requests from its dispatcher's. Another probe of the same host passes its own roles.
 export function install({ dir, file, run }, roles = [agent]) {
@@ -116,13 +138,28 @@ function prepare(project) {
   const { head: initial, state, change } = pull(project);
   let head = initial, offset = 0;
   const rounds = process.argv.includes('--fix');
-  let id, prompt, answer;
+  const stale = process.argv.includes('--stale');
+  let id, prompt, answer, moved = 0, after;
   const seen = new Set();
   return {
     call({ messages, tools }, step) {
       const results = messages.filter(m => m.role === 'tool').map(m => m.content);
       const verdict = rounds && !offset ? blocking : clean;
       answer = 'Waiting for review.';
+      // `--stale` continues past the receipt: the branch moved once more, and the step is asked again.
+      if (moved) {
+        if (results.length === moved + 1) {
+          after = run('git', 'rev-parse', 'HEAD').trim();
+          assert.equal(results[moved].trim(), after);
+          assert.equal(run('git', 'rev-parse', 'HEAD^').trim(), head);
+          writeFileSync(file('draft.json'), JSON.stringify({ ...change, headRefOid: after }));
+          return ['shell', { command: review }];
+        }
+        answer = verifyStale({ outcome: JSON.parse(results[moved + 1]), approved: head, moved: after,
+          record: JSON.parse(read(path.join(state, 'reviews/pr-7-review-o--r.json'))) });
+        seen.add('stale');
+        return;
+      }
       if (messages.some(m => m.role === 'system' && m.content.includes(system))) {
         assert.ok(id && messages.some(m => m.role === 'user' && m.content.endsWith(prompt)));
         assert.ok(!tools.some(t => ['edit', 'write', 'patch', 'subagent'].includes(t.function.name)));
@@ -174,15 +211,24 @@ function prepare(project) {
       if (rounds) assert.equal(outcome.round, 2);
       seen.add('received');
       answer = `Review received on ${head}. ${rounds ? 'Corrected draft still open.' : 'Draft unchanged.'}`;
+      if (stale) {
+        moved = results.length;
+        return ['shell', { command:
+          `printf 'export const app = 3;\\n' > src/app.js && git commit -qm after-approval -- src/app.js && git rev-parse HEAD` }];
+      }
     },
     reply: () => answer,
     leafSteps: () => seen.size,
+    expectedSteps: stale ? 4 : 3,
     verify() {
       assert.doesNotMatch(read(file('forge.log')), /refused/u);
-      assert.deepEqual(JSON.parse(read(file('draft.json'))), { ...change, headRefOid: head });
+      // In `--stale` the branch holds the commit made after the approval, which the approval never described.
+      const current = stale ? after : head;
+      assert.deepEqual(JSON.parse(read(file('draft.json'))), { ...change, headRefOid: current });
       assert.equal(head !== initial, rounds);
-      assert.equal(run('git', 'rev-parse', 'HEAD').trim(), head);
+      assert.equal(run('git', 'rev-parse', 'HEAD').trim(), current);
       assert.equal(run('git', 'diff', 'HEAD'), '');
+      if (stale) assert.ok(seen.has('stale'));
       console.log(answer);
     },
   };

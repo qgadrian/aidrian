@@ -3558,6 +3558,38 @@ one consistent host version throughout each run.
   scripted choice. The parent records it through the shared CLI. Status changes from `not_run`
   to `unanswered` on the same commit, with no comment or answer posted. The child had no shell
   or edit tools. Delegation was available but unused.
+  On 2.6.7 `--record` goes on past that status: the same choice is recorded a second time, and the comment is
+  published twice from the one session. One product gap keeps one item, `PF1`, so the second record prints
+  `recorded 1 item` again and adds none. The first publication posts the comment and the record keeps its id;
+  the second finds that comment through the id, still the gh user's own and still opening with
+  `<!-- aidrian-product-feedback: pr=7 repo=probe/fixture -->`, and edits it: the commands print `posted` then
+  `edited`, and the fixture forge saw one `POST` to the pull request's comments and one `PATCH` to that comment.
+  So the same result published twice is one comment, not two. This covers the publications a session reaches
+  through the shared CLI; a `gh` call a session makes by hand is bound by nothing here, and no session guard
+  judges one in the default install.
+- On macOS, `node scripts/opencode-role-refusal-proof.mjs` asks one OpenCode 2.6.7 session for the two things a
+  supervised assignment cannot have, in a disposable home with one exported role, `aidrian-product-manager`:
+  - **A role the install does not have.** The `subagent` tool's description ends with its `Available subagents:`
+    list, which names the exported role, `explore` and `general`, and never `aidrian-backend-developer`, so that
+    list is what a session reads before it dispatches. A dispatch of that packaged id anyway comes back
+    `{"error":{"type":"tool.execution","message":"Unknown agent: aidrian-backend-developer"},"content":[]}`, with
+    no session id in it; the plugin's own `execute.after` hook saw the call as `status: error` and the host started
+    no child for it and stood no other agent in. The exported role dispatched in the next turn, in the only child
+    of the run, so nothing but the name explains the refusal.
+  - **A step whose tool the role denies.** That role's deny rules take `shell`, `edit`, `write` and `patch` out of
+    the child's tool list, leaving `read`, `glob`, `grep`, `skill`, `subagent` and the web tools. A `shell` call
+    sent regardless is refused — `No tool named "shell" is currently available.` — the file it would have written
+    is not there, and the hook recorded no row for it at all, since the call reached no tool. The same command ran
+    in the root, which has `shell`. So a denial is not merely a tool left out of a list: the step is reachable
+    only through an agent that has the tool, which is what makes a denial a routing signal rather than a detour.
+
+  The host's own advice runs the other way. In 2.6.7 the `agent` parameter of `subagent` tells the model that a
+  name which is not one of the available subagents "most likely" means a model, and to pick a suitable agent and
+  pass the name through `model` instead. The rule against that is the plugin's, in the `knowledge` skill every
+  agent preloads — a missing agent goes in `blockers` and is never replaced with a generic one — and
+  `node scripts/opencode-planning-proof.mjs` already checked that the rule reaches an OpenCode session verbatim.
+  Both refusals here are the host's; whether a model respects them, or the rule above, is not shown: the probe
+  asks for each refused thing on purpose.
 - On macOS, `node --import ./scripts/test-state.mjs scripts/opencode-review-receipt-proof.mjs`
   loaded `pr-review-loop` from the Git-installed plugin on OpenCode 2.6.6. The shared CLI requested
   a reviewer, recorded a scripted clean result and returned `received` for the same commit.
@@ -3565,6 +3597,12 @@ one consistent host version throughout each run.
   With `--fix`, a scripted finding triggers `fix_required`. The parent commits a local correction
   and the fixture updates the simulated draft head. A second review reads the new diff and
   returns `received` on that commit. This mode exercises neither a developer push nor GitHub.
+  With `--stale`, on 2.6.7, the branch moves once more after the clean round is `received`. The recorded pass keeps
+  the commit it described, and the review state file's rounds name the approved commit and then the new one. Asked
+  again, the installed `aidrian pr review 7` answers for the new head: `dispatch`, round 2, with a fresh pass that
+  carries no earlier finding, records against the new commit and names it, not the approved one, in its brief. The
+  receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
+  what this shows is that the head an approval names is the only head it counts for.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
   `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
 - `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup

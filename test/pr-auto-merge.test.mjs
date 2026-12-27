@@ -202,6 +202,9 @@ test('both layers on, the Human\'s own pull request, and a finished review on it
     effective: true, reason: null, why: null, allow: true, local: 'on', strategy: 'squash', deleteBranch: true, deleteWorktree: false,
     pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', ...noGrant('main'),
   });
+  // Every forge call of a whole passing verdict, as an exact list: the reported state of the team's committed half of
+  // merge consent above costs none of its own, since the leaf reads the two branches' configs this list already holds
+  // (lib/merge-consent.mjs). A consent read that reached the forge would add a call here.
   assert.deepEqual(result.calls, [
     ['change', '7', VIEW_FIELDS],
     ['repository', 'acme/notes', 'github.com'],

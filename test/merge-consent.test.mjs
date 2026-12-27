@@ -13,6 +13,7 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { configFromText } from '../plugins/aidrian/lib/config.mjs';
@@ -137,6 +138,16 @@ test('no expiry path turns an absent grant into a present one, at any clock, and
   const states = [['granted', reads('2027-03-01', '2027-03-01')], ['none', reads(undefined, undefined)], ['lapsed', reads('2020-01-01', '2020-01-01')], ['unreadable', { ...reads(undefined, undefined), policyErrors: ['x: "github.autoMerge.unattendedGrant.until" must be a date'] }]];
   for (const [state, input] of states) assert.equal(mergeConsent(input, before).state, state, state);
   assert.deepEqual(states.map(([state]) => state).filter((state) => state === 'granted'), ['granted'], 'one state and no other says a grant is in force');
+});
+
+// The leaf costs no forge call at any site that resolves consent, and it reads nothing the write path writes. Both are
+// properties of what it may load at all, so the module's own source is what settles them: a pure function of the configs
+// its caller read already cannot call a forge, and a leaf that imports no guard receipt cannot read one
+// (lib/guard-receipt.mjs keeps the write path and the read path disjoint). The gate's side of the same claim is in
+// test/pr-auto-merge.test.mjs, where the forge calls of a whole verdict are asserted as an exact list.
+test('the read leaf imports nothing: no forge call at any consent site, and no receipt read', () => {
+  const source = readFileSync(new URL('../plugins/aidrian/lib/merge-consent.mjs', import.meta.url), 'utf8');
+  assert.deepEqual(source.match(/^\s*(?:import|export\s+\*|const\s+\w+\s*=\s*require)\b.*$/gmu), null, 'the leaf loads no module, so it reaches no forge, no store and no receipt');
 });
 
 // The lift-off half of the same design, as its own degradation test: with `github.autoMerge.includePolicyFiles` off,

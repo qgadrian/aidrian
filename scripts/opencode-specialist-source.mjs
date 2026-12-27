@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
 import { configAgents } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { MAPPED_KEYS, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { MAPPED_KEYS, RuleRefusal, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -32,7 +32,9 @@ export function sources(project) {
 // malformed `opencode.jsonc` neither blocks its export nor the structural comparison that reads root `opencode.json`.
 function declaredServers(project) {
   const { servers, problem } = configAgents(project);
-  if (problem) throw new Error(problem);
+  // A `RuleRefusal`, like the mapping's own: the reason names the file, and the comparison keeps it rather than
+  // generalizing it into "invalid, reserved or missing source" (scripts/opencode-specialist-comparison.mjs).
+  if (problem) throw new RuleRefusal(problem);
   return servers;
 }
 

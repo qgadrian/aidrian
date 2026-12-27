@@ -364,9 +364,14 @@ const plannedSize = (role) => (typeof role.text === 'string' ? Buffer.byteLength
 // exception: `aidrian check` reports this whole inventory as a warning, and a warning never fails the check.
 // `servers` is what decides whether an MCP rule a role carries can reach its server here, so a malformed `mcp` block
 // declares nothing rather than passing for a declaration: the role then warns, which is the safe direction, and
-// `aidrian mcp` is the command that reports the block itself. Each name is the namespace OpenCode's tool registry gives
-// that server (`mcpNamespace`), not the config key as written: a server configured as `team.docs` is the `team_docs` a
-// rule names, and comparing the raw key would warn that a configured server is not configured.
+// `aidrian mcp` is the command that reports the block itself. It maps the namespace OpenCode's tool registry gives a
+// server (`mcpNamespace`) to every config key that declares it, rather than keeping the keys as written: a server
+// configured as `team.docs` is the `team_docs` a rule names, and comparing raw keys would warn that a configured server
+// is not configured. The keys are kept, not folded away, because two of them can give one namespace -- `team.docs` and
+// `team docs` are both `team_docs` -- and then which server a rule for that namespace reaches is unknown, which refuses
+// the rule (lib/hosts/opencode-agent-files.mjs ambiguousAction) rather than passing for one declaration.
+// It sees this project's own four files alone: a server declared in a user or global config, or in the file
+// `OPENCODE_CONFIG` names, is invisible here, which the warning's own wording states (MISSING_SERVER).
 // Nothing is read through a link where a folder belongs, the rule every other read of this feature keeps: a `.opencode`
 // that is a link to a personal configuration folder would otherwise decide, through this reader, whether a project's
 // role warns about its server. The registration path reaches this only after discovery has checked those folders; the
@@ -375,7 +380,7 @@ const plannedSize = (role) => (typeof role.text === 'string' ? Buffer.byteLength
 // (scripts/opencode-specialist-source.mjs): the two readers must not differ on which servers a project declares.
 export function configAgents(root) {
   const ids = new Map();
-  const servers = new Set();
+  const servers = new Map();
   for (const file of CONFIG_FILES) {
     const folder = path.posix.dirname(file);
     if (folder !== '.') {
@@ -406,7 +411,11 @@ export function configAgents(root) {
       for (const id of Object.keys(config[key])) if (!ids.has(id)) ids.set(id, file);
     }
     if (isObject(config.mcp) && (config.mcp.servers === undefined || isObject(config.mcp.servers))) {
-      for (const name of Object.keys(opencodeMcpServers(config))) servers.add(mcpNamespace(name));
+      for (const name of Object.keys(opencodeMcpServers(config))) {
+        const namespace = mcpNamespace(name);
+        const keys = servers.get(namespace) ?? [];
+        if (!keys.includes(name)) servers.set(namespace, [...keys, name]);
+      }
     }
   }
   return { ids, servers, problem: null };

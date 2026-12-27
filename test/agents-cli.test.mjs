@@ -208,7 +208,7 @@ test('an MCP tool carries as the rule OpenCode asks it by, and names a server th
   source('local-reviewer', { extra: ['tools: Read, mcp__supabase__execute_sql'] });
   const missing = await run('sync', '--opencode');
   assert.equal(missing.status, 0, missing.stderr);
-  assert.match(missing.stdout, /local-reviewer: MCP server not configured for OpenCode: supabase;.*aidrian mcp sync --opencode/);
+  assert.match(missing.stdout, /local-reviewer: MCP server not declared by this project for OpenCode: supabase;.*aidrian mcp sync --opencode/);
   const text = get(target('local-reviewer'));
   assert.match(text, /\npermissions: \[\{"action":"\*","resource":"\*","effect":"deny"\},\{"action":"read","resource":"\*","effect":"ask"\},\{"action":"supabase_execute_sql","resource":"\*","effect":"ask"\}\]\n/);
   assert.doesNotMatch(text, /"effect":"allow"/);

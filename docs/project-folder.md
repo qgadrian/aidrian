@@ -282,7 +282,7 @@ folder itself. OpenCode reads `.opencode/agents/`, so `aidrian agents` generates
 $ aidrian agents preview
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
   local-reviewer: ignored: model
-  local-reviewer: MCP server not configured for OpenCode: supabase; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`
+  local-reviewer: MCP server not declared by this project for OpenCode: supabase; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`
 $ aidrian agents sync --opencode
 local-reviewer: wrote .opencode/agents/local-reviewer.md
 ```
@@ -373,7 +373,10 @@ mapping cannot carry exactly refuses that role by name: a pattern in parentheses
 server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`,
 and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool —
 `mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`, so a grant of one is refused where the
-source excludes the other or where the project declares that other server.
+source excludes the other, where the project declares that other server, or where the project declares the rule's own
+server under two config keys that give one namespace. A server only a user or global OpenCode config declares is
+invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never
+depend on one person's machine ([Export project roles](providers/opencode.md#export-project-roles)).
 Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
 `{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
 ([Export project roles](providers/opencode.md#export-project-roles)).

@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { MISSING_SERVER, WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { MISSING_SERVER, RuleRefusal, WIDENED_SKILLS, shownLine } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -127,7 +127,13 @@ function main(project, ...ids) {
       const report = compare(folder, agents, catalog, id);
       if (typeof report === 'string') return `${id}: ${report}`;
       reports.push(report);
-    } catch {
+    } catch (error) {
+      // A rule this mapping refuses, and a config file it could not read, say which: both carry their reason as a
+      // `RuleRefusal`, built from `shownValue` and escaped to one line here, so an operator with a valid source is not
+      // left reading "invalid, reserved or missing source" when a second declared server or an unreadable
+      // `opencode.jsonc` is what stopped it. Sync and export already name both. Every other failure stays generalized:
+      // its message is not one this boundary can vouch for.
+      if (error instanceof RuleRefusal) return `${id}: ${shownLine(error.message)}`;
       return `${id}: invalid, reserved or missing source; check name, tools, skills and permissionMode`;
     }
   }

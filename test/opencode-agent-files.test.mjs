@@ -16,7 +16,7 @@ import {
   acceptDefinition, capabilitiesOf, declaredSkills, mcpAction,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
-import { mcpToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
+import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { sources, specialist } from '../scripts/opencode-specialist-source.mjs';
@@ -147,7 +147,7 @@ test('an MCP tool a source grants becomes the ask rule OpenCode asks that tool b
   assert.deepEqual(mcp.permissions.filter((rule) => rule.effect === 'allow'), []);
   // The host's own name for the tool, as the hooks already read it, so one translation serves both.
   assert.equal(mcpToolName('mcp__supabase__execute_sql'), 'supabase_execute_sql');
-  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase', tool: 'mcp__supabase__execute_sql' });
+  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase', name: 'execute_sql', tool: 'mcp__supabase__execute_sql' });
   assert.equal(mcpAction('Read'), null);
   // A server named with a hyphen keeps it: OpenCode's registry respells only what is outside [A-Za-z0-9_-].
   assert.deepEqual(asked(permissionsFor({ tools: ['mcp__linear-server__get_workspace'], mcpServers: new Set(['linear-server']) }).permissions),
@@ -188,7 +188,7 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
   assert.ok(HOST_ACTIONS.includes('external_directory'));
   // A tool name holding `__` is read the way the host reads it: the server ends at the first `__`, the rest is the
   // tool, as OpenCode 2.6.7 splits such a name (`mcp__a__b__c` is the server `a` and the tool `b__c`).
-  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme', tool: 'mcp__acme__get__thing' });
+  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme', name: 'get__thing', tool: 'mcp__acme__get__thing' });
 });
 
 // R1-1: OpenCode asks an MCP tool's permission under one flattened action, so `mcp__team__docs_read` and
@@ -220,6 +220,60 @@ test('an MCP rule whose action could name another tool is refused, not written a
     ['supabase_execute_sql:*'], 'a declared server that cannot claim the action changes nothing');
   assert.throws(() => permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'supabase_execute']) }),
     /which names a tool of "?supabase_execute"? as well/u);
+});
+
+// R1-1, re-opened: the second tool is weighed as an identity, never as a name rebuilt from the action. With `team` and
+// `team_` declared, the source's `mcp__team___read` is the tool `_read` on `team`, and rebuilding a name for `read` on
+// `team_` gives that same string, so a rebuilt-name check reads the second tool as granted and writes the rule.
+test('a second tool of a declared server is weighed as an identity, not as a rebuilt name', () => {
+  const tool = 'mcp__team___read';
+  assert.deepEqual(mcpAction(tool), { action: 'team__read', server: 'team', name: '_read', tool });
+  // The collision the rebuild hides: the two identities differ, so the rule is refused.
+  assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: new Set(['team', 'team_']) }),
+    /which names a tool of "?team_"? as well, an MCP server this project declares/u);
+  // The host registers that second tool under the same action even though no source could name it: a server whose name
+  // ends in `_` has no standard tool name at all, so the escape can only ever be an identity the source itself granted.
+  assert.equal(standardToolName('team__read', { name: 'read', namespace: 'team_' }), null);
+  assert.equal(standardToolName('team__read', { name: '_read', namespace: 'team' }), tool);
+  // Granting the tool `_read` on `team` alone, with no second server declared, still carries.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool], mcpServers: new Set(['team']) }).permissions), ['read:*', 'team__read:*']);
+});
+
+// R1-1, re-opened: two config keys can give one namespace, and then no action has been flattened yet and the rule's
+// reach is already unknown. The inventory keeps the keys instead of folding them into one entry.
+test('two config keys declaring one namespace refuse the rule rather than passing for one server', () => {
+  const twice = new Map([['team_docs', ['team.docs', 'team docs']]]);
+  assert.throws(() => permissionsFor({ tools: ['Read', 'mcp__team_docs__read'], mcpServers: twice }),
+    /this project declares the MCP server "?team_docs"? under 2 config keys \("?team\.docs"?, "team docs"\), so which server's tool its rule reaches is unknown/u);
+  // One key for that namespace, and a second key for another, carries as before.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team_docs__read'], mcpServers: new Map([['team_docs', ['team.docs']], ['other', ['other']]]) }).permissions),
+    ['team_docs_read:*']);
+  // A plain set of namespaces still reads as one key each, so every caller need not build a map.
+  assert.deepEqual(permissionsFor({ tools: ['mcp__team_docs__read'], mcpServers: new Set(['team_docs']) }).warnings, []);
+});
+
+// R2-7: two granted tools share one rule, and the rule is deduplicated by action. The servers must not be: taking them
+// from the deduplicated map drops the warning of whichever tool the other overwrote, and reversing the source's own
+// list then changes which server is checked at all.
+test('every granted MCP tool names its own server, whichever order the source lists them in', () => {
+  const both = ['mcp__team__docs_read', 'mcp__team_docs__read'];
+  for (const tools of [both, [...both].reverse()]) {
+    const { permissions, warnings } = permissionsFor({ tools, mcpServers: new Set(['team_docs']) });
+    assert.deepEqual(asked(permissions), ['team_docs_read:*'], tools.join(', '));
+    assert.deepEqual(warnings, [`${MISSING_SERVER}team${MISSING_SERVER_FIX}`], tools.join(', '));
+  }
+  // With neither declared, both are named, and with both declared, neither is.
+  for (const tools of [both, [...both].reverse()]) {
+    assert.deepEqual(permissionsFor({ tools }).warnings.length, 2, tools.join(', '));
+    assert.deepEqual(permissionsFor({ tools, mcpServers: new Set(['team', 'team_docs']) }).warnings, [], tools.join(', '));
+  }
+});
+
+// The warning claims only what the inventory can see: this project's own config files, never every config OpenCode
+// would read (lib/agent-registration.mjs CONFIG_FILES).
+test('the missing-server warning says the project, not the host', () => {
+  assert.match(MISSING_SERVER, /^MCP server not declared by this project for OpenCode: $/u);
+  assert.match(`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`, /this project.*aidrian mcp sync --opencode/u);
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.
@@ -344,6 +398,7 @@ const FIXTURES = [
   { title: 'an MCP rule excluded by a glob', lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
   { title: 'an MCP rule whose action names a tool the same source excludes', lines: ['tools: [Read, mcp__team__docs_read]', 'disallowedTools: [mcp__team_docs__read]'] },
   { title: 'two MCP tools of two servers sharing one action, both granted', accepted: true, lines: ['tools: [mcp__team__docs_read, mcp__team_docs__read]'] },
+  { title: 'an MCP tool whose own name starts with an underscore', accepted: true, lines: ['tools: [Read, mcp__team___read]'] },
   { title: 'an explicit empty tools', lines: ['tools:'] },
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
@@ -429,7 +484,7 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
   const dotted = `---\nname: ${id}\ndescription: Reviews a change.\ntools: [Read, mcp__team_docs__read]\n---\n\nReview the change.\n`;
   writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), dotted);
   writeFileSync(declared, `${JSON.stringify({ mcp: { servers: { 'team.docs': { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
-  assert.deepEqual(configAgents(project).servers, new Set(['team_docs']));
+  assert.deepEqual(configAgents(project).servers, new Map([['team_docs', ['team.docs']]]));
   const normalized = exportedVerdict(project, id);
   assert.deepEqual(normalized.warnings, [], 'a server configured as team.docs is the team_docs a rule names');
   assert.deepEqual(builtInVerdict(id, dotted, configAgents(project).servers), normalized);
@@ -446,7 +501,7 @@ test('the config reader refuses a linked folder where a folder belongs', (t) => 
   const personal = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-personal-'));
   t.after(() => rmSync(personal, { force: true, recursive: true }));
   writeFileSync(path.join(personal, 'opencode.json'), `${JSON.stringify({ mcp: { servers: { secret: { type: 'local', command: ['true'] } } } })}\n`);
-  assert.deepEqual(configAgents(project), { ids: new Map(), servers: new Set(), problem: null });
+  assert.deepEqual(configAgents(project), { ids: new Map(), servers: new Map(), problem: null });
   symlinkSync(personal, path.join(project, '.opencode'));
   const linked = configAgents(project);
   assert.deepEqual([linked.ids, linked.servers], [undefined, undefined], 'nothing is declared by a read that refused');
@@ -458,5 +513,5 @@ test('the config reader refuses a linked folder where a folder belongs', (t) => 
   rmSync(path.join(project, '.opencode'));
   mkdirSync(path.join(project, '.opencode'));
   writeFileSync(path.join(project, '.opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { team: { type: 'local', command: ['true'] } } } })}\n`);
-  assert.deepEqual(configAgents(project).servers, new Set(['team']));
+  assert.deepEqual(configAgents(project).servers, new Map([['team', ['team']]]));
 });

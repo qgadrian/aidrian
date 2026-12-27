@@ -349,10 +349,29 @@ namespace of OpenCode's own tools, and a name whose OpenCode action would be one
 The action flattens the boundary between server and tool, so two tools of two servers can share one: `mcp__team__docs_read`
 and `mcp__team_docs__read` are both `team_docs_read`, and a rule for either answers for both. Every action holding a `_`
 splits more than one way in the abstract, so what is refused is the ambiguity that is reachable — a grant whose action
-names a tool the same source **excludes**, which would undo that exclusion, and a grant whose action names a tool of
-another MCP server **this project declares**, which would reach a server the source never named. Two such tools both
-granted is no widening and carries as the one rule they share. A server declared after a sync is the sync's own
-business: the next run refuses the role and retires the definition it wrote.
+names a tool the same source **excludes**, which would undo that exclusion; a grant whose action names a tool of another
+MCP server **this project declares**, which would reach a server the source never named; and a grant whose server this
+project declares under **two config keys**, such as `team.docs` beside `team docs`, where which server the rule reaches
+is unknown before any action is flattened. Two such tools both granted is no widening and carries as the one rule they
+share. A server declared after a sync is the sync's own business: the next run refuses the role and retires the
+definition it wrote.
+
+The second tool is weighed as the identity the host registers it under, `{ server, tool }`, never as a name rebuilt from
+the action: joining the two is the step that loses the boundary, so a rebuilt name collides exactly where the action
+does. With `team` and `team_` both declared, a source granting `mcp__team___read` — the tool `_read` on `team` — rebuilds
+to the very string a grant of `read` on `team_` would, and a check on rebuilt names reads that second tool as granted and
+writes the rule. The host registers that second tool under the same action even though no source can name it, since a
+server whose name ends in `_` has no standard tool name at all.
+
+**What this check cannot see.** The server inventory reads this project's own four OpenCode config files. A server
+declared in a user or global config, or in the file `OPENCODE_CONFIG` names, is invisible to it, so a role naming such a
+server is reported as one this project does not declare — the warning says exactly that — and the ambiguity check cannot
+see it as a second claimant of an action either. Reading those files is refused rather than left undone: a project's
+committed definitions would then depend on one person's machine, where a role generated because one developer's global
+config declares a server is a role that is wrong for everyone else, and a personal configuration folder deciding a
+project's generated output is what the linked-folder refusal exists to prevent. The residual is the narrow one it leaves:
+a second server visible only to the host can still claim a rule's action, which no deterministic check here can catch
+short of refusing every action holding a `_`, which is nearly every MCP tool there is.
 
 Those rule shapes were read on 2026-12-27 from the installed OpenCode 2.6.7 binary, not from a live dispatch: an MCP
 tool's own `execute` asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, where the namespace is the server's

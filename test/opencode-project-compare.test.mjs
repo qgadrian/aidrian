@@ -268,6 +268,38 @@ test('a rule added by hand passes only for a tool the source grants', t => {
   assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read', 'allow')).stderr, /wider than the source/);
 });
 
+// R2-8: the shared mapping refuses a rule with a reason, and the config reader names the file it could not read. Both
+// used to arrive as "invalid, reserved or missing source", which leaves an operator with a valid source no indication
+// that a second declared server or an unreadable config stopped the comparison. Sync and export name both already.
+test('a refused MCP rule and an unreadable config say which, where other failures stay generalized', t => {
+  // A second server the project declares, which the source never named: the reason names the rule and that server.
+  const config = (project, name, text) => {
+    mkdirSync(join(project, '.opencode'), { recursive: true });
+    writeFileSync(join(project, '.opencode', name), text);
+  };
+  const second = fixture(t);
+  writeFileSync(second.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__team__docs_read]\n---\nprivate instructions');
+  config(second.project, 'opencode.json', JSON.stringify({
+    mcp: { servers: { team: { type: 'local', command: ['true'] }, team_docs: { type: 'local', command: ['true'] } } },
+  }));
+  const collided = second.run(JSON.stringify({ agents: {} }));
+  rejected(collided);
+  assert.match(collided.stderr, /local-reviewer: "?mcp__team__docs_read"?: OpenCode would read its rule as the action "team_docs_read", which names a tool of "?team_docs"? as well, an MCP server this project declares/u);
+  assert.doesNotMatch(collided.stderr, /invalid, reserved or missing source/u);
+
+  // A config file the reader cannot read, for a role that carries an MCP rule: the reason names the file.
+  const unreadable = fixture(t);
+  writeFileSync(unreadable.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__team__docs_read]\n---\nprivate instructions');
+  config(unreadable.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const broken = unreadable.run(JSON.stringify({ agents: {} }));
+  rejected(broken);
+  assert.match(broken.stderr, /^local-reviewer: \.opencode\/opencode\.jsonc: invalid JSON, so whether it defines a role of the same name is unknown\n$/u);
+
+  // Every other failure stays generalized: a reserved ID says nothing about the source it came from.
+  const reserved = fixture(t);
+  assert.match(reserved.run(JSON.stringify({ agents: {} }), ['coordinator']).stderr, /invalid, reserved or missing source/u);
+});
+
 test('a prompt may only reference the whole source file of its own role', t => {
   const refer = system => entry => { entry.system = system; };
   for (const path of ['./.claude/agents/local-reviewer.md', '.claude/agents/local-reviewer.md']) {

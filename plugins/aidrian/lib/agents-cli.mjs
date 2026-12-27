@@ -17,13 +17,14 @@
 //   - the writes that make room run before the ones that take it, and each is held against what the run has completed
 //     rather than what it planned, so a removal or a shrink that failed cannot let a later write pass the budget.
 
-import { unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
+import { fileDigest } from './hosts/claude-code-agents.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
@@ -92,12 +93,34 @@ function write(root, { target, current, text }) {
   }
 }
 
-function remove(root, { target, current }) {
-  if (reread(root, target) !== current) throw new Error(`${target}: file changed during sync`);
+// Removes a generated definition after reading it again and matching it, byte for byte, against the file the scan read
+// (`digest`). Decoded text was not enough: two byte sequences that are no UTF-8 at all decode to the same replacement
+// character, so a file replaced by a different malformed one compared equal.
+//
+// **The window this does not close.** There is no compare-and-unlink: the comparison is one system call and the
+// removal is another, and `unlink` takes a path, not the descriptor the comparison read. A writer that replaces the
+// path between the two has its replacement removed, and no ordering of these calls prevents it. What the comparison
+// does rule out is the common case -- a file changed before this run reached it -- and the lock in the git folder
+// rules out another run of this command. Neither covers an editor or a checkout writing at that moment
+// (docs/project-folder.md).
+function remove(root, { target, digest }) {
+  const found = rereadBytes(root, target);
+  if (typeof digest !== 'string' || found === null || fileDigest(found) !== digest) {
+    throw new Error(`${target}: file changed during sync`);
+  }
   try {
     unlinkSync(path.join(root, target));
   } catch (error) {
     throw new Error(`${target}: not removed (${error.code ?? error.message}); rerun sync after resolving it`);
+  }
+}
+
+// The bytes at `file` now, or null where there is nothing to read them from.
+function rereadBytes(root, file) {
+  try {
+    return readFileSync(path.join(root, file));
+  } catch {
+    return null;
   }
 }
 
@@ -108,13 +131,15 @@ const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'
 // whole-run projection credits every removal and every shrink, and a run goes on after one of those fails, so a later
 // addition could pass the limit the projection was taken against and leave the folders unreadable to the next scan.
 // The writes that make room go first, smallest change in bytes first, so no moment of a run that stops part way --
-// a failure, an interruption -- leaves the folders larger than the finished run would.
+// a failure, an interruption -- leaves the folders larger than the finished run would. A write is refused for a limit
+// it makes worse, never for one it finds broken and brings closer (worseCapacity): folders already past a limit come
+// back under it through these writes, and refusing them all is a state no rerun can leave.
 function publish(root, updates, folders, failures) {
   const written = new Set();
   const retired = new Set();
   for (const role of [...updates].sort((a, b) => writeChange(a).bytes - writeChange(b).bytes)) {
     const change = writeChange(role);
-    const over = folders.over(change);
+    const over = folders.worse(change);
     if (over) {
       failures.push(`${role.target}: not written (it would leave the folders OpenCode reads at ${over}, which the next run could not read whole); rerun sync after resolving it`);
       staleGrant(root, role, folders, failures, retired);
@@ -141,7 +166,7 @@ function publish(root, updates, folders, failures) {
 // scan read, so a definition another writer has since changed is never the one this takes away.
 function staleGrant(root, role, folders, failures, retired) {
   if (typeof role.current !== 'string' || !grantsMoreThan(role.current, role.permissions)) return;
-  const removal = { target: role.target, current: role.current, bytes: role.currentBytes };
+  const removal = { target: role.target, current: role.current, bytes: role.currentBytes, digest: role.currentDigest };
   try {
     remove(root, removal);
     folders.apply(removalChange(removal));

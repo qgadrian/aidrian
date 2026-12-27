@@ -108,11 +108,11 @@ export function registration(root, { names = false } = {}) {
   roles.push(...sourceless.filter((entry) => config.ids.has(entry.stem)).map((entry) => claimedTwice(entry, config.ids)));
   const removals = sourceless
     .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !config.ids.has(entry.stem))
-    .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, bytes: entry.sized, why: 'gone' }));
+    .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, bytes: entry.sized, digest: entry.digest, why: 'gone' }));
   // A source this mapping no longer carries over leaves rules of an earlier sync in place, so its generated file is
   // retired with the same mechanism: the role itself reports the refusal, and the removal reports the file.
   for (const role of roles.filter((each) => each.state === 'refused' && each.retire)) {
-    removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, why: 'refused' });
+    removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, digest: role.currentDigest, why: 'refused' });
   }
   const over = inventoryProblem(found, roles, removals);
   if (over) return { stop: null, ...budgetAnswer(roles, removals, over, names), inventory };
@@ -138,7 +138,7 @@ export function registration(root, { names = false } = {}) {
 function budgetAnswer(roles, removals, over, names) {
   for (const role of roles.filter((each) => each.state === 'out-of-sync' && typeof each.current === 'string')) {
     if (!grantsMoreThan(role.current, role.permissions)) continue;
-    removals.push({ id: role.id, target: role.target, current: role.current, bytes: role.currentBytes, why: 'budget' });
+    removals.push({ id: role.id, target: role.target, current: role.current, bytes: role.currentBytes, digest: role.currentDigest, why: 'budget' });
   }
   const refused = roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role));
   return { roles: names ? refused.map(unrendered) : refused, removals };
@@ -183,13 +183,7 @@ function roleOf(source, existing, configured) {
   if (existing && !ours) return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
   const built = translate(source);
   if (built.problem) {
-    // A source that was read and can no longer be carried over retires the definition an earlier sync wrote from it,
-    // since the rules in that file are rules this translation would not write now. A source that could not be read
-    // retires nothing: what it grants is unknown, so the installed role is left exactly as it stands, for a run that
-    // can read the source to judge. `discover` answers the same failure on a definition it finds with a whole-run
-    // `stop`, and the two differ on purpose: a source speaks for its own role alone, while a definition already there
-    // claims an ID, so a file whose claim cannot be read leaves every role's state unknown, not just its own.
-    const retire = ours && !built.unread ? { retire: existing.text, currentBytes: existing.sized } : {};
+    const retire = ours && settles(built) ? { retire: existing.text, currentBytes: existing.sized, currentDigest: existing.digest } : {};
     return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...retire };
   }
   // The actions the role would be asked for, so a caller can say what a session dispatching it must know, such as that
@@ -198,8 +192,26 @@ function roleOf(source, existing, configured) {
   // `permissions` is the table the source yields now, which a run that cannot write compares against the table the
   // installed file carries before it retires anything. No output of either command prints it.
   return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions,
-    permissions: built.permissions, current: existing?.text, currentBytes: existing?.sized };
+    permissions: built.permissions, current: existing?.text, currentBytes: existing?.sized, currentDigest: existing?.digest };
 }
+
+// Two kinds of refusal, and only one of them retires anything.
+//   understood     the source was read and genuinely does not carry over: no name, a name that is not the file's
+//                  own, no description, no instructions, an unsupported `permissionMode`, a scoped tool rule, a
+//                  render past the cap. The installed file really does hold rules this mapping would not write
+//                  now, so it goes.
+//   unestablished  this reader could not establish the frontmatter at all (`unestablished`), or could not read the
+//                  source's bytes (`unread`). Then nothing whatever is known about what the source grants, and the
+//                  rule is the one already applied to bytes that cannot be read: the thing that cannot be read is
+//                  the thing not trusted, so the installed definition is left exactly as it stands for a run that
+//                  can read the source to judge.
+// The cost of the second, which is named on the run and again by `aidrian check` every run after: a source that
+// genuinely narrows a grant and is at the same time rewritten in frontmatter this reader cannot establish keeps its
+// wider installed grant until the source is fixed. Bounded, and never silent.
+// `discover` answers the same failure on a definition it finds with a whole-run `stop`, and the two differ on
+// purpose: a source speaks for its own role alone, while a definition already there claims an ID, so a file whose
+// claim cannot be read leaves every role's state unknown, not just its own.
+const settles = (built) => !built.unread && !built.unestablished;
 
 // Whether the generated definition at the target is what this source makes now, read with its line endings normalized:
 // the docs tell a project to commit these files, and a checkout that gives them CRLF would otherwise match nothing.
@@ -226,7 +238,9 @@ export function translate({ id, file, text, kept }) {
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
   const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS });
-  if (problem) return { problem };
+  // A frontmatter this reader cannot establish says nothing about what the source grants, so the role is refused and
+  // its installed definition is left alone (roleOf). Every refusal below it is a verdict on a source that was read.
+  if (problem) return { problem, unestablished: true };
   const body = frontmatterBody(source);
   const refused = acceptDefinition({ fields, ignored, body, id });
   if (refused) return { problem: refused };
@@ -293,7 +307,7 @@ function discover(root) {
       const full = path.join(entry.parentPath, entry.name);
       const file = `${folder}/${path.relative(base, full).split(path.sep).join('/')}`;
       if ((files += 1) > SCAN_BUDGET.files) return { problem: overBudget(folder, `more definitions than the scan's ${SCAN_BUDGET.files}`) };
-      const read = readDefinition(full, left);
+      const read = readDefinition(full, left, { digest: true });
       if (read?.over) return { problem: overBudget(file, `more bytes than the ${SCAN_BUDGET.bytes}-byte scan leaves`) };
       if (!read) return { problem: `${file}: cannot be read, so which role it defines is unknown` };
       left -= read.bytes;
@@ -305,7 +319,8 @@ function discover(root) {
       // compares it byte for byte, so the raw text is the only text that may answer for a concurrent writer.
       const normal = read.text.replaceAll('\r\n', '\n');
       const generated = generatedByUs(normal);
-      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal, bytes: read.bytes, generated, sized: sizedAt(read, normal, generated) });
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal,
+        bytes: read.bytes, digest: read.digest, generated, sized: sizedAt(read, normal, generated) });
     }
   }
   // The projection's baseline is what the next scan would read, every definition at the one size the budget holds it
@@ -328,11 +343,12 @@ const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, d
 // It is read with the same reader as a source, so a quoted `"name"` key, which YAML and the host both read as `name`,
 // claims its role here too rather than falling back to the file name.
 function claimedId(text, stem, file) {
-  const { fields, problem } = definitionFields(text, { needed: IDENTITY });
-  // Every key is read, not only the identity ones: a value this reader cannot judge may carry on to the next line and
-  // swallow the `name:` below it, so a file holding one really does leave its claim unknown. It stops the whole run,
-  // like an ambiguous `name`, so the line ends with what clears it.
-  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; put its value on one line, or remove the anchor, alias or tag, then run again` };
+  const { fields, problem } = definitionFields(text, { needed: IDENTITY, spans: true });
+  // The span of every key is read, not only the identity ones: a value that does not end on its own line carries on to
+  // the next and swallows the `name:` below it, so a file holding one really does leave its claim unknown. It stops the
+  // whole run, like an ambiguous `name`, so the line ends with what clears it. Whether such a file is YAML the host
+  // loads is the host's own answer: this asks only which role the file claims.
+  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; put its value on one line, then run again` };
   for (const key of IDENTITY) {
     const value = fields[key];
     if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };
@@ -397,9 +413,8 @@ const sum = (state, change) => ({
   files: state.files + change.files, bytes: state.bytes + change.bytes, entries: state.entries + change.entries,
 });
 
-// How a folder state is past what one scan reads, in the phrase both refusals carry, or null. A run that writes file by
-// file asks this of what it has **completed**, before each further write, since a removal or a shrink it counted on can
-// fail: crediting the whole plan let a later addition pass the very limit the plan was projected against.
+// How a folder state is past what one scan reads, in the phrase every refusal carries, or null. The whole plan is held
+// to this: a run whose writes would leave the folders unreadable writes nothing.
 export function overCapacity(state, change = { files: 0, bytes: 0, entries: 0 }) {
   const planned = sum(state, change);
   if (planned.bytes > SCAN_BUDGET.bytes) return `${planned.bytes} bytes, over the ${SCAN_BUDGET.bytes} a scan reads`;
@@ -408,12 +423,31 @@ export function overCapacity(state, change = { files: 0, bytes: 0, entries: 0 })
   return null;
 }
 
-// What this run has already done to the folders, which the next write is held against (overCapacity): `apply` records
+// How one write would leave a limit worse than it found it, or null. A run that writes file by file asks this of what
+// it has **completed**, since a removal or a shrink it counted on can fail: crediting the whole plan let a later
+// addition pass the very limit the plan was projected against.
+// It asks about the limits this write makes worse, not about the limits it finds broken. The folders can already be
+// past a limit before this run touches anything -- a checkout written under an earlier sizing policy is -- and the
+// only way back under it is the writes that shrink them. Refusing every write while a limit stands broken wedged
+// exactly that project: each rewrite that frees bytes was refused for the budget the other rewrites would clear, every
+// rerun refused the same way, and the stale-grant rule then retired a role whose rewrite would have fitted.
+export function worseCapacity(state, change) {
+  const after = sum(state, change);
+  const worse = (key) => after[key] > LIMITS[key] && after[key] > state[key];
+  if (worse('bytes')) return `${after.bytes} bytes, over the ${LIMITS.bytes} a scan reads`;
+  if (worse('files')) return `${after.files} definitions, over the ${LIMITS.files} a scan reads`;
+  if (worse('entries')) return `${after.entries} entries in ${TARGET_FOLDER}, over ${LIMITS.entries}`;
+  return null;
+}
+
+const LIMITS = Object.freeze({ bytes: SCAN_BUDGET.bytes, files: SCAN_BUDGET.files, entries: SCAN_BUDGET.entries });
+
+// What this run has already done to the folders, which the next write is held against (worseCapacity): `apply` records
 // an operation that completed, never one that was planned.
 export function ledger(state) {
   const counts = { ...state };
   return {
-    over: (change) => overCapacity(counts, change),
+    worse: (change) => worseCapacity(counts, change),
     apply: (change) => Object.assign(counts, sum(counts, change)),
   };
 }

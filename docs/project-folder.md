@@ -347,26 +347,43 @@ definition with a config entry and no source is reported the same way.
 Only a generated definition at this command's own target is ever retired. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
-A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run for the same
-reason, naming the file and the line: such a value may carry on to the next line and swallow the `name:` below it, so
+A definition already there whose value does not end on its own line stops the whole run for the same reason, naming the
+file and the line: an open quote or flow collection carries on to the next line and swallows the `name:` below it, so
 what role the file claims is unknown, and an unknown claim leaves every role's state unknown. The line ends with what
-clears it — put the value on one line, or remove the anchor, alias or tag — and this is about the definitions
-`.opencode/` already holds, not about a source, which is refused by itself.
+clears it — put the value on one line — and this is about the definitions `.opencode/` already holds, not about a
+source, which is refused by itself. Framing is all that is asked of such a file: whether the host can load it is the
+host's own answer, and a value this reader does not resolve, such as an anchor or a tag, claims the file's own stem
+like any other.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
 non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
 not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
 most 64 KiB, a generated definition that would be larger than that, since the render adds to what the source holds, or
 an ID OpenCode reserves. A key the mapping reads with nothing after it is refused too, in one verdict for both readers:
-write `tools: []` for an empty list, and leave a key out to inherit. A key the mapping does not read is still a key the
-host has to parse, so a value neither reader can vouch for, such as an unterminated `[` or quote or a YAML tag, refuses
-the role as well. The verdict on a source is one verdict: the exporter below reads YAML and the
-sync reads the frontmatter with Node built-ins alone, and a definition one of them refuses is refused by the other.
-That verdict is held in both directions over a corpus generated from YAML's own constructs, not from a list of shapes:
-a value the sync accepts is one the host's own loader reads, and a value it refuses that the loader reads is one of the
-few forms it resolves nothing of — an anchor, a tag or an alias as a whole value, and an alias inside a collection.
-Both directions are faults, and the second is the worse of the two: refusing a definition every other reader accepts
-retires the role an earlier sync generated from it.
+write `tools: []` for an empty list, and leave a key out to inherit.
+**A key the mapping does not read is recorded by name, and its value is never read or judged**, whatever it holds: no
+host loads a source, since every folder a host reads a role from is under `.opencode/` and the sources are in
+`.claude/agents`, and the definition the sync generates carries the names of the dropped keys and none of their text.
+So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers or a YAML tag costs a source nothing.
+What the two readers owe each other is the same **mapping**, not the same acceptance: for a definition both accept,
+the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and `skills`, and the set of
+key names each records as ignored, are equal, held over a corpus generated from YAML's own constructs. The exporter
+below, which reads YAML, therefore refuses sources the sync registers, and its comparison says so for that role
+instead of leaving a missing comparison to read as a missing role.
+
+Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands:
+
+| The refusal | The generated definition |
+| --- | --- |
+| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
+| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
+| The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
+| The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
+
+The second and third rows are one rule: the thing that cannot be read is the thing not trusted, so a limit of this
+reader never deletes a role that works. Its cost, named on the run and by `aidrian check` every run after: a source
+that genuinely narrows a grant **and** is at the same time rewritten in frontmatter this reader cannot establish keeps
+its wider installed grant until the source is fixed.
 **A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
 project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
 be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
@@ -399,8 +416,12 @@ that fails frees nothing, so the write that counted on it is refused by name and
 A write that is refused that way, or that fails outright, still retires the definition it was to replace where that
 file grants something its source no longer yields, by the rule a run refused whole already follows: a role narrowed
 from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
-The file is re-read and compared with the one the scan read first, so a definition another writer has changed since is
-never the one a run takes away.
+Before a definition is removed it is read again and matched against the file the scan read, byte for byte, so a
+definition changed before this run reached it is never the one a run takes away, and the lock in the git folder keeps
+two runs of this command apart. **Neither closes the window between the comparison and the removal.** There is no
+compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
+descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its
+replacement removed. No ordering of those calls prevents it, and the guarantee stops there.
 The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
 larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run

@@ -212,16 +212,21 @@ test('an installed definition`s grants are read back from its frontmatter, never
 });
 
 // The one risk the two readers carry: the checkout exporter reads YAML and the plugin reads frontmatter with Node
-// built-ins alone. Each fixture below is run through both, accepted forms and refused ones alike, because the refusals
-// are where they drifted: a block list whose second item is indented deeper reads as one folded scalar in YAML and as
-// two tools in a reader that trims each line, which granted a shell the source never carried (R1-1), and a definition
-// with no `name` was refused by one and written by the other. Two rules hold, and neither is "the same message":
-//   - where both accept, the permissions and the warnings are equal;
-//   - where the exporter refuses, the plugin refuses too. The other direction is allowed, and is the whole design: the
-//     built-in reader is the stricter of the two, and refuses an anchor or a folded value YAML resolves.
+// built-ins alone. Each fixture below is run through both, because the **mapping** has to be the same one: a block list
+// whose second item is indented deeper reads as one folded scalar in YAML and as two tools in a reader that trims each
+// line, which granted a shell the source never carried (R1-1), and a definition with no `name` was refused by one and
+// written by the other.
+//
+// What this table holds, and what it no longer does. The rule is: **where both readers accept a definition, the
+// permissions and the warnings are equal.** The old second rule -- the exporter refuses, so the plugin must refuse too
+// -- is gone with the validator behind it. A source is read by nothing but these two readers: no host ever loads it
+// (DISCOVERY_FOLDERS names the folders a host reads, and the sources are in none of them), and the definition this
+// command generates carries no text from a key the mapping does not read. So the plugin accepts frontmatter the
+// exporter's YAML reader rejects, by design, and each such row says so with `exporterRefuses`. Chasing that direction
+// cost three rounds of false refusals, each of which retires a working role.
 // A newly accepted form belongs in this table. That is this table's convention and no gate: which inputs the readers
 // accept is a grammar, not a set a test can enumerate, so nothing here fails merely because a row is missing. What
-// does fail is the pair of rules above, on every row that is here.
+// does fail is the rule above, on every row that is here.
 const FIXTURES = [
   { title: 'tools as one comma-separated string, with ignored keys and skills', accepted: true, lines: [
     'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql', 'model: sonnet',
@@ -234,52 +239,49 @@ const FIXTURES = [
   { title: 'an empty tools list written as []', accepted: true, lines: ['tools: []'] },
   { title: 'an ignored key carrying a balanced flow collection', accepted: true, lines: ['extra: [a, b]'] },
   { title: 'an ignored key carrying a block scalar', accepted: true, lines: ['notes: |', '  hello'] },
-  { title: 'an explicit empty tools', lines: ['tools:'] },
-  { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
-  { title: 'an explicit empty skills', lines: ['skills:'] },
-  { title: 'an explicit empty permissionMode', lines: ['permissionMode:'] },
-  { title: 'an ignored key whose flow collection never closes', lines: ['model: ['] },
-  { title: 'an ignored key whose quoted value never closes', lines: ['extra: "unterminated'] },
-  { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
-  // Checking only how an ignored value starts let each of these through, and the host rejects the whole file on all
-  // five: a flow collection whose brackets balance by count alone, a plain scalar that opens a nested mapping, a block
-  // scalar header with a character too many, a nested collection that never closes, and a repeated flow-map key. One
-  // depth counter for `[` and `{` is what read the first and the fourth as balanced.
-  { title: 'an ignored flow collection closed by the other kind of bracket', lines: ['model: [{]}'] },
-  { title: 'an ignored plain value that opens a nested mapping', lines: ['model: a: b'] },
-  { title: 'an ignored key whose block scalar header holds an extra character', lines: ['model: |2x', '  hi'] },
-  { title: 'an ignored key whose nested flow collection never closes', lines: ['model: [ { a: [ } ]'] },
-  { title: 'an ignored flow map with a key twice', lines: ['model: {a: 1, a: 2}'] },
-  { title: 'an ignored flow collection with a value after it', lines: ['model: [a] b'] },
-  { title: 'an ignored flow collection with an empty entry', lines: ['model: [,a]'] },
   { title: 'an ignored key carrying a balanced nested flow collection', accepted: true, lines: ['model: {a: [1, 2], b: {c: 3}}'] },
   { title: 'an ignored key carrying a block scalar with both indicators', accepted: true, lines: ['notes: |2-', '  hi'] },
   { title: 'an ignored plain value holding a colon no space follows', accepted: true, lines: ['model: a:b'] },
-  // The forms a stricter reader refused though every reader of these files accepts them. A refusal on a source retires
-  // the definition an earlier sync generated from it, so each of these cost a project a working role.
+
+  // A key the mapping does not read is recorded by name and its value is neither read nor judged, so each of these is
+  // registered, and the exporter's YAML reader refuses several of them. That direction is the design: no host loads a
+  // source, and no text of such a value reaches the definition this command generates. Every one of these was refused
+  // here at some point, and each refusal retired a role that worked.
   { title: 'an ignored plain value whose comment holds a colon', accepted: true, lines: ['model: sonnet # fallback: haiku'] },
   { title: 'an ignored quoted value with a comment after it', accepted: true, lines: ['model: "sonnet" # a note'] },
   { title: 'an ignored flow map keyed by a boolean and by its quoted spelling', accepted: true, lines: ['model: {true: 1, "true": 2}'] },
-  { title: 'an ignored flow map keyed by a number and by its quoted spelling', accepted: true, lines: ['model: {1: a, "1": b}'] },
+  { title: 'an ignored flow map keyed by plain numbers', accepted: true, lines: ['model: {1: a, 2: b}'] },
   { title: 'an ignored flow sequence holding a quote inside a plain scalar', accepted: true, lines: ['model: [a, a"b]'] },
   { title: 'an ignored key whose value is a comment, with its block below', accepted: true, lines: ['servers: # the list', '  one: two'] },
   { title: 'an ignored plain value folded over the line below it', accepted: true, lines: ['model: sonnet', '  and more'] },
   { title: 'an ignored key carrying an anchor inside a flow collection', accepted: true, lines: ['model: [a, &x b]'] },
-  // The forms the host rejects that reading only the start of a value, or only its own line, let through.
-  { title: 'an ignored flow sequence of adjacent quoted scalars', lines: ['model: ["a" "b"]'] },
-  { title: 'an ignored flow collection holding an unresolved alias', lines: ['model: [*a]'] },
-  { title: 'an ignored flow map with an implicitly keyed duplicate', lines: ['model: {a, a: 2}'] },
-  { title: 'an ignored flow map keyed by two numbers of one value', lines: ['model: {1: a, 1.0: b}'] },
-  { title: 'an ignored flow map keyed by an anchored repeat of its first key', lines: ['model: {a: 1, &x a: 2}'] },
-  { title: 'an ignored plain value whose colon is followed by a tab', lines: ['model: a:\tb'] },
-  { title: 'an ignored flow collection with a line below it', lines: ['model: []', '  a: 1'] },
-  { title: 'an ignored quoted value with a line below it', lines: ['model: "a"', '  b'] },
-  { title: 'an ignored block scalar whose body is under its header`s indentation', lines: ['notes: |2', ' hi'] },
-  { title: 'an ignored commented value with an alias below it', lines: ['model:', '  - *x'] },
+  { title: 'an ignored key carrying a tag', accepted: true, exporterRefuses: true, lines: ['extra: !private value'] },
+  { title: 'an ignored flow sequence of adjacent quoted scalars', accepted: true, exporterRefuses: true, lines: ['model: ["a" "b"]'] },
+  { title: 'an ignored flow collection holding an unresolved alias', accepted: true, exporterRefuses: true, lines: ['model: [*a]'] },
+  { title: 'an ignored flow map with an implicitly keyed duplicate', accepted: true, exporterRefuses: true, lines: ['model: {a, a: 2}'] },
+  { title: 'an ignored flow map keyed by two numbers of one value', accepted: true, exporterRefuses: true, lines: ['model: {1: a, 1.0: b}'] },
+  { title: 'an ignored plain value whose colon is followed by a tab', accepted: true, exporterRefuses: true, lines: ['model: a:\tb'] },
+  { title: 'an ignored flow collection with a line below it', accepted: true, exporterRefuses: true, lines: ['model: []', '  a: 1'] },
+  { title: 'an ignored quoted value with a line below it', accepted: true, exporterRefuses: true, lines: ['model: "a"', '  b'] },
+  { title: 'an ignored block scalar whose body is under its header`s indentation', accepted: true, exporterRefuses: true, lines: ['notes: |2', ' hi'] },
+  { title: 'an ignored plain value that opens a nested mapping', accepted: true, exporterRefuses: true, lines: ['model: a: b'] },
+  { title: 'an ignored flow collection closed by the other kind of bracket', accepted: true, exporterRefuses: true, lines: ['model: [{]}'] },
+  { title: 'an ignored key whose block scalar header holds an extra character', accepted: true, exporterRefuses: true, lines: ['model: |2x', '  hi'] },
+  { title: 'an ignored key carrying a quoted value with an escape no loader reads', accepted: true, exporterRefuses: true, lines: ['model: ["\\q"]'] },
+  { title: 'an ignored key carrying an indented block list', accepted: true, lines: ['servers:', '  - one', '  - two'] },
+  { title: 'an ignored key whose block list items sit at different indentations', accepted: true, lines: ['servers:', '  - one', '    - two'] },
+
+  // The needed keys, whose values this reader does read, because the mapping writes them into the generated role: a
+  // value it cannot read plainly is refused by both readers, and the refusal is a verdict on the source.
+  { title: 'an explicit empty tools', lines: ['tools:'] },
+  { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
+  { title: 'an explicit empty skills', lines: ['skills:'] },
+  { title: 'an explicit empty permissionMode', lines: ['permissionMode:'] },
   { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
   { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
   { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },
   { title: 'skills indented deeper on the second item', lines: ['skills:', '  - knowledge', '    - lesson'] },
+  { title: 'tools as an anchor', lines: ['tools: &shared [Read]'] },
   { title: 'a scoped tool rule', lines: ['tools: [Bash(git diff:*)]'] },
   { title: 'a nondefault permission mode', lines: ['permissionMode: acceptEdits'] },
   { title: 'a frontmatter key no reader can name plainly', lines: ['"a key": value'] },
@@ -288,7 +290,6 @@ const FIXTURES = [
   { title: 'no instructions below the frontmatter', body: '', lines: [] },
   { title: 'a name that is not the file name', lines: [], nameValue: 'elsewhere' },
 ];
-
 // What each reader makes of one definition: { permissions, warnings } or { problem }.
 const exportedVerdict = (project, id) => {
   try {
@@ -304,12 +305,13 @@ const builtInVerdict = (id, text) => {
   return read.problem ? { problem: read.problem } : { permissions: read.permissions, warnings: read.warnings };
 };
 
-test('the YAML exporter and the built-in reader reach one verdict on every fixture', (t) => {
+test('the YAML exporter and the built-in reader map every fixture they both accept the same way', (t) => {
   const project = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-files-'));
   t.after(() => rmSync(project, { force: true, recursive: true }));
   mkdirSync(path.join(project, PROJECT_AGENTS), { recursive: true });
   const id = 'local-reviewer';
   let accepted = 0;
+  let refusedThere = 0;
   for (const fixture of FIXTURES) {
     const omit = fixture.omit ?? [];
     const head = [
@@ -320,17 +322,25 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
     writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), text);
     const exported = exportedVerdict(project, id);
     const built = builtInVerdict(id, text);
-    if (fixture.accepted) {
-      assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
-      assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
-      assert.deepEqual(built.permissions, exported.permissions, fixture.title);
-      assert.deepEqual(built.warnings, exported.warnings, fixture.title);
-      accepted += 1;
-    } else {
+    if (!fixture.accepted) {
+      // What the exporter makes of it is no longer part of the contract: it resolves an anchor in a needed key's value
+      // that this reader refuses to guess at, and the mapping is what the two have to agree on.
       assert.ok(built.problem, `${fixture.title}: the built-in reader accepted a form the table refuses`);
-      if (!exported.problem) assert.fail(`${fixture.title}: the exporter accepted it while the built-in reader refused`);
+      continue;
     }
+    assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
+    if (fixture.exporterRefuses) {
+      assert.ok(exported.problem, `${fixture.title}: the exporter reads this now, so the row no longer needs exporterRefuses`);
+      refusedThere += 1;
+      continue;
+    }
+    assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
+    assert.deepEqual(built.permissions, exported.permissions, fixture.title);
+    assert.deepEqual(built.warnings, exported.warnings, fixture.title);
+    accepted += 1;
   }
-  // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding accepted forms at all.
-  assert.ok(accepted >= 6, 'the table holds accepted forms as well as refused ones');
+  // Floors against degeneracy, not measures of coverage: the first catches a table that stopped holding forms both
+  // readers accept, the second one that stopped holding the forms only the plugin reads.
+  assert.ok(accepted >= 6, 'the table holds forms both readers accept');
+  assert.ok(refusedThere >= 6, 'the table holds forms the plugin reads and the exporter does not');
 });

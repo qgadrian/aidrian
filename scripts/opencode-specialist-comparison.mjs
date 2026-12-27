@@ -108,7 +108,15 @@ function main(project, ...ids) {
       const report = compare(folder, agents, catalog, id);
       if (typeof report === 'string') return `${id}: ${report}`;
       reports.push(report);
-    } catch {
+    } catch (error) {
+      // This reader is YAML's, and `aidrian agents sync` reads the frontmatter with Node built-ins alone. The sync is
+      // the looser of the two over the values of keys the mapping does not read, which it records by name and never
+      // reads: no host loads a source, so nothing there has to parse as YAML (lib/frontmatter.mjs). A registered role
+      // can therefore have no exported counterpart here, and the line says so rather than leaving a reader of this
+      // report to take a missing comparison for a missing role.
+      if (error.message === 'Invalid project agent frontmatter') {
+        return `${id}: this reader cannot read its frontmatter, and aidrian agents sync may have registered it all the same; compare that role by hand`;
+      }
       return `${id}: invalid, reserved or missing source; check name, tools, skills and permissionMode`;
     }
   }

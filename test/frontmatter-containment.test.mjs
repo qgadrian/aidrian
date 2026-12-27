@@ -1,144 +1,148 @@
-// Directional containment between the two readers of a project's agent definition, over a corpus **generated** from
-// YAML's own constructs rather than from shapes anyone thought of.
+// What the two readers of a project's agent definition owe each other, over a corpus **generated** from YAML's own
+// constructs rather than from shapes anyone thought of.
 //
 // The plugin reads frontmatter with Node built-ins alone (lib/frontmatter.mjs), because it runs from the installed
 // plugin with no `npm ci`; the checkout exporter reads it with a YAML library (scripts/opencode-specialist-source.mjs
-// projectMeta, imported here rather than copied, so this holds that reader and not a replica of it). The host loads
-// the file as YAML too, so the property is:
+// projectMeta, imported here rather than copied, so this holds that reader and not a replica of it).
 //
-//   1. where the built-in reader accepts the value of a key it does not read, the YAML reader accepts the document;
-//   2. where it refuses one the YAML reader accepts, that refusal is one of the forms listed in INTENDED below.
+// **The contract is the mapping, not the acceptance.** For every document both readers accept:
 //
-// Both directions are faults, and the second is the worse of the two: a source this reader refuses retires the
-// definition an earlier sync generated from it (docs/project-folder.md), so a false refusal takes a role a project had
-// working, while a false acceptance leaves a file the host declines to load. `model: sonnet # fallback: haiku`,
-// a form every reader of these files accepts, was refused that way.
+//   1. the value each yields for a key the mapping reads is the same value, and
+//   2. the set of key names each records as ignored is the same set.
+//
+// Nothing here says the two accept the same documents, and they do not. The plugin accepts frontmatter this YAML
+// reader rejects, by design: a source lives in `.claude/agents`, every folder a host loads a role from is under
+// `.opencode/` (DISCOVERY_FOLDERS), and the definition the sync generates carries a JSON description, a literal
+// `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped -- never the text of an
+// ignored value. So no value of a key the mapping does not read is ever parsed by anything but these two readers, and
+// holding the plugin to this one's acceptance bought nothing while refusing sources that work: a refused source
+// retires the definition an earlier sync generated from it, so each false refusal took a role a project had running.
+// Three rounds of review found such refusals -- `model: sonnet # fallback: haiku` among them -- before the acceptance
+// contract was dropped for this one.
+//
+// What is left is the risk that matters: that `tools`, `skills`, `description`, `name`, `disallowedTools` or
+// `permissionMode` means one thing to the sync and another to the exporter, which is how a block list whose second item
+// is indented deeper once granted a shell the source never carried.
 //
 // **Why generated and not listed.** A hand-chosen corpus proves the corpus. An earlier pass over 86 shapes chosen by
-// hand reported containment "measured rather than argued" and had simply left out the diverging constructs: a comment
-// holding a colon, adjacent quoted scalars, an unresolved alias, implicitly keyed duplicates, a colon before a tab,
-// and every continuation line below a value. It also asked the wrong oracle -- the YAML parser alone, which accepts an
-// alias the exporter's `toJS` then rejects. The tables below are constructs of the grammar, crossed with each other:
-// each resolution class of scalar, each separator, each suffix, each block scalar header, each continuation shape.
-// It is still bounded, and the bound is stated: one line of frontmatter with at most two levels of flow nesting, and
-// nested blocks below a key, which the built-in reader does not read, only as the continuation shapes below.
+// hand reported containment "measured rather than argued" and had simply left out the diverging constructs. The tables
+// below are constructs of the grammar, crossed with each other: each resolution class of scalar, each separator, each
+// list form a mapped key can take, each suffix, each continuation shape. It is still bounded, and the bound is stated:
+// one frontmatter block of a few keys, with at most two levels of flow nesting.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { MAPPED_KEYS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectMeta } from '../scripts/opencode-specialist-source.mjs';
 
-const NEEDED = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
-
-// One scalar per class YAML's core schema resolves to, plus the forms that decide how a scalar ends: a quote inside a
-// plain one, a comment inside one, a colon inside one, an anchor, a tag, an alias.
-const ATOMS = ['a', '"a"', "'a'", '"a b"', '"a:b"', '1', '1.0', '0x1', 'true', 'True', 'null', '~', 'yes', '"yes"',
-  '"true"', '"1"', 'a:b', 'a b', 'a"b', "a'b", 'a#b', '2020-01-01', '*x', '&x a', '!!str a', ''];
+// One scalar per class YAML's core schema resolves to, plus the forms that decide how a scalar ends.
+const ATOMS = ['a', '"a"', "'a'", '"a b"', '"a:b"', '1', 'true', 'null', '~', 'yes', 'a:b', 'a b', 'a"b', 'a#b', '*x',
+  '&x a', '!!str a', ''];
 const SEPARATORS = [', ', ',', ' ', ''];
-const PAIRS = [': ', ':\t', ':', ': \t'];
 const SUFFIXES = ['', ' #c', ' # c: d', '#c', ' x', ' "q"', ',', '\t'];
-const HEADERS = ['|', '|-', '|+', '>', '>-', '|2', '|2-', '|-2', '|+2', '|0', '|x', '|10', '| #c', '|#c'];
-// What may stand below the key, including the shapes that are no continuation of the value at all.
+// Every shape a key the mapping reads can carry its value in, since that value is what the two must agree on.
+const VALUES = ['Read', 'Read, Grep', '[Read, Grep]', '["Read", \'Grep\']', '[]', 'Read, "Grep"', '"Read"', "'Read'",
+  '[Read]', 'Read #c', '[Read] #c', 'Read, Grep, Glob'];
+// Every block-list shape, the uneven ones first: a second item indented deeper than the first is the drift this test
+// exists for, since YAML folds it into the item above as one plain scalar while a reader that trims each line hands the
+// caller two tools -- which granted a shell no source carried.
+const LISTS = [['  - Read', '    - Grep'], ['- Read', '  - Grep'], ['  - Read', '- Grep'], ['  - Read', '   - Grep'],
+  ['  - Read', '  - Grep'], ['- Read', '- Grep'], ['  - Read'], ['  - "Read"'], ['  - Read', '  - Grep', '  - Glob'],
+  ['  - Read', '', '  - Grep'], ['  - Read # c'], ['  -   Read'], ['  - Read', '  - Read']];
+// What may stand below a key the mapping does not read.
 const CONTINUATIONS = [[], ['  b'], [' b'], ['    b'], ['  b: c'], ['  - x'], ['', '  b'], ['  #c'], ['  "b"'],
   ['  b', '   c'], ['  |'], ['  *x'], ['  a: *x'], ['  - *x']];
+const BLOCKS = ['|', '|-', '|+', '>', '>-', '|2', '|2-', '|0', '|x', '| #c'];
 
-// Every value one line of frontmatter can carry, from those tables.
-function* values() {
-  for (const atom of ATOMS) for (const suffix of SUFFIXES) yield `${atom}${suffix}`;
-  // The same scalars with a key separator between them, where no collection encloses it: `a: b` opens a nested mapping
-  // in a place YAML allows none, and a tab after the colon opens it as surely as a space does.
-  for (const a of ATOMS) for (const pair of PAIRS) for (const b of ATOMS) yield `${a}${pair}${b}`;
-  yield* HEADERS;
-  for (const open of ['[', '{']) {
-    for (const close of [']', '}']) {
-      for (const a of ATOMS) for (const separator of SEPARATORS) for (const b of ATOMS) yield `${open}${a}${separator}${b}${close}`;
-    }
+// Each generated frontmatter block, with the lines it was built from for a failure to name.
+function* corpus() {
+  const seen = new Set();
+  // A key the mapping does not read, carrying every value and every block below it.
+  for (const atom of ATOMS) {
+    for (const suffix of SUFFIXES) yield* one([`model: ${atom}${suffix}`], seen);
   }
+  for (const block of BLOCKS) yield* one([`notes: ${block}`, '  body'], seen);
+  for (const own of CONTINUATIONS) yield* one(['servers:', ...own], seen);
   for (const a of ATOMS) {
-    for (const pair of PAIRS) {
+    for (const separator of SEPARATORS) {
       for (const b of ATOMS) {
-        yield `{${a}${pair}${b}}`;
-        yield `{${a}${pair}${b}, ${a}${pair}c}`;
-        yield `[${a}${pair}${b}]`;
-        yield `{x: {${a}${pair}${b}}}`;
-        yield `[[${a}${pair}${b}]]`;
-        yield `{x: [${a}${pair}${b}]`;
+        yield* one([`model: [${a}${separator}${b}]`], seen);
+        yield* one([`model: {${a}${separator}${b}}`], seen);
+        yield* one([`model: {x: {${a}${separator}${b}}}`], seen);
       }
     }
   }
+  // Every key the mapping does read, in every shape its value can take.
+  for (const key of ['tools', 'disallowedTools', 'skills', 'description', 'name', 'permissionMode']) {
+    for (const value of VALUES) {
+      yield* one([`${key}: ${value}`], seen);
+      yield* one([`${key}: ${value}`, 'model: sonnet # a note'], seen);
+    }
+    for (const list of LISTS) yield* one([`${key}:`, ...list], seen);
+  }
+  for (const value of VALUES) yield* one([`tools: ${value}`, 'disallowedTools: [Edit]', 'skills: [knowledge]'], seen);
 }
 
-// How a value ends decides what a line below it means, and that is a property of the value's class, not of its text:
-// the continuations are crossed with one value of each class instead of with all of them, which is what keeps this
-// test inside its [budget](../docs/test-processes.md).
-const CLASSES = ['a', 'a #c', '"a"', '"a" #c', "'a'", '[a]', '[a, b]', '{a: 1}', '{a: 1, b: 2}', '|', '|2', '|-', '>',
-  '*x', '&x a', '', '#c', ' #c', '1', 'a:b', '[a', '|x'];
-
-// What each reader makes of one frontmatter block: whether it accepts it.
-const builtInReads = (block) => definitionFields(`---\n${block}---\n\nBody.\n`, { needed: NEEDED }).problem ?? null;
-const yamlReads = (block) => {
-  try {
-    projectMeta(block);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-// The refusals this reader keeps though YAML reads them, each because it resolves nothing: an anchor, a tag or an alias
-// names a node declared somewhere this reader never looked. The first two have been refused as a whole value since
-// before this table existed, and are held by a fixture of their own; the third is the same rule inside a collection,
-// which keeps `[*a]`, an alias the exporter rejects, out. An anchor or a tag **inside** a collection is read, and so is
-// one in front of a flow-map key, whose scalar YAML still resolves.
-const INTENDED = [
-  /^a value starting with "[&!]", a tag, an anchor, an alias or a reserved indicator/u,
-  /^an alias or a reserved indicator inside a flow collection/u,
-];
-
-test('no value the built-in reader accepts is one the exporter`s YAML reader rejects', () => {
-  const accepted = [];
-  const broken = [];
-  for (const [block, shown] of corpus()) {
-    const refusal = builtInReads(block);
-    if (refusal) continue;
-    accepted.push(shown);
-    if (!yamlReads(block)) broken.push(shown);
-  }
-  assert.deepEqual(broken.slice(0, 20), [], `${broken.length} values this reader accepts and the exporter rejects`);
-  // A floor against a corpus that stopped generating anything readable at all.
-  assert.ok(accepted.length > 2_000, `only ${accepted.length} of the corpus was accepted`);
-});
-
-test('every value the built-in reader refuses and the exporter reads is one of the forms it never resolves', () => {
-  const unexpected = new Map();
-  let refused = 0;
-  for (const [block, shown] of corpus()) {
-    const refusal = builtInReads(block);
-    if (!refusal || !yamlReads(block)) continue;
-    refused += 1;
-    const reason = refusal.replace(/^`[^`]*` \(line \d+\): /u, '');
-    if (!INTENDED.some((intended) => intended.test(reason))) unexpected.set(reason, shown);
-  }
-  assert.deepEqual([...unexpected], [], 'a false refusal: this reader refuses a definition every reader of these files accepts');
-  assert.ok(refused > 20, `only ${refused} refusals met the exporter's acceptance, so the second direction went untested`);
-});
-
-// Each generated block, with the lines it was built from for a failure to name.
-function* corpus() {
-  const seen = new Set();
-  for (const value of values()) {
-    for (const own of value === undefined ? [] : [[]]) yield* one(value, own, seen);
-  }
-  for (const value of CLASSES) {
-    for (const own of CONTINUATIONS) yield* one(value, own, seen);
-  }
-}
-
-function* one(value, own, seen) {
-  const lines = [`model: ${value}`, ...own];
+function* one(lines, seen) {
   const key = lines.join('\n');
   if (seen.has(key)) return;
   seen.add(key);
   yield [`name: local-reviewer\ndescription: Reviews a change.\n${key}\n`, key];
 }
+
+// What each reader makes of one block: its fields and the names it ignored, or null where it refuses.
+function builtInReads(block) {
+  const { fields, ignored, problem } = definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS });
+  return problem ? null : { fields, ignored: [...ignored].sort() };
+}
+
+function yamlReads(block) {
+  try {
+    const meta = projectMeta(block);
+    const fields = Object.fromEntries(Object.entries(meta).filter(([key]) => MAPPED_KEYS.includes(key)));
+    return { fields, ignored: Object.keys(meta).filter((key) => !MAPPED_KEYS.includes(key)).sort() };
+  } catch {
+    return null;
+  }
+}
+
+// The one difference between the two that neither hands on: a key written with nothing after it reads as `''` here and
+// as `null` there, and acceptDefinition refuses that document for both readers by naming the empty key
+// (lib/hosts/opencode-agent-files.mjs). Comparing it as equal keeps this test on what the readers disagree about.
+const comparable = (value) => (value === null || value === '' ? 'empty' : value);
+
+test('the two readers yield the same mapped values and the same ignored key names for every document both accept', () => {
+  const compared = [];
+  const divergent = [];
+  for (const [block, shown] of corpus()) {
+    const built = builtInReads(block);
+    const yaml = yamlReads(block);
+    if (built === null || yaml === null) continue;
+    compared.push(shown);
+    const keys = [...new Set([...Object.keys(built.fields), ...Object.keys(yaml.fields)])];
+    const differs = keys.find((key) => JSON.stringify(comparable(built.fields[key])) !== JSON.stringify(comparable(yaml.fields[key])));
+    if (differs !== undefined) {
+      divergent.push(`${shown} -> \`${differs}\`: ${JSON.stringify(built.fields[differs])} here, ${JSON.stringify(yaml.fields[differs])} there`);
+    } else if (JSON.stringify(built.ignored) !== JSON.stringify(yaml.ignored)) {
+      divergent.push(`${shown} -> ignored ${JSON.stringify(built.ignored)} here, ${JSON.stringify(yaml.ignored)} there`);
+    }
+  }
+  assert.deepEqual(divergent.slice(0, 20), [], `${divergent.length} documents both readers accept and map differently`);
+  // A floor against a corpus that stopped generating documents both readers accept at all.
+  assert.ok(compared.length > 500, `only ${compared.length} documents were read by both readers`);
+});
+
+// The direction the contract above deliberately leaves open, held so that it is a fact of this suite rather than a
+// claim in a comment: the plugin reads sources this YAML reader refuses, and it is the values of keys the mapping does
+// not read that it reads them in spite of.
+test('the plugin reads documents the exporter`s YAML reader refuses, and they differ only in ignored values', () => {
+  const onlyHere = [];
+  for (const [block, shown] of corpus()) {
+    if (builtInReads(block) !== null && yamlReads(block) === null) onlyHere.push(shown);
+  }
+  assert.ok(onlyHere.length > 20, `only ${onlyHere.length} documents were read here and refused there`);
+  const mapped = onlyHere.filter((shown) => MAPPED_KEYS.some((key) => shown.startsWith(`${key}:`)));
+  assert.deepEqual(mapped, [], 'a key the mapping reads is accepted here and refused there: that is the drift this suite holds');
+});

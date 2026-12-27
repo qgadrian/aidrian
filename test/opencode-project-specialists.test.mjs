@@ -202,8 +202,9 @@ test('exclusions also close shell and delegation; unsupported tools are reported
   const { agents, warnings } = setup(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]').run('local');
   assert.match(warnings, /not mapped: Unknown/);
   assert.ok(warnings.endsWith(review), warnings);
-  // R5-13: whoever exports by hand needs the approval caveat too, not the permission line alone.
-  assert.match(warnings, /an ask may be answered by a saved approval or an auto-approve flag, as policy allows\.$/u);
+  // R5-13: whoever exports by hand needs the second line too, not the permission line alone. Its wording is pinned
+  // once, in test/opencode-agent-files.test.mjs; what this holds is that the exporter prints it.
+  assert.ok(warnings.endsWith(ATTENDED_CAVEAT), warnings);
   assert.deepEqual(Object.keys(agents), ['local']);
   assert.equal(agents.local.mode, 'subagent');
   assert.match(agents.local.system, /sample:guide.*\n\nKeep this\.\n---\nAnd this\.$/);

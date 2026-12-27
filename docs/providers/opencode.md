@@ -223,40 +223,29 @@ nothing here, so an ID both define stops that ID alone and names the file; where
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
 
 Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
-four modes ends with the same two lines the exporter below warns with: that an agent's `ask` rules can override a
-global denial the project configured, turning a refusal into a prompt, and that a deny refuses only while it is still
-the last match once session rules are combined, while an `ask` may be answered by a saved approval or an auto-approve
-flag as policy allows. A third line, printed only where a role was granted a shell, says that a shell is not sandboxed
-here. A test holds the deny-first, ask-only property of every table the mapping returns, and pins that wording.
+four modes ends with the same two lines the exporter below warns with: what the table is — everything denied first, each
+granted tool asked for, no rule an `allow` — and that what OpenCode does with an `ask` is its own permission resolution,
+which these rules do not decide, with a link to the host's documentation for it. A third line, printed only where a role
+was granted a shell, says that a shell is not sandboxed here. A test holds the deny-first, ask-only property of every
+table the mapping returns, and pins that wording.
 
-**The table is a floor, not a sandbox.** Read from the installed OpenCode 2.6.7's evaluator, in three parts, because
-each has been overstated here once:
+**The table is a floor, not a sandbox, and this page does not model the evaluator.** What the mapping guarantees is the
+table's shape: everything denied first, an `ask` for each tool the source grants, no `allow` anywhere, held by a test.
+What a call then resolves to is OpenCode's own resolution across its session rules, config and managed policy, saved
+approvals, plugin hook and auto-approval rulesets — read it at
+[OpenCode's permission documentation](https://opencode.ai/docs/permissions), which is current for the host you are
+running, as this page cannot be.
 
-- **A deny is terminal only as the effective last match, after agent and session rules are combined.** OpenCode appends
-  a session's own permissions to the agent rules before it looks for a deny, then takes the last matching rule. The
-  `*`/`*` deny this mapping leads with therefore refuses every action no rule below it asks for — until a session rule
-  appended after it matches the same action, which wins. A child session can inherit its parent's permissions, so an
-  operator dispatching a generated role from a session that carries an overlapping `allow` gets that allowance, the
-  catch-all deny notwithstanding. The table bounds what the role's own definition grants, never what its session does.
-- **An `ask` is no gate.** An `ask` the combined ruleset returns is exposed, in order, to the config and managed policy
-  layer, to the project's **saved approvals** (the "Always allow" answer every prompt offers, merged as
-  `{action, resource, effect: "allow"}`), to the `permission.evaluate` plugin hook, and to the non-interactive
-  auto-approval ruleset that `--auto`, `--yolo` and `--dangerously-skip-permissions` all set. The merge's resolver
-  returns a base rule whose effect is not `ask` unchanged, so a saved allow **upgrades an `ask` and cannot touch a
-  `deny`**.
-- **Both are outcomes subject to policy, not facts.** Managed `tool.use` policy can refuse a generated `ask` outright;
-  `experimental.tool.auto` policy is checked on a branch **ahead of** the saved-approval path, so it forces a fresh
-  human answer even where an approval already exists or `--auto` is set — that ordering is why the claim is conditional
-  rather than categorical; and a matching `experimental.permission.save` denial suppresses saved approvals and removes
-  the "Always allow" choice, for an MCP tool as for any other.
+That is a deliberate deletion, not an omission. Six reviews of this feature found three different wrong statements of
+that model here, each written to correct the one before it: that an `ask` gates an unattended run, that the leading deny
+is terminal, that a saved approval or a flag answers an `ask`. Each was wrong in a new place, and the pattern is the
+point — a four-layer conditional model restated second-hand goes stale or goes wrong. So the rule is: state what the
+plugin writes and what it cannot know, and where one host behaviour bears on a decision this command makes, state that
+one behaviour with the version it was read on, as the rest of this file does.
 
-Two questions follow that are easy to merge by accident. Whether an `ask` **overrides a global tool-rule denial**, which
-`PERMISSION_CAVEAT` is about, is not the same as what the call **finally resolves to**: the final outcome can be an
-allowance even though no rule in the generated file carries `allow`. The measured `permission.rejected` and
-`non-interactive run cannot ask` above is what an unattended dispatch gets where no session rule, approval, hook, flag
-or policy intervenes — the common case, and not the rule. Earlier text here, and in two pull request bodies, inferred
-from the deny-first table that a generated role could act only with someone watching, and its first correction then
-called the leading deny terminal on its own; the table is sound and stays, both of those readings were not.
+Two such behaviours bear on this command, and they are the only ones stated here. The action a rule must carry for an
+MCP tool, below, and the naming that flattens a server and a tool into it. Nothing else this command decides depends on
+how an `ask` resolves: it writes the same table either way.
 
 #### Export project roles
 
@@ -308,14 +297,13 @@ and non-default permission modes stop export. A key with nothing after it is ref
 since YAML gives it `null` and the built-in reader `''`: write `tools: []` for an empty list, and leave a key out to
 inherit. A declared skill that the source's own `tools` list does not cover is named in the comparison's report as a widening,
 and a native entry may carry that skill only as an `ask`, the effect the generated policy writes: an `allow` for it
-loads the skill with no approval of any kind, where the generated role's `ask` needs at least a first one — a person's,
-or a saved project approval or an auto-approve flag standing in for it, which is a real difference even though an `ask`
-is no gate in itself (below) — and is reported as wider than the source.
+carries more than the generated policy ever writes, whatever the host then resolves either to, so it is reported as
+wider than the source.
 Each successful export warns on stderr in the one wording every surface uses
 (`PERMISSION_CAVEAT` and `ATTENDED_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these
-definitions carry, an agent's `ask` rules can override global denials; and a deny refuses only while it is still the
-last match once session rules are combined, while an `ask` may be answered by a saved approval or an auto-approve flag
-as policy allows. The second line used to be printed by `aidrian agents` and `aidrian check` alone, which left whoever
+definitions carry, everything is denied first, each tool the source grants is asked for, and no rule is an `allow`; and
+what OpenCode does with an `ask` is its own permission resolution, which these rules do not decide, with a link to its
+documentation. The second line used to be printed by `aidrian agents` and `aidrian check` alone, which left whoever
 exported definitions by hand — the reader who then pastes them into a config — without it.
 Shell access is not sandboxed. No live dispatch is part of this check.
 Whether a source is accepted at all is the plugin's own verdict (`acceptDefinition` in the same file), which the sync
@@ -416,11 +404,10 @@ committed definitions would then depend on one person's machine, where a role ge
 config declares a server is a role that is wrong for everyone else, and a personal configuration folder deciding a
 project's generated output is what the linked-folder refusal exists to prevent.
 
-The residual that leaves, in full. A second server visible only to the host can claim a rule's action, and because every
-MCP prompt offers "Always allow" and the saved approval is keyed by that same flattened action, **one approval of the
-tool the source did grant durably allows the colliding tool project-wide, with no further prompt** — where the leading
-`*`/`*` deny would otherwise have refused it, as the last rule matching that action. What bounds it is the host's own
-naming: a tool's effective name is
+The residual that leaves, in full. A second tool can bear the same action as the rule, and the rule then covers it:
+where an approval for that action is saved — OpenCode 2.6.7 keys a saved approval by the action, and whether a given
+call prompts, saves or resolves at all is its resolution and not this table's — **that one approval covers the colliding
+tool as well as the granted one**. What bounds it is the host's own naming: a tool's effective name is
 `<namespace>_<normalized name>`, so the two tools collapse in the **registry**, not only in the permission action. The
 host itself cannot tell them apart, registration order decides which survives, and the model cannot address them
 separately. Reading further configs could therefore only ever *refuse* the role; it could never write a correct rule, so
@@ -429,10 +416,12 @@ there is no gate to add here and none is added.
 **What reaching it takes.** The evaluator receives an action string and never maps it back to a server, so the rule is
 no reference to its own server at all. This needs no declaration of the rule's own server. The rule carries either way,
 and a declaration governs only whether the role's intended tool is reachable, so the residual does not pass through it.
-What it needs is a second server visible to the host and not to this inventory, whose namespace is the rule's own server
-followed by `_` and a leading part of its tool name, offering the tool whose name completes the action — which is
-possible only where the granted server or tool already holds a `_`. Where the rule's own server is absent too, that
-second server's tool is the only thing the rule can ever match, and nothing here can see it in order to refuse.
+What it needs is a second server visible to the host and not to this inventory, whose namespace is one of the action's
+other `_`-boundary splits — **either shorter or longer** than the one the grant meant, since an underscore inside the
+intended namespace allows a shorter split too: `mcp__team_docs__read` gives `team_docs_read`, which is also `docs_read`
+on the shorter `team` — offering the tool whose name completes the action, which is possible only where the granted
+server or tool already holds a `_`. Where the rule's own server is absent too, that second server's tool is the only
+thing the rule can ever match, and nothing here can see it in order to refuse.
 
 Four conditions, all of them:
 
@@ -440,11 +429,22 @@ Four conditions, all of them:
 2. A server `S2` visible to the host from a layer this inventory does not read, whose namespace is one of those
    alternative splits.
 3. `S2` offers the tool whose name completes the same action.
-4. The resulting `ask` resolves to allow, and no managed `tool.use`, `experimental.tool.auto` or
-   `experimental.permission.save` policy intervenes.
+4. The resulting `ask` resolves to an allowance under the host's own resolution.
 
 Condition 2 is the limiting one, and it is unchanged by any of the above: `S2`'s name has to be derived from a name in
 the committed source. Likelihood stays low on that, not on the declaration.
+
+**And one case with no conditions at all, which those four miss.** OpenCode normalizes a raw tool name before it builds
+the action, so a **single configured server** publishing two names that normalize alike — `execute_sql` beside
+`execute.sql` — offers two tools under the one action `<server>_execute_sql`. No second server and no unread config
+layer is involved: the project declares the one server it meant, the source grants the one tool it meant, and the rule
+covers both. The plugin cannot detect it. `mcpAction` checks the spelling the **source** wrote, and `ambiguousAction`
+weighs the source's entries against the project's configured namespaces; neither has the server's **published tool
+list**, which comes from the running server and which nothing in this plugin connects to or caches. Detecting it would
+mean starting every configured server during a sync, which is not something a command that writes files is going to do.
+It is bounded the same way the rest is — the host's registry collapses the two tools too, so nothing could write a
+correct rule for either — and it is the same accident class: a server publishing two names that differ only outside
+`[A-Za-z0-9_-]` is a server whose own tool list is already ambiguous to its clients.
 
 **How to weigh this.** Two things keep it in proportion. It is an **accident class, not an attack class**: whoever can
 write the personal config can declare any server with any tools outright, and needs no name collision to do it, so

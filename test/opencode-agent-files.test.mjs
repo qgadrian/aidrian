@@ -12,7 +12,7 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
   acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -74,13 +74,11 @@ test('what a source grants is what the permission table asks for, for every shap
   assert.deepEqual([...capabilitiesOf({ tools: ['Read', 'Bash'] }).granted], ['read'], 'Bash alone opens no shell');
 });
 
-// What this holds is the floor a role starts from: the leading `*`/`*` deny, and no `allow` anywhere. Neither half is
-// a sandbox. A deny is terminal only while it is still the last rule matching that action once OpenCode has appended
-// the session's own permissions to the agent rules, so a session carrying an overlapping `allow` -- a parent's, which a
-// child inherits -- wins over this table; and an `ask` is no gate either, since a saved approval, the
-// `permission.evaluate` hook or an auto-approve flag may answer it, as policy allows (permissionsFor states both in
-// full). An `allow` effect, or a `*`/`*` deny no longer first, removes the floor, so it fails here rather than shifting
-// the residual in silence.
+// The guarantee this holds, which is the whole of what the mapping promises: the leading `*`/`*` deny, an `ask` for
+// each tool the source grants, and no `allow` anywhere. It is a floor on what a role's own definition grants, and it is
+// not a sandbox: what a call resolves to is OpenCode's own permission resolution, which this suite does not model and
+// this plugin does not control (https://opencode.ai/docs/permissions). An `allow` effect, or a `*`/`*` deny no longer
+// first, removes the floor, so it fails here rather than shifting the residual in silence.
 test('every permission table is denied first and asks for the rest, never allowing', () => {
   const skills = new Set(['knowledge']);
   const shapes = [
@@ -346,33 +344,29 @@ test('the missing-server warning says the project, not the host', () => {
   assert.match(`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`, /this project.*aidrian mcp sync --opencode/u);
 });
 
-// This one line has been wrong twice, in opposite directions, so it is pinned with both errors asserted absent:
-//   - W1: it said every rule being `ask` means a run no person attends cannot answer one and the dispatch fails there,
-//     which a saved approval, the `permission.evaluate` hook or an auto-approve flag refutes;
-//   - R5-11 and R5-12: its replacement said the leading deny is terminal and that an approval or a flag answers an
-//     `ask`, stated flatly. OpenCode appends a session's permissions to the agent rules before looking for a deny and
-//     then takes the last matching rule, so a deny holds only while it is still that last match; and managed `tool.use`,
-//     `experimental.tool.auto` (checked ahead of the saved-approval path) and `experimental.permission.save` policy can
-//     refuse the `ask`, force a fresh human
-//     answer, or suppress saved approvals altogether, so an approval is a possible outcome and not the outcome.
-// Both corrections and neither overstatement belong in the line, which four command modes, `aidrian check` and the
-// checkout exporter all print, and which shipped once already.
-test('the caveat states the deny`s condition and the policy limit, and neither overstatement', () => {
-  assert.match(ATTENDED_CAVEAT, /^Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows\.$/u);
-  // W1's claim, in any of the shapes it was written in.
-  for (const claim of [/no person attends cannot/u, /attended session answers/u, /dispatch fails there/u, /without a permission answer/u]) {
-    assert.doesNotMatch(ATTENDED_CAVEAT, claim, 'the ask-is-a-gate claim is not to come back');
+// These two lines asserted OpenCode's own permission semantics three times, and each assertion was found wrong by the
+// review after the one that wrote it: that an `ask` gates an unattended run, that the leading deny is terminal, that an
+// approval or a flag answers an `ask`. A one-line stderr warning cannot carry a layered evaluator, so neither line
+// carries one now: they state what this mapping writes -- which it controls, and a test holds -- and point at the
+// host's own documentation for the resolution. This test pins that division, so a later convenience cannot put a claim
+// about session rules, approvals, flags or policy back into a warning.
+test('the caveats state this mapping`s guarantee and claim nothing about the evaluator', () => {
+  assert.match(PERMISSION_CAVEAT, /^Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow\.$/u);
+  assert.match(ATTENDED_CAVEAT, /^What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
+  // Every claim either line has made about the host, in each shape it was written in.
+  const asserted = [
+    /no person attends cannot/u, /attended session answers/u, /dispatch fails there/u, /without a permission answer/u,
+    /leading deny refuses outright/u, /deny is terminal/u, /last match/u, /session rules are combined/u,
+    /saved approval/u, /auto-approve/u, /as policy allows/u, /can override global denials/u,
+  ];
+  for (const claim of asserted) {
+    assert.doesNotMatch(`${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`, claim, 'no evaluator claim belongs in a caveat');
   }
-  // R5-11 and R5-12: the deny is not claimed terminal on its own, and approval is not claimed as fact.
-  assert.doesNotMatch(ATTENDED_CAVEAT, /leading deny refuses outright|deny is terminal|refuses outright:/u);
-  assert.doesNotMatch(ATTENDED_CAVEAT, /is answered without one by|is answered by a saved/u, 'approval is a possible outcome, not a fact');
-  assert.match(ATTENDED_CAVEAT, /once session rules are combined/u, 'the condition on the deny is named');
-  assert.match(ATTENDED_CAVEAT, /may be answered/u, 'and the approval half stays conditional');
-  assert.match(ATTENDED_CAVEAT, /as policy allows/u, 'and subject to policy');
-  // The invariant itself is unchanged: the deny is first and nothing is allowed.
+  // What the lines do say is this mapping's own guarantee, and the table keeps it.
   const { permissions } = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
   assert.deepEqual(permissions[0], { action: '*', resource: '*', effect: 'deny' });
   assert.equal(deniedFirstAsks(permissions), true);
+  assert.deepEqual(permissions.filter((rule) => rule.effect === 'allow'), []);
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.

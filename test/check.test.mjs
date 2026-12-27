@@ -9,6 +9,7 @@ import test from 'node:test';
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { projectAgentWarnings } from '../plugins/aidrian/lib/agent-check.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -314,7 +315,7 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder it lives in, and 1 is refused by the translation\./u);
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
-  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows\./u);
+  assert.ok((line ?? '').includes(` ${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`), line);
   assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
 
   const synced = await run(['agents', 'sync', '--opencode'], dir);

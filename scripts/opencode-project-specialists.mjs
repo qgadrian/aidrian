@@ -11,8 +11,8 @@ export function projectSpecialists(project, ids, warn) {
     return [id, definition];
   }));
   // Both caveats, as `aidrian agents` prints them: whoever exports definitions by hand and pastes them into a config is
-  // exactly the reader who needs to know that an `ask` can be answered by a saved approval or an auto-approve flag
-  // rather than by them. The guide said this reader already got both lines; only the first was printed.
+  // exactly the reader who needs the second line, which says that how an `ask` resolves is the host's own business and
+  // where to read it. The guide said this reader already got both lines; only the first was printed.
   warn(PERMISSION_CAVEAT);
   warn(ATTENDED_CAVEAT);
   return { agents };

@@ -175,6 +175,19 @@ const declaredServers = (value) => {
 // the action itself: every grant that produced it, and every declared namespace the action could be a tool of. Each is
 // held to both questions, and `grants` carries every grant of that action, in source order, so nothing a dedup dropped
 // decides anything.
+//
+// A claimant's namespace is **any** prefix of the action that ends at a `_`, whether that is longer or shorter than the
+// one the grant meant: with `mcp__team_docs__read` granted, the action `team_docs_read` is also `read` on `team_docs`
+// and `docs_read` on `team`, and `team` is the shorter of the two. The prefix test below takes both directions, and
+// nothing here may describe the second server as the longer name.
+//
+// **What it cannot weigh at all**, stated here because the refusals above can read as completeness: a second tool of
+// the **same** configured server. OpenCode normalizes a raw tool name before it builds the action, so one server
+// publishing both `execute_sql` and `execute.sql` offers two tools under the one action `<server>_execute_sql`. This
+// function sees the source's entries and the project's configured namespaces, never a server's published tool list, and
+// nothing in this plugin reads one: that list comes from the running server, which only the host connects to. So the
+// case needs no second server and no unread config layer, and no check here can detect it
+// (docs/providers/opencode.md#export-project-roles records it with the rest of the residual).
 function ambiguousAction(action, grants, barred, declared, granted) {
   // Every grant of this action names the refusal, sorted: one rule is refused, the source may have asked for it under
   // more than one name, and naming the first by source order would make the wording of a refused role depend on the
@@ -254,34 +267,17 @@ export function declaredSkills(skills, id, resolve) {
 // over, which the role's own prompt then names to it.
 //
 // **Deny first, and never `allow`.** `deniedFirstAsks` holds it, and a test asserts it of every table this function
-// returns. What it rests on, stated at the precision the host's own evaluator supports, read from the installed
-// OpenCode 2.6.7:
+// returns. That is this mapping's whole guarantee and the only thing stated about it here: the table denies everything
+// first, asks for what the source grants, and carries no `allow`. An `allow` effect, or a `*`/`*` deny no longer first,
+// would remove that in silence, so it fails a test instead.
 //
-//   - **The effective matching deny is terminal, after agent and session rules have been combined.** OpenCode appends
-//     a session's own permissions to the agent rules before it looks for a deny, and then takes the last matching rule.
-//     So the `*`/`*` deny this table leads with refuses every action no rule below it asks for -- but only while it is
-//     still the last rule matching that action. A session rule appended after it wins by that last match, and a child
-//     session can inherit its parent's permissions, so an operator dispatching a role from a session that carries an
-//     overlapping `allow` gets that allowance, catch-all deny and all. This table is not a sandbox and cannot be one:
-//     it is the floor a role starts from, not a bound on the session that dispatches it.
-//   - **An `ask` is no gate.** An `ask` the combined ruleset returns is exposed, in order, to the config and managed
-//     policy layer, to the project's **saved approvals** (an "Always allow" answer, merged as
-//     `{action, resource, effect: "allow"}`), to the `permission.evaluate` plugin hook, and to the non-interactive
-//     auto-approval ruleset that `--auto`, `--yolo` and `--dangerously-skip-permissions` all set. The merge returns a
-//     base rule whose effect is not `ask` unchanged, so a saved allow upgrades an `ask` and cannot touch a `deny`.
-//   - **Both of those are outcomes subject to policy, never facts.** Managed `tool.use` policy can refuse a generated
-//     `ask` outright; `experimental.tool.auto` policy is checked on a branch **ahead of** the saved-approval path, so
-//     it forces a fresh human answer even where an approval already exists or `--auto` is set, which is the ordering
-//     that makes this conditional rather than categorical; and a matching `experimental.permission.save` denial
-//     suppresses saved approvals and removes the
-//     "Always allow" choice, for an MCP tool as for any other. So a saved or automatic approval is what **may** answer
-//     an `ask`, not what does.
-//
-// One thing that follows, and is easy to state the other way round by accident: an `ask` overriding a global tool-rule
-// denial is not the same question as what the call finally resolves to. The final outcome can be an allowance even
-// though no rule in the generated file carries `allow` (PERMISSION_CAVEAT says the first, and only the first).
-// An `allow` effect here, or a `*`/`*` deny no longer first, would remove the floor in silence, so it fails a test
-// instead.
+// What OpenCode then does with an `ask` is its own permission resolution -- session rules, config and managed policy,
+// saved approvals, the plugin hook, the auto-approval rulesets -- and this file no longer describes it. Six reviews
+// found three different wrong statements of that model here, each written to correct the last, which is reason enough
+// to stop writing it: see https://opencode.ai/docs/permissions for the host's own account. Nothing in this file depends
+// on how an `ask` resolves; what it depends on is the shape of the table above, which it controls, and the one host
+// behaviour a rule's name has to match (mcpAction), which is stated there with the version it was read on.
+// So the table is a floor on what a role's own definition grants, never a bound on the session that dispatches it.
 //
 // `mcpServers` is the MCP servers the project declares -- a Map of namespace to the config keys that declare it, a plain
 // set of namespaces, or a function returning either (declaredServers). It decides the warning about a server this
@@ -352,8 +348,8 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
     // list is the whole allowlist, so the source could not load that skill and the generated role can, which is a
     // widening, and a loaded skill brings its own instruction text into the role's context. It stands because the
     // declaration is the source's own and the rule is scoped to that one ID. Being `ask` rather than `allow` is not
-    // part of why it stands: an `ask` is answered by a saved project approval or an auto-approve flag as readily as by
-    // a person (permissionsFor), so what carries this is the declaration and the scope, not the effect;
+    // part of why it stands, since this mapping does not decide how an `ask` resolves: what carries it is the
+    // declaration and the scope, not the effect;
     // it warns because `preview` must say it rather than leave a reader of the generated file to notice.
     for (const resource of skills) permissions.push({ action: 'skill', resource, effect: 'ask' });
     if (skills.size && tools !== undefined && !requested.includes('Skill')) {
@@ -363,23 +359,19 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
   return { permissions, warnings, unmapped };
 }
 
-// What a generated role's rules do to a denial the project configured, in the one wording every surface that reports
-// them uses: `aidrian agents` in each of its four modes, the gap `aidrian check` names, and the checkout exporter's own
-// line before an installation. Every rule is `ask`, so one can turn a configured global denial into a prompt rather
-// than a refusal, which is the one thing a reader must weigh before installing a generated definition
-// (docs/providers/opencode.md#export-project-roles). It never widens a denial into an allowance: no rule this mapping
-// writes carries the `allow` effect (deniedFirstAsks).
-export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: an agent\'s ask rules can override global denials.';
+// What a generated definition's rules are, in the one wording every surface that reports them uses: `aidrian agents` in
+// each of its four modes, the gap `aidrian check` names, and the checkout exporter's own line before an installation.
+// It states the shape of the table and nothing about how a call resolves: that shape is what this mapping guarantees
+// (deniedFirstAsks), and the resolution is the host's (ATTENDED_CAVEAT).
+// These two lines asserted the host's semantics three times -- that an `ask` gates an unattended run, that the leading
+// deny is terminal, that an `ask` is answered by a saved approval or a flag -- and each assertion was found wrong by the
+// review after the one that wrote it. A one-line stderr warning is no place to restate a layered evaluator, so neither
+// line does: they say what this plugin writes, and point at the host's own documentation for the rest.
+export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow.';
 
-// What else a reader of those rules must know, each said only where it applies: which effect actually refuses, under
-// what condition, and that OpenCode does not sandbox the shell a `shell` rule opens.
-// This line has been wrong twice, in opposite directions, and the wording is held by a test for that reason. It first
-// said that every rule being `ask` means a run no person attends cannot answer one and the dispatch fails there, which
-// a saved approval or an auto-approve flag refutes. Its replacement said the leading deny is terminal, which session
-// rules refute: OpenCode appends a session's own permissions to the agent rules **before** it looks for a deny, and
-// then takes the last matching rule, so a deny is terminal only while it is still that last match. Both the condition
-// and the subject-to-policy half are in the line now (permissionsFor).
-export const ATTENDED_CAVEAT = 'Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows.';
+// Where the resolution of an `ask` actually lives, and the one thing about this host that is a property of the shell
+// rather than of a permission layer.
+export const ATTENDED_CAVEAT = 'What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.';
 export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
 
 // What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it

@@ -35,12 +35,11 @@ function rule(value) {
 
 // The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
 // The effect decides as much as the action does, for every action and not for skills alone: the generated policy asks
-// for everything it grants and allows nothing, so a native `allow` acts with no approval of any kind, where the
-// generated role's `ask` needs at least a first one -- a person's, or a saved project approval or an auto-approve flag
-// standing in for it. That is a real difference even though an `ask` is no gate in itself
-// (lib/hosts/opencode-agent-files.mjs permissionsFor): an approval can be withheld and withdrawn, an `allow` in the
-// definition cannot. It holds whatever the action and however narrow the resource. A declared skill is the one widening
-// that policy permits, and it permits it as `ask` too.
+// for everything it grants and allows nothing, so a native `allow` carries more than that policy ever writes, whatever
+// the host resolves either effect to. This compares the two definitions and nothing else: how a call resolves is the
+// host's (https://opencode.ai/docs/permissions), and neither this gate nor its report claims anything about it. It
+// holds whatever the action and however narrow the resource. A declared skill is the one widening that policy permits,
+// and it permits it as `ask` too.
 function wider(permissions, granted, excluded, mapped) {
   for (const { action, effect, resource } of permissions) {
     const name = aliases[action] ?? action;

@@ -308,35 +308,24 @@ mean — a writing run before it touches the first file, the other three after t
 ```console
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
-Review the permissions these definitions carry: an agent's ask rules can override global denials.
-Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows.
+Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow.
+What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
 A shell rule is not sandboxed on OpenCode.
 ```
 
-**The table is a floor, not a sandbox.** Every granted action is written as `ask` and never `allow`, behind a `*`/`*`
-deny — and neither half bounds the session that dispatches the role:
+**The table is a floor, not a sandbox.** What the translation guarantees is its shape: everything denied first, an
+`ask` for each tool the source grants, and no `allow` anywhere, which a test holds. It does not guarantee what a call
+resolves to. OpenCode decides that across its own permission layers — the dispatching session's rules, config and
+managed policy, saved approvals, its plugin hook and its auto-approval flags — and this page deliberately does not
+restate them: read [OpenCode's permission documentation](https://opencode.ai/docs/permissions), which is current for the
+host you run. Three attempts to state that model here were each found wrong by the review after the one that wrote it,
+so what is left is the part this plugin owns.
 
-- **A deny is terminal only as the last match, after agent and session rules are combined.** OpenCode appends a
-  session's own permissions to the agent rules before it looks for a deny, then takes the last matching rule. A session
-  rule appended after the catch-all deny therefore wins, and a child session can inherit its parent's permissions, so a
-  role dispatched from a session carrying an overlapping `allow` acts under that allowance whatever this table says.
-- **An `ask` is no gate.** Before it reaches a person it is exposed, in order, to the config and managed policy layer,
-  to the project's **saved approvals** — the "Always allow" answer, merged as an `allow` for that action — to the
-  `permission.evaluate` plugin hook, and to the auto-approval ruleset that `--auto`, `--yolo` and
-  `--dangerously-skip-permissions` all set. A saved allow upgrades an `ask` and cannot touch a `deny`.
-- **Those are possible outcomes, subject to policy.** Managed `tool.use` policy can refuse a generated `ask` outright;
-  `experimental.tool.auto` policy is checked ahead of the saved-approval path, so it forces a fresh human answer even
-  where an approval already exists or `--auto` is set; and a matching `experimental.permission.save` denial suppresses
-  saved approvals and removes the "Always allow" choice, for an MCP tool as for any other. So an approval or a flag is what **may** answer an `ask`, never what must.
-
-Where no session rule, approval, hook or flag applies, an unattended dispatch fails with `permission.rejected` and
-`non-interactive run cannot ask`, which is measured in
-[Project specialists](providers/opencode.md#project-specialists) — the common case, not the rule. Dispatch a registered
-role from a session whose own permissions you know, and treat a saved approval as the durable grant it is.
-Those `ask` rules can also turn a global denial the project configured into a prompt rather than a refusal, which is
-why every mode says so. That is a statement about the rule, not about where the call ends up: no rule the translation
-writes is an `allow`, and the call can still resolve to an allowance — through a session rule, a saved approval, the
-`permission.evaluate` hook or an auto-approve flag — so read the two questions apart.
+Two things follow for a reader of generated roles. The table bounds what a role's own definition grants, never what the
+session dispatching it grants; and a call can resolve to an allowance even though no rule in the file carries `allow`.
+An unattended dispatch with nothing else in play does fail with `permission.rejected` and
+`non-interactive run cannot ask`, measured in [Project specialists](providers/opencode.md#project-specialists) — read
+that as one measurement, not as the rule. Dispatch a registered role from a session whose own permissions you know.
 The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
 
 Run it anywhere in the Git checkout or worktree; it writes only inside that checkout, under a lock in its git folder.
@@ -401,8 +390,10 @@ list of cases, and it is the same condition the provider guide states:
 
 A server only a user or global OpenCode config declares is
 invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never
-depend on one person's machine. The residual that leaves is bounded on both sides: such a server can claim a rule's
-action, and one "Always allow" answer then allows the colliding tool project-wide with no further prompt — but the
+depend on one person's machine. One inventory serves every path that reads a definition — `aidrian agents` in sync and
+preview, the checkout export, and the structural comparison — so the blind spot is the same in all three, and so is the
+warning. The residual that leaves is bounded on both sides: such a server can claim a rule's
+action, and an approval saved for that action then covers the colliding tool as well as the granted one — but the
 host's own registry collapses those two tools as well, under one effective name, so reading further configs could only
 refuse the role and never write a correct rule. It does not pass through the declaration at all: the rule carries
 whether or not this project declares its own server, and the evaluator matches an action string without mapping it back

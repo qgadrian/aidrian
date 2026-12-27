@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { SOURCE_FOLDER, registration } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -614,8 +615,8 @@ test('the caveats come before the first write, not after the last', async (t) =>
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
   const printed = result.stdout.split('\n');
-  assert.ok(printed.indexOf("Review the permissions these definitions carry: an agent's ask rules can override global denials.") >= 0, result.stdout);
-  assert.ok(printed.findIndex((line) => line.includes('Every rule is ask')) < printed.findIndex((line) => line.includes('local-reviewer:')), result.stdout);
+  assert.ok(printed.indexOf(PERMISSION_CAVEAT) >= 0, result.stdout);
+  assert.ok(printed.indexOf(ATTENDED_CAVEAT) < printed.findIndex((line) => line.includes('local-reviewer:')), result.stdout);
 });
 
 // The one place a project's own text reaches this output, which never prints a definition's body: a double-quoted YAML
@@ -769,8 +770,9 @@ test('every mode says what the rules a generated role carries mean', async (t) =
   source('local-reviewer', { extra: ['tools: Read'] });
   for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
     const { stdout } = await run(...args);
-    assert.match(stdout, /Review the permissions these definitions carry: an agent's ask rules can override global denials\./, args.join(' '));
-    assert.match(stdout, /Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows\./, args.join(' '));
+    // The wording itself is pinned once, in test/opencode-agent-files.test.mjs; these modes are held to printing it.
+    assert.ok(stdout.includes(PERMISSION_CAVEAT), `${args.join(' ')}: ${stdout}`);
+    assert.ok(stdout.includes(ATTENDED_CAVEAT), `${args.join(' ')}: ${stdout}`);
     assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));
   }
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });

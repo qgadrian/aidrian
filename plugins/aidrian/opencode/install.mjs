@@ -81,8 +81,9 @@ export const bodies = {
     delivered: '2499a8cb77a821495e10ebcc15109451e6faedcb8f4041f16d146de43cbde990' },
 };
 
-// The description OpenCode shows in place of the shared one. A human-facing surface does render it: on the real TUI at
-// 2.6.7, typing `@skill-writer` rendered its frontmatter description, truncated to the pane width and tagged `skill`.
+// The description OpenCode shows in place of the shared one. A human-facing surface does render it, read back from the
+// host rather than argued from the code: `scripts/opencode-skill-description-proof.mjs` opens the Skills dialog on a
+// real 2.6.7 and reads the line it shows for each ID below, from the cells of its frames.
 // The `autoinvoke === false` filter lives in the guidance path alone; the `@`-completion mapper and the keybound skill
 // selector read the list unfiltered. So a skill whose body is replaced needs its description replaced too, or the one
 // line a person sees when they name the ID still advertises the shared capability. First clause states the position.

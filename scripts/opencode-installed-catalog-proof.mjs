@@ -169,10 +169,11 @@ function prepare({ dir, file, run }, override) {
   // file, which proves the file equals itself. What this run can honestly establish about a replaced description is
   // negative, and `guidance` makes it: neither the replacement nor the shared text appears anywhere in the request,
   // because the host lists no attended skill. Nothing the host returns here carries a description for one - the skill
-  // load gives a body and a base directory - so the rendered form is not observed by this proof at all. The only
-  // evidence for that is a manual reading of the TUI at 2.6.7; the installer's own delivery is checked in process, by
-  // test/opencode-merge-bodies.test.mjs through the real install(). Keep the file read for the expectation and assert
-  // the shape here, where no host output is involved, rather than dressing it as a delivery check.
+  // load gives a body and a base directory - so the rendered form is not observed by this proof at all. It is read by
+  // scripts/opencode-skill-description-proof.mjs, from the cells of the Skills dialog's own frames; the installer's
+  // delivery is checked in process, by test/opencode-merge-bodies.test.mjs through the real install(). Keep the file
+  // read for the expectation and assert the shape here, where no host output is involved, rather than dressing it as a
+  // delivery check.
   for (const entry of entries.filter(item => replacedDescription(item.id))) {
     assert.notEqual(entry.description, entry.shared, `${entry.id}: the expectation is still the shared description`);
     assert.ok(entry.description.startsWith('OpenCode: ') && entry.description.length <= 160, entry.id);
@@ -256,9 +257,9 @@ function prepare({ dir, file, run }, override) {
 const policy = `(version 1)(allow default)(deny network-outbound)(allow network-outbound
   (remote tcp "localhost:*") (remote unix-socket))`;
 const capture = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
-const findBinary = () => execFileSync('/usr/bin/which', ['opencode'], capture).trim();
+export const findBinary = () => execFileSync('/usr/bin/which', ['opencode'], capture).trim();
 
-function catalogVersion({ dir, env }, locate, execute) {
+export function catalogVersion({ dir, env }, locate, execute = execFileSync) {
   try {
     const args = ['-p', policy, locate(), '--version'];
     const line = execute('/usr/bin/sandbox-exec', args, { ...capture, cwd: dir, env });

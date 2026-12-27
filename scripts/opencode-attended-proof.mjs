@@ -112,17 +112,34 @@ async function probe(ctx, record, directory, instruction, fixture) {
 
 const trials = String.raw`[(b"SourceRoot", b""), (b"CancelTrial", b"\x1b"), (b"StayTrial", b"\r"),
                          (b"SwitchTrial", b"\x1b[B\r"), (b"DestinationRoot", b""), (b"TrialComplete", b"")]`;
-export function driver(steps, waitCodes = []) {
+// `dump`, when a path is given, keeps every byte the terminal received, escapes and all. A step marker is matched
+// against those bytes with the escapes stripped, which is enough to recognise a short label but not to read a line the
+// renderer repainted in part; `scripts/terminal-screen.mjs` reads the frames themselves from a dump.
+export function driver(steps, waitCodes = [], { dump = null } = {}) {
   return String.raw`
-import os, pty, re, signal, sys, termios, time
+import os, pty, re, select, signal, sys, termios, time
 seconds = int(sys.argv[1])
 manual = os.environ.get("TRIAL_MANUAL") == "1"
+dump = ${dump === null ? 'None' : JSON.stringify(dump)}
+record = open(dump, "wb") if dump else None
 open("launching", "x").close()
 pid, fd = pty.fork()
 if not pid:
     if manual: os.chdir("writer")
     termios.tcsetwinsize(0, (42, 140))
     os.execvp(sys.argv[2], sys.argv[2:])
+def read(timeout=None):
+    chunk = b"" if timeout is not None and not select.select([fd], [], [], timeout)[0] else os.read(fd, 65536)
+    if chunk and record: record.write(chunk)
+    return chunk
+# Keeps reading for its seconds, for a step that must let a frame arrive rather than wait for a label in it. A step that
+# only waits reads nothing once its marker is already on screen, and what the program writes next would be lost to the
+# recording.
+def settle(seconds):
+    global screen
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        screen = (screen + read(min(0.2, max(0.0, end - time.monotonic()))))[-500000:]
 def timeout(*args):
     raise TimeoutError(marker)
 signal.signal(signal.SIGALRM, timeout)
@@ -136,7 +153,7 @@ try:
         pattern = re.compile(re.escape(marker)) if isinstance(marker, bytes) else marker
         try:
             while not pattern.search(re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", screen)):
-                chunk = os.read(fd, 65536)
+                chunk = read()
                 if not chunk: raise EOFError(marker)
                 screen = (screen + chunk)[-500000:]
         except (EOFError, OSError):
@@ -153,6 +170,7 @@ try:
             screen = b""
 finally:
     signal.alarm(0)
+    if record: record.close()
     # forkpty creates a private session. Keep its leader unreaped until signalling.
     try:
         os.killpg(pid, signal.SIGKILL)

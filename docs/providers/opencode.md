@@ -3973,10 +3973,9 @@ the bytes the host returns are checked against the file on disk and not against 
 does not verify a replaced description as rendered. Nothing the host returns here carries one — an attended
 skill is absent from the initial listing, and a skill load returns a body and a base directory — so the run
 checks the two things it can: that the listed descriptions match the files for every skill the host does list,
-and that neither the replacement nor the shared text of an attended skill appears anywhere in the request. That
-the `@`-completion surface renders the description at all rests on a manual reading of the TUI at 2.6.7, not on
-this proof, and the installer's own delivery of it is checked in process by
-`test/opencode-merge-bodies.test.mjs` through the real `install()`.
+and that neither the replacement nor the shared text of an attended skill appears anywhere in the request. The
+rendered form is read by [its own run](#a-replaced-description-as-rendered), and the installer's own delivery of
+it is checked in process by `test/opencode-merge-bodies.test.mjs` through the real `install()`.
 It reads the full code style reference and skill maintenance checklist, so a reference named inside a loaded skill is
 read back whole from the base directory that skill's own load reported, not merely counted.
 A second checkout overrides `knowledge` and all six restricted skills, seven in all, and checks that the one
@@ -4020,7 +4019,43 @@ none; the roles they name are 18 of the catalog's 31, each offered in every turn
 What the probe still does not establish about a role: it reads the offer, not a dispatch. That a dispatch reaches the
 role it names is checked separately, on the live path of
 [a project role a packaged role could answer for](#project-specialists), and the model is never left to choose a
-role here. A replaced description is still not observed as rendered.
+role here. A replaced description is read as rendered by the run below.
+
+#### A replaced description as rendered
+
+On macOS, `nice -n 19 node scripts/opencode-skill-description-proof.mjs` reads the description OpenCode *shows* for
+each skill whose description this host replaces. It answers one failure and no more: a person running a skill whose
+steps this host replaced, while the line that offered it still advertised the shared capability — `pr-auto-merge`
+reading `Merge a pull request this run marked ready` where no merge is possible here.
+
+The run opens the host's own Skills dialog with `/skills` in a disposable home, filters it to one skill at a time by
+backspacing the last filter, and loads nothing: no skill is invoked, and the loopback provider records no request in
+either pass. The first pass carries the installed plugin alone and expects the replacement from
+`opencode/skill-bodies/<id>.description`, found by its own file name rather than through the installer's map. The
+second gives the project its own copy of each of those skills under `.opencode/skills/`, with a line unlike anything
+either packaged file carries, and expects that. Each pass also requires that no frame rendered the description it
+replaced — for the override pass, neither the shared line nor this host's replacement. The expectation and the
+delivery are independent: with `shownDescription` made to return nothing, the first pass failed with
+`autopilot: no frame rendered the description it was delivered`, and with the project copies not written, the second
+failed the same way.
+
+**It reads cells, not the stream.** A terminal shows cells and this renderer repaints only those that changed, so a
+line is often incomplete in the bytes although the screen was right: one frame of this very dialog carried
+`reads the inbox, records adpicate ora ier, a` for a line that read `OpenCode: reads the inbox, records a duplicate
+or a tier, and`. Searching accumulated output for a line is therefore no reading of it, in either direction. So
+`scripts/terminal-screen.mjs` reads the frames themselves from a recording of everything the terminal received,
+keeping a grid of cells and snapshotting it at each synchronized update, which is the renderer's own frame boundary.
+It models the sequences that paint or move and **refuses by name** any other that would reach a cell, so a release
+that paints differently fails the read instead of moving the text it carried. It does not model a scroll region or
+scrolling, which it refuses, or character width, which it cannot see: every character takes one cell, so a
+double-width glyph shifts the rest of its own run as far as the next cursor move. A frame reads as its lines joined,
+because a box narrower than the window wraps its own prose.
+
+This is the reader the hand readings elsewhere on this page ask for, where accumulated output could not tell a
+section that did not return from one redrawn in part. Those readings are still **not read**: each needs a run of its
+own.
+
+On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrides read back as rendered.`
 
 #### Workflow probes
 

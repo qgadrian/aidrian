@@ -1176,11 +1176,26 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session. **Agents** lists
-running descendants first, then idle descendants with a running background shell as **Waiting · shell**.
-Each agent counts once. The sidebar shows up to four agents; the panel shows all of them, with a
-context gauge, model and effort variant when available. OpenCode's experimental job cache supplies
-the waiting state without polling or displaying shell commands or output. When the cache is unavailable,
-only running agents appear.
+running descendants first, then idle descendants with a running background shell as **◷ Waiting · shell**
+in the warning colour. Running rows cycle `◐ ◓ ◑ ◒` every 160 ms beside **Running**, in the info colour.
+The scrollable panel also lists other idle descendants last, as muted **○ Idle**; the sidebar omits them
+so old sessions cannot fill it. Each descendant counts once, with host family order preserved within
+each state. The sidebar shows up to four rows and an overflow count; the panel shows all known descendants,
+with a context gauge, model and effort variant when available. A large family can therefore make the
+panel long; this is not a bounded completion history.
+
+OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
+exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
+inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.
+The experimental job cache supplies the shell-wait distinction without polling or displaying shell
+commands or output. When that cache is unavailable, the sidebar shows only running agents and the panel
+labels other known idle agents **Idle**, without claiming whether a shell remains.
+
+Each mounted agent list owns one animation timer, only while a displayed row is running. It stops when
+no displayed row is running, when agents are disabled, or when that view is disposed (including hiding
+the sidebar or closing the panel). Ticks change only the glyph: they make no server requests or shell calls.
+`test/opencode-cockpit.test.mjs` checks state transitions, ordering, timer lifecycle with a controlled
+clock, and the Solid view wiring. These checks do not verify terminal rendering or glyph widths live.
 OpenCode hashes every file a local terminal plugin imports before it finishes loading, so the cockpit
 loads the handoff commands' modules on first use. Restart the terminal after editing those modules.
 It uses the latest assistant reply for model and variant, falling back to the child session's

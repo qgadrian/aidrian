@@ -5,7 +5,8 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentRows, profileLabel, snapshotLines } from "./rows.mjs"
+import { agentEntries, profileLabel, snapshotLines } from "./rows.mjs"
+import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
@@ -226,7 +227,7 @@ export default Plugin.define({
         </Show>
       )
     }
-    function AgentRow(props: { id: string }) {
+    function AgentRow(props: { id: string, state: string, frame: number }) {
       const session = () => sessions.get(props.id)
       const messages = () => sessions.message.list(props.id)
       const model = createMemo(() => agentModel(messages(), session()))
@@ -234,9 +235,12 @@ export default Plugin.define({
         messages(), context.data.location.model.list(session()?.location), session()?.revert?.messageID,
       )?.percent)
       if (!messages().length) void sessions.message.sync(props.id).catch(() => {})
-      const state = () => sessions.status(props.id) === "running" ? "◐" : "Waiting · shell ·"
+      const state = () => agentStatus(props.state, props.frame)
+      const shade = () => state().tone === "muted"
+        ? context.theme.text.muted
+        : accent(context.theme.text.feedback[state().tone].base)
       return <box flexDirection="column">
-        <text fg={accent(context.theme.text.feedback.info.base)}>{`${state()} ${session()?.title || "Agent"}`}</text>
+        <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
@@ -252,15 +256,21 @@ export default Plugin.define({
       const active = createMemo(() => {
         if (!prefs().agents) return []
         const root = sessions.root(props.id)
-        return agentRows(context.data, root)
+        return agentEntries(context.data, root, props.detail)
       })
       const shown = createMemo(() => props.detail ? active() : active().slice(0, 4))
-      const heading = () => active().some(id => sessions.status(id) === "idle") ? "Agents" : "Running agents"
+      const ids = createMemo(() => shown().map(row => row.id))
+      const states = createMemo(() => new Map(shown().map(row => [row.id, row.state])))
+      const [frame, setFrame] = createSignal(0)
+      const animation = agentAnimation(setFrame)
+      createEffect(() => animation.update(shown().some(row => row.state === "running")))
+      onCleanup(animation.dispose)
+      const heading = () => active().some(row => row.state !== "running") ? "Agents" : "Running agents"
       return (
         <Show when={shown().length}>
           <box flexDirection="column" gap={1} marginBottom={1}>
             <text fg={context.theme.text.base}><b>{`${heading()} · ${active().length}`}</b></text>
-            <For each={shown()}>{id => <AgentRow id={id} />}</For>
+            <For each={ids()}>{id => <AgentRow id={id} state={states().get(id)!} frame={frame()} />}</For>
             <Show when={shown().length < active().length}>
               <text fg={context.theme.text.muted}>{`+${active().length - shown().length} more · /cockpit`}</text>
             </Show>

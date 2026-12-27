@@ -1042,11 +1042,12 @@ test('a retirement turns away a path that is no readable definition of its size'
   // A FIFO with no writer is the one replacement a blocking open never returns from, so the call runs in a child this
   // test can outlive: in this process a read that blocked would hang the suite and the assertion below would never be
   // reached, which is the shape the case is here to rule out. The kill is far above the milliseconds the call costs.
-  // process-proof: only a process this test can abandon shows that the open does not block.
+  // process-proof: no node API makes a FIFO, and the retirement must meet a real one.
   execFileSync('mkfifo', [file]);
   const probe = `import { remove } from ${JSON.stringify(path.resolve('plugins/aidrian/lib/agents-cli.mjs'))};\n`
     + `try { remove(${JSON.stringify(cwd)}, ${JSON.stringify(recorded)}); console.log('REMOVED'); }\n`
     + `catch (error) { console.log(error.message); }\n`;
+  // process-proof: a read that blocks has to be abandonable, which only a child this test outlives makes it.
   const read = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 });
   assert.equal(read.signal, null, `the read blocked on a FIFO and the child had to be killed: ${read.signal}`);
   assert.match(read.stdout, /legacy-reviewer\.md: file changed during sync/u, `${read.stdout}${read.stderr}`);

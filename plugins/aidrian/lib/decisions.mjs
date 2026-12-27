@@ -329,7 +329,9 @@ function readMarker(line, classes) {
   return { problem: wrong[0], ...(!entry && wrong.length === 1 ? { unlisted: decision } : {}) };
 }
 
-const isDate = (text) => /^\d{4}-\d{2}-\d{2}$/u.test(text) && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().startsWith(text);
+// A real calendar day as YYYY-MM-DD: the shape, a date Date.parse reads, and the same day back, so 2026-02-30 is none.
+// config-types.mjs `dateOrNull` reads a committed date by it too.
+export const isDate = (text) => /^\d{4}-\d{2}-\d{2}$/u.test(text) && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().startsWith(text);
 
 // One wording line of `kind`, "old" or "new", under the marker of `id`, as { wording } or { problem }. `text` is a JSON
 // string, so it holds a line break or a quote on one line; a raw `-->` would end the comment early, and a reader would

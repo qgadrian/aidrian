@@ -31,13 +31,15 @@ function rule(value) {
 }
 
 // The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
-// A skill rule for a resource the source itself declared is the one widening the generated policy allows, and it
-// allows it as `ask` alone: that policy asks for every action it grants and allows none, so a native `allow` for the
-// same skill loads it with no approval where the generated role asks for one, which is wider than both.
+// The effect decides as much as the action does, for every action and not for skills alone: the generated policy asks
+// for everything it grants and allows nothing, so a native `allow` acts with no approval where the generated role
+// stops for one, whatever the action and however narrow the resource. A declared skill is the one widening that policy
+// permits, and it permits it as `ask` too.
 function wider(permissions, granted, excluded, mapped) {
   for (const { action, effect, resource } of permissions) {
     const name = aliases[action] ?? action;
-    if (effect === 'deny' || name === 'external_directory' || granted.has(name)) continue;
+    if (effect === 'deny' || name === 'external_directory') continue;
+    if (effect === 'ask' && granted.has(name)) continue;
     if (name === 'skill' && effect === 'ask' && !excluded.includes('Skill') && mapped.includes(resource)) continue;
     return name;
   }

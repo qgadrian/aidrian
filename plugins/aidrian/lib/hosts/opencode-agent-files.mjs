@@ -82,7 +82,7 @@ export function toolList(value) {
 
 // The skill resources a definition's `skills` field asks for: { mapped, warnings }. A plain ID keeps its name, and only
 // a skill of the plugin's own OpenCode catalog loses its `aidrian:` prefix; any other is unresolved and warns.
-// `resolve` is `projectSkillId` (opencode/install.mjs), which every caller passes: a file of lib/hosts/ imports only
+// `resolve` is `projectSkillId` (opencode/skill-catalog.mjs), which every caller passes: a file of lib/hosts/ imports only
 // Node built-ins and leaf modules, so that catalog reader cannot be imported here
 // (test/host-coupling.test.mjs). The rule stays here; only the catalog lookup comes in.
 export function declaredSkills(skills, id, resolve) {
@@ -172,6 +172,37 @@ export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && pe
 // readers take the list from here, so neither can read a key the other does not (lib/agent-registration.mjs,
 // scripts/opencode-specialist-source.mjs).
 export const MAPPED_KEYS = Object.freeze(['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills']);
+
+// The `action:resource` pairs a permission table asks for, or null when this reader cannot vouch for the table at all
+// (deniedFirstAsks): a table it cannot read is a table whose grants are unknown, which is never the same as none.
+export function askedPairs(permissions) {
+  if (!deniedFirstAsks(permissions)) return null;
+  return new Set(permissions.slice(1).map((rule) => `${rule.action}:${rule.resource}`));
+}
+
+// The permission table a generated definition carries, read back off its own `permissions:` frontmatter line, or null
+// when this reader cannot read it back: the line is written as one JSON array by renderDefinition, and anything else
+// there, a hand edit included, is a table whose grants are unknown.
+export function carriedPermissions(text) {
+  const line = /^permissions: (\[.*\])$/mu.exec(String(text).replaceAll('\r\n', '\n'));
+  if (!line) return null;
+  try {
+    const parsed = JSON.parse(line[1]);
+    return Array.isArray(parsed) && parsed.every((rule) => rule && typeof rule === 'object'
+      && typeof rule.action === 'string' && typeof rule.resource === 'string' && typeof rule.effect === 'string') ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether the definition `text` already carries grants that `permissions`, what its source yields now, does not: the
+// question a run that cannot write asks before it retires a role. Unknown counts as wider, in either half.
+export function grantsMoreThan(text, permissions) {
+  const carried = askedPairs(carriedPermissions(text));
+  const asked = askedPairs(permissions);
+  if (carried === null || asked === null) return true;
+  return [...carried].some((pair) => !asked.has(pair));
+}
 
 // What a project's definition must say before either reader's mapping runs: the one verdict the plugin's built-in
 // reader (lib/agent-registration.mjs) and the checkout exporter's YAML reader (scripts/opencode-specialist-source.mjs)

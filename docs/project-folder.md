@@ -293,7 +293,11 @@ local-reviewer: wrote .opencode/agents/local-reviewer.md
   carries over, and then writes `.opencode/agents/<id>.md` for every supported source. It exits 1 when any role was
   refused, is defined twice, or could not be written; the roles it did write stand, because the rest must not wait on
   one refusal. **The retirements run first, and one file it cannot write stops neither them nor the roles after it**,
-  so a grant the project has narrowed is gone even from a run that could not finish.
+  so a definition this command retires is gone even from a run that could not finish. That covers the three states it
+  retires in: a source that is gone, a source the translation no longer carries over, and a source whose grants
+  narrowed in a run the budget refuses to write. It does not cover a role whose own write failed: that role keeps the
+  definition it had, with the rules it had, and the run says which file it could not write. Nothing is removed because
+  its replacement could not be written, since that would leave the project with no role at all.
 - `--dry-run` prints what it would write and writes nothing. `--check` prints what is out of sync, refused, defined
   twice or ambiguous, writes nothing, and exits 1 when anything is: that is the line for a project's own checks. The
   two flags together are a usage error.
@@ -338,6 +342,11 @@ still stands, generated here or written by hand, two layers claim the role, whic
 exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
+A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run for the same
+reason, naming the file and the line: such a value may carry on to the next line and swallow the `name:` below it, so
+what role the file claims is unknown, and an unknown claim leaves every role's state unknown. The line ends with what
+clears it — put the value on one line, or remove the anchor, alias or tag — and this is about the definitions
+`.opencode/` already holds, not about a source, which is refused by itself.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
 non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
@@ -348,8 +357,10 @@ write `tools: []` for an empty list, and leave a key out to inherit. A key the m
 host has to parse, so a value neither reader can vouch for, such as an unterminated `[` or quote or a YAML tag, refuses
 the role as well. The verdict on a source is one verdict: the exporter below reads YAML and the
 sync reads the frontmatter with Node built-ins alone, and a definition one of them refuses is refused by the other.
-**A source that becomes refused retires the definition an earlier sync generated for it**, so a grant the project has
-since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to be.
+**A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
+project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
+be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
+wrote from it is left exactly as it stands, because a read that failed says nothing about what that source grants.
 A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
 so a session that dispatches it is told by the role itself. MCP tools never carry over: the calling session makes the
 MCP call and passes the result on ([Export project roles](providers/opencode.md#export-project-roles)).
@@ -358,7 +369,13 @@ Nothing is read through a link where a folder belongs: a `.claude`, `.opencode`,
 link or a file refuses the run by name, since a `.claude` pointing at a personal configuration folder would otherwise
 have one person's private definitions copied into files the project commits. A run whose writes would leave the folders
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
-cannot read holds no check, no update and no retirement of any role.
+cannot read holds no check, no update and no retirement of any role. Such a run still retires the generated file of a
+role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
+cannot replace them; a role that is merely out of sync, by a changed description or a reordered tool list, keeps the
+definition it has and is reported as refused. Where the installed file's own `permissions:` line cannot be read back,
+its grants are unknown and it is retired: an installed file that cannot be read says nothing about what it already
+grants, which is the opposite case from a **source** that cannot be read, where nothing is known about what to install
+and the installed role is therefore left exactly as it stands.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, unless the project sits below

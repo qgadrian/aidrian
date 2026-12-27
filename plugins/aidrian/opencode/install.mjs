@@ -1,14 +1,13 @@
 // Both entries install the same hooks and skills. Only the embedded entry supplies a usage client.
 
 import { setup } from './bridge.mjs';
-import { projectSkillId, SKILL_SOURCES } from './skill-catalog.mjs';
+import { SKILL_SOURCES } from './skill-catalog.mjs';
 import { applyChoices, emptyRoles, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
 import { linkedCheckout } from '../lib/linked-checkout.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-
 
 // The body OpenCode receives in place of the shared steps, for a skill whose shared steps run something this host
 // cannot guard. On this host a tool guard stops the call that text describes only where the install turned tool guards
@@ -136,10 +135,6 @@ The shared \`--continue\` launch does not run here: no transcript, no continuati
 No brief written here resumes by itself, so the report carries what a resume needs.
 It hands no command over, ever, builds none, and runs none.`,
 };
-
-// The catalog and the ID reading live in skill-catalog.mjs, a module that imports nothing, so a caller of the reading
-// alone does not load this file's graph (lib/agent-registration.mjs).
-export { projectSkillId };
 
 export async function install(context, client) {
   const guards = context?.options?.sessionGuards === true ? SESSION_GUARDS : undefined;

@@ -13,8 +13,8 @@ import { definitionFields, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, permissionsFor,
-  renderDefinition, shownValue, systemPrompt,
+  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, grantsMoreThan,
+  permissionsFor, renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
 import { projectSkillId } from '../opencode/skill-catalog.mjs';
@@ -67,8 +67,8 @@ const overBudget = (where, what) => `${where}: ${what}; nothing is registered fr
 //   roles     [{ id, file, target, state, reason, warnings, text }], one per source, in file-name order, with `state`
 //             one of registered, out-of-sync, unregistered, hand-written, also-in-config, conflict, refused
 //   removals  [{ id, target, current, why }], the generated definitions a sync retires: `gone`, their source removed,
-//             `refused`, their source no longer one this mapping carries over, and `budget`, their source changed in a
-//             run this projection refuses to write. Each one's old rules must not stay available
+//             `refused`, their source no longer one this mapping carries over, and `budget`, their source narrowed a
+//             grant in a run this projection refuses to write. Each one's old rules must not stay available
 //             (`aidrian agents sync --opencode` removes all three; the other three modes only say so)
 // `names` leaves out what only a write needs: no definition is rendered and no generated file is compared, so the
 // states a reader gets are `registered` rather than `out-of-sync`, and every role's `text` is null. `aidrian check`
@@ -100,7 +100,17 @@ export function registration(root, { names = false } = {}) {
   // keep the wider rules installed in the one state that also refuses to replace them. An unregistered role has no
   // file of its own to retire. `stop` stays for a read that failed, where nothing at all is known.
   if (over) {
+    // A stale **grant** goes whatever else the run cannot do; a stale definition does not. `out-of-sync` covers a
+    // changed description, a reordered tool list and a new lost-tool line as much as it covers a narrowed grant, and
+    // retiring those buys no safety while costing a project a role it had working. So the file goes only where it
+    // asks for something the source no longer yields.
+    // The two unknowns pull opposite ways, and they are not in conflict once said together: a **source** that cannot
+    // be read says nothing about what to install, so the installed role is left alone (roleOf); an **installed file**
+    // whose own permissions cannot be read back says nothing about what it already grants, so it is removed. Each
+    // time, the thing that cannot be read is the thing not trusted. A role whose source could not be read is
+    // `refused`, never `out-of-sync`, so it never reaches this branch at all.
     for (const role of roles.filter((each) => each.state === 'out-of-sync' && typeof each.current === 'string')) {
+      if (!grantsMoreThan(role.current, role.permissions)) continue;
       removals.push({ id: role.id, target: role.target, current: role.current, why: 'budget' });
     }
     return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals };
@@ -134,13 +144,22 @@ function roleOf(source, existing, configured, names) {
   if (existing && !ours) return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
   const built = translate(source, names);
   if (built.problem) {
-    return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...(ours ? { retire: existing.text } : {}) };
+    // A source that was read and can no longer be carried over retires the definition an earlier sync wrote from it,
+    // since the rules in that file are rules this translation would not write now. A source that could not be read
+    // retires nothing: what it grants is unknown, so the installed role is left exactly as it stands, for a run that
+    // can read the source to judge. `discover` answers the same failure on a definition it finds with a whole-run
+    // `stop`, and the two differ on purpose: a source speaks for its own role alone, while a definition already there
+    // claims an ID, so a file whose claim cannot be read leaves every role's state unknown, not just its own.
+    const retire = ours && !built.unread ? { retire: existing.text } : {};
+    return { ...role, state: 'refused', reason: built.problem, warnings: built.warnings ?? [], ...retire };
   }
   // The actions the role would be asked for, so a caller can say what a session dispatching it must know, such as that
   // OpenCode does not sandbox a shell.
   const actions = built.permissions.filter((rule) => rule.effect === 'ask').map((rule) => rule.action);
   if (names) return { ...role, state: existing ? 'registered' : 'unregistered', warnings: built.warnings, actions };
-  return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions, current: existing?.text };
+  // `permissions` is the table the source yields now, which a run that cannot write compares against the table the
+  // installed file carries before it retires anything. No output of either command prints it.
+  return { ...role, state: stateOf(existing, built.text), text: built.text, warnings: built.warnings, actions, permissions: built.permissions, current: existing?.text };
 }
 
 // Whether the generated definition at the target is what this source makes now, read with its line endings normalized:
@@ -156,7 +175,11 @@ function stateOf(existing, text) {
 // Exported for the equivalence table that holds this reader against the checkout exporter's YAML one
 // (test/opencode-agent-files.test.mjs): a table that rebuilt these steps itself could not catch them drifting.
 export function translate({ id, file, text }, names = false) {
-  if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes` };
+  // A source this scan could not read at all: unreadable, not a regular file, or larger than the cap. It is refused
+  // like any other, and it is the one refusal that carries `unread`, because it says nothing whatever about what the
+  // source grants. Nothing may be retired on it (roleOf): a definition an earlier sync wrote from a source that was
+  // readable then is working state, and removing it on a read that failed would destroy that state on no evidence.
+  if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes`, unread: true };
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
   const { fields, ignored, problem } = definitionFields(source, { needed: MAPPED_KEYS });
@@ -239,7 +262,10 @@ function discover(root) {
 // claims its role here too rather than falling back to the file name.
 function claimedId(text, stem, file) {
   const { fields, problem } = definitionFields(text, { needed: IDENTITY });
-  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown` };
+  // Every key is read, not only the identity ones: a value this reader cannot judge may carry on to the next line and
+  // swallow the `name:` below it, so a file holding one really does leave its claim unknown. It stops the whole run,
+  // like an ambiguous `name`, so the line ends with what clears it.
+  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; put its value on one line, or remove the anchor, alias or tag, then run again` };
   for (const key of IDENTITY) {
     const value = fields[key];
     if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };

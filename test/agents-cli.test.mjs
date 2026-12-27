@@ -278,6 +278,54 @@ test('a folder the scan cannot read whole stops the run and registers nothing', 
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 });
 
+// A read that failed is not a verdict on what a source grants, so it retires nothing: the definition an earlier sync
+// wrote from a source that was readable then is working state, and removing it on an unreadable source would destroy
+// that state on no evidence. The role is still refused, by itself, and the run still exits 1.
+test('a source that cannot be read leaves its generated definition exactly where it is', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  source('other-reviewer');
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const written = get(target('local-reviewer'));
+  assert.match(written, /"action":"shell"/);
+
+  // process-proof: the refusal is the filesystem's own, and a stubbed read would not prove what the command does with it
+  chmodSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`), 0o000);
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: \.claude\/agents\/local-reviewer\.md: not a readable regular file/);
+  assert.doesNotMatch(result.stdout, /local-reviewer: removed/, result.stdout);
+  assert.equal(get(target('local-reviewer')), written, 'the working definition is untouched');
+  // Every other role is unaffected: a source speaks for its own role alone.
+  assert.equal(typeof get(target('other-reviewer')), 'string');
+});
+
+// A stale **grant** goes whatever else the run cannot do; a stale definition does not. Over budget, a role whose
+// grants did not narrow keeps the file it had, and one whose grants did narrow loses it.
+test('an over-budget run retires only the roles whose grants narrowed', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  source('reworded-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const kept = get(target('reworded-reviewer'));
+  // One narrows its grant; the other only changes its instructions, which is out of sync and grants nothing new.
+  source('narrowed-reviewer', { extra: ['tools: Read'] });
+  source('reworded-reviewer', { extra: ['tools: Read, Write, Edit, Bash'], body: 'Review only the diff.' });
+  const count = 17;
+  const size = Math.floor((SCAN_BUDGET.bytes - 4000) / count);
+  for (let each = 0; each < count; each += 1) {
+    const head = definition({ name: `filler-${each}`, body: '' });
+    put(`${SOURCE_FOLDER}/filler-${each}.md`, head + 'x'.repeat(size - Buffer.byteLength(head)));
+  }
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/);
+  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' });
+  assert.doesNotMatch(result.stdout, /reworded-reviewer: removed/, result.stdout);
+  assert.match(result.stdout, /reworded-reviewer: refused: writing them would leave the folders OpenCode reads at/);
+  assert.equal(get(target('reworded-reviewer')), kept, 'a role that granted nothing new keeps the definition it had');
+});
+
 // A source the translation stops carrying over leaves the rules of an earlier sync installed, so its generated file is
 // retired. Tightening a Bash grant to a scoped rule is the shape that found it: the role is refused from then on, and
 // the shell permission of the earlier sync would otherwise stay available to every session that dispatches it.
@@ -504,6 +552,21 @@ test('a control character in a path is escaped in every line the command prints'
   assert.doesNotMatch(output, /[\u0000-\u0008\u000b-\u001f\u007f]/u, JSON.stringify(output));
   assert.match(output, /ev\\u001b\[31mil\\u0007\.md/, output);
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
+});
+
+// A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run: such a value
+// may carry on to the next line and swallow the `name:` below it, so the role it claims is unknown, and an unknown
+// claim leaves every role's state unknown. The line names the file and the line and ends with what clears it.
+test('a discovered definition with a value this reader cannot judge stops the run, and says what clears it', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  for (const value of ['nope: &anchor x', 'extra: !!str hi', 'model: [', 'extra: "unterminated']) {
+    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, value);
+    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: `\w+` \(line \d\): .*, so which role it defines is unknown; put its value on one line, or remove the anchor, alias or tag, then run again$/mu, value);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, value);
+  }
 });
 
 // A value may hold a newline as well as an escape: a double-quoted YAML key decodes JSON escapes, so `"a\nb"` is a key

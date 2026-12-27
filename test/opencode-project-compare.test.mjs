@@ -29,8 +29,10 @@ private instructions`);
     agents[id] = {
       mode: 'subagent', description: 'private role',
       system: 'Report unavailable skills and unsupported checks as unresolved.\r\nLoad these skills by ID before starting: knowledge.\r\nSource skills (not preloaded): aidrian:knowledge.\r\n\r\nprivate instructions',
+      // `ask`, as the generated policy writes for everything it grants: a native `allow` for the same action acts with
+      // no approval where the generated role stops for one, and the case below holds that it is reported as wider.
       permissions: [{ effect: 'deny', action: '*', resource: '*' },
-        { effect: 'allow', action: edit ? 'edit' : 'read', resource: 'private/path' }],
+        { effect: 'ask', action: edit ? 'edit' : 'read', resource: 'private/path' }],
     };
   }
   function run(raw = JSON.stringify({ agents }), selected = ids) {
@@ -77,7 +79,7 @@ test('structural report preserves role order, redacts scopes and tracks independ
   assert.deepEqual(initial.map(role => role.id), ids);
   assert.deepEqual(initial[0].mapped, ['knowledge']);
   assert.deepEqual(initial[0].excluded, ['Bash']);
-  assert.equal(initial[1].permissions, 'deny * → allow edit (scoped)');
+  assert.equal(initial[1].permissions, 'deny * → ask edit (scoped)');
   entry.permissions.reverse();
   const [changed] = reports();
   assert.notEqual(changed.native, initial[0].native);
@@ -198,6 +200,24 @@ test('a declared skill widens the tools list in the report, and only as an ask',
   const general = exported(t, 'tools: Read, Skill\nskills: [aidrian:knowledge]', skillRule('ask'));
   assert.equal(general.status, 0, general.stderr);
   assert.deepEqual(JSON.parse(general.stdout).reports[0].widened, []);
+});
+
+// The effect decides for every action, not for skills alone: the generated policy asks for everything it grants, so a
+// native `allow` is wider whatever the action and however narrow its resource.
+test('a native allow is wider than the ask the mapping writes, for any granted action', t => {
+  const allow = (action, resource = '*') => entry => entry.permissions.push({ action, effect: 'allow', resource });
+  for (const [fields, action] of [['tools: Read', 'read'], ['tools: Read, Write, Edit', 'edit'],
+    ['tools: Read, Write, Edit, Bash', 'shell'], ['tools: Read, Glob', 'glob']]) {
+    const result = exported(t, fields, allow(action));
+    rejected(result);
+    assert.match(result.stderr, new RegExp(`permission wider than the source: ${action}`), `${fields} + allow ${action}`);
+  }
+  // A narrow resource does not make an allow narrower than an ask: the role still acts without being asked.
+  const scoped = exported(t, 'tools: Read', allow('read', 'private/path'));
+  rejected(scoped);
+  assert.match(scoped.stderr, /permission wider than the source: read/);
+  // The same rule as an ask is the policy's own effect, and passes.
+  assert.equal(exported(t, 'tools: Read', entry => entry.permissions.push({ action: 'read', effect: 'ask', resource: 'private/path' })).status, 0);
 });
 
 test('a rule added by hand passes only for a tool the source grants', t => {

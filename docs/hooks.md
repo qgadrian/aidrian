@@ -293,7 +293,9 @@ What each rule matches:
   This rule reads `sh -c` bodies and heredocs or here-strings fed to a shell, as well as command substitutions.
 - Kill by name: `pkill`, `killall`, `pgrep --signal`, `kill` fed by `pgrep` or `ps`, and `kill -- -1`. `kill <pid>` stays allowed.
   The deny of a plain `pkill` or `killall` names the `pgrep` that lists what it would stop, such as `pgrep -f 'next dev'`.
-- Command-line listing: `pgrep -fl`, `pgrep -a`, and `ps` without a format free of `args`, `command`, `cmd`, and `comm`.
+- Command-line listing: `pgrep -fl`, Linux `pgrep -a`, and `ps` without a format free of `args`, `command`, `cmd`, and `comm`.
+  macOS `pgrep -a` includes ancestors rather than arguments, so it runs unless paired with `-fl`.
+  Standalone macOS `ps -L` lists format keywords and runs; Linux `-L` lists threads, and mixed `-L` forms receive no keyword exception.
   On macOS `comm` is the full executable path, and for a process that sets its own title that title, arguments and all;
   `ucomm`, the accounting name, is neither. On Linux `ucomm` and `pgrep -l` show the task name,
   which a process can set itself, at most 15 bytes.
@@ -305,6 +307,11 @@ What each rule matches:
   The deny starts with the command to run instead, the whole line with each listing replaced:
   `pgrep -fl x` and `ps aux | grep x` become `pgrep -d, -f x | xargs -r ps -o pid=,ppid=,etime=,ucomm= -p`,
   and a `ps` format trades `args`, `command`, `cmd`, and `comm` for `ucomm`.
+  Suggestions omit `r` and `m`, whose sorting and thread meanings differ across macOS and Linux.
+  Linux `-C <name>` is consumed and omitted as a pair, never read as BSD flag letters; macOS's operandless `-C` CPU option is omitted too.
+  Current macOS and Linux `g`/`G` selectors consume their group operand in both the guard and its suggestion.
+  Linux `-t -` selects processes without a terminal and stays in safe-format suggestions; the literal dash is not another option.
+  A selector is not proof of process ownership: the kill-by-name rule remains unchanged.
 - Counting grep in `&&`: such as `grep -c x log && npm test`. The deny starts with the line to run instead,
   each such count wrapped as `{ grep -c x log || true; }`, which keeps the count and the chain.
 - Neither rule rewrites a segment that starts with a shell word (`if`, `while`, `!`), opens or closes a group or a `case`

@@ -5,7 +5,7 @@
 // git hooks too. Stopping what you own stays allowed: `kill <pid>`, `kill -- -<pgid>`, `pkill -P <ppid>` (never ppid 1),
 // and the signal-0 probe `kill -0`. `kill -- -1`, every process the user owns, is denied.
 //
-// Command-line listings: no `pgrep -fl`, `pgrep -a`, or `ps` without an explicit format free of argument columns.
+// Command-line listings: no `pgrep -fl`, Linux `pgrep -a`, or `ps` without an explicit format free of argument columns.
 // On macOS a process that sets its own title shows its environment as arguments, so secrets would reach the transcript.
 // `comm` counts as one: on macOS it is the full executable path, and for a self-titled process that title, arguments
 // and all. `ucomm`, the accounting name, is neither.
@@ -46,11 +46,11 @@ const LISTING_REASON =
   `${LISTING_OVERRIDE}=1 in your own shell before starting the session (agents must never set it on the user's behalf).`;
 
 // The deny reason for `command`, or null: the kill rule first, then the listing rule. Each override opens its own rule.
-export function check(command, { env = process.env } = {}) {
+export function check(command, { env = process.env, platform = process.platform } = {}) {
   if (env[OVERRIDE] !== '1' && killsByName(command)) return killReason(command);
   if (env[LISTING_OVERRIDE] !== '1') {
-    const found = findListing(command);
-    if (found) return listingReason(command, found);
+    const found = findListing(command, platform);
+    if (found) return listingReason(command, found, platform);
   }
   return null;
 }
@@ -100,7 +100,15 @@ function probesOnly(args) {
 // known selector or layout option. `-f`, `-F`, `-l`, `-j`, `-v`, `-O`, `-E`, and BSD clusters such as `aux` print it.
 const PS_ARGUMENT_KEYS = new Set(['args', 'command', 'cmd', 'comm']);
 const PS_SAFE_FLAG_LETTERS = new Set(['A', 'a', 'c', 'd', 'e', 'h', 'm', 'r', 'w', 'X', 'x']);
-const PS_SAFE_VALUE_LETTERS = new Set(['p', 'q', 't', 'U']);
+// Current macOS and Linux both take operands for g/G. C is a CPU-layout flag on macOS, a name selector on Linux.
+// Share the operand classification with suggestions so a name such as "node" can never become a BSD flag cluster.
+const PS_VALUE_SELECTORS = new Set(['p', 'q', 't', 'U', 'G', 'g']);
+const psValueSelector = (letter, platform) => PS_VALUE_SELECTORS.has(letter) || (letter === 'C' && platform !== 'darwin');
+// procps -t accepts "-" for processes without a terminal, not an option or a missing operand.
+function psOperandIsOption(value, letter, platform) {
+  if (!value || value.dynamic || !value.text.startsWith('-')) return false;
+  return !(platform === 'linux' && letter === 't' && value.text === '-');
+}
 const PS_SAFE_LONG_FLAGS = new Set(['--no-headers', '--no-heading', '--headers']);
 const PS_SAFE_LONG_VALUE_OPTIONS = new Set(['--pid', '--quick-pid', '--ppid', '--sort', '--cols', '--columns', '--width', '--lines', '--rows']);
 // Format keys split on commas and spaces, without `=header` and `:width`. A `%` key is an AIX descriptor (`%a` is args),
@@ -112,7 +120,9 @@ function psFormatIsSafe(token) {
     return !PS_ARGUMENT_KEYS.has(name) && (!name.includes('%') || PS_PERCENT_KEYWORDS.has(name));
   });
 }
-function psPrintsArguments(args) {
+function psPrintsArguments(args, platform) {
+  // macOS's standalone -L lists keywords; Linux's -L lists threads. Mixed forms get the normal format checks.
+  if (platform === 'darwin' && args.length === 1 && !args[0].dynamic && args[0].text === '-L') return false;
   let formats = 0;
   for (let i = 0; i < args.length; i += 1) {
     const { text, dynamic } = args[i];
@@ -132,10 +142,12 @@ function psPrintsArguments(args) {
     if (!/^-[A-Za-z]/u.test(text)) return true;
     for (let j = 1; j < text.length; j += 1) {
       const letter = text[j];
-      if (PS_SAFE_FLAG_LETTERS.has(letter)) continue;
-      if (letter !== 'o' && !PS_SAFE_VALUE_LETTERS.has(letter)) return true;
+      if (PS_SAFE_FLAG_LETTERS.has(letter) || (letter === 'C' && platform === 'darwin')) continue;
+      if (letter !== 'o' && !psValueSelector(letter, platform)) return true;
       const attached = text.slice(j + 1);
       const value = attached === '' ? args[(i += 1)] : { text: attached, dynamic: false };
+      // xargs supplies the operand to a trailing -p in the suggested PID-only pipeline.
+      if ((!value && letter !== 'p') || psOperandIsOption(value, letter, platform)) return true;
       if (letter === 'o') {
         if (!psFormatIsSafe(value)) return true;
         formats += 1;
@@ -146,10 +158,11 @@ function psPrintsArguments(args) {
   return formats === 0;
 }
 
-// `pgrep -l` adds the name, which `-f` makes the full argument list; `-a`/`--list-full` prints it outright. A value
-// option takes the rest of its cluster or the next token. Long options match by their unambiguous prefixes.
+// `pgrep -l` adds the name, which `-f` makes the full argument list; Linux -a/--list-full prints it outright.
+// Darwin -a includes ancestors instead. A value option takes the rest of its cluster or the next token.
+// Long options match by their unambiguous prefixes.
 const PGREP_VALUE_LETTERS = new Set(['F', 'G', 'P', 'U', 'd', 'g', 's', 't', 'u']);
-function pgrepPrintsArguments(args) {
+function pgrepPrintsArguments(args, platform) {
   let full = false;
   let names = false;
   for (let i = 0; i < args.length; i += 1) {
@@ -170,7 +183,7 @@ function pgrepPrintsArguments(args) {
         if (j === text.length - 1) i += 1;
         break;
       }
-      if (letter === 'a') return true;
+      if (letter === 'a' && platform !== 'darwin') return true;
       if (letter === 'f') full = true;
       if (letter === 'l') names = true;
     }
@@ -373,11 +386,11 @@ function killsByName(command, depth = 0, outerListsByName = false) {
 // The listing rule. A finding is { line, segments, separators, spans, index, exact }: the command line, its lexed
 // pipeline, and the segment that lists; `exact` when `line` is the command itself or a substitution in it, so a
 // replacement can be written back into the command. Through `sh -c`, `eval`, `env -S`, or xargs it is not.
-function findListing(command, depth = 0, exact = true) {
+function findListing(command, platform, depth = 0, exact = true) {
   if (depth > MAX_DEPTH) return null;
   const { segments, separators, spans } = lexPipeline(command);
   for (let i = 0; i < segments.length; i += 1) {
-    const found = invocationListing(readCommand(segments[i]), depth);
+    const found = invocationListing(readCommand(segments[i]), platform, depth);
     if (!found) continue;
     // Only a listing this line runs itself may pass on where its output goes: in a nested shell, the redirections of
     // the line that carries it say nothing about the listing's own.
@@ -388,7 +401,7 @@ function findListing(command, depth = 0, exact = true) {
     if (found) return found;
   }
   for (const body of lexSubstitutions(command)) {
-    const found = findListing(body, depth + 1, exact);
+    const found = findListing(body, platform, depth + 1, exact);
     if (found) return found;
   }
   return null;
@@ -396,26 +409,26 @@ function findListing(command, depth = 0, exact = true) {
 
 // 'direct' when this invocation is a listing that prints arguments, 'indirect' when xargs runs one, a finding from a
 // command string it runs, or null.
-function invocationListing(invocation, depth) {
+function invocationListing(invocation, platform, depth) {
   if (depth > MAX_DEPTH) return null;
   const { program, args, nested } = unwrapPrefixes(invocation);
   for (const text of nested) {
-    const found = findListing(text, depth + 1, false);
+    const found = findListing(text, platform, depth + 1, false);
     if (found) return found;
   }
   const inline = inlineShellCommand({ program, args });
-  const inner = inline === null ? null : findListing(inline, depth + 1, false);
+  const inner = inline === null ? null : findListing(inline, platform, depth + 1, false);
   if (inner) return inner;
   if (program === 'eval' && args.length > 0) {
-    const found = findListing(joined(args), depth + 1, false);
+    const found = findListing(joined(args), platform, depth + 1, false);
     if (found) return found;
   }
   if (program === 'xargs') {
     const child = xargsInvocation(args);
-    return child && invocationListing(child, depth + 1) ? 'indirect' : null;
+    return child && invocationListing(child, platform, depth + 1) ? 'indirect' : null;
   }
-  if (program === 'pgrep') return pgrepPrintsArguments(args) ? 'direct' : null;
-  if (program === 'ps') return psPrintsArguments(args) ? 'direct' : null;
+  if (program === 'pgrep') return pgrepPrintsArguments(args, platform) ? 'direct' : null;
+  if (program === 'ps') return psPrintsArguments(args, platform) ? 'direct' : null;
   return null;
 }
 
@@ -498,8 +511,8 @@ function words(tokens) {
   return out.includes(null) ? null : out;
 }
 
-// `pgrep` without the options that print the command line: `-l`, `-a`, `--list-full`, and `--list-name`.
-function pgrepWithoutListing(args) {
+// `pgrep` without -l, --list-full, --list-name, or Linux's -a; Darwin's ancestor selection stays.
+function pgrepWithoutListing(args, platform) {
   const kept = [];
   for (let i = 0; i < args.length; i += 1) {
     const token = args[i];
@@ -521,7 +534,7 @@ function pgrepWithoutListing(args) {
         takesNext = j === text.length - 1;
         break;
       }
-      if (text[j] !== 'l' && text[j] !== 'a') letters += text[j];
+      if (text[j] !== 'l' && (text[j] !== 'a' || platform === 'darwin')) letters += text[j];
     }
     if (letters) kept.push({ text: `-${letters}`, dynamic: false });
     if (takesNext && args[i + 1]) {
@@ -534,8 +547,8 @@ function pgrepWithoutListing(args) {
 
 // The replacement for a `pgrep` that prints command lines. Before `&&` or `||` it lists pids only, so its exit status,
 // 1 when nothing matches, stays the one the chain reads.
-function pgrepReplacement(args, separator) {
-  const kept = words(pgrepWithoutListing(args));
+function pgrepReplacement(args, separator, platform) {
+  const kept = words(pgrepWithoutListing(args, platform));
   if (!kept) return null;
   const pgrep = `pgrep ${kept.join(' ')}`.trimEnd();
   if (separator === '&&' || separator === '||' || args.some((token) => /^-[a-zA-Z]*d/u.test(token.text))) return pgrep;
@@ -557,16 +570,15 @@ function safeFields(format) {
   return keys.join(',');
 }
 
-// Selection letters kept from a cluster: all processes, without a terminal, and the sort orders. `-e` is everyone in
-// procps and on macOS; a bare `e` (BSD) adds the environment, so it goes.
-const PS_KEPT_LETTERS = new Set(['A', 'a', 'x', 'r', 'm']);
-const PS_VALUE_SELECTORS = new Set(['p', 'q', 't', 'U', 'G', 'g']);
+// Keep portable selection letters, never r/m: their sorting/thread semantics differ between macOS and Linux.
+// `-e` is everyone on both; a bare `e` (BSD) adds the environment, so it goes.
+const PS_KEPT_LETTERS = new Set(['A', 'a', 'x']);
 const PS_KEPT_LONG = new Set(['--pid', '--quick-pid', '--ppid', '--sort']);
 
 // The `ps` that prints what `args` asks for, minus the command lines: { flags, selectors, fields }, or null when an
 // argument cannot be read. `flags` are the kept letters, `selectors` the options that pick processes by a value, and
 // `fields` the format, null when `args` named none.
-function psParts(args) {
+function psParts(args, platform) {
   let flags = '';
   const selectors = [];
   let fields = null;
@@ -577,6 +589,8 @@ function psParts(args) {
   for (let i = 0; i < args.length; i += 1) {
     const { text, dynamic } = args[i];
     if (dynamic) return null;
+    // Bare BSD layout clusters are familiar; an arbitrary operand is not a second cluster to guess at.
+    if (!text.startsWith('-') && !/^[aAcdefhjlmrSTuvwxX]+$/u.test(text)) return null;
     if (text === '--format' || text.startsWith('--format=')) {
       const value = text === '--format' ? args[(i += 1)] : { text: text.slice('--format='.length), dynamic: false };
       if (!value || value.dynamic) return null;
@@ -595,17 +609,17 @@ function psParts(args) {
     let letters = '';
     for (let j = dashed ? 1 : 0; j < text.length; j += 1) {
       const letter = text[j];
-      if (letter === 'o' || letter === 'O' || PS_VALUE_SELECTORS.has(letter)) {
+      if (letter === 'o' || letter === 'O' || psValueSelector(letter, platform)) {
         const attached = text.slice(j + 1);
         const value = attached === '' ? args[(i += 1)] : { text: attached, dynamic: false };
-        if (!value) return null;
+        if (!value || psOperandIsOption(value, letter, platform)) return null;
         if (letter === 'o') {
           if (value.dynamic) return null;
           addFields(value.text);
         } else if (letter === 'O') {
           if (value.dynamic) return null;
           addFields(`pid,${value.text},ucomm`);
-        } else {
+        } else if (letter !== 'C') {
           const word = shellWord(value);
           if (word === null) return null;
           selectors.push(`-${letter} ${word}`);
@@ -619,8 +633,8 @@ function psParts(args) {
   return { flags, selectors: [...new Set(selectors)], fields };
 }
 
-function psReplacement(args) {
-  const parts = psParts(args);
+function psReplacement(args, platform) {
+  const parts = psParts(args, platform);
   if (!parts) return null;
   return ['ps', ...(parts.flags ? [`-${parts.flags}`] : []), ...parts.selectors, '-o', parts.fields || PS_DEFAULT_FIELDS].join(' ');
 }
@@ -690,16 +704,16 @@ function hidesGrep({ program, args }) {
 
 // The replacement for the listing segment of `found`: { first, last, text }, the segments it replaces and what to run
 // in their place, or null when none can be built.
-function listingReplacement({ segments, separators, index }) {
+function listingReplacement({ segments, separators, index }, platform) {
   const { program, args } = unwrapPrefixes(readCommand(segments[index]));
   if (program === 'pgrep') {
-    const text = pgrepReplacement(args, separators[index]);
+    const text = pgrepReplacement(args, separators[index], platform);
     return text && { first: index, last: index, text };
   }
   // `ps … | grep <pattern>` is `pgrep -f <pattern>`, which matches the same command lines without printing them.
   if (PIPES.has(separators[index]) && segments[index + 1]) {
     const grep = grepAsPgrep(readInvocation(segments[index + 1]));
-    const parts = grep && psParts(args);
+    const parts = grep && psParts(args, platform);
     if (grep && parts && parts.selectors.length === 0) {
       let last = index + 1;
       while (PIPES.has(separators[last]) && segments[last + 1] && hidesGrep(readInvocation(segments[last + 1]))) last += 1;
@@ -711,7 +725,7 @@ function listingReplacement({ segments, separators, index }) {
       return { first: index, last, text };
     }
   }
-  const text = psReplacement(args);
+  const text = psReplacement(args, platform);
   return text && { first: index, last: index, text };
 }
 
@@ -733,8 +747,8 @@ function replacementSegment(segments, { first, last, text }) {
 
 // The replacement for `found` in `command`: { text, original, fixed, from }, where `fixed` is `command` with it in place
 // when it can be written back (`exact`) and null otherwise; null when no replacement can be built.
-function listingFix(command, found) {
-  const replacement = listingReplacement(found);
+function listingFix(command, found, platform) {
+  const replacement = listingReplacement(found, platform);
   if (!replacement) return null;
   const { line, segments, spans, exact } = found;
   const text = replacementSegment(segments, replacement);
@@ -751,16 +765,16 @@ function listingFix(command, found) {
 // The listing reason, the command to run instead first: the whole line with every listing replaced when each one can
 // be, or else the one replacement for the listing it saw.
 const FIX_LIMIT = 20;
-function listingReason(command, found) {
-  const first = listingFix(command, found);
+function listingReason(command, found, platform) {
+  const first = listingFix(command, found, platform);
   if (!first) return `${LISTING_LEAD} ${LISTING_REASON}`;
   let fixed = first.fixed;
   for (let n = 0; fixed !== null && n < FIX_LIMIT; n += 1) {
-    const next = findListing(fixed);
+    const next = findListing(fixed, platform);
     if (!next) break;
-    fixed = listingFix(fixed, next)?.fixed ?? null;
+    fixed = listingFix(fixed, next, platform)?.fixed ?? null;
   }
-  if (fixed === null || findListing(fixed)) return `${LISTING_LEAD} Run \`${first.text}\` in place of \`${first.original}\`.\n\n${LISTING_REASON}`;
+  if (fixed === null || findListing(fixed, platform)) return `${LISTING_LEAD} Run \`${first.text}\` in place of \`${first.original}\`.\n\n${LISTING_REASON}`;
   return `${LISTING_LEAD} Run this instead:\n\n  ${excerpt(fixed, first.from, first.from + first.text.length)}\n\n${LISTING_REASON}`;
 }
 

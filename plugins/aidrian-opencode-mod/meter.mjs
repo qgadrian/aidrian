@@ -242,9 +242,8 @@ export function meter(percent, thresholds = [20, 40, 70]) {
   return { filled: '━'.repeat(cells), empty: '─'.repeat(16 - cells), level, label: `${Math.round(percent)}%` };
 }
 
-// Keep freshness separate from utilization: old readings retain their number, not a live risk colour.
-export function meterTones(level, stale = false) {
-  if (stale) return { filled: 'muted', label: 'muted', empty: 'muted' };
+// Colour states utilization; the provider row's age label states freshness separately.
+export function meterTones(level) {
   const tone = ['success', 'warning', 'orange', 'error'][level];
   return { filled: tone, label: level ? tone : 'base', empty: 'muted' };
 }

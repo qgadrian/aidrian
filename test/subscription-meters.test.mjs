@@ -29,10 +29,10 @@ test('show only the applicable window with a distinct icon, including weekly-onl
   assert.deepEqual(labels({}), []);
 });
 
-test('fresh Claude usage keeps the risk ramp, including orange at 69%, and stale readings stay muted', () => {
+test('provider usage keeps its risk colour from fresh to stale to fresh, with freshness stated separately', () => {
   const at = 1700000000000;
-  const limits = [{ kind: 'seven_day', percent: 69, resetsAt: at + 86400000, at }];
-  const tone = (percent, stale = false) => meterTones(meter(percent, usageThresholds).level, stale);
+  const limits = [{ kind: 'seven_day', percent: 70, resetsAt: at + 86400000, at }];
+  const tone = percent => meterTones(meter(percent, usageThresholds).level);
   assert.deepEqual([0, 39, 40, 59, 60, 69, 84, 85, 100].map(percent => tone(percent).filled),
     ['success', 'success', 'warning', 'warning', 'orange', 'orange', 'orange', 'error', 'error']);
   const shown = now => providerGroups({
@@ -41,15 +41,27 @@ test('fresh Claude usage keeps the risk ramp, including orange at 69%, and stale
   })[0];
   const fresh = shown(at + 599999);
   assert.equal(fresh.age, undefined);
-  assert.deepEqual(tone(fresh.limits[0].percent, fresh.stale), { filled: 'orange', label: 'orange', empty: 'muted' });
+  assert.equal(fresh.stale, false);
+  assert.deepEqual(tone(fresh.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   const stale = shown(at + 600000);
   assert.equal(stale.age, '10m');
   assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last read 10m ago');
   assert.equal(readingLabel('1m', false), 'Last read 1m ago', 'a freshly expired window is not stale');
-  assert.deepEqual(tone(stale.limits[0].percent, stale.stale), { filled: 'muted', label: 'muted', empty: 'muted' });
+  assert.equal(stale.stale, true);
+  assert.deepEqual(tone(stale.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
+  const older = shown(at + 37 * 60000);
+  assert.equal(readingLabel(older.age, older.stale), 'Stale · last read 37m ago');
+  assert.deepEqual(tone(older.limits[0].percent), tone(fresh.limits[0].percent));
+  assert.equal(limits[0].at, at, 'display ageing never renews the measurement');
+  const expired = shown(at + 86400000);
+  assert.deepEqual(expired.limits, []);
+  assert.equal(readingLabel(expired.age, expired.stale), 'Stale · last read 1d ago');
+  // Only a new source measurement makes the same utilization fresh again.
   limits[0].at = at + 600000;
   const refreshed = shown(at + 600001);
-  assert.deepEqual(tone(refreshed.limits[0].percent, refreshed.stale), { filled: 'orange', label: 'orange', empty: 'muted' });
+  assert.equal(refreshed.stale, false);
+  assert.equal(refreshed.age, undefined);
+  assert.deepEqual(tone(refreshed.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   assert.deepEqual(tone(10), { filled: 'success', label: 'base', empty: 'muted' });
   assert.deepEqual(meterTones(meter(69).level), { filled: 'orange', label: 'orange', empty: 'muted' },
     'context gauges retain their separate 20/40/70 thresholds');
@@ -178,7 +190,7 @@ test('a reading is dated once it is stale, and at once when its last window has 
   assert.equal(fresh.limits.length, 1);
   assert.deepEqual([fresh.stale, fresh.age], [false, undefined]);
 
-  // Read half an hour ago: the meter stays, muted, and says when it was read.
+  // Read half an hour ago: the meter stays and says when it was read.
   const old = readingState([window(52, now - 1800_000, 3600_000)], now);
   assert.equal(old.limits.length, 1);
   assert.deepEqual([old.stale, old.age], [true, '30m']);
@@ -214,7 +226,7 @@ test('a provider row ages with its reading and never drops it, and only a silent
   assert.deepEqual(shown([live]), [{
     name: 'OpenAI · Codex', usage: '$0.5000 spent', limits: [live], unavailable: false, stale: false, age: undefined,
   }]);
-  // Each kind of expiry keeps the row: a stale reading is dated and muted, and a reading whose last
+  // Each kind of expiry keeps the row: a stale reading is dated, and a reading whose last
   // window has reset is carried by the age alone, which is the whole reason the row survives the filter.
   assert.deepEqual(shown([{ ...live, at: at - 1800000 }]), [{
     name: 'OpenAI · Codex', usage: '$0.5000 spent', limits: [{ ...live, at: at - 1800000 }],

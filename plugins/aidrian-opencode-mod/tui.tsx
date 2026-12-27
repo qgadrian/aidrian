@@ -56,11 +56,10 @@ export default Plugin.define({
       const clock = () => cache() ? `est. ${cacheWords(cache()!.left, "", " left")}` : "TTL unknown"
       return <text fg={color()}>{`${props.prefix ?? "Cache · "}${clock()}`}</text>
     }
-    // `muted` is for a reading that is no longer current: it keeps its figure but gives up its
-    // colour, so a stale percentage is never mistaken for what the account shows now.
-    function Gauge(props: { percent: number, thresholds?: number[], muted?: boolean }) {
+    // Utilization owns the colour; provider freshness is stated by the separate age label.
+    function Gauge(props: { percent: number, thresholds?: number[] }) {
       const bar = createMemo(() => meter(props.percent, props.thresholds))
-      const tones = createMemo(() => meterTones(bar().level, props.muted))
+      const tones = createMemo(() => meterTones(bar().level))
       const shade = (tone: string) => {
         const { base, feedback, muted } = context.theme.text
         if (tone === "muted") return muted
@@ -215,7 +214,7 @@ export default Plugin.define({
                 <For each={group.limits}>{item => (
                   <box flexDirection="row" flexWrap="wrap">
                     <text fg={group.stale ? context.theme.text.muted : context.theme.text.base}>{`${windowLabel(item.kind)} `}</text>
-                    <Gauge percent={item.percent} thresholds={usageThresholds} muted={group.stale} />
+                    <Gauge percent={item.percent} thresholds={usageThresholds} />
                     <text fg={context.theme.text.muted}>{` ↻${countdown(item.resetsAt - now())}`}</text>
                   </box>
                 )}</For>

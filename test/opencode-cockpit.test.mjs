@@ -750,18 +750,18 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   }
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
   assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{readingLabel\(age\(\), group\.stale\)\}/u);
-  assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} muted=\{group\.stale\}/u);
+  assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} \/>/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
   // Nothing re-reads the account between polls, so only this clock can age a reading on screen.
   assert.match(source, /const clock = setInterval\(\(\) => setNow\(Date\.now\(\)\), 5000\)/u);
   assert.match(source, /return \(\) => clearInterval\(clock\)/u);
 });
 
-test('gauges apply the tested fresh or stale tones to filled cells and labels', () => {
+test('gauges apply utilization tones to filled cells and labels independently of freshness', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   const gauge = source.slice(source.indexOf('function Gauge('), source.indexOf('function MeterRow('));
   assert.match(gauge, /meter\(props\.percent, props\.thresholds\)/u);
-  assert.match(gauge, /meterTones\(bar\(\)\.level, props\.muted\)/u);
+  assert.match(gauge, /meterTones\(bar\(\)\.level\)/u);
   assert.match(gauge, /<text fg=\{shade\(tones\(\)\.label\)\}>/u);
   assert.match(gauge, /<span style=\{\{ fg: shade\(tones\(\)\.filled\) \}\}>\{bar\(\)\.filled\}/u);
   assert.match(gauge, /<span style=\{\{ fg: shade\(tones\(\)\.empty\) \}\}>\{bar\(\)\.empty\}/u);

@@ -494,6 +494,45 @@ test('a control character in a path is escaped in every line the command prints'
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
 });
 
+// A value may hold a newline as well as an escape: a double-quoted YAML key decodes JSON escapes, so `"a\nb"` is a key
+// with a real line break in it, and a POSIX file name may hold one outright. Escaping each line after a split would
+// make such a newline a split point instead of a character, and the role's own reason would print a line of its own --
+// one saying whatever the project wrote, such as another role confirmed up to date. Each value is escaped whole, before
+// anything is joined, so one role is one line.
+test('a reason holding a decoded newline prints on one line, forging none', async (t) => {
+  const { put, run } = fixture(t);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---',
+    'name: local-reviewer',
+    'description: Reviews.',
+    '"a\\nlocal-reviewer: up to date": [',
+    '---',
+    '',
+    'Review.',
+    '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  const printed = result.stdout.split('\n').filter((line) => line !== '');
+  assert.deepEqual(printed.filter((line) => line.startsWith('local-reviewer:')).length, 1, result.stdout);
+  assert.match(printed[0], /^local-reviewer: refused: `a\\u000alocal-reviewer: up to date` \(line 4\): an unterminated flow collection$/);
+  assert.doesNotMatch(result.stdout, /^local-reviewer: up to date$/mu, 'no line the project wrote stands on its own');
+});
+
+// The same on the error path, where a file name reaches the message: two definitions claim one role, and one of their
+// paths holds a newline.
+test('a path holding a newline is escaped on the error path, not split', async (t) => {
+  const { put, run, source } = fixture(t);
+  source('local-reviewer');
+  const own = '---\ndescription: "Ours."\nmode: subagent\n---\n\nOurs alone.\n';
+  put(`.opencode/agents/we\nird.md`, own);
+  put(`.opencode/agent/we\nird.md`, own);
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr.split('\n').filter((line) => line !== '').length, 1, JSON.stringify(result.stderr));
+  assert.match(result.stderr, /\.opencode\/agent\/we\\u000aird\.md and \.opencode\/agents\/we\\u000aird\.md both define the role/);
+});
+
 // Every folder the host reads a role from is searched before a source counts as unregistered. The mode folders are no
 // echo of a constant: a definition in one claims the ID, so the source it names is kept, not regenerated.
 test('a hand-written definition in a mode folder claims its role, and no target is written', async (t) => {

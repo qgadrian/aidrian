@@ -39,11 +39,13 @@ const RETIRED = {
   refused: 'generated for a source the translation no longer carries over',
 };
 
-// Everything this command prints, one line at a time through the one escape (shownLine): a project's own file names,
-// frontmatter keys and values reach these lines, and a path may hold a control character, so no line of this output can
-// repaint a terminal or forge a line of its own. The structural line breaks are this function's, never a value's.
+// Everything this command prints, one line per argument, each escaped whole before anything is joined (shownLine): a
+// project's own file names, frontmatter keys and values reach these lines, and both a path and a decoded quoted key may
+// hold a newline, which the escape turns into `\u000a` like any other control character. The line breaks of this output
+// are the caller's, passed as separate arguments; a value never supplies one. Escaping after a split would make a
+// value's own newline a split point instead, which is how a frontmatter key once printed a line of its own.
 const print = (...parts) => console.log(lines(parts).join('\n'));
-const lines = (parts) => parts.flatMap((part) => String(part).split('\n')).map(shownLine);
+const lines = (parts) => parts.map(shownLine);
 
 // The one line a role's state reads as, without ever printing a definition's body.
 function stateLine({ id, state, reason, target }) {
@@ -58,10 +60,10 @@ const report = (role) => [stateLine(role), ...role.warnings.map((warning) => `  
 function preview(root) {
   const { stop, roles, removals } = registration(root);
   if (stop) throw new Error(stop);
-  for (const role of roles) print(report(role).join('\n'));
+  for (const role of roles) print(...report(role));
   for (const { id, target, why } of removals) print(`${id}: ${RETIRED[why]} (${target})`);
   if (!roles.length && !removals.length) print(`No project agents found in ${SOURCE_FOLDER}`);
-  else print(caveats(roles));
+  else print(...caveats(roles));
   return 0;
 }
 
@@ -71,7 +73,7 @@ function preview(root) {
 function caveats(roles) {
   const said = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
   if (roles.some((role) => (role.actions ?? []).includes('shell'))) said.push(SHELL_CAVEAT);
-  return said.join('\n');
+  return said;
 }
 
 // Reads the file again before replacing or removing it, so a definition another writer changed is never overwritten.
@@ -118,7 +120,7 @@ function sync(root, values) {
   const failures = [];
   // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
   // carry rules nothing had said anything about.
-  if (writing && (updates.length || removals.length)) print(caveats(roles));
+  if (writing && (updates.length || removals.length)) print(...caveats(roles));
   for (const removal of removals) {
     if (!writing) {
       print(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
@@ -142,12 +144,12 @@ function sync(root, values) {
         wrote = false;
       }
     }
-    print([wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`)].join('\n'));
+    print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;
   if (!drift) print('Project agents are up to date for OpenCode');
-  if (!writing || !(updates.length || removals.length)) print(caveats(roles));
-  if (failures.length) throw new Error(failures.join('\n'));
+  if (!writing || !(updates.length || removals.length)) print(...caveats(roles));
+  if (failures.length) throw Object.assign(new Error(failures.join('\n')), { lines: failures });
   return (values.check && drift) || refused.length || conflicts.length ? 1 : 0;
 }
 
@@ -173,7 +175,9 @@ function run(args) {
     if (values.check || values['dry-run']) return sync(root, values);
     return withLocks([path.join(gitDir, 'aidrian-agents-sync')], () => sync(root, values));
   } catch (error) {
-    console.error(lines([error.message]).join('\n'));
+    // One line per failure where the run collected several (`lines`), and the whole message as one line otherwise: a
+    // path in it may hold a newline, and only the command knows which breaks are its own.
+    console.error(lines(error.lines ?? [error.message]).join('\n'));
     return 1;
   }
 }

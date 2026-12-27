@@ -8,7 +8,9 @@ import test from 'node:test';
 
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
+import { projectAgentWarnings } from '../plugins/aidrian/lib/agent-check.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -345,6 +347,20 @@ test('check does not offer the sync command where it would act on another set of
   writeFileSync(path.join(own, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
   const top = await run(['check'], own);
   assert.match(top.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+});
+
+// The inventory's own fallback line leaves through the same escape as every other line this check returns. No project
+// reaches it -- every read on that path returns a `problem` instead of throwing -- so the inventory is replaced here to
+// hold the claim the file's comment makes, rather than leaving the next throw added there to discover it.
+test('a thrown inventory read is reported as one escaped line', () => {
+  const host = { name: 'OpenCode', projectFolders: { agents: TARGET_FOLDER }, capabilities: { setUp: () => true } };
+  const read = () => {
+    throw new Error('broke at /tmp/we\nird/.claude/agents\u001b[31m');
+  };
+  const [line, ...rest] = projectAgentWarnings({ env: {}, hosts: [host], root: '/tmp/project', read });
+  assert.deepEqual(rest, []);
+  assert.equal(line.includes('\n'), false, JSON.stringify(line));
+  assert.match(line, /^OpenCode is set up here, and the agents this project keeps could not be read: broke at \/tmp\/we\\u000aird\/\.claude\/agents\\u001b\[31m$/u);
 });
 
 // The project-agent inventory is a warning, so a read of it that fails is reported and never raised: with `.opencode`

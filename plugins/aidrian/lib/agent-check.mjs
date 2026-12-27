@@ -16,17 +16,21 @@ import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, TARGET_FOLDER, shownLine } from './
 // definition a sync would retire, each ID two layers define, and the one command that fixes it. A project no host's own
 // setup probe answers for adds nothing, and so does one with every source registered, kept by hand, or left to a config
 // entry. The gap is a warning: the check's exit code does not change, so this reports the inventory's own refusals,
-// including a read that failed, rather than raising them.
+// including a read that failed, rather than raising them. Every line it returns leaves through the one escape
+// (shownLine), the fallback below included: the claim that this boundary is total has to hold for a throw added later.
 // It asks for the inventory by name alone (`names`), since none of these lines needs a definition rendered.
 // The state itself is lib/agent-registration.mjs, which holds no wording of this check or of `aidrian agents`.
-export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root } = {}) {
+// `read` is the inventory itself, which only a test replaces: the fallback below is unreachable through a project, since
+// every read on that path returns a `problem` rather than throwing, and a claim that this boundary is total is worth
+// no more than a case that holds it.
+export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root, read = registration } = {}) {
   const targets = hosts.filter((host) => host.projectFolders.agents === TARGET_FOLDER && probedSetUp(host, { env, root }));
   if (!targets.length) return [];
   let state;
   try {
-    state = registration(root, { names: true });
+    state = read(root, { names: true });
   } catch (error) {
-    return targets.map((host) => `${host.name} is set up here, and the agents this project keeps could not be read: ${error.code ?? error.message}`);
+    return targets.map((host) => shownLine(`${host.name} is set up here, and the agents this project keeps could not be read: ${error.code ?? error.message}`));
   }
   const { stop, roles, removals } = state;
   if (stop) return targets.map((host) => `${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`);

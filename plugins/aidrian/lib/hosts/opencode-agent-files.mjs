@@ -270,8 +270,10 @@ export function declaredSkills(skills, id, resolve) {
 //     auto-approval ruleset that `--auto`, `--yolo` and `--dangerously-skip-permissions` all set. The merge returns a
 //     base rule whose effect is not `ask` unchanged, so a saved allow upgrades an `ask` and cannot touch a `deny`.
 //   - **Both of those are outcomes subject to policy, never facts.** Managed `tool.use` policy can refuse a generated
-//     `ask` outright; `experimental.tool.auto` policy can require a fresh human answer even where an approval exists or
-//     `--auto` is set; and a matching `experimental.permission.save` denial suppresses saved approvals and removes the
+//     `ask` outright; `experimental.tool.auto` policy is checked on a branch **ahead of** the saved-approval path, so
+//     it forces a fresh human answer even where an approval already exists or `--auto` is set, which is the ordering
+//     that makes this conditional rather than categorical; and a matching `experimental.permission.save` denial
+//     suppresses saved approvals and removes the
 //     "Always allow" choice, for an MCP tool as for any other. So a saved or automatic approval is what **may** answer
 //     an `ask`, not what does.
 //

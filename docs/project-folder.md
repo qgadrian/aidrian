@@ -325,9 +325,9 @@ deny — and neither half bounds the session that dispatches the role:
   `permission.evaluate` plugin hook, and to the auto-approval ruleset that `--auto`, `--yolo` and
   `--dangerously-skip-permissions` all set. A saved allow upgrades an `ask` and cannot touch a `deny`.
 - **Those are possible outcomes, subject to policy.** Managed `tool.use` policy can refuse a generated `ask` outright;
-  `experimental.tool.auto` policy can require a fresh human answer even where an approval exists or `--auto` is set; and
-  a matching `experimental.permission.save` denial suppresses saved approvals and removes the "Always allow" choice, for
-  an MCP tool as for any other. So an approval or a flag is what **may** answer an `ask`, never what must.
+  `experimental.tool.auto` policy is checked ahead of the saved-approval path, so it forces a fresh human answer even
+  where an approval already exists or `--auto` is set; and a matching `experimental.permission.save` denial suppresses
+  saved approvals and removes the "Always allow" choice, for an MCP tool as for any other. So an approval or a flag is what **may** answer an `ask`, never what must.
 
 Where no session rule, approval, hook or flag applies, an unattended dispatch fails with `permission.rejected` and
 `non-interactive run cannot ask`, which is measured in
@@ -404,8 +404,11 @@ invisible to this, and reads here as one the project does not declare, so that a
 depend on one person's machine. The residual that leaves is bounded on both sides: such a server can claim a rule's
 action, and one "Always allow" answer then allows the colliding tool project-wide with no further prompt — but the
 host's own registry collapses those two tools as well, under one effective name, so reading further configs could only
-refuse the role and never write a correct rule
-([Export project roles](providers/opencode.md#export-project-roles)).
+refuse the role and never write a correct rule. It does not pass through the declaration at all: the rule carries
+whether or not this project declares its own server, and the evaluator matches an action string without mapping it back
+to a server. It is an accident class and not an attack path — whoever can write a personal config can declare any server
+with any tools outright, and needs no collision to do it. The four conditions reaching it, and why the second is the
+limiting one, are in [Export project roles](providers/opencode.md#export-project-roles).
 Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
 `{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
 ([Export project roles](providers/opencode.md#export-project-roles)).

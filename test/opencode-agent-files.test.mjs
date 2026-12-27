@@ -352,7 +352,8 @@ test('the missing-server warning says the project, not the host', () => {
 //   - R5-11 and R5-12: its replacement said the leading deny is terminal and that an approval or a flag answers an
 //     `ask`, stated flatly. OpenCode appends a session's permissions to the agent rules before looking for a deny and
 //     then takes the last matching rule, so a deny holds only while it is still that last match; and managed `tool.use`,
-//     `experimental.tool.auto` and `experimental.permission.save` policy can refuse the `ask`, force a fresh human
+//     `experimental.tool.auto` (checked ahead of the saved-approval path) and `experimental.permission.save` policy can
+//     refuse the `ask`, force a fresh human
 //     answer, or suppress saved approvals altogether, so an approval is a possible outcome and not the outcome.
 // Both corrections and neither overstatement belong in the line, which four command modes, `aidrian check` and the
 // checkout exporter all print, and which shipped once already.

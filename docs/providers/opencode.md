@@ -245,9 +245,10 @@ each has been overstated here once:
   returns a base rule whose effect is not `ask` unchanged, so a saved allow **upgrades an `ask` and cannot touch a
   `deny`**.
 - **Both are outcomes subject to policy, not facts.** Managed `tool.use` policy can refuse a generated `ask` outright;
-  `experimental.tool.auto` policy can require a fresh human answer even where an approval exists or `--auto` is set; and
-  a matching `experimental.permission.save` denial suppresses saved approvals and removes the "Always allow" choice,
-  for an MCP tool as for any other.
+  `experimental.tool.auto` policy is checked on a branch **ahead of** the saved-approval path, so it forces a fresh
+  human answer even where an approval already exists or `--auto` is set — that ordering is why the claim is conditional
+  rather than categorical; and a matching `experimental.permission.save` denial suppresses saved approvals and removes
+  the "Always allow" choice, for an MCP tool as for any other.
 
 Two questions follow that are easy to merge by accident. Whether an `ask` **overrides a global tool-rule denial**, which
 `PERMISSION_CAVEAT` is about, is not the same as what the call **finally resolves to**: the final outcome can be an
@@ -425,10 +426,32 @@ host itself cannot tell them apart, registration order decides which survives, a
 separately. Reading further configs could therefore only ever *refuse* the role; it could never write a correct rule, so
 there is no gate to add here and none is added.
 
-Reaching it takes all of: a project-declared `S1`; a source granting `mcp__S1__T1` where `S1` or `T1` holds a `_`; a
-second server visible to the host but absent from the project's four files whose namespace is a `_`-boundary variant of
-the first; that server offering the tool that completes the same action; and a person answering "Always allow" once.
-Nothing routine produces the middle two.
+**What reaching it takes.** The evaluator receives an action string and never maps it back to a server, so the rule is
+no reference to its own server at all. This needs no declaration of the rule's own server. The rule carries either way,
+and a declaration governs only whether the role's intended tool is reachable, so the residual does not pass through it.
+What it needs is a second server visible to the host and not to this inventory, whose namespace is the rule's own server
+followed by `_` and a leading part of its tool name, offering the tool whose name completes the action — which is
+possible only where the granted server or tool already holds a `_`. Where the rule's own server is absent too, that
+second server's tool is the only thing the rule can ever match, and nothing here can see it in order to refuse.
+
+Four conditions, all of them:
+
+1. A source grants `mcp__S1__T1` where `S1` or `T1` already contains `_`, so the action admits a second split at all.
+2. A server `S2` visible to the host from a layer this inventory does not read, whose namespace is one of those
+   alternative splits.
+3. `S2` offers the tool whose name completes the same action.
+4. The resulting `ask` resolves to allow, and no managed `tool.use`, `experimental.tool.auto` or
+   `experimental.permission.save` policy intervenes.
+
+Condition 2 is the limiting one, and it is unchanged by any of the above: `S2`'s name has to be derived from a name in
+the committed source. Likelihood stays low on that, not on the declaration.
+
+**How to weigh this.** Two things keep it in proportion. It is an **accident class, not an attack class**: whoever can
+write the personal config can declare any server with any tools outright, and needs no name collision to do it, so
+nothing here is a path someone takes on purpose. And where the rule's own server is absent, there is **no legitimate
+traffic to hide behind** — `S2`'s tool is then the only thing the rule can match, so every prompt under that action is
+the collision and none of them looks like the work the role was dispatched for, which makes an affirmative answer less
+likely rather than more.
 
 Those rule shapes were read on 2026-12-27 from the installed OpenCode 2.6.7 binary, not from a live dispatch: an MCP
 tool's own `execute` asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, where the namespace is the server's

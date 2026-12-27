@@ -244,6 +244,25 @@ test('a rule added by hand passes only for a tool the source grants', t => {
   const [carried] = JSON.parse(mcp.stdout).reports;
   assert.deepEqual(carried.notExported, [], 'a carried MCP tool is not reported as left out');
   assert.deepEqual(carried.unconfigured, ['tracker'], 'the server the project does not declare is still reported');
+  // R1-5: `nativeRoles` renders every MCP action as `other`, so the report has to name which rule the entry kept. The
+  // entry here is the export plus a hand-added copy of its own rule, so both are named.
+  assert.deepEqual(carried.mcp, ['ask tracker_read', 'ask tracker_read']);
+  assert.match(carried.permissions, /other/u, 'the rendered summary still says only `other`');
+  // Two MCP tools granted and one rule kept: the report says which, where `requested` and `permissions` cannot.
+  const drop = action => entry => { entry.permissions = entry.permissions.filter(rule => rule.action !== action); };
+  const two = exported(t, 'tools: Read, mcp__tracker__read, mcp__tracker__list', drop('tracker_read'));
+  assert.equal(two.status, 0, two.stderr);
+  const [kept] = JSON.parse(two.stdout).reports;
+  assert.deepEqual(kept.mcp, ['ask tracker_list']);
+  assert.deepEqual(kept.requested, ['Read', 'mcp__tracker__read', 'mcp__tracker__list'],
+    'the source names both tools, so only `mcp` says which rule survived');
+  const other = exported(t, 'tools: Read, mcp__tracker__read, mcp__tracker__list', drop('tracker_list'));
+  assert.deepEqual(JSON.parse(other.stdout).reports[0].mcp, ['ask tracker_read']);
+  // A scoped resource is redacted there as it is in the rendered rules.
+  const narrow = entry => { entry.permissions = entry.permissions.map(rule => (rule.action === 'tracker_read' ? { ...rule, resource: 'private/path' } : rule)); };
+  const scoped = exported(t, 'tools: Read, mcp__tracker__read', narrow);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.deepEqual(JSON.parse(scoped.stdout).reports[0].mcp, ['ask tracker_read (scoped)']);
   assert.match(exported(t, 'tools: Read', add('tracker_read')).stderr, /unsupported permission action/);
   assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_write')).stderr, /unsupported permission action/);
   assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read', 'allow')).stderr, /wider than the source/);

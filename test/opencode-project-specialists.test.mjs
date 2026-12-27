@@ -224,6 +224,28 @@ test('editing does not imply delegation and missing tools narrow to discovery', 
   }
 });
 
+// R1-4: the server diagnostic is the only reason this exporter reads an OpenCode config at all, so a role that grants
+// no MCP tool must not depend on one: before these rules a role's export depended on its source alone, and a malformed
+// `opencode.jsonc` blocked neither it nor the structural comparison, which reads root `opencode.json` for the native
+// entry. A role that does carry an MCP rule needs the answer, so for that one the unreadable config refuses the export.
+test('only a role carrying an MCP rule depends on the project OpenCode config', t => {
+  const { project, dir, run } = setup(t);
+  mkdirSync(join(project, '.opencode'), { recursive: true });
+  writeFileSync(join(project, '.opencode/opencode.jsonc'), '{ "mcp": { "servers": { "supabase": ');
+  assert.deepEqual(Object.keys(run('local').agents), ['local'], 'a role granting nothing MCP reads no config');
+  writeFileSync(join(dir, 'tracker.md'), '---\nname: tracker\ndescription: Check\ntools: [Read, mcp__supabase__execute_sql]\n---\nInstructions');
+  assert.throws(() => run('tracker'), /\.opencode\/opencode\.jsonc: invalid JSON/);
+  // With the config readable, the role exports and names the server the project does not declare.
+  writeFileSync(join(project, '.opencode/opencode.jsonc'), '{ "mcp": { "servers": { "supabase": { "type": "local", "command": ["true"] } } } }');
+  const { agents, warnings } = run('tracker');
+  assert.deepEqual(agents.tracker.permissions, [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'ask' },
+    { action: 'supabase_execute_sql', resource: '*', effect: 'ask' },
+  ]);
+  assert.doesNotMatch(warnings, /not configured/);
+});
+
 test('scoped exclusions fail without a snippet', t => {
   const { run } = setup(t, 'tools: [Read]\ndisallowedTools: Read(private/**)');
   assert.throws(() => run('local'), error => /scoped/.test(error.message) && !error.message.includes('private'));

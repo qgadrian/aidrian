@@ -99,8 +99,14 @@ function compare(folder, agents, catalog, id) {
   }
   const extra = wider(permissions, granted, excluded, mapped);
   if (extra) return `permission wider than the source: ${extra}`;
+  // Which MCP rules the native entry actually kept. `nativeRoles` renders every action it cannot name as `other`, so
+  // two MCP tools granted and one rule retained read the same there, and neither `requested` (the source's tools) nor
+  // `notExported` (what the export left out) says which. Named here by action alone, with the resource redacted as the
+  // rendered rules redact it, since a resource can hold a private path.
+  const mcp = permissions.filter(({ action }) => permissionAction(action) === 'other')
+    .map(({ effect, action, resource }) => `${effect} ${action}${resource === '*' ? '' : ' (scoped)'}`);
   return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
-    notCarried, notExported, widened, unconfigured, requested, excluded, skills, mapped, permissions: role.permissions };
+    notCarried, notExported, widened, unconfigured, mcp, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {

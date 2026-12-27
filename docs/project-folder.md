@@ -367,9 +367,13 @@ so a session that dispatches it is told by the role itself. An MCP tool a source
 it is not among the tools the role is told it lost. What does not carry is the **server**: an agent definition declares
 no `mcpServers` of its own, so the rule reaches a tool only in a project whose own OpenCode config declares that server,
 and a role whose source names a server this project does not declare says so, naming the server and
-`aidrian mcp sync --opencode`. A project that declares it gets no warning for that tool at all. A rule this mapping
-cannot carry exactly refuses that role by name: a pattern in parentheses, a glob in any position, a name with no server
-or no tool, and a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`.
+`aidrian mcp sync --opencode`. A server is matched by the namespace OpenCode gives it, so one configured as `team.docs`
+is the `team_docs` a rule names. A project that declares the server gets no warning for that tool at all. A rule this
+mapping cannot carry exactly refuses that role by name: a pattern in parentheses, a glob in any position, a name with no
+server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`,
+and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool —
+`mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`, so a grant of one is refused where the
+source excludes the other or where the project declares that other server.
 Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
 `{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
 ([Export project roles](providers/opencode.md#export-project-roles)).

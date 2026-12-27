@@ -15,6 +15,26 @@ const around = {
 const role = (permissions) => [{ id: 'other', mode: 'subagent', permissions: [] },
   { id: 'local-reviewer', mode: 'subagent', permissions: [...around.before, ...permissions, ...around.after] }];
 
+// R1-6: an install may supply rules that overlap the role's own — a catch-all deny of its own before it, or a rule for
+// the same MCP action after it. The verifier must find the whole run wherever it sits and return the rule from that
+// run, or it reports a reorder that did not happen, or an inherited rule as the one it verified.
+test('the probe reads the role`s own run, not an inherited rule that looks like it', () => {
+  const rules = expectedRules();
+  const mcp = rules.at(-1);
+  const inherited = [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*.env', effect: 'ask' },
+    { action: mcp.action, resource: 'private/path', effect: 'allow' },
+  ];
+  // The install's own catch-all deny comes first, and its rule for the same action comes before the role's run too.
+  const overlapping = [{ id: 'local-reviewer', mode: 'subagent', permissions: [...inherited, ...rules, ...around.after] }];
+  assert.deepEqual(verify(overlapping, rules), mcp, 'the rule came from the role`s own run');
+  assert.notEqual(verify(overlapping, rules).effect, 'allow');
+  // The same rules with the role's own run broken: the inherited copies must not stand in for it.
+  const broken = [{ id: 'local-reviewer', mode: 'subagent', permissions: [...inherited, ...rules.slice(0, -1), ...around.after] }];
+  assert.throws(() => verify(broken, rules), /not carried as one ordered run/u);
+});
+
 test('the probe accepts the rules the mapping writes and nothing else', () => {
   const rules = expectedRules();
   assert.deepEqual(rules.at(-1), { action: 'supabase_execute_sql', resource: '*', effect: 'ask' });

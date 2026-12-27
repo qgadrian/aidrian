@@ -30,17 +30,25 @@ export function expectedRules() {
 }
 
 // Whether the role the host read back carries this mapping's rules, in order, inside whatever the install adds around
-// them: the rules are a contiguous run, so a host that reordered or dropped one fails here.
+// them: the rules must appear as one contiguous run, so a host that reordered or dropped one fails here.
+// The run is searched for whole, at every offset, rather than anchored on its first rule: an install that supplies a
+// catch-all deny of its own before the role's would otherwise read as a reorder, and the rule returned is taken from
+// the run that matched, so an inherited rule of the same action can never be reported as the verified one.
 export function verify(roles, rules) {
   const role = roles.find((each) => each.id === ID);
   assert.ok(role, `${ID} was not read back`);
   assert.equal(role.mode, 'subagent');
   const carried = role.permissions.map((rule) => JSON.stringify(rule));
   const wanted = rules.map((rule) => JSON.stringify(rule));
-  const at = carried.indexOf(wanted[0]);
-  assert.ok(at >= 0, `the role's own rules are missing: ${JSON.stringify(role.permissions)}`);
-  assert.deepEqual(carried.slice(at, at + wanted.length), wanted, 'the rules came back out of order or changed');
-  return role.permissions.find((rule) => rule.action === `${SERVER}_execute_sql`);
+  const starts = carried.map((_, at) => at)
+    .filter((at) => wanted.every((rule, index) => carried[at + index] === rule));
+  assert.equal(starts.length > 0, true,
+    `the role's own rules are not carried as one ordered run: ${JSON.stringify(role.permissions)}`);
+  const [at] = starts;
+  const own = role.permissions.slice(at, at + wanted.length);
+  const rule = own.find((each) => each.action === `${SERVER}_execute_sql`);
+  assert.ok(rule, 'the matched run holds no rule for the MCP tool');
+  return rule;
 }
 
 function project() {

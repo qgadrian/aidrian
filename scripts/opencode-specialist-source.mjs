@@ -27,7 +27,10 @@ export function sources(project) {
 // and the sync cannot differ on which servers a project has: a rule for an MCP tool carries either way, and the warning
 // about a server the project does not declare is the same warning on both sides. A config file that exists and cannot
 // be read refuses the export, as it stops a sync.
-function mcpServers(project) {
+// It is passed to the mapping as this function, not as its result, so it runs only for a role that carries an MCP rule:
+// a role granting `Read` alone depends on nothing but its own source, as it did before these rules existed, and a
+// malformed `opencode.jsonc` neither blocks its export nor the structural comparison that reads root `opencode.json`.
+function declaredServers(project) {
   const { servers, problem } = configAgents(project);
   if (problem) throw new Error(problem);
   return servers;
@@ -75,7 +78,7 @@ export function specialist({ project, directory, files }, id) {
   const warnings = ignored.map(key => `ignored: ${shownValue(key)}`);
   const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
   warnings.push(...unresolved);
-  const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped, mcpServers: mcpServers(project) });
+  const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped, mcpServers: () => declaredServers(project) });
   warnings.push(...restricted);
   const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
   warnings.push(...preload);

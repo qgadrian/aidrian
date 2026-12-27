@@ -3,7 +3,7 @@
 // that the checkout exporter's YAML reader and the plugin's built-in reader agree on one fixture definition.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -147,7 +147,7 @@ test('an MCP tool a source grants becomes the ask rule OpenCode asks that tool b
   assert.deepEqual(mcp.permissions.filter((rule) => rule.effect === 'allow'), []);
   // The host's own name for the tool, as the hooks already read it, so one translation serves both.
   assert.equal(mcpToolName('mcp__supabase__execute_sql'), 'supabase_execute_sql');
-  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase' });
+  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase', tool: 'mcp__supabase__execute_sql' });
   assert.equal(mcpAction('Read'), null);
   // A server named with a hyphen keeps it: OpenCode's registry respells only what is outside [A-Za-z0-9_-].
   assert.deepEqual(asked(permissionsFor({ tools: ['mcp__linear-server__get_workspace'], mcpServers: new Set(['linear-server']) }).permissions),
@@ -188,7 +188,54 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
   assert.ok(HOST_ACTIONS.includes('external_directory'));
   // A tool name holding `__` is read the way the host reads it: the server ends at the first `__`, the rest is the
   // tool, as OpenCode 2.6.7 splits such a name (`mcp__a__b__c` is the server `a` and the tool `b__c`).
-  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme' });
+  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme', tool: 'mcp__acme__get__thing' });
+});
+
+// R1-1: OpenCode asks an MCP tool's permission under one flattened action, so `mcp__team__docs_read` and
+// `mcp__team_docs__read` are two tools of two servers and one action. A rule for either answers for both, which must
+// never write off the source's own exclusion, nor reach a tool of another server the project declares.
+test('an MCP rule whose action could name another tool is refused, not written as if it named one', () => {
+  const both = ['mcp__team__docs_read', 'mcp__team_docs__read'];
+  for (const [granted, excluded] of [both, [...both].reverse()]) {
+    assert.deepEqual(mcpAction(granted).action, 'team_docs_read');
+    assert.deepEqual(mcpAction(excluded).action, 'team_docs_read');
+    // Granted on its own, with the other server nowhere: one rule, for the one tool the source named.
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', granted], mcpServers: new Set(['team', 'team_docs'].filter((name) => name === mcpAction(granted).server)) }).permissions),
+      ['read:*', 'team_docs_read:*'], granted);
+    // Granted while the source excludes the other: the rule would undo that exclusion, so the role is refused.
+    assert.throws(() => permissionsFor({ tools: ['Read', granted], disallowedTools: [excluded] }),
+      /OpenCode would read its rule as the action "team_docs_read", which names .* as well, a tool this source excludes/u,
+      `${granted} granted, ${excluded} excluded`);
+    // Granted while the project declares the other server: the rule would reach a tool of a server the source never named.
+    assert.throws(() => permissionsFor({ tools: ['Read', granted], mcpServers: new Set(['team', 'team_docs']) }),
+      /which names a tool of .* as well, an MCP server this project declares/u, `${granted} with both servers declared`);
+  }
+  // Both granted is no widening: the one rule grants exactly the two tools the source named.
+  assert.deepEqual(asked(permissionsFor({ tools: both, mcpServers: new Set(['team', 'team_docs']) }).permissions), ['team_docs_read:*']);
+  // An action holding `_` is not refused for being splittable in the abstract: only a second identity the source named,
+  // or a second server the project declares, is reachable.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) }).permissions),
+    ['supabase_execute_sql:*']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'supabase_execute_other']) }).permissions),
+    ['supabase_execute_sql:*'], 'a declared server that cannot claim the action changes nothing');
+  assert.throws(() => permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'supabase_execute']) }),
+    /which names a tool of "?supabase_execute"? as well/u);
+});
+
+// The declared servers are read once, and only where a carried rule needs the answer.
+test('a role granting no MCP tool never reads which servers the project declares', () => {
+  let reads = 0;
+  const mcpServers = () => { reads += 1; return new Set(['supabase']); };
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'Glob'], mcpServers }).warnings, []);
+  assert.equal(reads, 0, 'no MCP rule carried, so nothing was read');
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers }).warnings, []);
+  assert.equal(reads, 1, 'one carried rule, one read');
+  assert.deepEqual(permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__linear__save_issue'], mcpServers }).warnings,
+    [`${MISSING_SERVER}linear${MISSING_SERVER_FIX}`]);
+  assert.equal(reads, 2, 'two carried rules, still one read');
+  // A source that only excludes an MCP tool carries no rule, so it reads nothing either.
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'], mcpServers }).warnings, []);
+  assert.equal(reads, 2);
 });
 
 // The rule carries, the server does not: an agent definition declares no MCP server, so a project whose own OpenCode
@@ -295,6 +342,8 @@ const FIXTURES = [
   { title: 'an MCP rule with no server', lines: ['tools: [Read, mcp__]'] },
   { title: 'an MCP rule whose action is one of OpenCode\'s own', lines: ['tools: [Read, mcp__external__directory]'] },
   { title: 'an MCP rule excluded by a glob', lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
+  { title: 'an MCP rule whose action names a tool the same source excludes', lines: ['tools: [Read, mcp__team__docs_read]', 'disallowedTools: [mcp__team_docs__read]'] },
+  { title: 'two MCP tools of two servers sharing one action, both granted', accepted: true, lines: ['tools: [mcp__team__docs_read, mcp__team_docs__read]'] },
   { title: 'an explicit empty tools', lines: ['tools:'] },
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
@@ -374,4 +423,40 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
   assert.deepEqual(withoutServer.warnings, [`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`]);
   assert.deepEqual(builtInVerdict(id, text, configAgents(project).servers), withoutServer);
   assert.deepEqual(withoutServer.permissions, withServer.permissions, 'the rules are the same either way');
+
+  // R1-2: a server is declared under the namespace OpenCode's registry gives it, so a config key holding a character
+  // that registry respells matches the rule that names the respelled form, and warns for no server it has.
+  const dotted = `---\nname: ${id}\ndescription: Reviews a change.\ntools: [Read, mcp__team_docs__read]\n---\n\nReview the change.\n`;
+  writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), dotted);
+  writeFileSync(declared, `${JSON.stringify({ mcp: { servers: { 'team.docs': { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  assert.deepEqual(configAgents(project).servers, new Set(['team_docs']));
+  const normalized = exportedVerdict(project, id);
+  assert.deepEqual(normalized.warnings, [], 'a server configured as team.docs is the team_docs a rule names');
+  assert.deepEqual(builtInVerdict(id, dotted, configAgents(project).servers), normalized);
+  assert.deepEqual(asked(normalized.permissions), ['read:*', 'team_docs_read:*']);
+  rmSync(declared);
+});
+
+// R1-3: nothing is read through a link where a folder belongs, the rule every other read of this feature keeps. The
+// checkout exporter and the comparison call this reader directly, with no discovery scan before them, so a `.opencode`
+// that is a link to a personal configuration folder must refuse here and not decide whether a role warns.
+test('the config reader refuses a linked folder where a folder belongs', (t) => {
+  const project = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-config-'));
+  t.after(() => rmSync(project, { force: true, recursive: true }));
+  const personal = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-personal-'));
+  t.after(() => rmSync(personal, { force: true, recursive: true }));
+  writeFileSync(path.join(personal, 'opencode.json'), `${JSON.stringify({ mcp: { servers: { secret: { type: 'local', command: ['true'] } } } })}\n`);
+  assert.deepEqual(configAgents(project), { ids: new Map(), servers: new Set(), problem: null });
+  symlinkSync(personal, path.join(project, '.opencode'));
+  const linked = configAgents(project);
+  assert.deepEqual([linked.ids, linked.servers], [undefined, undefined], 'nothing is declared by a read that refused');
+  assert.match(linked.problem, /^\.opencode\/opencode\.json: \.opencode is not a regular directory; nothing is read through a link where a folder belongs$/u);
+  // A `.opencode` that is a regular file refuses by the same line, and a real folder reads as it always did.
+  rmSync(path.join(project, '.opencode'));
+  writeFileSync(path.join(project, '.opencode'), 'not a folder\n');
+  assert.match(configAgents(project).problem, /\.opencode is not a regular directory/u);
+  rmSync(path.join(project, '.opencode'));
+  mkdirSync(path.join(project, '.opencode'));
+  writeFileSync(path.join(project, '.opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { team: { type: 'local', command: ['true'] } } } })}\n`);
+  assert.deepEqual(configAgents(project).servers, new Set(['team']));
 });

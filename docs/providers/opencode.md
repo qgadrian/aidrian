@@ -310,8 +310,10 @@ An unedited export passes when the source sets `model`, `effort` or `color`: the
 `notCarried`. Any other ignored setting fails, since one such as `hooks` can restrict the role.
 Tools the export left out pass too, listed under `notExported`: the role has less access than its source,
 so check that it can still do its job. An MCP server the project does not declare passes as well, listed under
-`unconfigured`: the role's rule for that server's tool reaches nothing here until the server is configured.
-Conflicting declarations and unresolved skill IDs fail the check.
+`unconfigured`: the role's rule for that server's tool reaches nothing here until the server is configured. The MCP
+rules the native entry kept are listed under `mcp`. Only a role carrying an MCP rule reads an OpenCode config at all:
+for every other role this export and this comparison depend on the source and, for the native entry, root
+`opencode.json`, as they did before. Conflicting declarations and unresolved skill IDs fail the check.
 Each `agents` entry selected must have the exported description, `mode: "subagent"`, a matching `system` and
 nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
 `disabled: false` are optional; other fields, including model overrides, are unsupported.
@@ -333,13 +335,24 @@ with every character outside `[A-Za-z0-9_-]` as `_`, which is the same name the 
 (`mcpToolName` in `lib/hosts/opencode-names.mjs`). A native entry may carry that very rule, as `ask` and only for a tool
 the source grants; an `allow` for it is reported as wider than the source, like any other. The **server** does not
 carry: an agent definition declares no `mcpServers`, so the rule reaches a tool only where the project's own OpenCode
-config declares that server, which `aidrian mcp sync --opencode` writes. Each role whose source names a server this
-project does not declare is reported with the server named, and the report lists it under `unconfigured`.
+config declares that server, which `aidrian mcp sync --opencode` writes. A config key is read as the namespace OpenCode's
+registry gives it, so a server configured as `team.docs` is the `team_docs` a rule names. Each role whose source names a
+server this project does not declare is reported with the server named, and the report lists it under `unconfigured`;
+which MCP rule a native entry actually kept is listed under `mcp`, by action with the resource redacted, since the
+rendered `permissions` summary calls every MCP action `other`.
 A rule this mapping cannot carry exactly refuses the role by name, rather than narrowing or widening it: a pattern in
 parentheses, a glob in any position — including the tool position, since `mcp__<server>__*` would carry every tool that
 server offers now or later — a name with no server or no tool, a name OpenCode's registry would respell or that shares a
 namespace of OpenCode's own tools, and a name whose OpenCode action would be one of OpenCode's own, such as
 `mcp__external__directory` reaching `external_directory`.
+
+The action flattens the boundary between server and tool, so two tools of two servers can share one: `mcp__team__docs_read`
+and `mcp__team_docs__read` are both `team_docs_read`, and a rule for either answers for both. Every action holding a `_`
+splits more than one way in the abstract, so what is refused is the ambiguity that is reachable — a grant whose action
+names a tool the same source **excludes**, which would undo that exclusion, and a grant whose action names a tool of
+another MCP server **this project declares**, which would reach a server the source never named. Two such tools both
+granted is no widening and carries as the one rule they share. A server declared after a sync is the sync's own
+business: the next run refuses the role and retires the definition it wrote.
 
 Those rule shapes were read on 2026-12-27 from the installed OpenCode 2.6.7 binary, not from a live dispatch: an MCP
 tool's own `execute` asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, where the namespace is the server's

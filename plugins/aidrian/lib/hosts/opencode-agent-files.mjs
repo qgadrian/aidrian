@@ -108,7 +108,39 @@ export function mcpAction(tool) {
     refuse('OpenCode gives its tools no name this rule could be told apart by; its server shares a namespace of OpenCode\'s own tools, holds `__`, or ends in `_`, or its tool name would be respelled');
   }
   if (HOST_ACTIONS.includes(action)) refuse(`OpenCode would read its rule as the action "${action}", which is one of OpenCode's own tools`);
-  return { action, server };
+  return { action, server, tool };
+}
+
+// The MCP servers a caller knows the project declares, as a set: either the set itself, or a function that reads it,
+// which is called only where a carried MCP rule needs the answer. A role granting no MCP tool therefore depends on no
+// config beyond the one its own reader already needs (scripts/opencode-specialist-source.mjs).
+const serverSet = (value) => (typeof value === 'function' ? value() : value) ?? new Set();
+
+// Why a carried MCP tool's rule cannot stand, or null. OpenCode asks an MCP tool's permission under one flattened
+// action, `<server>_<tool>`, and the flattening loses the boundary: `mcp__team__docs_read` and `mcp__team_docs__read`
+// are two tools of two servers and one action, `team_docs_read`. A rule for either therefore answers for both, which
+// matters in exactly two states, and the rule is refused in both rather than written as if it named one tool:
+//   - the source grants one of them and **excludes** the other, where writing the rule would undo its own exclusion;
+//   - another MCP server this project declares could claim the action, where the rule reaches a tool of a server the
+//     source never named.
+// Every action holding a `_` can be split more than one way in the abstract, so a blanket refusal would refuse nearly
+// every MCP tool there is and leave the feature useless. What is refused is the ambiguity that is **reachable**: a
+// second identity the source itself named, or a second server the project itself declares. A server declared after a
+// sync is covered by the sync, not by this: the next run refuses the role and retires the definition it wrote, which is
+// what that mechanism is for (lib/agent-registration.mjs).
+function ambiguousAction({ action, tool, server }, barred, declared, grantedNames) {
+  const excluded = barred.get(action);
+  if (excluded !== undefined) {
+    return `${shownValue(tool)}: OpenCode would read its rule as the action "${action}", which names ${shownValue(excluded)} as well, a tool this source excludes`;
+  }
+  // A second server whose own tool the action would name, unless the source granted that tool as well: one rule for two
+  // tools the source itself granted reaches nothing it did not name, and is no widening.
+  const other = [...declared].find((name) => name !== server && action.startsWith(`${name}_`) && action.length > name.length + 1
+    && !grantedNames.has(`${MCP}${name}__${action.slice(name.length + 1)}`));
+  if (other !== undefined) {
+    return `${shownValue(tool)}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(other)} as well, an MCP server this project declares`;
+  }
+  return null;
 }
 
 // The plain tool names of a `tools` or `disallowedTools` field, written as a list or as one comma-separated string.
@@ -164,6 +196,10 @@ export function declaredSkills(skills, id, resolve) {
 // returns, because the residual that lets a sync run unattended at all rests on it: a generated role can read, edit or
 // run nothing without a permission answer, and a session no Human attends is precisely the one that cannot give one.
 // An `allow` effect here, or a `*`/`*` deny no longer first, would remove that leg in silence, so it fails a test instead.
+//
+// `mcpServers` is the MCP servers the project declares, as a set or as a function returning one: it decides the warning
+// about a server this project has not configured, and the refusal of an MCP rule whose flattened action another
+// declared server could claim (ambiguousAction). It is read once, and only where a carried MCP rule needs it.
 export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcpServers = new Set() }) {
   const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
   const warnings = [];
@@ -173,7 +209,17 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
   const writable = selected.has('Write') && selected.has('Edit');
   const permitted = new Set();
   const unmapped = [];
-  const servers = new Set();
+  // Every MCP tool the source grants, by the action OpenCode would ask it under -- two tools can share one action, and
+  // then they share one rule -- and the names themselves, which the two of them collapsing must not lose.
+  const carried = new Map();
+  const grantedNames = new Set();
+  // Every MCP tool the source excludes, by the action OpenCode would ask it under: what a grant of another tool must
+  // not answer for (ambiguousAction).
+  const barred = new Map();
+  for (const tool of excluded) {
+    const mcp = mcpAction(tool);
+    if (mcp) barred.set(mcp.action, tool);
+  }
   for (const tool of selected) {
     // An MCP tool carries as the rule for that one tool, which is why it is no longer named as lost: its action is the
     // host's own name for it and its resource stays `*`, so it joins the actions below rather than forming a rule of
@@ -181,8 +227,8 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
     // only reaches a tool in a project whose own OpenCode config declares that server, which is what warns below.
     const mcp = mcpAction(tool);
     if (mcp) {
-      permitted.add(mcp.action);
-      servers.add(mcp.server);
+      carried.set(mcp.action, mcp);
+      grantedNames.add(mcp.tool);
       continue;
     }
     const action = ACTIONS.get(tool);
@@ -193,8 +239,18 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
     }
     permitted.add(action);
   }
-  for (const server of servers) {
-    if (!mcpServers.has(server)) warnings.push(`${MISSING_SERVER}${shownValue(server)}${MISSING_SERVER_FIX}`);
+  // The project's declared servers are read once, and only where a carried rule needs them: for the ambiguity above,
+  // and for the warning about the one thing a definition cannot declare.
+  const declared = carried.size ? serverSet(mcpServers) : new Set();
+  const named = new Set();
+  for (const mcp of carried.values()) {
+    const ambiguous = ambiguousAction(mcp, barred, declared, grantedNames);
+    if (ambiguous) throw new Error(ambiguous);
+    permitted.add(mcp.action);
+    named.add(mcp.server);
+  }
+  for (const server of named) {
+    if (!declared.has(server)) warnings.push(`${MISSING_SERVER}${shownValue(server)}${MISSING_SERVER_FIX}`);
   }
   const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
   for (const action of permitted) permissions.push({ action, resource: '*', effect: 'ask' });

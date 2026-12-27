@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { nativeRoles, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { MISSING_SERVER, WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 // Presentation and model choice only. Any other dropped setting, such as hooks, can restrict the role.
 const cosmetic = ['model', 'effort', 'color'];
+// A native entry's action beside the one the generated policy writes. Only Claude Code's own spellings need one: an MCP
+// tool's rule is written under OpenCode's own action name for it, `<server>_<tool>`, which is the very name a native
+// entry has to carry too, so `granted` and `permissions` already meet there and no alias maps an `mcp__` name.
 const aliases = { bash: 'shell', write: 'edit' };
 const fields = ['description', 'mode', 'system', 'permissions', 'hidden', 'disabled'];
 
@@ -59,8 +62,13 @@ function compare(folder, agents, catalog, id) {
   // no reason to stop the comparison — but it is carried into the report rather than dropped, since a reader of that
   // report is deciding whether to install rules the source's own tool list did not ask for.
   const widened = warnings.filter(message => message.startsWith(WIDENED_SKILLS)).map(message => message.slice(WIDENED_SKILLS.length));
+  // The MCP servers this project does not declare for OpenCode: a fact about what the rules can reach here, as
+  // `not mapped:` is a fact about what carried, and so no reason to stop the comparison — but carried into the report,
+  // since a reader of it is deciding whether a role's MCP rules reach any tool at all in this project.
+  const unconfigured = warnings.filter(message => message.startsWith(MISSING_SERVER))
+    .map(message => message.slice(MISSING_SERVER.length).split(';')[0]);
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
-    !message.startsWith(WIDENED_SKILLS) && !notCarried.some(key => message === `ignored: ${key}`));
+    !message.startsWith(WIDENED_SKILLS) && !message.startsWith(MISSING_SERVER) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
   const { requested, excluded, granted } = capabilities(meta);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
@@ -83,11 +91,16 @@ function compare(folder, agents, catalog, id) {
   // Use the profile's ID and catalog checks and its redacted rendering, not its consent fingerprint.
   const [role] = nativeRoles([{ id, hidden, mode, permissions }], catalog);
   if (!role) return 'ineligible or packaged ID';
-  if (role.permissions.includes('other')) return 'unsupported permission action';
+  // An action this plugin cannot name is unsupported, except where the source itself grants a tool of that very name:
+  // an MCP tool's rule carries under OpenCode's own `<server>_<tool>` action, which no list here names, so a native
+  // entry copied from the export would otherwise read as unsupported. Its effect still decides below (wider).
+  if (permissions.some(({ action }) => permissionAction(action) === 'other' && !granted.has(action))) {
+    return 'unsupported permission action';
+  }
   const extra = wider(permissions, granted, excluded, mapped);
   if (extra) return `permission wider than the source: ${extra}`;
   return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
-    notCarried, notExported, widened, requested, excluded, skills, mapped, permissions: role.permissions };
+    notCarried, notExported, widened, unconfigured, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {

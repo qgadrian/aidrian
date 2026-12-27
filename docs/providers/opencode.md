@@ -265,7 +265,7 @@ host all reject.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.
-Review stderr for omitted tools, model settings, MCP servers
+Review stderr for omitted tools, model settings, MCP servers a project does not declare
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
 registers nothing and writes no files. For the comparison below, manually add reviewed entries
 to `agents` in the project root's `opencode.json` (strict JSON). Check existing definitions
@@ -309,7 +309,9 @@ Packaged names and their unprefixed aliases fail comparison. Declare tools expli
 An unedited export passes when the source sets `model`, `effort` or `color`: the report lists them under
 `notCarried`. Any other ignored setting fails, since one such as `hooks` can restrict the role.
 Tools the export left out pass too, listed under `notExported`: the role has less access than its source,
-so check that it can still do its job. Conflicting declarations and unresolved skill IDs fail the check.
+so check that it can still do its job. An MCP server the project does not declare passes as well, listed under
+`unconfigured`: the role's rule for that server's tool reaches nothing here until the server is configured.
+Conflicting declarations and unresolved skill IDs fail the check.
 Each `agents` entry selected must have the exported description, `mode: "subagent"`, a matching `system` and
 nonempty ordered `permissions` with action, resource and effect. Only `hidden: false` and
 `disabled: false` are optional; other fields, including model overrides, are unsupported.
@@ -325,8 +327,38 @@ A role whose source lists Bash but not both Edit and Write gets no shell from th
 sandbox shell, so a person decides: add a reviewed rule by hand, such as
 `{ "action": "shell", "resource": "git diff *", "effect": "ask" }`. The comparison refuses an `allow` or `ask`
 rule for a tool the source does not grant. It leaves `external_directory` to review.
-MCP tools stay out of the export, and a rule for one fails the comparison: let the calling session
-make that MCP call and pass the result on.
+An MCP tool a source grants carries as the `ask` rule for that one tool, written under the action OpenCode asks that
+tool by: `{ "action": "<server>_<tool>", "resource": "*", "effect": "ask" }`, the server's name and the tool's own, each
+with every character outside `[A-Za-z0-9_-]` as `_`, which is the same name the hooks already read a call by
+(`mcpToolName` in `lib/hosts/opencode-names.mjs`). A native entry may carry that very rule, as `ask` and only for a tool
+the source grants; an `allow` for it is reported as wider than the source, like any other. The **server** does not
+carry: an agent definition declares no `mcpServers`, so the rule reaches a tool only where the project's own OpenCode
+config declares that server, which `aidrian mcp sync --opencode` writes. Each role whose source names a server this
+project does not declare is reported with the server named, and the report lists it under `unconfigured`.
+A rule this mapping cannot carry exactly refuses the role by name, rather than narrowing or widening it: a pattern in
+parentheses, a glob in any position — including the tool position, since `mcp__<server>__*` would carry every tool that
+server offers now or later — a name with no server or no tool, a name OpenCode's registry would respell or that shares a
+namespace of OpenCode's own tools, and a name whose OpenCode action would be one of OpenCode's own, such as
+`mcp__external__directory` reaching `external_directory`.
+
+Those rule shapes were read on 2026-12-27 from the installed OpenCode 2.6.7 binary, not from a live dispatch: an MCP
+tool's own `execute` asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, where the namespace is the server's
+name; `Permission.Rule` is `{ action: string, resource: string, effect: "allow" | "deny" | "ask" }` with no enumerated
+action; and a rule matches when its `action` glob matches the asked action and its `resource` glob matches the resource,
+the last matching rule winning and an unmatched action defaulting to `ask`. The `mcp__<server>__<tool>` rule grammar the
+same binary validates, with its "MCP rules do not support patterns in parentheses" and allow-glob refusals, belongs to
+the Claude Code harness it bundles (`pathToClaudeCodeExecutable`, `allowedTools: ["mcp__opencode__*"]`), which reads
+Claude Code's own string rules rather than this ruleset: a rule written in that spelling would match no call OpenCode
+makes, leaving the role denied by its own `*`/`*` rule while its definition read as a grant.
+
+`node scripts/opencode-mcp-permission-proof.mjs` is the probe that read the rule back from the host itself: on
+OpenCode 2.6.7 it wrote a disposable project with one generated definition carrying
+`{ "action": "supabase_execute_sql", "resource": "*", "effect": "ask" }` and a `supabase` server declared `disabled`,
+and `opencode debug agents` returned the role with that rule kept in its effective ruleset, in the order the file wrote
+it, between the install's own rules. The host therefore parses such a definition and accepts an action its schema does
+not enumerate. That read starts no session, calls no model and runs no tool, so it proves nothing about a **call**
+matching the rule: no live dispatch has shown a permission prompt for an MCP tool reaching a person, and
+`test/opencode-mcp-permission-proof.test.mjs` holds the probe's verifier without the host.
 
 Stop on failure or any change to the reviewed SHA-256 digests (source text and serialized
 native entry), even when both definitions still match. The report lists tool and skill IDs

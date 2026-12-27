@@ -328,6 +328,14 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   rmSync(path.join(dir, '.claude/agents/local-editor.md'));
   const clean = await run(['check'], dir);
   assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+
+  // A source granting an MCP tool is carried like any other: the check reports no gap for a role that is registered,
+  // whether or not the project declares the server, since the server is the project's own to configure.
+  agent('local-tracker', 'tools: Read, mcp__supabase__execute_sql\n');
+  assert.equal((await run(['agents', 'sync', '--opencode'], dir)).status, 0);
+  const carried = await run(['check'], dir);
+  assert.deepEqual([carried.status, carried.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+  assert.doesNotMatch(carried.stderr, /MCP server not configured/u);
 });
 
 // `aidrian check` inventories the project it was pointed at; `aidrian agents` reads the whole checkout from its top

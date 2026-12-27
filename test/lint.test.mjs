@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { projectAgentFolders, projectFolders } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { permissionsFor, renderDefinition } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
 import { amendAsks, decodeScalar, frontmatter, lintAgents, lintPaths, lintSkills } from '../plugins/aidrian/lib/lint.mjs';
 
@@ -186,6 +187,19 @@ test('agents: name is the file name, and the model and effort are known', (t) =>
 // A host that takes free text for a model, as OpenCode does, declares `model: null`, and a definition in its folder
 // carries no `name`: that host takes the role's ID from the file name. Holding it to another host's vocabulary would
 // make a false problem of every definition `aidrian agents sync --opencode` writes there.
+// A generated definition carrying an MCP rule is a definition like any other here: the lint reads a host folder by that
+// host's vocabulary, and the permission rules are none of its business, so the rule adds no problem of its own.
+test('agents: a generated definition carrying an MCP rule lints clean', (t) => {
+  const dir = tempDir(t);
+  const { permissions } = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.ok(permissions.some((rule) => rule.action === 'supabase_execute_sql'), JSON.stringify(permissions));
+  writeFileSync(path.join(dir, 'local-reviewer.md'), renderDefinition({
+    id: 'local-reviewer', description: 'Reviews a change against the project rules.', permissions, prompt: 'Review the change.',
+  }));
+  const free = projectAgentFolders().find(({ models }) => models.model === null);
+  assert.deepEqual(lintAgents([{ dir, models: free.models }], LIMITS).problems, []);
+});
+
 test('agents: a folder is judged by the vocabulary its own host declares', (t) => {
   const dir = tempDir(t);
   const text = '---\ndescription: Reviews a change.\nmodel: anthropic/claude-opus-5\neffort: thorough\n---\n\nBody.\n';

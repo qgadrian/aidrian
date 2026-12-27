@@ -8,13 +8,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { translate } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { configAgents, translate } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, acceptDefinition, capabilitiesOf, declaredSkills,
+  DISCOVERY_FOLDERS, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
+  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { mcpToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { sources, specialist } from '../scripts/opencode-specialist-source.mjs';
@@ -125,13 +127,88 @@ test('a declared skill widens an explicit tools list with a warning that names i
 });
 
 test('a scoped or wildcard tool rule is refused rather than mapped', () => {
-  for (const rule of [['Bash(git diff:*)'], ['mcp__supabase__*'], 'Bash(git*)', [1]]) {
+  for (const rule of [['Bash(git diff:*)'], 'Bash(git*)', [1], ['Read*']]) {
     assert.throws(() => toolList(rule), /plain tool names/);
   }
-  // An MCP tool's plain name is a name, so it reads and then carries nothing over.
-  const mcp = permissionsFor({ tools: ['Read', 'ToolSearch', 'mcp__supabase__execute_sql'] });
-  assert.deepEqual(mcp.unmapped, ['ToolSearch', 'mcp__supabase__execute_sql']);
-  assert.deepEqual(asked(mcp.permissions), ['read:*']);
+});
+
+// An MCP tool a source grants carries as the rule for that one tool, under the action OpenCode's own tool registry
+// asks the permission by, `<server>_<tool>` with resource `*` (read on 2026-12-27 from the installed OpenCode 2.6.7
+// binary: an MCP tool's execute asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, and a rule matches when
+// its action glob matches that action). Written under the standard `mcp__` spelling instead, the rule would match no
+// call the host makes: the role would stay denied by the `*`/`*` rule while its definition read as a grant.
+test('an MCP tool a source grants becomes the ask rule OpenCode asks that tool by', () => {
+  const mcp = permissionsFor({ tools: ['Read', 'ToolSearch', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(asked(mcp.permissions), ['read:*', 'supabase_execute_sql:*']);
+  assert.deepEqual(mcp.unmapped, ['ToolSearch'], 'a carried MCP tool is no longer named as lost');
+  assert.deepEqual(mcp.warnings, ['not mapped: ToolSearch (dependent checks unresolved)']);
+  assert.deepEqual(mcp.permissions[0], { action: '*', resource: '*', effect: 'deny' });
+  assert.equal(deniedFirstAsks(mcp.permissions), true);
+  assert.deepEqual(mcp.permissions.filter((rule) => rule.effect === 'allow'), []);
+  // The host's own name for the tool, as the hooks already read it, so one translation serves both.
+  assert.equal(mcpToolName('mcp__supabase__execute_sql'), 'supabase_execute_sql');
+  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase' });
+  assert.equal(mcpAction('Read'), null);
+  // A server named with a hyphen keeps it: OpenCode's registry respells only what is outside [A-Za-z0-9_-].
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__linear-server__get_workspace'], mcpServers: new Set(['linear-server']) }).permissions),
+    ['linear-server_get_workspace:*']);
+  // An MCP tool the source excludes gets no rule at all.
+  const off = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(asked(off.permissions), ['read:*']);
+  assert.deepEqual(off.warnings, []);
+  // And one the source never granted appears nowhere.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read'] }).permissions), ['read:*']);
+});
+
+// Every MCP shape this mapping cannot carry over exactly is refused by name, rather than narrowed to one tool or
+// widened to a server: the refusal names the rule and what is wrong with it.
+test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
+  const refusals = [
+    ['mcp__supabase__execute_sql(select *)', /pattern in parentheses/u],
+    ['mcp__supabase__*', /names one tool; a glob would carry every tool its server offers/u],
+    ['mcp__*__execute_sql', /names one tool; a glob would carry every tool its server offers/u],
+    ['mcp__supabase__execute_?ql', /names one tool; a glob would carry every tool its server offers/u],
+    ['mcp__', /names a server and a tool/u],
+    ['mcp__supabase', /names a server and a tool/u],
+    ['mcp__supabase__', /names a server and a tool/u],
+    // A server OpenCode's own tools use, one whose name cannot be told apart, and a tool name it would respell.
+    ['mcp__opencode__list_mcp_resources', /no name this rule could be told apart by/u],
+    ['mcp__supabase__execute.sql', /no name this rule could be told apart by/u],
+    // `external_directory` takes a role outside the workspace: a server named `external` must not reach it.
+    ['mcp__external__directory', /the action "external_directory", which is one of OpenCode's own tools/u],
+  ];
+  for (const [tool, expected] of refusals) {
+    assert.throws(() => mcpAction(tool), expected, tool);
+    assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
+    assert.throws(() => toolList(['Read', tool]), expected, `${tool} beside a plain tool`);
+    assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }), expected, `${tool} in disallowedTools`);
+    const named = shownValue(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    assert.throws(() => mcpAction(tool), new RegExp(`^Error: ${named}:`, 'u'), `${tool} is named in its own refusal`);
+  }
+  assert.ok(HOST_ACTIONS.includes('external_directory'));
+  // A tool name holding `__` is read the way the host reads it: the server ends at the first `__`, the rest is the
+  // tool, as OpenCode 2.6.7 splits such a name (`mcp__a__b__c` is the server `a` and the tool `b__c`).
+  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme' });
+});
+
+// The rule carries, the server does not: an agent definition declares no MCP server, so a project whose own OpenCode
+// config does not declare the server gets a warning naming it and the command that writes it, and a project that does
+// gets no warning at all for that tool.
+test('a carried MCP tool warns about its server only where the project does not declare it', () => {
+  const missing = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql', 'mcp__linear__save_issue'] });
+  assert.deepEqual(missing.warnings, [
+    `${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`,
+    `${MISSING_SERVER}linear${MISSING_SERVER_FIX}`,
+  ]);
+  for (const message of missing.warnings) assert.match(message, /aidrian mcp sync --opencode/u);
+  assert.deepEqual(asked(missing.permissions), ['read:*', 'supabase_execute_sql:*', 'linear_save_issue:*'],
+    'the rules carry whether or not the project declares the server');
+  const configured = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'linear']) });
+  assert.deepEqual(configured.warnings, []);
+  const partly = permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__linear__save_issue'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(partly.warnings, [`${MISSING_SERVER}linear${MISSING_SERVER_FIX}`]);
+  // A tool the source excludes names no server either way.
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'] }).warnings, []);
 });
 
 test('a declared skill gets an exact ask rule unless Skill is granted generally or excluded', () => {
@@ -210,6 +287,14 @@ const FIXTURES = [
   { title: 'an empty tools list written as []', accepted: true, lines: ['tools: []'] },
   { title: 'an ignored key carrying a balanced flow collection', accepted: true, lines: ['extra: [a, b]'] },
   { title: 'an ignored key carrying a block scalar', accepted: true, lines: ['notes: |', '  hello'] },
+  { title: 'an MCP tool named in full', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]'] },
+  { title: 'an MCP tool the same source excludes', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__execute_sql]'] },
+  { title: 'an MCP rule with a glob in the tool position', lines: ['tools: [Read, mcp__supabase__*]'] },
+  { title: 'an MCP rule with a glob in the server position', lines: ['tools: [Read, mcp__*__execute_sql]'] },
+  { title: 'an MCP rule with a pattern in parentheses', lines: ['tools: [Read, "mcp__supabase__execute_sql(select *)"]'] },
+  { title: 'an MCP rule with no server', lines: ['tools: [Read, mcp__]'] },
+  { title: 'an MCP rule whose action is one of OpenCode\'s own', lines: ['tools: [Read, mcp__external__directory]'] },
+  { title: 'an MCP rule excluded by a glob', lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
   { title: 'an explicit empty tools', lines: ['tools:'] },
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
@@ -240,8 +325,8 @@ const exportedVerdict = (project, id) => {
   }
 };
 
-const builtInVerdict = (id, text) => {
-  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text });
+const builtInVerdict = (id, text, servers = new Set()) => {
+  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text }, false, servers);
   return read.problem ? { problem: read.problem } : { permissions: read.permissions, warnings: read.warnings };
 };
 
@@ -274,4 +359,19 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
   }
   // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding accepted forms at all.
   assert.ok(accepted >= 6, 'the table holds accepted forms as well as refused ones');
+
+  // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
+  // verdict covers the warning too: with the server declared neither warns, and with it gone both do.
+  const text = `---\nname: ${id}\ndescription: Reviews a change.\ntools: [Read, mcp__supabase__execute_sql]\n---\n\nReview the change.\n`;
+  writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), text);
+  const declared = path.join(project, 'opencode.json');
+  writeFileSync(declared, `${JSON.stringify({ mcp: { servers: { supabase: { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  const withServer = exportedVerdict(project, id);
+  assert.deepEqual(withServer.warnings, [], 'a project that declares the server gets no warning');
+  assert.deepEqual(builtInVerdict(id, text, configAgents(project).servers), withServer);
+  rmSync(declared);
+  const withoutServer = exportedVerdict(project, id);
+  assert.deepEqual(withoutServer.warnings, [`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`]);
+  assert.deepEqual(builtInVerdict(id, text, configAgents(project).servers), withoutServer);
+  assert.deepEqual(withoutServer.permissions, withServer.permissions, 'the rules are the same either way');
 });

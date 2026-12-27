@@ -18,6 +18,7 @@
 
 import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestration.mjs';
 import { quoteName } from '../fs.mjs';
+import { mcpToolName, standardToolName } from './opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
 
 // A name or path a project's own file gave, plain: a frontmatter key, a tool, a file stem, or a path below the project
@@ -64,18 +65,73 @@ export const ACTIONS = new Map([
   ['Edit', 'edit'], ['Write', 'edit'], ['Bash', 'shell'], ['Agent', 'subagent'],
 ]);
 
+// The standard prefix of an MCP tool's name ([the standard format](../../../../docs/working-agreement.md)).
+const MCP = 'mcp__';
+
+// Every permission action one of OpenCode's own tools asks for, so a server's tool whose OpenCode action name would be
+// one of them is refused rather than carried: only an action holding `_` can collide with `<server>_<tool>` at all, and
+// `external_directory`, the one that takes a role outside the workspace, is exactly such a name. Read on 2026-12-27
+// from the installed OpenCode 2.6.7 binary, where each built-in tool declares its own `permission` key, beside the
+// action set `nativeRoles` reads (plugins/aidrian/opencode/orchestration.mjs).
+export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'glob', 'grep', 'shell', 'subagent',
+  'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'external_directory', 'artifact_publish', 'bash']);
+
+// The OpenCode permission rule a standard MCP tool name becomes: { action, server }, or null for a name that is no MCP
+// tool's. A name this mapping cannot carry over exactly throws, naming the rule and what is wrong with it, rather than
+// narrowing it to one tool or widening it to a server.
+//
+// What the host checks, read on 2026-12-27 from the installed OpenCode 2.6.7 binary and not from a live dispatch: an
+// MCP tool's own `execute` asks its permission as `{ action: "<namespace>_<name>", resources: ["*"] }`, where the
+// namespace is the server's name and each character outside `[A-Za-z0-9_-]` is `_` (its tool registry's effective name,
+// which `mcpToolName` already carries for the hooks), and a rule matches when its `action` glob matches that action and
+// its `resource` glob matches the resource, the last matching rule winning. So the action position carries the tool and
+// the resource stays `*`, and the rule's name is the host's own `<server>_<tool>`, never the standard `mcp__` spelling:
+// a rule written as `mcp__<server>__<tool>` matches no call the host ever makes, which would leave the role denied by
+// the `*`/`*` rule while reading as a grant. The `mcp__` rule grammar the same binary validates, with its parenthesis
+// and allow-glob refusals, belongs to the Claude Code harness it bundles (`pathToClaudeCodeExecutable`,
+// `allowedTools: ["mcp__opencode__*"]`), which reads Claude Code's own string rules and not this `{action, resource,
+// effect}` ruleset; both are refused here anyway, since neither spelling may widen a rule beyond the one tool a source
+// named.
+export function mcpAction(tool) {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  const refuse = (why) => { throw new Error(`${shownValue(tool)}: ${why}`); };
+  if (/[()]/u.test(tool)) refuse('an MCP rule carries no pattern in parentheses; name the tool as mcp__<server>__<tool>');
+  if (/[*?]/u.test(tool)) refuse('an MCP rule names one tool; a glob would carry every tool its server offers, now and later');
+  const match = /^mcp__(.+?)__(.+)$/u.exec(tool);
+  if (!match) refuse('an MCP rule names a server and a tool; write mcp__<server>__<tool>');
+  const [, server, name] = match;
+  const action = mcpToolName(tool);
+  // The name must come back as the one the source wrote: a server of one of OpenCode's own namespaces, a server whose
+  // name holds `__` or ends in `_`, and a tool whose name the registry would respell all give an action that another
+  // server's tool could claim too, and a rule that cannot be told apart is a rule this mapping will not write.
+  if (standardToolName(action, { name, namespace: server }) !== tool) {
+    refuse('OpenCode gives its tools no name this rule could be told apart by; its server shares a namespace of OpenCode\'s own tools, holds `__`, or ends in `_`, or its tool name would be respelled');
+  }
+  if (HOST_ACTIONS.includes(action)) refuse(`OpenCode would read its rule as the action "${action}", which is one of OpenCode's own tools`);
+  return { action, server };
+}
+
 // The plain tool names of a `tools` or `disallowedTools` field, written as a list or as one comma-separated string.
-// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An explicit empty
-// value throws with its own reason, which names what the file holds rather than a wildcard it does not: the built-in
-// reader hands such a field over as `''` and YAML as `null`, and `[]` is how a definition says "no tools at all".
+// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An MCP tool's name is
+// read by its own rule (mcpAction), in both lists alike, so a source that excludes one excludes exactly the rule a
+// source that grants one receives. An explicit empty value throws with its own reason, which names what the file holds
+// rather than a wildcard it does not: the built-in reader hands such a field over as `''` and YAML as `null`, and `[]`
+// is how a definition says "no tools at all".
 // An absent `tools` is the caller's own question, not this one's.
 export function toolList(value) {
   if (value === null || (typeof value === 'string' && value.trim() === '')) {
     throw new Error('Expected a list of tools; write a value, or leave the key out ([] is the empty list).');
   }
   const list = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
-  if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && /^[\w-]+$/.test(item))) {
+  if (!Array.isArray(list) || !list.every(item => typeof item === 'string')) {
     throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
+  }
+  for (const item of list) {
+    if (item.startsWith(MCP)) {
+      mcpAction(item);
+      continue;
+    }
+    if (!/^[\w-]+$/.test(item)) throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
   }
   return list;
 }
@@ -108,7 +164,7 @@ export function declaredSkills(skills, id, resolve) {
 // returns, because the residual that lets a sync run unattended at all rests on it: a generated role can read, edit or
 // run nothing without a permission answer, and a session no Human attends is precisely the one that cannot give one.
 // An `allow` effect here, or a `*`/`*` deny no longer first, would remove that leg in silence, so it fails a test instead.
-export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
+export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcpServers = new Set() }) {
   const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
   const warnings = [];
   if (tools === undefined) warnings.push('inherited tools narrowed to local discovery');
@@ -117,7 +173,18 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
   const writable = selected.has('Write') && selected.has('Edit');
   const permitted = new Set();
   const unmapped = [];
+  const servers = new Set();
   for (const tool of selected) {
+    // An MCP tool carries as the rule for that one tool, which is why it is no longer named as lost: its action is the
+    // host's own name for it and its resource stays `*`, so it joins the actions below rather than forming a rule of
+    // its own shape. What does not carry is the **server**: an agent definition declares no `mcpServers`, so the rule
+    // only reaches a tool in a project whose own OpenCode config declares that server, which is what warns below.
+    const mcp = mcpAction(tool);
+    if (mcp) {
+      permitted.add(mcp.action);
+      servers.add(mcp.server);
+      continue;
+    }
     const action = ACTIONS.get(tool);
     if (!action || (!writable && ['edit', 'shell', 'subagent'].includes(action))) {
       unmapped.push(tool);
@@ -125,6 +192,9 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
       continue;
     }
     permitted.add(action);
+  }
+  for (const server of servers) {
+    if (!mcpServers.has(server)) warnings.push(`${MISSING_SERVER}${shownValue(server)}${MISSING_SERVER_FIX}`);
   }
   const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
   for (const action of permitted) permissions.push({ action, resource: '*', effect: 'ask' });
@@ -162,6 +232,14 @@ export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
 // What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it
 // treats `not mapped:`, a fact about the mapping rather than a reason to stop (scripts/opencode-specialist-comparison.mjs).
 export const WIDENED_SKILLS = 'declared skills widen its tools list, which does not hold Skill: ';
+
+// What a carried MCP tool still leaves to the project, by a prefix every reader of these warnings can match: the rule
+// for the tool carries, the server does not. An agent definition declares no MCP server of its own, so the rule reaches
+// a tool only where the project's own OpenCode config declares that server, and a project whose config declares it gets
+// no warning at all. The comparison treats this as it treats `not mapped:`, a fact about the mapping rather than a
+// reason to stop (scripts/opencode-specialist-comparison.mjs).
+export const MISSING_SERVER = 'MCP server not configured for OpenCode: ';
+export const MISSING_SERVER_FIX = '; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`';
 
 // Whether `permissions` is a table this mapping may return: the `*`/`*` deny first, and no `allow` anywhere.
 export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && permissions.length > 0
@@ -230,7 +308,9 @@ export function acceptDefinition({ fields = {}, ignored = [], body, id }) {
 // { requested, excluded, granted }. `granted` is read back out of `permissionsFor`, never computed again: the gate that
 // catches a native entry wider than its source (scripts/opencode-specialist-comparison.mjs) must hold the source to the
 // very rule the generated role is written from. Reading it again is how the two drifted, with `shell` and `subagent`
-// granted here for a source whose own tools never carried them.
+// granted here for a source whose own tools never carried them. An MCP tool's rule is granted under the host's own
+// action name for it, like any other, so the gate sees those too; the permission table does not depend on which servers
+// the project configures, so none is passed in here.
 export function capabilitiesOf(meta) {
   const requested = toolList(meta.tools);
   const excluded = toolList(meta.disallowedTools ?? []);

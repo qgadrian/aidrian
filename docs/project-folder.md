@@ -282,7 +282,7 @@ folder itself. OpenCode reads `.opencode/agents/`, so `aidrian agents` generates
 $ aidrian agents preview
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
   local-reviewer: ignored: model
-  local-reviewer: not mapped: mcp__supabase__execute_sql (dependent checks unresolved)
+  local-reviewer: MCP server not configured for OpenCode: supabase; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`
 $ aidrian agents sync --opencode
 local-reviewer: wrote .opencode/agents/local-reviewer.md
 ```
@@ -362,8 +362,17 @@ project has since narrowed, such as a `Bash` tightened to a scoped rule, does no
 be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
 wrote from it is left exactly as it stands, because a read that failed says nothing about what that source grants.
 A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
-so a session that dispatches it is told by the role itself. MCP tools never carry over: the calling session makes the
-MCP call and passes the result on ([Export project roles](providers/opencode.md#export-project-roles)).
+so a session that dispatches it is told by the role itself. An MCP tool a source grants **does** carry: it becomes the
+`ask` rule for that one tool, under the action OpenCode asks that tool by, `<server>_<tool>` with the resource `*`, so
+it is not among the tools the role is told it lost. What does not carry is the **server**: an agent definition declares
+no `mcpServers` of its own, so the rule reaches a tool only in a project whose own OpenCode config declares that server,
+and a role whose source names a server this project does not declare says so, naming the server and
+`aidrian mcp sync --opencode`. A project that declares it gets no warning for that tool at all. A rule this mapping
+cannot carry exactly refuses that role by name: a pattern in parentheses, a glob in any position, a name with no server
+or no tool, and a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`.
+Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
+`{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
+([Export project roles](providers/opencode.md#export-project-roles)).
 
 Nothing is read through a link, wherever one stands: a `.claude`, `.opencode`, or either folder below them that is a
 link or a file refuses the run by name, since a `.claude` pointing at a personal configuration folder would otherwise

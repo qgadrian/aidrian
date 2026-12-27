@@ -193,12 +193,44 @@ test('a role that lost tools says so in its own prompt and in the output', async
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /local-reviewer: ignored: model/);
   assert.match(result.stdout, /local-reviewer: not mapped: ToolSearch \(dependent checks unresolved\)/);
-  assert.match(result.stdout, /local-reviewer: not mapped: mcp__supabase__execute_sql/);
   const text = get(target('local-reviewer'));
-  assert.match(text, /Tools your source grants are unavailable to you here: ToolSearch, mcp__supabase__execute_sql\./);
+  // The MCP tool carries as its own rule, so the role is no longer told it is blocked on it; the rest of the line stays.
+  assert.match(text, /Tools your source grants are unavailable to you here: ToolSearch\./);
+  assert.doesNotMatch(text, /mcp__supabase__execute_sql/);
   assert.match(text, /Report work that needs them as blocked with the tool named, and never substitute another route\./);
   assert.match(text, /Settings of your source that do not apply here: model\./);
   assert.match((await run('preview')).stdout, /not mapped: ToolSearch/);
+});
+
+// The rule the source's MCP tool becomes, and the one thing an agent definition cannot declare with it: the server.
+test('an MCP tool carries as the rule OpenCode asks it by, and names a server the project has not configured', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, mcp__supabase__execute_sql'] });
+  const missing = await run('sync', '--opencode');
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.match(missing.stdout, /local-reviewer: MCP server not configured for OpenCode: supabase;.*aidrian mcp sync --opencode/);
+  const text = get(target('local-reviewer'));
+  assert.match(text, /\npermissions: \[\{"action":"\*","resource":"\*","effect":"deny"\},\{"action":"read","resource":"\*","effect":"ask"\},\{"action":"supabase_execute_sql","resource":"\*","effect":"ask"\}\]\n/);
+  assert.doesNotMatch(text, /"effect":"allow"/);
+  assert.doesNotMatch(text, /Tools your source grants are unavailable to you here/);
+  // With the server declared in the project's own OpenCode config, the same rules carry with no warning at all.
+  put('opencode.json', `${JSON.stringify({ mcp: { servers: { supabase: { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  const declared = await run('sync', '--opencode');
+  assert.equal(declared.status, 0, declared.stderr);
+  assert.doesNotMatch(declared.stdout, /MCP server not configured/);
+  assert.equal(get(target('local-reviewer')), text);
+  assert.equal((await run('sync', '--opencode', '--check')).status, 0);
+});
+
+test('an MCP rule this mapping cannot carry exactly refuses that role by name', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('globbed', { extra: ['tools: Read, mcp__supabase__*'] });
+  source('local-reviewer', { extra: ['tools: Read, mcp__supabase__execute_sql'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /globbed: refused: "mcp__supabase__\*": an MCP rule names one tool; a glob would carry every tool its server offers/);
+  assert.throws(() => get(target('globbed')), { code: 'ENOENT' });
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'one refusal does not hold back the other roles');
 });
 
 test('a refused role writes nothing and exits 1 while every supported role is written', async (t) => {

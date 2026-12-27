@@ -237,7 +237,16 @@ test('a rule added by hand passes only for a tool the source grants', t => {
     rejected(result);
     assert.match(result.stderr, /wider than the source/, `${fields} + ${action}`);
   }
-  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read')).stderr, /unsupported permission action/);
+  // An MCP tool's rule carries under the action OpenCode asks that tool by, so a native entry may carry that very rule.
+  // The gate reads it like any other: only for a tool the source grants, and only as the `ask` the export writes.
+  const mcp = exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read'));
+  assert.equal(mcp.status, 0, mcp.stderr);
+  const [carried] = JSON.parse(mcp.stdout).reports;
+  assert.deepEqual(carried.notExported, [], 'a carried MCP tool is not reported as left out');
+  assert.deepEqual(carried.unconfigured, ['tracker'], 'the server the project does not declare is still reported');
+  assert.match(exported(t, 'tools: Read', add('tracker_read')).stderr, /unsupported permission action/);
+  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_write')).stderr, /unsupported permission action/);
+  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read', 'allow')).stderr, /wider than the source/);
 });
 
 test('a prompt may only reference the whole source file of its own role', t => {

@@ -298,6 +298,15 @@ test('a refused MCP rule and an unreadable config say which, where other failure
   // Every other failure stays generalized: a reserved ID says nothing about the source it came from.
   const reserved = fixture(t);
   assert.match(reserved.run(JSON.stringify({ agents: {} }), ['coordinator']).stderr, /invalid, reserved or missing source/u);
+
+  // R3-9: the reason names the rule, and a refused rule is where a name can hold a path. The comparison redacts scopes
+  // everywhere else, and this line is no exception: the value is gone before it is printed.
+  const scoped = fixture(t);
+  writeFileSync(scoped.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, "mcp__files__read(/private/customer/*)"]\n---\nprivate instructions');
+  const leaked = scoped.run(JSON.stringify({ agents: {} }));
+  rejected(leaked);
+  assert.match(leaked.stderr, /^local-reviewer: "mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses[^\n]*\n$/u);
+  assert.doesNotMatch(leaked.stderr, /customer/u);
 });
 
 test('a prompt may only reference the whole source file of its own role', t => {

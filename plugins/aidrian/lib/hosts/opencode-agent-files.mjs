@@ -97,9 +97,21 @@ export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'gl
 // `shownValue`, so it is safe to print wherever this feature's own output is.
 export class RuleRefusal extends Error {}
 
+// A tool name as a refusal may print it: the name up to the first character the host could not have in one, with
+// `(...)` for everything after it. A refusal has to name the rule it refuses, and a refused rule is exactly where a
+// name can hold anything -- `mcp__files__read(/private/customer/*)` carries a path, and `aidrian agents`, the exporter
+// and the comparison all print such a line. The scope is what the rest of this feature redacts, so it is redacted here,
+// at the one place every one of those outputs reads from, rather than at each of them. A host-visible name, whose
+// server and tool are `[A-Za-z0-9_-]`, passes through unchanged, and so does a glob, which carries no value.
+export const shownRule = (tool) => {
+  const text = String(tool);
+  const at = text.search(/[^A-Za-z0-9_*?-]/u);
+  return at === -1 ? shownValue(text) : shownValue(`${text.slice(0, at)}(...)`);
+};
+
 export function mcpAction(tool) {
   if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
-  const refuse = (why) => { throw new RuleRefusal(`${shownValue(tool)}: ${why}`); };
+  const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
   if (/[()]/u.test(tool)) refuse('an MCP rule carries no pattern in parentheses; name the tool as mcp__<server>__<tool>');
   if (/[*?]/u.test(tool)) refuse('an MCP rule names one tool; a glob would carry every tool its server offers, now and later');
   const match = /^mcp__(.+?)__(.+)$/u.exec(tool);
@@ -154,22 +166,37 @@ const declaredServers = (value) => {
 // `team_` both declared, a source granting `mcp__team___read` -- the tool `_read` on `team` -- rebuilds to the very
 // string a grant of `read` on `team_` would, and a rebuilt-name check reads the second tool as granted and writes the
 // rule. Compared as identities, `{team, _read}` and `{team_, read}` are two tools and the rule is refused.
-function ambiguousAction({ action, tool, server }, barred, declared, granted) {
+// Every claimant is weighed, before any record is deduplicated. One rule is written per action, so two grants that
+// share an action share a record -- and a check reading that one record reads only one of their servers, which is why
+// the answer used to depend on the order the source listed them in. The claimants of an action are therefore taken from
+// the action itself: every grant that produced it, and every declared namespace the action could be a tool of. Each is
+// held to both questions, and `grants` carries every grant of that action, in source order, so nothing a dedup dropped
+// decides anything.
+function ambiguousAction(action, grants, barred, declared, granted) {
+  // Every grant of this action names the refusal, sorted: one rule is refused, the source may have asked for it under
+  // more than one name, and naming the first by source order would make the wording of a refused role depend on the
+  // order its source listed the pair in -- the same order dependence the verdict itself must not have.
+  const named = grants.map((grant) => shownRule(grant.tool)).sort().join(', ');
   const excluded = barred.get(action);
   if (excluded !== undefined) {
-    return `${shownValue(tool)}: OpenCode would read its rule as the action "${action}", which names ${shownValue(excluded)} as well, a tool this source excludes`;
+    return `${named}: OpenCode would read its rule as the action "${action}", which names ${shownRule(excluded)} as well, a tool this source excludes`;
   }
-  const keys = declared.get(server) ?? [];
-  if (keys.length > 1) {
-    return `${shownValue(tool)}: this project declares the MCP server ${shownValue(server)} under ${keys.length} config keys (${keys.map(shownValue).join(', ')}), so which server's tool its rule reaches is unknown`;
+  const claimants = new Set(grants.map((grant) => grant.server));
+  for (const name of declared.keys()) {
+    if (action.startsWith(`${name}_`) && action.length > name.length + 1) claimants.add(name);
   }
-  // A second server whose own tool the action would name, unless the source granted that very tool as well: one rule
-  // for two tools the source itself granted reaches nothing it did not name, and is no widening.
-  const other = [...declared.keys()].find((name) => name !== server
-    && action.startsWith(`${name}_`) && action.length > name.length + 1
-    && !granted.has(identity({ server: name, name: action.slice(name.length + 1) })));
-  if (other !== undefined) {
-    return `${shownValue(tool)}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(other)} as well, an MCP server this project declares`;
+  // Sorted, so which refusal a project reads does not depend on the order its config files declared its servers in.
+  for (const name of [...claimants].sort()) {
+    const keys = declared.get(name) ?? [];
+    if (keys.length > 1) {
+      return `${named}: this project declares the MCP server ${shownValue(name)} under ${keys.length} config keys (${keys.map(shownValue).join(', ')}), so which server's tool its rule reaches is unknown`;
+    }
+    // A claimant whose own tool the action would name, unless the source granted that very tool: one rule for two tools
+    // the source itself granted reaches nothing it did not name, and is no widening. A claimant the project does not
+    // declare at all is reached by nothing here, so only a grant's own server arrives undeclared, and that is granted.
+    if (!granted.has(identity({ server: name, name: action.slice(name.length + 1) }))) {
+      return `${named}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(name)} as well, an MCP server this project declares`;
+    }
   }
   return null;
 }
@@ -258,10 +285,11 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
     // An MCP tool carries as the rule for that one tool, which is why it is no longer named as lost: its action is the
     // host's own name for it and its resource stays `*`, so it joins the actions below rather than forming a rule of
     // its own shape. What does not carry is the **server**: an agent definition declares no `mcpServers`, so the rule
-    // only reaches a tool in a project whose own OpenCode config declares that server, which is what warns below.
+    // only reaches a tool where that server is configured for OpenCode. What warns below is that **this project** does
+    // not declare it, which is all this reader can see (MISSING_SERVER), never that no config reaches it.
     const mcp = mcpAction(tool);
     if (mcp) {
-      carried.set(mcp.action, mcp);
+      carried.set(mcp.action, [...(carried.get(mcp.action) ?? []), mcp]);
       granted.add(identity(mcp));
       named.add(mcp.server);
       continue;
@@ -277,10 +305,10 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
   // The project's declared servers are read once, and only where a carried rule needs them: for the ambiguity above,
   // and for the warning about the one thing a definition cannot declare.
   const declared = carried.size ? declaredServers(mcpServers) : new Map();
-  for (const mcp of carried.values()) {
-    const ambiguous = ambiguousAction(mcp, barred, declared, granted);
+  for (const [action, grants] of carried) {
+    const ambiguous = ambiguousAction(action, grants, barred, declared, granted);
     if (ambiguous) throw new RuleRefusal(ambiguous);
-    permitted.add(mcp.action);
+    permitted.add(action);
   }
   for (const server of named) {
     if (!declared.has(server)) warnings.push(`${MISSING_SERVER}${shownValue(server)}${MISSING_SERVER_FIX}`);

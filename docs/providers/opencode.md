@@ -310,7 +310,8 @@ An unedited export passes when the source sets `model`, `effort` or `color`: the
 `notCarried`. Any other ignored setting fails, since one such as `hooks` can restrict the role.
 Tools the export left out pass too, listed under `notExported`: the role has less access than its source,
 so check that it can still do its job. An MCP server the project does not declare passes as well, listed under
-`unconfigured`: the role's rule for that server's tool reaches nothing here until the server is configured. The MCP
+`unconfigured`: the role's rule for that server's tool reaches nothing through this project's own configuration, and
+whether a user or global config reaches it is outside what this command reads (below). The MCP
 rules the native entry kept are listed under `mcp`. Only a role carrying an MCP rule reads an OpenCode config at all:
 for every other role this export and this comparison depend on the source and, for the native entry, root
 `opencode.json`, as they did before. Conflicting declarations and unresolved skill IDs fail the check.
@@ -334,8 +335,10 @@ tool by: `{ "action": "<server>_<tool>", "resource": "*", "effect": "ask" }`, th
 with every character outside `[A-Za-z0-9_-]` as `_`, which is the same name the hooks already read a call by
 (`mcpToolName` in `lib/hosts/opencode-names.mjs`). A native entry may carry that very rule, as `ask` and only for a tool
 the source grants; an `allow` for it is reported as wider than the source, like any other. The **server** does not
-carry: an agent definition declares no `mcpServers`, so the rule reaches a tool only where the project's own OpenCode
-config declares that server, which `aidrian mcp sync --opencode` writes. A config key is read as the namespace OpenCode's
+carry: an agent definition declares no `mcpServers`, so the rule reaches a tool only where that server is configured for
+OpenCode, which for a project is what `aidrian mcp sync --opencode` writes. A project declaration is not the only way a
+session reaches one — a user or global config reaches it too, which this command cannot see (below) — so what a missing
+declaration means here is that this project does not declare it, not that the tool is unreachable. A config key is read as the namespace OpenCode's
 registry gives it, so a server configured as `team.docs` is the `team_docs` a rule names. Each role whose source names a
 server this project does not declare is reported with the server named, and the report lists it under `unconfigured`;
 which MCP rule a native entry actually kept is listed under `mcp`, by action with the resource redacted, since the

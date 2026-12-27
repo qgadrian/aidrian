@@ -13,7 +13,7 @@ import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
   DISCOVERY_FOLDERS, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
-  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction,
+  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -182,7 +182,7 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
     assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
     assert.throws(() => toolList(['Read', tool]), expected, `${tool} beside a plain tool`);
     assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }), expected, `${tool} in disallowedTools`);
-    const named = shownValue(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const named = shownRule(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     assert.throws(() => mcpAction(tool), new RegExp(`^Error: ${named}:`, 'u'), `${tool} is named in its own refusal`);
   }
   assert.ok(HOST_ACTIONS.includes('external_directory'));
@@ -250,6 +250,72 @@ test('two config keys declaring one namespace refuse the rule rather than passin
     ['team_docs_read:*']);
   // A plain set of namespaces still reads as one key each, so every caller need not build a map.
   assert.deepEqual(permissionsFor({ tools: ['mcp__team_docs__read'], mcpServers: new Set(['team_docs']) }).warnings, []);
+});
+
+// R1-1, third round: one rule is written per action, so two grants that share an action share a record, and a check
+// reading that one record reads only one of their servers. Every claimant of the action is weighed instead — every
+// grant that produced it and every declared namespace it could be a tool of — so the verdict cannot depend on the order
+// the source listed the grants in, which is the tell that a check is reading a collapsed record.
+test('every claimant of a shared action is weighed, whichever order the source granted them in', () => {
+  // `team` configured once, `team_docs` under two keys: whichever grant the dedup keeps, the two keys are found.
+  const declared = new Map([['team', ['team']], ['team_docs', ['team.docs', 'team docs']]]);
+  const both = ['mcp__team_docs__read', 'mcp__team__docs_read'];
+  const reasons = new Set();
+  for (const tools of [both, [...both].reverse()]) {
+    assert.throws(() => permissionsFor({ tools: ['Read', ...tools], mcpServers: declared }), (error) => {
+      assert.match(error.message, /this project declares the MCP server "?team_docs"? under 2 config keys \("?team\.docs"?, "team docs"\)/u, tools.join(', '));
+      reasons.add(error.message);
+      return true;
+    }, tools.join(', '));
+    // Each grant alone is refused too, by whichever claimant the sorted walk reaches first: the pair is not what makes
+    // the action ambiguous, and what the pair hid was the duplicate-key claimant above.
+    for (const tool of tools) {
+      assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: declared }),
+        /under 2 config keys|names a tool of "?team"? as well/u, tool);
+    }
+  }
+  // The refusal itself reads the same in either order: the grants of one action are kept in source order and the first
+  // names the rule, so not even the wording of a refused role depends on how its source listed the pair.
+  assert.equal(reasons.size, 1, [...reasons].join(' | '));
+  assert.match([...reasons][0], /^mcp__team__docs_read, mcp__team_docs__read:/u);
+  // With every claimant declared once, both orders carry the one rule they share, and neither warns.
+  const once = new Map([['team', ['team']], ['team_docs', ['team_docs']]]);
+  for (const tools of [both, [...both].reverse()]) {
+    const { permissions, warnings } = permissionsFor({ tools: ['Read', ...tools], mcpServers: once });
+    assert.deepEqual(asked(permissions), ['read:*', 'team_docs_read:*'], tools.join(', '));
+    assert.deepEqual(warnings, [], tools.join(', '));
+  }
+  // And one grant of the pair alone, with the other claimant declared, is refused in either order.
+  for (const tool of both) {
+    assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: once }),
+      /which names a tool of "?team(_docs)?"? as well, an MCP server this project declares/u, tool);
+  }
+});
+
+// R3-9: a refusal names the rule it refuses, and a refused rule is where a name can hold anything. The parenthesised
+// value is redacted at the one place every output reads its refusals from, so `aidrian agents`, the exporter and the
+// comparison all print the name without it.
+test('a refused rule is named without its parenthesised value', () => {
+  const scoped = 'mcp__files__read(/private/customer/*)';
+  assert.equal(shownRule(scoped), '"mcp__files__read(...)"');
+  for (const where of [{ tools: ['Read', scoped] }, { tools: ['Read'], disallowedTools: [scoped] }]) {
+    assert.throws(() => permissionsFor(where), (error) => {
+      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses/u);
+      assert.doesNotMatch(error.message, /private|customer/u, 'the scope is not printed');
+      return true;
+    }, JSON.stringify(where));
+  }
+  // Every bracket a name could carry a value in, not parentheses alone.
+  for (const tool of ['mcp__files__read[/private/customer]', 'mcp__files__read{/private}', 'mcp__files__read /private']) {
+    assert.throws(() => mcpAction(tool), (error) => {
+      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)"/u, tool);
+      assert.doesNotMatch(error.message, /private|customer/u, tool);
+      return true;
+    }, tool);
+  }
+  // A host-visible name, and a glob, carry no value and print as they are.
+  assert.equal(shownRule('mcp__supabase__execute_sql'), 'mcp__supabase__execute_sql');
+  assert.equal(shownRule('mcp__supabase__*'), '"mcp__supabase__*"');
 });
 
 // R2-7: two granted tools share one rule, and the rule is deduplicated by action. The servers must not be: taking them

@@ -365,7 +365,7 @@ A role that only loses tools **is** written, and the loss is named both in the o
 so a session that dispatches it is told by the role itself. An MCP tool a source grants **does** carry: it becomes the
 `ask` rule for that one tool, under the action OpenCode asks that tool by, `<server>_<tool>` with the resource `*`, so
 it is not among the tools the role is told it lost. What does not carry is the **server**: an agent definition declares
-no `mcpServers` of its own, so the rule reaches a tool only in a project whose own OpenCode config declares that server,
+no `mcpServers` of its own, so the rule reaches a tool only where that server is configured for OpenCode,
 and a role whose source names a server this project does not declare says so, naming the server and
 `aidrian mcp sync --opencode`. A server is matched by the namespace OpenCode gives it, so one configured as `team.docs`
 is the `team_docs` a rule names. A project that declares the server gets no warning for that tool at all. A rule this

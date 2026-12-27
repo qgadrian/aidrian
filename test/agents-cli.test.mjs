@@ -222,6 +222,21 @@ test('an MCP tool carries as the rule OpenCode asks it by, and names a server th
   assert.equal((await run('sync', '--opencode', '--check')).status, 0);
 });
 
+// R3-9: the sync prints a role's refusal, so a parenthesised scope in a refused rule would reach its output too. The
+// redaction is in the mapping both readers share, so this names the rule without the value.
+test('a refused MCP rule reaches the output without its parenthesised value', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('scoped-mcp', { extra: ['tools: [Read, "mcp__files__read(/private/customer/*)"]'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /scoped-mcp: refused: "mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private|customer/);
+  assert.throws(() => get(target('scoped-mcp')), { code: 'ENOENT' });
+  const preview = await run('preview');
+  assert.match(preview.stdout, /mcp__files__read\(\.\.\.\)/);
+  assert.doesNotMatch(preview.stdout + preview.stderr, /private|customer/);
+});
+
 test('an MCP rule this mapping cannot carry exactly refuses that role by name', async (t) => {
   const { get, run, source } = fixture(t);
   source('globbed', { extra: ['tools: Read, mcp__supabase__*'] });

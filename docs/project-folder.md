@@ -1085,6 +1085,11 @@ new wording not found in the block, or found more than once; and a doc that is n
 In an independent stack, a readable decision directly below or above that does not chain to this marker is no refusal.
 
 The [`decisions-set` rule](hooks.md#bash-rules) denies both commands to a subagent: the main session runs them on the Human's word.
+That denial is a Bash hook, not a command-level identity check. On OpenCode with session guards off,
+neither command refuses a subagent for being a subagent. The CLI's main-checkout check still applies,
+but cannot establish who answered a decision. A subagent must return the decision to the main session;
+the absence of a refusal is no authority to settle it. Neither the command nor the hook verifies the
+Human's answer when a main session runs it.
 The [`decision-review`](../plugins/aidrian/skills/decision-review/SKILL.md) skill goes through the unconfirmed decisions with the Human, in a batch.
 
 Markers count toward the [knowledge budgets](config.md#knowledge-budgets), as any line of a doc does.

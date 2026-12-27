@@ -158,6 +158,55 @@ function rows(stderr) {
   return found;
 }
 
+test('sampled machine load retains an earlier maximum without changing passing or failing status', t => {
+  const where = folder(t);
+  const preload = `
+    import assert from 'node:assert/strict';
+    import os from 'node:os';
+    import { syncBuiltinESMExports } from 'node:module';
+    let load = 1;
+    os.platform = () => 'linux';
+    os.loadavg = () => [load, 0, 0];
+    os.availableParallelism = () => 4;
+    globalThis.setInterval = (sample, ms) => {
+      assert.equal(ms, 1000);
+      process.nextTick(() => {
+        load = 9; sample();
+        load = 2; sample();
+        load = 0;
+      });
+      return { unref() {} };
+    };
+    syncBuiltinESMExports();
+  `;
+  for (const [file, status, output] of [['quiet.test.mjs', 0, /does nothing/u], ['fails.test.mjs', 1, /a failure/u]]) {
+    // process-proof: sampled load must reach the final output while a real child's pass or failure stays unchanged.
+    const ran = runTests(where, [file], ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+    assert.equal(ran.status, status, ran.stdout + ran.stderr);
+    assert.match(ran.stdout, output);
+    assert.match(ran.stderr, /Machine load: max observed 1-minute average 9\.00; available parallelism 4\. Context, not a failure diagnosis\.\n\nRun summary:/u);
+    assert.match(ran.stderr, new RegExp(`Result: exit ${status},`));
+    assert.deepEqual(readdirSync(where.temp), []);
+  }
+});
+
+test('Windows labels the load average unavailable while retaining available parallelism', t => {
+  const preload = `
+    import os from 'node:os';
+    import { syncBuiltinESMExports } from 'node:module';
+    os.platform = () => 'win32';
+    os.loadavg = () => [0, 0, 0];
+    os.availableParallelism = () => 4;
+    syncBuiltinESMExports();
+  `;
+  // process-proof: the saved diagnostic must distinguish Windows placeholders in a real runner's final output.
+  const ran = runTests(folder(t), ['quiet.test.mjs'], ['--import', `data:text/javascript,${encodeURIComponent(preload)}`]);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /Machine load: 1-minute average unavailable on Windows; available parallelism 4\./u);
+  assert.doesNotMatch(ran.stderr, /max observed 1-minute average/u);
+  assert.match(ran.stderr, /Result: exit 0,/u);
+});
+
 test('the run prints each test file with its git calls and other child processes, and the totals', (t) => {
   const where = folder(t);
   const run = runTests(where, ['busy.test.mjs', 'quiet.test.mjs']);

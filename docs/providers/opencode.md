@@ -3477,6 +3477,38 @@ It needs the `execute.after` hook, which the installed routes register. A reword
 longer says `cannot ask the user questions` would leave the original in place, so `test/opencode-bridge.test.mjs`
 pins this version's text. The replacement is unit-tested on the bridge's callback; no live run produced it.
 
+**An answered question carries no answerer.** The `question` tool asks through a session form, and
+[any client with the server's password may reply to it](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)
+(`POST /api/session/{sessionID}/form/{formID}/reply`), while neither the tool's result nor the
+[`form.replied` event](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/schema/src/form.ts) names who replied.
+The background service keeps that password in a file the session's own shell may read, so a session can answer its own
+question. Who answered is an input this host does not supply: it is absent from the record, not merely hard to read, and
+nothing the harness adds can supply it. The [attended approval of a resumed role](#export-project-roles) drove a real
+2.6.7 form with the probe's own keystrokes and establishes the asking role, the session and which option was chosen, and
+nothing about the answerer. So this adapter declares no `humanAnswer`: no answer given here counts as the Human's own,
+whether the role was resumed or freshly dispatched, and whether or not anyone attends. A shared rule that needs the
+Human's own answer, such as the [round limit delegation rule](../hooks.md#bash-rules) or the product feedback answer
+rule, therefore has nothing to read here and leaves its command to the Human's own shell; in the default install, where
+no tool guard runs, those rules reach no call at all. Settling it needs an answerer identity on the host's reply.
+Neither dialog names its asker either: the form renders only its title, `Questions`, and the host's own held-step notice
+names the **root's** session ID for both the permission and the question, never the asking child's, so a step that must
+identify its asker says so in the question text.
+
+**The host advises the substitution the harness forbids.** In 2.6.7 the `agent` parameter of the `subagent` tool tells
+the model that a name which is not one of the available subagents "most likely" means a model, and to pick a suitable
+agent and pass the name through `model` instead. The harness's rule is the opposite: a missing agent goes in `blockers`
+and is never replaced with a generic one. This is a conflict of guidance, not a missing input, and nothing mechanical
+settles it. No gate judges which agent a dispatch names — the plugin's `Agent` gate sets models and moves a background
+dispatch to the foreground, and decides nothing else — and the default install here routes no tool guard at all, so the
+rule holds only because the plugin's text outranks the host's parameter advice in the model's reading. What carries it is
+the `knowledge` skill every agent preloads, whose line `test/opencode-role-refusal.test.mjs` holds and
+`scripts/opencode-planning-proof.mjs` checked arrives in an OpenCode session verbatim, and, for an agent whose body names
+another plugin agent, the `NO_SUBSTITUTE` line of its generated prompt
+([named agents in the body](../agent-sources.md#named-agents-in-the-body)). What the host itself refuses is only the name
+it does not know: a dispatch of a packaged id the install lacks comes back `Unknown agent: <id>`, starts no child and
+stands no other agent in ([the refusal trial](#details-and-verification)). Whether a model keeps the rule in front of
+that advice is shown nowhere; the probes ask for the refused thing on purpose.
+
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
 | Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the bodies the catalog delivers for the merge skills describe no merge. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |

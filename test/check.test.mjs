@@ -314,7 +314,7 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder it lives in, and 1 is refused by the translation\./u);
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
-  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag\./u);
+  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows\./u);
   assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
 
   const synced = await run(['agents', 'sync', '--opencode'], dir);

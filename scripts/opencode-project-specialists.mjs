@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { sources, specialist } from './opencode-specialist-source.mjs';
 
 export function projectSpecialists(project, ids, warn) {
@@ -10,7 +10,11 @@ export function projectSpecialists(project, ids, warn) {
     if (warnings.length) warn(`${id}: ${warnings.join('; ')}`);
     return [id, definition];
   }));
+  // Both caveats, as `aidrian agents` prints them: whoever exports definitions by hand and pastes them into a config is
+  // exactly the reader who needs to know that an `ask` can be answered by a saved approval or an auto-approve flag
+  // rather than by them. The guide said this reader already got both lines; only the first was printed.
   warn(PERMISSION_CAVEAT);
+  warn(ATTENDED_CAVEAT);
   return { agents };
 }
 

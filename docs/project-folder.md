@@ -309,23 +309,34 @@ mean — a writing run before it touches the first file, the other three after t
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
 Review the permissions these definitions carry: an agent's ask rules can override global denials.
-Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag.
+Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows.
 A shell rule is not sandboxed on OpenCode.
 ```
 
-**The leading `*`/`*` deny is the control; `ask` is not.** Every granted action is written as `ask` and never `allow`,
-and the deny that stands before them is the only terminal effect this host has: an agent ruleset's `deny` short-circuits
-ahead of every other layer, so a tool no rule below it asks for is refused outright and nothing downstream lifts that.
-An `ask` is weaker than it reads. Before it reaches a person it is exposed, in order, to the config and managed policy
-layer, to the project's **saved approvals** — the "Always allow" answer, merged as an `allow` for that action — to the
-`permission.evaluate` plugin hook, and to the auto-approval ruleset that `--auto`, `--yolo` and
-`--dangerously-skip-permissions` all set; a saved allow upgrades an `ask` and cannot touch a `deny`. So an `ask` prompts
-only where a person attends, no saved approval covers that action, and no auto-approve flag is in use. Where none of
-those applies, an unattended dispatch fails with `permission.rejected` and `non-interactive run cannot ask`, which is
-measured in [Project specialists](providers/opencode.md#project-specialists) — the common case, not the rule. Dispatch a
-registered role from an attended session, and treat a saved approval as the durable grant it is.
+**The table is a floor, not a sandbox.** Every granted action is written as `ask` and never `allow`, behind a `*`/`*`
+deny — and neither half bounds the session that dispatches the role:
+
+- **A deny is terminal only as the last match, after agent and session rules are combined.** OpenCode appends a
+  session's own permissions to the agent rules before it looks for a deny, then takes the last matching rule. A session
+  rule appended after the catch-all deny therefore wins, and a child session can inherit its parent's permissions, so a
+  role dispatched from a session carrying an overlapping `allow` acts under that allowance whatever this table says.
+- **An `ask` is no gate.** Before it reaches a person it is exposed, in order, to the config and managed policy layer,
+  to the project's **saved approvals** — the "Always allow" answer, merged as an `allow` for that action — to the
+  `permission.evaluate` plugin hook, and to the auto-approval ruleset that `--auto`, `--yolo` and
+  `--dangerously-skip-permissions` all set. A saved allow upgrades an `ask` and cannot touch a `deny`.
+- **Those are possible outcomes, subject to policy.** Managed `tool.use` policy can refuse a generated `ask` outright;
+  `experimental.tool.auto` policy can require a fresh human answer even where an approval exists or `--auto` is set; and
+  a matching `experimental.permission.save` denial suppresses saved approvals and removes the "Always allow" choice, for
+  an MCP tool as for any other. So an approval or a flag is what **may** answer an `ask`, never what must.
+
+Where no session rule, approval, hook or flag applies, an unattended dispatch fails with `permission.rejected` and
+`non-interactive run cannot ask`, which is measured in
+[Project specialists](providers/opencode.md#project-specialists) — the common case, not the rule. Dispatch a registered
+role from a session whose own permissions you know, and treat a saved approval as the durable grant it is.
 Those `ask` rules can also turn a global denial the project configured into a prompt rather than a refusal, which is
-why every mode says so; they never turn one into an allowance, since no rule the translation writes is an `allow`.
+why every mode says so. That is a statement about the rule, not about where the call ends up: no rule the translation
+writes is an `allow`, and the call can still resolve to an allowance — through a session rule, a saved approval, the
+`permission.evaluate` hook or an auto-approve flag — so read the two questions apart.
 The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
 
 Run it anywhere in the Git checkout or worktree; it writes only inside that checkout, under a lock in its git folder.

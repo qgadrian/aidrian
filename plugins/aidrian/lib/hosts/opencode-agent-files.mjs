@@ -254,19 +254,32 @@ export function declaredSkills(skills, id, resolve) {
 // over, which the role's own prompt then names to it.
 //
 // **Deny first, and never `allow`.** `deniedFirstAsks` holds it, and a test asserts it of every table this function
-// returns. What it rests on is the **leading deny**, which is the only terminal effect this host has: an agent
-// ruleset's `deny` short-circuits ahead of every other layer, so a tool no rule below it asks for is refused outright
-// and nothing downstream can lift that.
+// returns. What it rests on, stated at the precision the host's own evaluator supports, read from the installed
+// OpenCode 2.6.7:
 //
-// An `ask` is **not** such a gate, and no claim here may read as one. Read from the installed OpenCode 2.6.7's
-// evaluator: an `ask` the agent ruleset returns is then exposed, in order, to the config and managed policy layer, to
-// the project's **saved approvals** (an "Always allow" answer, merged as `{action, resource, effect: "allow"}`), to the
-// `permission.evaluate` plugin hook, and to the non-interactive auto-approval ruleset that `--auto`, `--yolo` and
-// `--dangerously-skip-permissions` all set. The merge returns a base rule whose effect is not `ask` unchanged, so a
-// saved allow **upgrades an `ask` and cannot touch a `deny`**. An `ask` therefore prompts only where a person attends,
-// no saved project approval covers that action, and no auto-approve flag is in use.
-// An `allow` effect here, or a `*`/`*` deny no longer first, would remove the one terminal leg in silence, so it fails
-// a test instead.
+//   - **The effective matching deny is terminal, after agent and session rules have been combined.** OpenCode appends
+//     a session's own permissions to the agent rules before it looks for a deny, and then takes the last matching rule.
+//     So the `*`/`*` deny this table leads with refuses every action no rule below it asks for -- but only while it is
+//     still the last rule matching that action. A session rule appended after it wins by that last match, and a child
+//     session can inherit its parent's permissions, so an operator dispatching a role from a session that carries an
+//     overlapping `allow` gets that allowance, catch-all deny and all. This table is not a sandbox and cannot be one:
+//     it is the floor a role starts from, not a bound on the session that dispatches it.
+//   - **An `ask` is no gate.** An `ask` the combined ruleset returns is exposed, in order, to the config and managed
+//     policy layer, to the project's **saved approvals** (an "Always allow" answer, merged as
+//     `{action, resource, effect: "allow"}`), to the `permission.evaluate` plugin hook, and to the non-interactive
+//     auto-approval ruleset that `--auto`, `--yolo` and `--dangerously-skip-permissions` all set. The merge returns a
+//     base rule whose effect is not `ask` unchanged, so a saved allow upgrades an `ask` and cannot touch a `deny`.
+//   - **Both of those are outcomes subject to policy, never facts.** Managed `tool.use` policy can refuse a generated
+//     `ask` outright; `experimental.tool.auto` policy can require a fresh human answer even where an approval exists or
+//     `--auto` is set; and a matching `experimental.permission.save` denial suppresses saved approvals and removes the
+//     "Always allow" choice, for an MCP tool as for any other. So a saved or automatic approval is what **may** answer
+//     an `ask`, not what does.
+//
+// One thing that follows, and is easy to state the other way round by accident: an `ask` overriding a global tool-rule
+// denial is not the same question as what the call finally resolves to. The final outcome can be an allowance even
+// though no rule in the generated file carries `allow` (PERMISSION_CAVEAT says the first, and only the first).
+// An `allow` effect here, or a `*`/`*` deny no longer first, would remove the floor in silence, so it fails a test
+// instead.
 //
 // `mcpServers` is the MCP servers the project declares -- a Map of namespace to the config keys that declare it, a plain
 // set of namespaces, or a function returning either (declaredServers). It decides the warning about a server this
@@ -356,14 +369,15 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
 // writes carries the `allow` effect (deniedFirstAsks).
 export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: an agent\'s ask rules can override global denials.';
 
-// What else a reader of those rules must know, each said only where it applies: which effect actually refuses, and that
-// OpenCode does not sandbox the shell a `shell` rule opens.
-// This line said that every rule being `ask` means a run no person attends cannot answer one and the dispatch fails
-// there. That is false on this host and is corrected rather than softened (permissionsFor): the leading `*`/`*` deny is
-// what refuses, and an `ask` reaches a saved project approval or an auto-approve flag before it reaches a person. The
-// measured `permission.rejected` and `non-interactive run cannot ask` is what an unattended dispatch gets where neither
-// of those applies, which is the common case and not the rule.
-export const ATTENDED_CAVEAT = 'Only the leading deny refuses outright: an ask prompts a person who attends, and is answered without one by a saved project approval or an auto-approve flag.';
+// What else a reader of those rules must know, each said only where it applies: which effect actually refuses, under
+// what condition, and that OpenCode does not sandbox the shell a `shell` rule opens.
+// This line has been wrong twice, in opposite directions, and the wording is held by a test for that reason. It first
+// said that every rule being `ask` means a run no person attends cannot answer one and the dispatch fails there, which
+// a saved approval or an auto-approve flag refutes. Its replacement said the leading deny is terminal, which session
+// rules refute: OpenCode appends a session's own permissions to the agent rules **before** it looks for a deny, and
+// then takes the last matching rule, so a deny is terminal only while it is still that last match. Both the condition
+// and the subject-to-policy half are in the line now (permissionsFor).
+export const ATTENDED_CAVEAT = 'Only a deny that is still the last match once session rules are combined refuses; an ask may be answered by a saved approval or an auto-approve flag, as policy allows.';
 export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
 
 // What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it

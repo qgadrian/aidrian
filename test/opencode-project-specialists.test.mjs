@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PREFIX } from '../scripts/build.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
 import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
-const review = PERMISSION_CAVEAT;
+const review = [PERMISSION_CAVEAT, ATTENDED_CAVEAT].join('\n');
 
 const releases = ['2.6.4', '2.6.6', '2.12.34'];
 const invalidVersions = ['2.06.4', '2.6', '2.6.6-beta', '1.9.9', '3.0.0'];
@@ -201,7 +201,9 @@ test('rejects linked directories and files even when their targets are valid', t
 test('exclusions also close shell and delegation; unsupported tools are reported', t => {
   const { agents, warnings } = setup(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]').run('local');
   assert.match(warnings, /not mapped: Unknown/);
-  assert.ok(warnings.endsWith(review));
+  assert.ok(warnings.endsWith(review), warnings);
+  // R5-13: whoever exports by hand needs the approval caveat too, not the permission line alone.
+  assert.match(warnings, /an ask may be answered by a saved approval or an auto-approve flag, as policy allows\.$/u);
   assert.deepEqual(Object.keys(agents), ['local']);
   assert.equal(agents.local.mode, 'subagent');
   assert.match(agents.local.system, /sample:guide.*\n\nKeep this\.\n---\nAnd this\.$/);

@@ -115,14 +115,14 @@ test('github.reviewLoop: "auto" by default, so the review loop starts after pr-w
 });
 
 test('github.autoMerge: the team ceiling is off by default, with no strategy and no cleanup', () => {
-  assert.deepEqual(DEFAULTS.github.autoMerge, { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unreviewedPaths: [], fromProjects: [] });
+  assert.deepEqual(DEFAULTS.github.autoMerge, { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unattendedGrant: { until: null }, unreviewedPaths: [], fromProjects: [] });
   assert.deepEqual(resolveAutoMerge(DEFAULTS.github, 'off'), { effective: false, reason: 'team' });
 });
 
 test('github.autoMerge: strategy is null, "squash", "merge", or "rebase"; a team sets any key of the group', (t) => {
   for (const strategy of [null, 'squash', 'merge', 'rebase']) {
     const { config, errors } = loadConfig(project(t, { version: 1, github: { autoMerge: { allow: true, strategy } } }));
-    assert.deepEqual([errors, config.github.autoMerge], [[], { allow: true, default: 'off', strategy, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unreviewedPaths: [], fromProjects: [] }]);
+    assert.deepEqual([errors, config.github.autoMerge], [[], { allow: true, default: 'off', strategy, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unattendedGrant: { until: null }, unreviewedPaths: [], fromProjects: [] }]);
   }
   const bad = loadConfig(project(t, { version: 1, github: { autoMerge: { strategy: 'fast-forward', deleteBranch: 'yes', when: 'green', includeGuardedPaths: 'yes', includePolicyFiles: 1, fromProjects: ['acme', 'acme/../x'] } } }));
   assert.deepEqual(bad.errors, [
@@ -828,6 +828,13 @@ const errorCases = [
   ['extra rounds mode outside its list', { version: 1, github: { extraRounds: 'always' } }, /"github\.extraRounds" must be "off", "ask", or "auto"$/],
   ['a negative extra rounds ceiling', { version: 1, github: { maxExtraRounds: -1 } }, /"github\.maxExtraRounds" must be a whole number, 0 or more$/],
   ['a fractional extra rounds ceiling', { version: 1, github: { maxExtraRounds: 1.5 } }, /"github\.maxExtraRounds" must be a whole number, 0 or more$/],
+  // The committed half of merge consent takes one field, and only a real calendar day: a value that is no day keeps the
+  // default, null, which every reader takes as no grant, and a field the key does not take leaves the key unread.
+  ['a grant day that is no day', { version: 1, github: { autoMerge: { unattendedGrant: { until: '2027-02-30' } } } }, /"github\.autoMerge\.unattendedGrant\.until" must be a date as "YYYY-MM-DD", such as "2027-03-01", or null$/],
+  ['a grant day with a time on it', { version: 1, github: { autoMerge: { unattendedGrant: { until: '2027-03-01T00:00:00Z' } } } }, /"github\.autoMerge\.unattendedGrant\.until" must be a date as "YYYY-MM-DD"/u],
+  ['a grant day that is a number', { version: 1, github: { autoMerge: { unattendedGrant: { until: 20270301 } } } }, /"github\.autoMerge\.unattendedGrant\.until" must be a date as "YYYY-MM-DD"/u],
+  ['a grant that is not an object', { version: 1, github: { autoMerge: { unattendedGrant: '2027-03-01' } } }, /"github\.autoMerge\.unattendedGrant" must be an object$/],
+  ['an issuer on the grant, which it does not take', { version: 1, github: { autoMerge: { unattendedGrant: { issuer: 'someone' } } } }, /: unknown key "github\.autoMerge\.unattendedGrant\.issuer"$/],
   ['string for a boolean', { version: 1, git: { mainCheckout: { guard: 'no' } } }, /"git\.mainCheckout\.guard" must be true or false$/],
   ['empty string', { version: 1, git: { defaultBranch: ' ' } }, /"git\.defaultBranch" must be a non-empty string$/],
   ['handoff mode outside its list', { version: 1, session: { handoff: { mode: 'always' } } }, /"session\.handoff\.mode" must be "off", "ask", or "auto"$/],

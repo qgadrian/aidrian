@@ -2190,6 +2190,30 @@ time, and no expiry, so nothing tells a switch the Human wrote from one a sessio
 lapse. On OpenCode the guard over it blocks nothing ([OpenCode](providers/opencode.md#limits)). Deleting the file is a
 withdrawal that holds; the file's presence is not proof of the Human's consent, and no check here reads it as proof.
 
+**The team's committed half.** `github.autoMerge.unattendedGrant.until` is a day the team commits in
+`.aidrian/config.json` ([the key](config.md#keys)), read from the forge on the repository's default branch and on the
+pull request's base, both, and never from the working copy. `aidrian pr auto-merge --check --json` reports it as
+`unattendedGrant`, in one of four states: `granted`, `none`, `lapsed`, or `unreadable`. **In this release it is
+reported and nothing requires it**; a release after this one makes a merge no Human asks for need it in addition to the
+machine's switch, which keeps exactly the scope above and gains nothing from it. `aidrian check` and
+`aidrian project preflight` report nothing about it, and not because it does not matter there: neither makes a forge
+call, so neither can read what the two branches commit, and a state read off the working copy would come from the one
+place that establishes nothing, under a name a reader takes for the committed one.
+
+The grant is a committed value, read from the forge on the default branch and on the pull request's base, so the
+harness's own merge route will not place it. `.aidrian/config.json` is a policy file the `paths` check refuses, and
+`github.autoMerge.includeGuardedPaths` does not lift that refusal. Where a team commits `includePolicyFiles` with it -
+four committed values across those two branches, read from the forge's copies and never from the head, so the pull
+request that sets a key is still judged under the old policy - the `paths` check does let the file through, and what
+holds the grant there is that `github.autoMerge.unattendedGrant.until` is a [ceiling key](config.md#ceiling-keys): a
+head that changes it from the base waits for the Human, with that lift on or off. What all of that constrains is this
+merge route. It constrains no push: the user's `gh` token stays readable to a confined session, and a script or `curl`
+with it can merge through the API or push another branch outside every hook, an accepted residual only the forge
+closes, of which only branch protection with a required review from a second account is proof. The harness reads branch
+protection in one place, on the project-run start path, and a team may waive it. So the grant is a review boundary on a
+base branch the forge holds behind a required pull request, and on a base the forge holds behind nothing it is worth
+exactly what every other check of this gate is worth there.
+
 Such a session merges only one way: `gh pr merge https://<host>/<owner>/<name>/pull/<n> --squash --match-head-commit <the 40-character head>`,
 with the team's `github.autoMerge.strategy` as its flag (`--squash` here), since gh refuses a merge with none when it
 cannot ask, or the same with an `-R` that names the host, as `aidrian pr auto-merge` prints it. The guard reads the

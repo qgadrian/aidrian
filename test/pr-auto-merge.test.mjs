@@ -28,6 +28,15 @@ const URL7 = 'https://github.com/acme/notes/pull/7';
 const CHECKS = { requiredChecks: ['e2e'], conditionalChecks: ['docs'], ignoreCancelledChecks: ['preview'] };
 const STATE = { dir: '../state' };
 const configText = (autoMerge, lists = CHECKS, state = STATE) => JSON.stringify({ version: 1, state, github: { ...lists, autoMerge } });
+// The reported state of the team's committed half of merge consent (lib/merge-consent.mjs) for a project that commits
+// none, which is every fixture here but the ceiling-key cases: the gate reads it from the two branches it read already
+// and reports it whether it is on or off, so every whole-answer case below carries it.
+const noGrant = (...branches) => ({
+  unattendedGrant: {
+    state: 'none', until: null, branches, failedRead: null,
+    why: `github.autoMerge.unattendedGrant is not committed on acme/notes ${branches.join(' and ')}; that is not a withdrawal, which is the machine file's word.`,
+  },
+});
 
 // A temporary git repository (never a real one, and no GIT_DIR) whose working copy commits `working` as the team's
 // github.autoMerge, with origin at `origin`, and a `.aidrian.local.json` that sets the machine's switch to `local`.
@@ -191,7 +200,7 @@ test('both layers on, the Human\'s own pull request, and a finished review on it
   assert.equal(result.code, 0);
   assert.deepEqual(json(result), {
     effective: true, reason: null, why: null, allow: true, local: 'on', strategy: 'squash', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main',
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', ...noGrant('main'),
   });
   assert.deepEqual(result.calls, [
     ['change', '7', VIEW_FIELDS],
@@ -272,7 +281,7 @@ test('aidrian pr auto-merge: a gate that allows a merge nothing ran exits 4, nam
   assert.equal(asJson.code, 4);
   assert.deepEqual(json(asJson), {
     effective: true, reason: null, why: null, allow: true, local: 'on', strategy: 'squash', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', merge: 'none', command: MERGE_7,
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', ...noGrant('main'), merge: 'none', command: MERGE_7,
   });
   const ghe = runCommand(t, r, ['7'], OPEN, { view: { url: 'https://ghe.acme.io/acme/notes/pull/7' } });
   assert.match(ghe.out[0], /`aidrian pr checks 7 -R ghe\.acme\.io\/acme\/notes` exits 0, then runs `gh pr merge 7 --repo ghe\.acme\.io\/acme\/notes --squash /u, 'each command names the host');
@@ -413,7 +422,7 @@ test('the team keys come from the base on GitHub, never the working copy: a bran
   assert.equal(result.code, 1);
   assert.deepEqual(json(result), {
     effective: false, reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', allow: false, local: 'on', strategy: 'rebase', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', others: [], othersComplete: false,
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'main', ...noGrant('main'), others: [], othersComplete: false,
   });
   assert.deepEqual(result.calls[0], ['change', null, VIEW_FIELDS], 'no argument: the current branch');
   assert.deepEqual(userCalls(result.calls), [], 'team off: no gh api user call');
@@ -1095,6 +1104,7 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
     ['github.reviewer', { github: { reviewer: 'someone-else[bot]' } }],
     ['github.unattendedWaiver.allow', { github: { unattendedWaiver: { allow: true } } }],
     ['review.unattendedSignoff.allow', { review: { unattendedSignoff: { allow: true } } }],
+    ['github.autoMerge.unattendedGrant.until', { github: { autoMerge: { ...policies, unattendedGrant: { until: '2027-03-01' } } } }],
   ]) {
     assert.equal(held(ceiling(more)), `its config at head abcdef1 changes ${key} from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself`, JSON.stringify(more));
   }
@@ -1103,6 +1113,21 @@ test('includeGuardedPaths true on the default branch and the base lets a guarded
   assert.equal(held(ceiling({ solo: true, github: { requiredChecks: [] } })), 'its config at head abcdef1 changes github.requiredChecks from acme/notes main, and solo from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself', 'each change names its branch');
   const soloMain = ceiling({ solo: true });
   const unchanged = configText(policies);
+  // The committed half of merge consent is a ceiling key like the rest, and this is the configuration where it has to
+  // be one: with both lifts committed on both branches the paths check lets `.aidrian/config.json` through, so nothing
+  // else here would keep an unattended session from placing or extending its own grant through this merge route
+  // (docs/config.md#ceiling-keys). Adding, raising, lowering and removing it each wait for the Human; keeping the
+  // base's day does not. Run through the whole command first, so the refusal is an observation of the gate's answer.
+  const grant = (until) => ceiling({ github: { autoMerge: { ...policies, unattendedGrant: { until } } } });
+  const grantLine = 'its config at head abcdef1 changes github.autoMerge.unattendedGrant.until from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself';
+  const placed = run(t, r, ['7'], headed(grant('2027-03-01')));
+  assert.deepEqual([placed.code, placed.out[0]], [1, `auto-merge off for #7: ${grantLine}`], 'a head that places a grant the base does not commit');
+  const dated = grant('2027-03-01');
+  assert.equal(held(grant('2029-01-01'), dated, dated), grantLine, 'a head that raises the day a committed grant lapses on');
+  assert.equal(held(grant('2026-01-01'), dated, dated), grantLine, 'a head that lowers it');
+  assert.equal(held(unchanged, dated, dated), grantLine, 'a head that removes the key the base commits');
+  assert.equal(held(dated, dated, dated), null, 'a head that keeps the base\'s day changes nothing');
+  assert.equal(held(dated, unchanged, dated), null, 'the default branch commits no grant, the base does: the base is what the merge writes');
   const withVisual = (text) => JSON.stringify({ ...JSON.parse(text), review: { visual: { platform: 'web', targets: [{ files: ['src/**'], routes: ['/'] }], viewports: [390] } } });
   // Raising the base to the default branch's value is a change from the base: a reader needs both branches to allow a key.
   assert.equal(held(soloMain, soloMain, unchanged), 'its config at head abcdef1 changes solo from acme/notes feat/stack, which includePolicyFiles never lets a pull request change by itself', 'the base raised to the default branch');
@@ -1485,7 +1510,7 @@ test('the default branch must allow it too: a feature base that allows it under 
   assert.equal(result.code, 1);
   assert.deepEqual(json(result), {
     effective: false, reason: 'team', why: 'the team does not allow it (github.autoMerge.allow on acme/notes main)', allow: false, local: 'on', strategy: 'rebase', deleteBranch: true, deleteWorktree: false,
-    pr: 7, head: HEAD, repo: 'acme/notes', base: 'feat/stack', others: [], othersComplete: false,
+    pr: 7, head: HEAD, repo: 'acme/notes', base: 'feat/stack', ...noGrant('main', 'feat/stack'), others: [], othersComplete: false,
   });
   assert.ok(contentsReads(result.calls).some((call) => call[2] === '.aidrian/config.json' && call[3] === 'refs/heads/feat/stack'), 'the base is read at its own ref');
   const human = run(t, r, ['7'], { view, files });

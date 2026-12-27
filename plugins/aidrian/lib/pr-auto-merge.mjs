@@ -145,6 +145,7 @@ import { hostGuardReceipt, writesGuardReceipt } from './guard-receipt.mjs';
 import { resolvedPath, shownPath } from './fs.mjs';
 import { knownPrefix, withGitFacts } from './git.mjs';
 import { indexedAlways } from './knowledge.mjs';
+import { grantUntil, mergeConsent } from './merge-consent.mjs';
 import { entryKind, FILE_MODES, noneNeededProblems, planProblem, RELEASE_SCRIPT, startLoadProblem, startUnreadable, treeLookup } from './pr-auto-merge-docs.mjs';
 import { configPathIn, foldPath, isGuardedPath, isPluginRepository, isPolicyPath, isWorkflowPath, knowledgeIn, strictConfigPathIn, mayFollowTeamDefault, PLUGIN_REPOSITORY_PATHS, trailPaths } from './project.mjs';
 import { hostOf, repoFlag } from './remotes.mjs';
@@ -214,6 +215,10 @@ const CEILING_KEYS = Object.freeze([
   ['github.reviewer', (config) => config.github?.reviewer],
   ['github.unattendedWaiver.allow', (config) => config.github?.unattendedWaiver?.allow],
   ['review.unattendedSignoff.allow', (config) => config.review?.unattendedSignoff?.allow],
+  // The team's committed half of merge consent (lib/merge-consent.mjs), registered as the one scalar it holds and never
+  // as the object around it: the comparison below is of each reader's value by `JSON.stringify`, which reads two
+  // objects with the same fields in another key order as changed.
+  ['github.autoMerge.unattendedGrant.until', grantUntil],
 ]);
 
 // What a failed gh call says: its last non-empty line of stderr, else the first line of the error's message.
@@ -472,8 +477,8 @@ export const includesPolicyFiles = (policies) => includesGuardedPaths(policies)
 //     default branch's does (`policies.configFile`), parses with no error, and keeps the default branch's
 //     github.requiredChecks, conditionalChecks, and ignoreCancelledChecks as sets, its state.dir, and each key that sets
 //     how far a session may go without the Human (CEILING_KEYS): solo, autonomy.full.allow, github.reviewer,
-//     github.unattendedWaiver.allow, and review.unattendedSignoff.allow, each as the base holds it, even where the default
-//     branch holds another value.
+//     github.unattendedWaiver.allow, review.unattendedSignoff.allow, and github.autoMerge.unattendedGrant.until, each as
+//     the base holds it, even where the default branch holds another value.
 // The checks row compares only the checkout the gate runs in, which may be the unchanged base, so without this a pull
 // request could drop the checks or move the review record that judge the merge after its own. Read only while the lift
 // counts (includesPolicyFiles) and a changed file in `files` ({ path }, from the top of the repository) is a policy file
@@ -1229,6 +1234,10 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let includePolicy = false;
   let policyFiles = [];
   let policies;
+  // The team's committed half of merge consent, as the two branches this route already read hold it
+  // (lib/merge-consent.mjs). Reported here and nowhere else of this command's: no new forge call, and no surface that
+  // cannot read it prints a state for it.
+  let consent = null;
   try {
     policies = branchPolicies(forge, pr, prefix ?? '');
     ({ main, policy, policyFiles } = policies);
@@ -1237,6 +1246,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
     // No policy file merges from another project, whatever the team lifts: the list that lets it merge is one.
     includePolicy = !from && includesPolicyFiles(policies);
     team = { ...policy.github.autoMerge, allow: refusing.length === 0 };
+    consent = mergeConsent({ repo: pr.repo, base: pr.base, ...policies });
   } catch (error) {
     return fail(error.message);
   }
@@ -1720,7 +1730,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   const keepBranch = keepBranchWhy(forge, pr, view);
   const result = {
     effective, reason, why, allow: team.allow, local, strategy: team.strategy, deleteBranch: team.deleteBranch && !keepBranch,
-    deleteWorktree: team.deleteWorktree, ...(keepBranch ? { keepBranch } : {}), pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
+    deleteWorktree: team.deleteWorktree, ...(keepBranch ? { keepBranch } : {}), pr: pr.number, head: pr.head, repo: pr.repo, base: pr.base, unattendedGrant: consent, ...(waived ? { waived } : {}), ...(trust ? { trust } : {}), ...(trust === 'signoff' ? signoff ?? {} : {}),
     ...(effective && (filed || standIns.length) ? { substitutes: [...standIns, filed].filter(Boolean) } : {}),
     ...(reason === 'review' && route ? { route } : {}),
     ...(others ? { others, othersComplete: false } : {}), ...(lifted.length ? { guardedPathsLetThrough: [...new Set(lifted)] } : {}),

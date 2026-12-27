@@ -63,7 +63,9 @@ export const DEFAULTS = deepFreeze({
     // `fromProjects` names the repositories, as `owner/name` on this repository's host or the hash of one
     // (review/from-projects.mjs projectHash), whose project runs' drivers may
     // merge in this one with no Human, on both branches (review/from-projects.mjs); empty, none may.
-    autoMerge: { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unreviewedPaths: [], fromProjects: [] },
+    // `unattendedGrant.until` is the day the team's committed half of merge consent lapses (lib/merge-consent.mjs), read
+    // from both branches as `allow` is; null, the default, is no grant, and no reader takes an absent one for a present one.
+    autoMerge: { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unattendedGrant: { until: null }, unreviewedPaths: [], fromProjects: [] },
     // The team's ceiling on a recorded judge verdict standing in for the Human's answer to the merge guard's question
     // (lib/review/waiver.mjs). A machine opts in under it from the local file (resolveUnattendedWaiver), or, with the
     // switch unset there, follows the base branch's `solo` (config-local.mjs machineSwitch).

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { agentNameProblem, ALL, MAIN } from './agent-gates.mjs';
 import { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, CONTINUE_ROUTES, HANDOFF_MODES, MAX_PLAN_OBJECTIONS, PR_FIELDS } from './config-schema.mjs';
-import { CLASS_MAX, DECISION_MODES, decisionClasses, isClassName, SAFE_DEFAULTS } from './decisions.mjs';
+import { CLASS_MAX, DECISION_MODES, decisionClasses, isClassName, isDate, SAFE_DEFAULTS } from './decisions.mjs';
 import { loadTable as dispositionTable } from './finding-disposition.mjs';
 import { isObject } from './fs.mjs';
 import { isRegistries, REGISTRY_NAMES } from './project-registries.mjs';
@@ -42,6 +42,9 @@ const hasOnly = (value, keys) => isObject(value) && Object.keys(value).every((ke
 export const TYPES = {
   text: [isText, 'a non-empty string'],
   textOrNull: [(value) => value === null || isText(value), 'a non-empty string or null'],
+  // One calendar day a team commits, read as the start of that day in UTC (lib/merge-consent.mjs). A value that is no
+  // real day is an error and keeps the default, null, which every reader of such a date takes as no date at all.
+  dateOrNull: [(value) => value === null || isDate(value), 'a date as "YYYY-MM-DD", such as "2027-03-01", or null'],
   // One shell command, as `sh -c` runs it (lib/worktree.mjs): no process takes an argument with a NUL in it, which JSON can hold as \u0000.
   commandOrNull: [(value) => value === null || (isText(value) && !value.includes('\0')), 'one shell command with no NUL character, or null'],
   texts: [isTexts, 'a list of non-empty strings'],

@@ -2,7 +2,7 @@
 // overwrites. Every case runs on its own mkdtemp Git checkout, through cliCall in the test's own process.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -505,20 +505,21 @@ test('a frontmatter block that never closes retires nothing, and stops the run w
   assert.doesNotMatch(refused.stdout, /local-reviewer: removed/, refused.stdout);
   assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
 
-  // The same file in a folder the host reads claims no role by its stem: which role it defines is unknown, and an
-  // unknown claim leaves every role's state unknown, so the run stops.
-  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\n\nTheirs.\n');
+  // The same shape in a folder the host reads, carrying a `name` key: which role it claims is unknown, and an unknown
+  // claim leaves every role's state unknown, so the run stops. Without that key it claims its own stem (see
+  // 'a definition the reader cannot read claims its stem').
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: something\n\nTheirs.\n');
   const stopped = await run('sync', '--opencode');
   assert.equal(stopped.status, 1);
-  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed/);
+  assert.match(stopped.stderr, /\.opencode\/mode\/theirs\.md: line 1: its frontmatter block is opened by "---" and never closed, and a `name` key could stand in it/);
   assert.equal(typeof get(target('local-reviewer')), 'string', 'nothing is written or removed while the run is stopped');
 });
 
 // Clearing a tool list is the plainest revocation a source can carry, and both spellings of it must revoke. A bare
 // `tools:` was refused as a value this reader could not establish, which preserves the installed definition, while
 // `tools: ""` reached the verdict that retires it: one spelling kept the shell grant the other took away.
-test('either spelling of an emptied tool list retires the grant it revokes', async (t) => {
-  for (const cleared of ['tools:', 'tools: ""']) {
+test('every spelling of an emptied tool list retires the grant it revokes', async (t) => {
+  for (const cleared of ['tools:', 'tools: ""', 'tools: # cleared', 'tools: null', 'tools: ~', "tools: ''", 'tools: "" # cleared']) {
     const { get, run, source } = fixture(t);
     source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
     assert.equal((await run('sync', '--opencode')).status, 0, cleared);
@@ -1029,8 +1030,6 @@ test('a retirement turns away a path that is no readable definition of its size'
   const [recorded] = registration(cwd).removals;
 
   for (const [what, replace] of [
-    // process-proof: a FIFO is the one replacement whose read blocks, and only a real one shows the open does not.
-    ['a FIFO', () => execFileSync('mkfifo', [file])],
     ['a definition past the cap', () => writeFileSync(file, head + 'x'.repeat(DEFINITION_CAP))],
     ['a directory', () => mkdirSync(file)],
   ]) {
@@ -1039,7 +1038,19 @@ test('a retirement turns away a path that is no readable definition of its size'
     assert.throws(() => remove(cwd, recorded), /file changed during sync/u, what);
     rmSync(file, { force: true, recursive: true });
   }
-  assert.equal(typeof cwd, 'string');
+
+  // A FIFO with no writer is the one replacement a blocking open never returns from, so the call runs in a child this
+  // test can outlive: in this process a read that blocked would hang the suite and the assertion below would never be
+  // reached, which is the shape the case is here to rule out. The kill is far above the milliseconds the call costs.
+  // process-proof: only a process this test can abandon shows that the open does not block.
+  execFileSync('mkfifo', [file]);
+  const probe = `import { remove } from ${JSON.stringify(path.resolve('plugins/aidrian/lib/agents-cli.mjs'))};\n`
+    + `try { remove(${JSON.stringify(cwd)}, ${JSON.stringify(recorded)}); console.log('REMOVED'); }\n`
+    + `catch (error) { console.log(error.message); }\n`;
+  const read = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(read.signal, null, `the read blocked on a FIFO and the child had to be killed: ${read.signal}`);
+  assert.match(read.stdout, /legacy-reviewer\.md: file changed during sync/u, `${read.stdout}${read.stderr}`);
+  rmSync(file, { force: true });
 });
 
 // The other half of the same rule: a write that makes room runs before one that takes it, so no moment of a run that
@@ -1180,6 +1191,94 @@ test('a control character in a path is escaped in every line the command prints'
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
 });
 
+// A definition already there that this reader cannot read stops the whole run **only where a `name` key could stand in
+// it**. The host takes a role's ID from that field when it holds a string and from the path stem otherwise, so a file
+// with no `name` key claims its stem whatever else could not be read, and everything the sync needs of it is
+// framing-free: the stem, the marker on its first line, a byte comparison for drift, a measured size. Stopping every
+// role for such a file was the reason four rounds of scanner bugs were catastrophic rather than merely wrong.
+test('a definition the reader cannot read claims its stem, and stops the run only where a name could stand in it', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  source('local-editor');
+  // Hand-written, unreadable, and carrying no `name`: it claims `local-editor` by its own file name, so that source is
+  // kept rather than registered, and every other role is synced.
+  put('.opencode/mode/local-editor.md', '---\ndescription: "Theirs."\nmodel: [\n---\n\nTheirs.\n');
+  const kept = await run('sync', '--opencode');
+  assert.equal(kept.status, 0, `${kept.stdout}${kept.stderr}`);
+  assert.match(kept.stdout, /local-editor: hand-written; kept, not regenerated: \.opencode\/mode\/local-editor\.md; its frontmatter could not be read \(`model` \(line 3\): a value that does not end on its own line\)/);
+  assert.match(kept.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.throws(() => get(target('local-editor')), { code: 'ENOENT' }, 'the ID it claims is its own, so nothing is written for it');
+
+  // The same file with a `name` key in it: which role it claims is unknown, it could be any of them, and nothing
+  // downstream would catch a second claim on one role, so the run stops and writes nothing.
+  put('.opencode/mode/local-editor.md', '---\ndescription: "Theirs."\nmodel: [\nname: something\n---\n\nTheirs.\n');
+  const stopped = await run('sync', '--opencode');
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /\.opencode\/mode\/local-editor\.md: `model` \(line 3\): a value that does not end on its own line, and a `name` key could stand in it, so which role it defines is unknown/);
+});
+
+// A file that opens a frontmatter block and closes it on the next line **has** a closing fence, so it is a definition
+// with an empty block and not one this reader could not frame. The difference is which refusal it gets, and a refusal
+// of the second kind preserves an installed definition that a file saying nothing has no claim to keep.
+test('a frontmatter block with nothing in it is a closed block, and is refused as such', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, '---\n---\n\nReview.\n');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: no name in its frontmatter/, result.stdout);
+  assert.doesNotMatch(result.stdout, /never closed/u, 'an empty block is framed, so it is read and judged');
+  // Read and judged, so the definition generated from what this source used to say goes with it.
+  assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof cwd, 'string');
+});
+
+// A flow collection that opens on the line **below** the key carries on past the key's span just as one on the key's
+// own line does, and the field at column zero under it is then a line no host reads as a field. Reading only the text
+// after the colon missed it, and the sync granted a role from that field.
+test('a collection that opens below the key carries the field under it, whichever line it opened on', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('settled-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('settled-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model:', '  [', 'tools: Read, Bash', '---', '', 'Review.', '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: `model` \(line 4\): a value that does not end on its own line/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed, 'a reader`s limit retires nothing');
+  // A collection that opens below the key and closes there is a value like any other.
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model:', '  [a, b]', 'tools: Read', '---', '', 'Review.', '',
+  ].join('\n'));
+  const fine = await run('sync', '--opencode');
+  assert.equal(fine.status, 0, `${fine.stdout}${fine.stderr}`);
+  assert.match(fine.stdout, /local-reviewer: wrote/);
+});
+
+// A quoted key in a flow mapping takes its value with no space after the colon, so the value's own opening quote is a
+// quote and its `#` is part of the string. Requiring the space read the quote as punctuation and the hash as a comment,
+// which left the mapping open and stopped every sync in a project carrying one.
+test('a flow mapping whose quoted key is followed straight by its value is a value that ends', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nprompts: {"prompt":"Try #help"}\n---\n\nTheirs.\n');
+  put(`${SOURCE_FOLDER}/local-editor.md`, [
+    '---', 'name: local-editor', 'description: Reviews.', 'prompts: {"prompt":"Try #help", "other":"x"}',
+    'tools: Read', '---', '', 'Review.', '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-editor: wrote \.opencode\/agents\/local-editor\.md/);
+  assert.match(get(target('local-editor')), /"action":"read"/);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /does not end on its own line/u);
+});
+
 // A definition already there whose value does not end on its own line stops the whole run: it carries on to the next
 // line and swallows the `name:` below it, so the role it claims is unknown, and an unknown claim leaves every role's
 // state unknown. The line names the file and the line and ends with what clears it. Framing is the whole of what this
@@ -1188,12 +1287,20 @@ test('a control character in a path is escaped in every line the command prints'
 test('a discovered definition whose value does not end on its own line stops the run, and says what clears it', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
+  // With a `name` key below it, the value carries the key away and which role the file claims is unknown.
   for (const value of ['model: [', 'extra: "unterminated', 'extra: {a: [b', "extra: 'unterminated"]) {
-    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
+    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\nname: something\n---\n\nTheirs.\n`);
     const result = await run('sync', '--opencode');
     assert.equal(result.status, 1, value);
-    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: `\w+` \(line \d\): a value that does not end on its own line, so which role it defines is unknown; put its value on one line, then run again$/mu, value);
+    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: `\w+` \(line \d\): a value that does not end on its own line, and a `name` key could stand in it, so which role it defines is unknown; put its value on one line, then run again$/mu, value);
     assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, value);
+  }
+  // With no `name` key anywhere, the file claims its own stem whatever this reader could not read, and the run goes on.
+  for (const value of ['model: [', 'extra: "unterminated']) {
+    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 0, `${value}: ${result.stdout}${result.stderr}`);
+    assert.equal(typeof get(target('local-reviewer')), 'string', value);
   }
   // A value this reader does not resolve ends where its line ends, so the file claims its own stem and the run goes on.
   for (const value of ['nope: &anchor x', 'extra: !!str hi', 'model: sonnet # fallback: haiku']) {

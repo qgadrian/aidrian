@@ -180,7 +180,12 @@ function roleOf(source, existing, configured) {
     }
     return { ...role, state: 'also-in-config', reason: `also defined in ${configured.get(source.id)}: review which definition should win` };
   }
-  if (existing && !ours) return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}` };
+  if (existing && !ours) {
+    // A definition already there that this reader could not read is kept like any other: its ID is its own stem, since
+    // no `name` key could stand in it (claimedId), and the reason says the reading failed so a person can fix the file.
+    const unread = existing.unread ? `; its frontmatter could not be read (${existing.unread})` : '';
+    return { ...role, state: 'hand-written', reason: `kept, not regenerated: ${existing.file}${unread}` };
+  }
   const built = translate(source);
   if (built.problem) {
     const retire = ours && settles(built) ? { retire: existing.text, currentBytes: existing.sized, currentDigest: existing.digest } : {};
@@ -321,7 +326,7 @@ function discover(root) {
       // compares it byte for byte, so the raw text is the only text that may answer for a concurrent writer.
       const normal = read.text.replaceAll('\r\n', '\n');
       const generated = generatedByUs(normal);
-      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, text: read.text, normal,
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, unread: claim.unread ?? null, text: read.text, normal,
         bytes: read.bytes, digest: read.digest, generated, sized: sizedAt(read, normal, generated) });
     }
   }
@@ -346,11 +351,23 @@ const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, d
 // claims its role here too rather than falling back to the file name.
 function claimedId(text, stem, file) {
   const { fields, problem } = definitionFields(text, { needed: IDENTITY, spans: true });
-  // The span of every key is read, not only the identity ones: a value that does not end on its own line carries on to
-  // the next and swallows the `name:` below it, so a file holding one really does leave its claim unknown. It stops the
-  // whole run, like an ambiguous `name`, so the line ends with what clears it. Whether such a file is YAML the host
-  // loads is the host's own answer: this asks only which role the file claims.
-  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; put its value on one line, then run again` };
+  // A frontmatter this reader cannot read leaves the file's claim unknown **only if the file could carry a `name` at
+  // all**. The host takes a role's ID from that field when it holds a string and from the path stem otherwise, so a
+  // file with no `name` key anywhere claims its stem whatever else this reader could not read, and everything the sync
+  // needs of such a file is framing-free: its ID is the stem, its ownership is the marker on its first frontmatter
+  // line, its drift is a byte comparison against the render, its size is measured, and a permission table this reader
+  // cannot read back already counts as wider (carriedPermissions). So it is read like any other definition.
+  // Where a `name` key could be there, the claim really is unknown: such a file may claim any role, and nothing
+  // downstream would catch it. `linkSync` refuses a second file at one **path**, not a second claim on one **role** --
+  // a file secretly claiming `local-reviewer` leaves `.opencode/agents/local-reviewer.md` free, so the write succeeds
+  // and the project ends with two definitions for one role, with nothing refusing and nothing saying so. That is the
+  // case the whole-run stop is for, and the only one it is for.
+  if (problem) {
+    if (nameKey(text)) {
+      return { problem: `${file}: ${problem}, and a \`name\` key could stand in it, so which role it defines is unknown; put its value on one line, then run again` };
+    }
+    return { id: stem, stem, claimed: null, unread: problem };
+  }
   for (const key of IDENTITY) {
     const value = fields[key];
     if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };
@@ -358,6 +375,13 @@ function claimedId(text, stem, file) {
   }
   return { id: stem, stem, claimed: null };
 }
+
+// Whether a `name` key could stand anywhere in `text`: the question a file this reader could not read is held to,
+// and the one it has to err generously on. A key spelled bare or quoted, at the start of a line or inside a flow
+// mapping, counts, and so does the word in a value or a comment, since a reader that could not frame the block cannot
+// say which it is. Over-counting costs the run a stop it could have done without; under-counting would let a file
+// claim another role's ID with nothing to catch it.
+const nameKey = (text) => /(?:^|[\s[{,])(?:name|"name"|'name'|id|"id"|'id')[ \t]*:/mu.test(String(text));
 
 // Whether any definition claims an ID that is not its own file name, which makes discovery ambiguous for every role:
 // the one line that stops the run, or null.

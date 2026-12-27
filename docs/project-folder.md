@@ -347,27 +347,37 @@ definition with a config entry and no source is reported the same way.
 Only a generated definition at this command's own target is ever retired. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
-A definition already there whose value does not end on its own line stops the whole run for the same reason, naming the
-file and the line: an open quote or flow collection carries on to the next line and swallows the `name:` below it, so
-what role the file claims is unknown, and an unknown claim leaves every role's state unknown. The line ends with what
-clears it — put the value on one line. A source is asked the same question and refused by itself for it, because the
-sync reads the source's own keys and those keys decide what the role may do: a `tools:` below an unclosed `model: [`
-is a line YAML reads as data inside that collection, so granting from it would grant from no field at all.
+A definition already there whose frontmatter this reader cannot read **claims its own file name**, like any other, and
+is kept and reported with the reading that failed. The host takes a role's ID from a frontmatter `name` when it holds a
+string and from the path stem otherwise, so a file with no `name` key claims its stem whatever else could not be read,
+and everything the sync needs of such a file is settled without reading its fields: its ID, the ownership marker on its
+first line, a byte comparison against the render for drift, and its measured size.
+**Where a `name` key could stand in such a file, the whole run stops**, naming the file and the line, because that file
+may claim any role and nothing downstream would catch it: a second definition for one role is a collision on the role,
+not on a path, so the write of the other one succeeds and leaves two definitions the host chooses between. The line
+ends with what clears it — put the value on one line.
+
+A source is asked the same question, and refused by itself for it, because the sync reads the source's own keys and
+those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so
+granting from it would grant from a file no loader loads. The question is asked of the key's whole span, its own line
+and the lines below it, since a collection can open on either.
 Where a value ends is all that is asked, of either file. Whether it is YAML the host loads is the host's own answer, a
 value this reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain
-scalar is no syntax at all: `description: Reviewer's notes [draft]` ends on its line like any other value.
-A frontmatter block opened by `---` and never closed is a file this reader could not frame: a source carrying one is
-refused and its generated definition is kept, and one in a folder the host reads stops the run, since the role it
-claims is then as unknown as the rest of its fields.
+scalar is no syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their
+line like any other value.
+A frontmatter block opened by `---` and never closed is a file this reader could not frame, and is refused by the rules
+above; a block opened and closed with nothing between the fences is a definition with no fields, which is read and
+judged like any other.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
 non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
 not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
 most 64 KiB, a generated definition that would be larger than that, since the render adds to what the source holds, or
 an ID OpenCode reserves. A key the mapping reads with nothing after it is refused too, in one verdict for both readers:
-write `tools: []` for an empty list, and leave a key out to inherit: `tools:` and `tools: ""` are the same refusal in
-both readers, and both retire the definition an earlier sync generated, since clearing a tool list revokes a grant
-whichever way it is written.
+write `tools: []` for an empty list, and leave a key out to inherit. Every spelling of nothing is one refusal and one
+retirement: `tools:`, `tools: # cleared`, `tools: null`, `tools: ~` and `tools: ""` all leave the key without a value,
+and clearing a tool list revokes a grant whichever way it is written, so none of them may preserve what another takes
+away. A comment is no part of a value in any of them.
 **A key the mapping does not read is recorded by name, and its value is never read or judged**, whatever it holds: no
 host loads a source, since every folder a host reads a role from is under `.opencode/` and the sources are in
 `.claude/agents`, and the definition the sync generates carries the names of the dropped keys and none of their text.
@@ -383,7 +393,7 @@ Which refusals retire the definition an earlier sync generated, and which leave 
 | The refusal | The generated definition |
 | --- | --- |
 | The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its own line, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
+| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its span, a needed key whose value this reader does not resolve | Left exactly as it stands, byte for byte |
 | The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
 | The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
 

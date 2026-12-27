@@ -51,8 +51,8 @@ export function decodeScalar(raw) {
 }
 
 // The text of the frontmatter block of `text`, or null without one. The block ends at the first column-0 `---` line.
-const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const blockOf = (text) => BLOCK.exec(text)?.[1] ?? null;
+const BLOCK = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/;
+const blockOf = (text) => (BLOCK.test(text) ? BLOCK.exec(text)[1] ?? '' : null);
 // A file that opens a frontmatter block, whether or not it closes one.
 const OPENING_FENCE = /^---\r?\n/u;
 
@@ -119,7 +119,7 @@ export function definitionFields(text, { needed = [], spans = false } = {}) {
     const own = lines.slice(start + 1, at).map((line, index) => ({ text: line, index: start + 1 + index })).filter(({ text: line }) => !blank(line));
     const tabbed = own.find(({ text: line }) => /^[ ]*\t/.test(line));
     if (tabbed) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(tabbed.index)}): a tab in the indentation, which YAML does not allow` };
-    if (spans && unterminatedValue(rest)) {
+    if (spans && unterminatedValue(rest, own)) {
       return { fields, ignored, problem: `\`${key}\` (line ${fileLine(start)}): a value that does not end on its own line` };
     }
     if (!needed.includes(key)) {
@@ -138,6 +138,19 @@ export function definitionFields(text, { needed = [], spans = false } = {}) {
 // reported as one that frames cleanly and holds no `name` -- a verdict on a source that was read, which retires the
 // role an earlier sync generated from it, and on a file the host loads a fall back to its own stem.
 const unframed = (text) => (OPENING_FENCE.test(text) ? 'line 1: its frontmatter block is opened by "---" and never closed' : null);
+
+// Every spelling YAML reads as no value at all, once a comment is off the line.
+const NOTHING = /^(?:~|null|Null|NULL|""|'')$/u;
+
+// `raw` with the comment that ends it taken off, which is no part of the value YAML reads: after a closing quote, or
+// at the first "#" that follows a space in a plain scalar. A "#" inside quotes is a character of the scalar.
+function withoutComment(raw) {
+  if (/^["']/u.test(raw)) {
+    const quoted = (raw[0] === '"' ? /^"(?:[^"\\]|\\.)*"/u : /^'(?:[^']|'')*'/u).exec(raw);
+    return quoted && /^[ \t]+#/u.test(raw.slice(quoted[0].length)) ? quoted[0] : raw;
+  }
+  return raw.replace(/(?:^|[ \t])#.*$/u, '').trimEnd();
+}
 
 // A top-level `key: value` line, with the key bare, double-quoted, or single-quoted, as YAML accepts all three.
 const FIELD = /^(?:([A-Za-z_][\w-]*)|("(?:[^"\\]|\\.)*")|('(?:[^']|'')*')):[ \t]*(.*?)[ \t]*$/;
@@ -171,54 +184,81 @@ function endOfField(lines, from, empty) {
 // bracket makes the `name:` of the line below part of this value, so which role the file claims is not what this
 // reader took it for, and the run stops rather than guessing (claimedId). It says nothing about whether the value is
 // YAML the host would load, which is the host's own answer to give.
-export function unterminatedValue(rest) {
-  let depth = 0;
-  let quote = null;
-  // Whether the next character stands where YAML can open a token: the value's own start, and inside a flow collection
-  // after its `[`, `{`, `,` or `key:`. Anywhere else a quote or a bracket is an ordinary character of a plain scalar --
-  // `Reviewer's notes` and `Review tasks [draft` are plain scalars, and reading their punctuation as syntax refused a
-  // description for an apostrophe and stopped a whole sync for it.
-  let opens = true;
-  for (let at = 0; at < rest.length; at += 1) {
-    const char = rest[at];
-    if (quote) {
-      if (char === '\\' && quote === '"') at += 1;
-      else if (char === quote) {
-        quote = null;
-        opens = false;
+export function unterminatedValue(rest, own = []) {
+  // A block scalar's value **is** the indented lines below it, whatever they hold: its span ends where they end, so a
+  // bracket in its body opens nothing. That is framing, not a judgement on the body, which this reader never reads.
+  if (/^[|>]/u.test(rest)) return false;
+  // Every line of the value's span, in order: a flow collection or a quoted scalar that opens on the key's own line may
+  // close on a line below it, and one that opens on a line below carries on past the span just the same. Reading the
+  // key's own line alone missed a `model:` with a `[` on the line under it, and read the next column-zero field as a
+  // field while YAML had that collection open around it.
+  const state = { depth: 0, quote: null, opens: true, quoted: false };
+  for (const line of [rest, ...own.map(({ text }) => text)]) {
+    // A line of the span starts a node of its own, unless a collection or a quoted scalar is open across it.
+    if (state.depth === 0 && state.quote === null) state.opens = true;
+    scanLine(line, state);
+  }
+  return state.quote !== null || state.depth > 0;
+}
+
+// One line of a value's span, read for what it leaves open: `depth` the flow collections, `quote` the quoted scalar,
+// `opens` whether the next character stands where YAML can open a token -- the value's start, and after a `[`, `{`,
+// `,` or a `key:` separator. Anywhere else a quote or a bracket is an ordinary character of a plain scalar:
+// `Reviewer's notes` and `Review tasks [draft` are plain scalars, and reading their punctuation as syntax refused a
+// description for an apostrophe and stopped a project's whole sync for it.
+function scanLine(line, state) {
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line[at];
+    if (state.quote) {
+      if (char === '\\' && state.quote === '"') at += 1;
+      else if (char === state.quote) {
+        state.quote = null;
+        state.opens = false;
+        state.quoted = true;
       }
       continue;
     }
     if (char === ' ' || char === '\t') continue;
-    if (char === '#' && /[ \t]/u.test(rest[at - 1] ?? ' ')) break;
-    if (opens && (char === '&' || char === '!')) {
+    if (char === '#' && /[ \t]/u.test(line[at - 1] ?? ' ')) break;
+    if (state.opens && (char === '&' || char === '!')) {
       // An anchor or a tag is a property of the node after it, so what follows still opens that node: `&x [a` opens a
       // collection as surely as `[a` does. This reader resolves neither, and does not need to: it asks where the value
       // ends, and these say the value has not started yet.
-      while (at + 1 < rest.length && !/[ \t]/u.test(rest[at + 1])) at += 1;
+      while (at + 1 < line.length && !/[ \t]/u.test(line[at + 1])) at += 1;
       continue;
     }
-    if (opens && (char === '"' || char === "'")) quote = char;
-    else if (opens && (char === '[' || char === '{')) depth += 1;
-    else if (depth > 0 && (char === ']' || char === '}')) {
-      depth -= 1;
-      opens = false;
-    } else if (depth > 0 && (char === ',' || (char === ':' && /^[\s,\]}]?$/u.test(rest[at + 1] ?? '')))) opens = true;
-    else opens = false;
+    // A `:` separates a key from its value wherever YAML reads it as a separator: before a space, a comma, a closing
+    // bracket or the line's end, and straight after a quoted key, which takes no space at all. `{"prompt":"a #b"}` is
+    // the shape that broke -- the value's opening quote read as punctuation, and its `#` as the comment that followed.
+    const separator = char === ':' && (state.quoted || /^[\s,\]}]?$/u.test(line[at + 1] ?? ''));
+    state.quoted = false;
+    if (state.opens && (char === '"' || char === "'")) state.quote = char;
+    else if (state.opens && (char === '[' || char === '{')) state.depth += 1;
+    else if (state.depth > 0 && (char === ']' || char === '}')) {
+      state.depth -= 1;
+      state.opens = false;
+    } else if (separator || (state.depth > 0 && char === ',')) state.opens = true;
+    else state.opens = false;
   }
-  return quote !== null || depth > 0;
 }
 
 // A needed key's value from its own text `rest` and the lines `own` below it: { value } or { problem, at }.
-function valueOf(rest, own) {
-  if (rest === '') {
-    // An explicit empty value is **recognised**, and handed on as `''` for acceptDefinition to refuse by name, exactly
-    // as the exporter's reader hands on the `null` YAML gives it. Refusing it here instead made it a problem of this
-    // reader, which is the class that preserves an installed definition rather than retiring it, so clearing a tool
-    // list to `tools:` kept the shell grant the project had just revoked while `tools: ""` revoked it. One spelling
-    // must not preserve what the other retires: both are a source that was read, and both say "no value".
+function valueOf(raw, own) {
+  // What YAML reads here, before anything asks what kind of value it is: a comment is no part of the value, and every
+  // spelling of nothing is the same nothing. `tools:`, `tools: # cleared`, `tools: null`, `tools: ~` and `tools: ""`
+  // all leave the key with no value, and a project that writes any of them has revoked its tool list. Matching the
+  // empty **string** instead of the empty **value** made three of those five a problem of this reader, which preserves
+  // the installed definition, while the other two reached the verdict that retires it: one spelling of clearing a
+  // grant kept the shell the next spelling took away. This is the second time that branch matched a spelling rather
+  // than a meaning, so the meaning is read once, here, and every mapped key goes through it.
+  const rest = withoutComment(raw);
+  if (rest === '' || (own.length === 0 && NOTHING.test(rest))) {
+    // Handed on as `''` for acceptDefinition to refuse by name, exactly as the exporter's reader hands on the `null`
+    // YAML gives it: a source that was read, saying "no value", which retires the definition it was read against.
     // `[]` says "no tools at all" in both readers, and leaving the key out says "whatever the host gives me".
     if (!own.length) return { value: '' };
+  }
+  if (rest === '') {
     const items = own.map(({ text, index }) => ({ indent: /^[ ]*/.exec(text)[0].length, raw: text.trim(), index }));
     const first = items.find(({ raw }) => !/^-(\s|$)/.test(raw));
     if (first) return { problem: 'a needed key cannot carry a nested map; it takes a scalar or a list of scalars', at: first.index };

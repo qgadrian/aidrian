@@ -33,7 +33,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { definitionFields, unterminatedValue } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { MAPPED_KEYS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectMeta } from '../scripts/opencode-specialist-source.mjs';
 
@@ -137,6 +137,87 @@ test('the two readers yield the same mapped values and the same ignored key name
 // The direction the contract above deliberately leaves open, held so that it is a fact of this suite rather than a
 // claim in a comment: the plugin reads sources this YAML reader refuses, and it is the values of keys the mapping does
 // not read that it reads them in spite of.
+// The one question this reader still asks of a value it does not read: **where does it end?** It decides whether the
+// line below a value is a field of its own, and a field read that way is what a role's permissions come from. The
+// property is measured against YAML rather than argued case by case, which is how four rounds of findings in this
+// scanner were found by someone else. For every value a document is built with a `name: taken` field under it, and
+// each row falls into one of three buckets, each with its own rule:
+//
+//   1. YAML reads the document and gives it that `name` field -> the scanner must say the value ends. The
+//      contrapositive is the destructive half: a scanner that calls such a value unterminated refuses a definition
+//      every other reader accepts, which on a source costs a role and on a file the host loads once stopped a
+//      project's whole sync.
+//   2. YAML reads the value on its own but refuses the document once the field is under it -> the field does not
+//      stand, so the scanner must say the value carries on.
+//   3. YAML refuses the value on its own -> no host loads that file, and YAML says nothing about where the value
+//      ends. Nothing is required of the scanner there, and nothing should be: whether a framed value is YAML is the
+//      validation this reader stopped doing, so `model: [a}` -- balanced by count, no document by YAML -- may read as
+//      a value that ends. The bucket is counted so that a row landing in it is never mistaken for a tested one.
+//
+// **A column-zero field is never quietly absorbed.** YAML rejects a document whose flow collection is still open over
+// such a line -- `model: [` above `name: taken` is an error, not a collection holding a `name` entry -- so bucket 2 is
+// empty in practice and the scanner's "carries on" is, in every measured case, a refusal to read a file no host loads.
+// That is worth stating, because it bounds what the span rule can protect: it keeps the sync from granting out of an
+// unloadable source, and it is not a disagreement with YAML about what a field is.
+test('the scanner says a value ends exactly where YAML stops carrying it past the line below', () => {
+  const wrong = [];
+  let ended = 0;
+  let carried = 0;
+  let unloadable = 0;
+  for (const value of spanValues()) {
+    const lines = Array.isArray(value) ? value : [value];
+    const [rest, ...own] = lines;
+    const said = unterminatedValue(rest.replace(/^[^:]*:[ \t]*/u, ''), own.map((text, index) => ({ text, index })));
+    const base = `description: Reviews a change.\n${lines.join('\n')}\n`;
+    const field = read(`${base}name: taken\n`);
+    if (field?.name === 'taken') {
+      ended += 1;
+      if (said) wrong.push(`${JSON.stringify(lines)}: the scanner carries it on, YAML ends it before \`name\``);
+    } else if (read(base) !== null) {
+      carried += 1;
+      if (!said) wrong.push(`${JSON.stringify(lines)}: the scanner ends it, YAML keeps the field from standing`);
+    } else unloadable += 1;
+  }
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} values the scanner and YAML frame differently`);
+  assert.ok(ended > 40, `only ${ended} values were framed as ending, so that direction went untested`);
+  assert.ok(unloadable > 10, `only ${unloadable} values made the file one no host reads, so that bucket went untested`);
+  assert.equal(carried, 0, 'a column-zero field was absorbed rather than refused: the header`s bucket 2 is no longer empty');
+});
+
+// What the YAML reader makes of a block: its fields, or null where it refuses the document.
+function read(block) {
+  try {
+    return projectMeta(block) ?? {};
+  } catch {
+    return null;
+  }
+}
+
+
+// Values whose framing is in question: what opens on the key's own line, and what opens on a line below it.
+function* spanValues() {
+  const openers = ['[', '{', '"', "'", '[a,', '{a:', '&x [', '!!str [', '[a, {', '["a",'];
+  const closers = ['', ']', '}', '"', "'", 'a]', 'a}', '"]', '}]', ']}'];
+  for (const open of openers) {
+    for (const close of closers) {
+      yield `model: ${open}${close}`;
+      yield [`model: ${open}`, `  ${close}`];
+      yield ['model:', `  ${open}${close}`];
+      yield ['model:', `  one: ${open}${close}`];
+    }
+  }
+  for (const value of ['sonnet', "Reviewer's notes", 'Review tasks [draft', 'a } b', '[a, a"b]', '{"p":"Try #help"}',
+    '{"p":"a"}', 'a # [c', '[a] # c', '"a" # c', '|', '>', '|2', 'null', '[]', '{}', '[a, "b"]', '{a: [b]}']) {
+    yield `model: ${value}`;
+    yield [`model: ${value}`, '  more'];
+  }
+  for (const body of ['  [a', '  {a', '  "a', '  - [b', '  a: [b', '  text']) {
+    yield ['notes: |', body];
+    yield ['notes: >-', body];
+    yield ['notes:', body];
+  }
+}
+
 test('the plugin reads documents the exporter`s YAML reader refuses, and they differ only in ignored values', () => {
   const onlyHere = [];
   for (const [block, shown] of corpus()) {

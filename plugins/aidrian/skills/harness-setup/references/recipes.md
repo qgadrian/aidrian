@@ -60,6 +60,12 @@ also run whole tracker projects with no one watching? Two choices, in this order
   `tracker.provider`, `projectRun.unverifiedHosts`, which the team sets only after reading its risk, and, on Claude
   Code, `"autoContinueAtUsageLimit": true` in the user's own settings, since a usage limit stops the run's driver too.
   The proposal never adds `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding`.
+- On OpenCode, the report names the session-guard choice, which no recipe sets, since it lives on the plugin entry and
+  not in `.aidrian/config.json`. Every recipe leaves the default install, which registers no blocking route: no Bash
+  rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs there, so the recipe's
+  own switches are all that hold a session. `"sessionGuards": true` on the entry is for attended work in a task
+  worktree, refuses unknown tools including the outer Code Mode `execute` wrapper, and authorizes no merge and no
+  unattended work. Never report the guards as live: no config file shows a registration took effect.
 - Never write `.aidrian.local.json`: the config guard refuses a subagent's write of its switches. Return the recipe's
   machine switches below, for the Human to add in the main checkout. The report prints them.
 

@@ -1027,6 +1027,15 @@ their installation paths. They save no hook payload, environment, `PATH` or sess
 
 ### Optional session guards
 
+The option defaults to `false` for two reasons. With the checks on, a call this host makes in Code Mode, its own
+wrapper for MCP tools, does not run (`CODEMODE_REFUSAL` in `opencode/output.mjs`, returned whenever the call is
+code-mode and the route is the blocking one), and the outer `execute` wrapper is refused as a tool whose standard name
+the bridge cannot read (`opencode/bridge.mjs`), so an install that gained the checks on an upgrade nobody asked for
+would lose wrapped MCP tooling that worked, while native tools keep working and get checked. And the checks are scoped
+to attended work in a task worktree, which is neither merging nor unattended work. The `codemode: false` remedy below
+reaches a wrapped server, and a consumer who never opted in never reads this section, so
+[the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
+
 For attended work in a task worktree, replace the existing plugin entry with the object form below.
 Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.
 

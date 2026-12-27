@@ -118,6 +118,32 @@ test('the Guards row of the section the unguarded warning names ties the tool ga
   assert.match(caps.unguarded.what, /^tool guards are off by default\./u);
 });
 
+// Why the option's default is `false`, in the section that documents the option. The section stated the default and
+// never its reason, so the question reopened on every review while the declaration behind it never moved. Each cited
+// source is read back here, so a renamed export or a moved refusal fails instead of leaving a reason that cites a line
+// that no longer says it. What this cannot see is whether the sentences around the citations still draw the same
+// conclusion from them.
+const optionSection = (page) => (anchorSection(page, 'optional-session-guards') ?? []).join(' ').replace(/\s+/gu, ' ');
+const REASON = ['defaults to `false`', 'Code Mode', 'CODEMODE_REFUSAL', 'opencode/output.mjs', 'opencode/bridge.mjs', 'attended work in a task worktree'];
+// The part of the reason the section said nowhere before it: the rest of `REASON` is wording the setup guidance around
+// it already carried, so only these three tell a section that gives the reason from one that states the default alone.
+const CITED = ['CODEMODE_REFUSAL', 'opencode/output.mjs', 'opencode/bridge.mjs'];
+
+test('the section that documents the option gives the reason its default is false, with its citations', () => {
+  const flat = optionSection(PAGE);
+  for (const cited of REASON) assert.ok(flat.includes(cited), `the section gives no ${cited}`);
+  // The two refusals the reason rests on, read from the files it names.
+  const output = read('plugins/aidrian/opencode/output.mjs');
+  assert.match(output, /export const CODEMODE_REFUSAL = /u, 'output.mjs exports no CODEMODE_REFUSAL');
+  assert.match(output, /blocking && event\?\.codemode === true/u, 'the code-mode refusal is not on the blocking route');
+  assert.match(read('plugins/aidrian/opencode/bridge.mjs'), /if \(blocking\) return \{ refusal: \{ status: 'unknown'/u, 'the unknown-tool refusal moved');
+  // Red: the section states the default alone, as it did before this, and cites nothing for it.
+  const stated = PAGE.replace(/The option defaults to `false` for two reasons\.[\s\S]*?where a project is first configured\./u, 'The option defaults to `false`.');
+  const bare = optionSection(stated);
+  assert.ok(bare.includes('defaults to `false`'), 'the red case still states the default');
+  for (const cited of CITED) assert.ok(!bare.includes(cited), `the red case still gives ${cited}`);
+});
+
 // Every line that cites `<name>: <value>` in the guide whose value is not the declared one. A citation is how the
 // guide gives its reason, as the `transcript_path` row gives `transcripts: false`, so a stale one is a wrong reason.
 function staleCitations(page, name, value) {

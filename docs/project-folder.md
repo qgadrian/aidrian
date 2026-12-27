@@ -371,10 +371,17 @@ and a role whose source names a server this project does not declare says so, na
 is the `team_docs` a rule names. A project that declares the server gets no warning for that tool at all. A rule this
 mapping cannot carry exactly refuses that role by name: a pattern in parentheses, a glob in any position, a name with no
 server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as `mcp__external__directory`,
-and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool —
-`mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`, so a grant of one is refused where the
-source excludes the other, where the project declares that other server, or where the project declares the rule's own
-server under two config keys that give one namespace. A server only a user or global OpenCode config declares is
+and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool:
+`mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`. That last one is one condition rather than a
+list of cases, and it is the same condition the provider guide states:
+
+> A grant whose action a second tool could claim is refused where the source **excludes** an identity sharing that
+> action, where a **claimant** of the action — the rule's own server, or a declared namespace the action could be a tool
+> of — is declared under **two config keys**, such as `team.docs` beside `team docs`, or where a declared claimant's own
+> identity is **not granted**. Where the source grants every identity sharing the action and neither of the other two
+> holds, the one rule they share carries, since it then reaches nothing the source did not name.
+
+A server only a user or global OpenCode config declares is
 invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never
 depend on one person's machine ([Export project roles](providers/opencode.md#export-project-roles)).
 Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as

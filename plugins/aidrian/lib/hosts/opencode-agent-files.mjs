@@ -148,13 +148,16 @@ const declaredServers = (value) => {
 
 // Why a carried MCP tool's rule cannot stand, or null. OpenCode asks an MCP tool's permission under one flattened
 // action, `<server>_<tool>`, and the flattening loses the boundary: `mcp__team__docs_read` and `mcp__team_docs__read`
-// are two tools of two servers and one action, `team_docs_read`. A rule for either therefore answers for both, which
-// matters in three states, and the rule is refused in each rather than written as if it named one tool:
-//   - the source grants one of them and **excludes** the other, where writing the rule would undo its own exclusion;
-//   - another MCP server this project declares could claim the action, where the rule reaches a tool of a server the
-//     source never named;
-//   - two of the project's own config keys declare one namespace, where which server's tool the rule reaches is unknown
-//     before any action is flattened at all.
+// are two tools of two servers and one action, `team_docs_read`. A rule for either therefore answers for both, and the
+// one condition below decides, rather than a list of cases. It is the condition both guides state in these words
+// (docs/project-folder.md, docs/providers/opencode.md#export-project-roles):
+//
+//   A grant whose action a second tool could claim is refused where the source **excludes** an identity sharing that
+//   action, where a **claimant** of the action -- the rule's own server, or a declared namespace the action could be a
+//   tool of -- is declared under **two config keys**, or where a declared claimant's own identity is **not granted**.
+//   Where the source grants every identity sharing the action and neither of the other two holds, the one rule they
+//   share carries, since it then reaches nothing the source did not name.
+//
 // Every action holding a `_` can be split more than one way in the abstract, so a blanket refusal would refuse nearly
 // every MCP tool there is and leave the feature useless. What is refused is the ambiguity that is **reachable**: a
 // second identity the source itself named, or a second server the project itself declares. A server declared after a
@@ -255,9 +258,10 @@ export function declaredSkills(skills, id, resolve) {
 // run nothing without a permission answer, and a session no Human attends is precisely the one that cannot give one.
 // An `allow` effect here, or a `*`/`*` deny no longer first, would remove that leg in silence, so it fails a test instead.
 //
-// `mcpServers` is the MCP servers the project declares, as a set or as a function returning one: it decides the warning
-// about a server this project has not configured, and the refusal of an MCP rule whose flattened action another
-// declared server could claim (ambiguousAction). It is read once, and only where a carried MCP rule needs it.
+// `mcpServers` is the MCP servers the project declares -- a Map of namespace to the config keys that declare it, a plain
+// set of namespaces, or a function returning either (declaredServers). It decides the warning about a server this
+// project has not declared, and whether a rule whose flattened action a second tool could claim stands at all, which is
+// one condition and is stated in full at `ambiguousAction`. It is read once, and only where a carried MCP rule needs it.
 export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcpServers = new Set() }) {
   const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
   const warnings = [];

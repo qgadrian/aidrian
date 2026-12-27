@@ -351,13 +351,19 @@ namespace of OpenCode's own tools, and a name whose OpenCode action would be one
 
 The action flattens the boundary between server and tool, so two tools of two servers can share one: `mcp__team__docs_read`
 and `mcp__team_docs__read` are both `team_docs_read`, and a rule for either answers for both. Every action holding a `_`
-splits more than one way in the abstract, so what is refused is the ambiguity that is reachable — a grant whose action
-names a tool the same source **excludes**, which would undo that exclusion; a grant whose action names a tool of another
-MCP server **this project declares**, which would reach a server the source never named; and a grant whose server this
-project declares under **two config keys**, such as `team.docs` beside `team docs`, where which server the rule reaches
-is unknown before any action is flattened. Two such tools both granted is no widening and carries as the one rule they
-share. A server declared after a sync is the sync's own business: the next run refuses the role and retires the
-definition it wrote.
+splits more than one way in the abstract, so what is refused is the ambiguity that is reachable, and the condition is
+one condition rather than a list of cases:
+
+> A grant whose action a second tool could claim is refused where the source **excludes** an identity sharing that
+> action, where a **claimant** of the action — the rule's own server, or a declared namespace the action could be a tool
+> of — is declared under **two config keys**, such as `team.docs` beside `team docs`, or where a declared claimant's own
+> identity is **not granted**. Where the source grants every identity sharing the action and neither of the other two
+> holds, the one rule they share carries, since it then reaches nothing the source did not name.
+
+So `mcp__team__docs_read` alone, with `team_docs` declared, is refused — the rule would reach that server's `read` tool —
+while the same grant beside `mcp__team_docs__read` carries, because the source named both tools the rule can reach. Add a
+second config key for either claimant, or exclude either tool, and the pair is refused again. A server declared after a
+sync is the sync's own business: the next run refuses the role and retires the definition it wrote.
 
 The second tool is weighed as the identity the host registers it under, `{ server, tool }`, never as a name rebuilt from
 the action: joining the two is the step that loses the boundary, so a rebuilt name collides exactly where the action

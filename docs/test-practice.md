@@ -9,6 +9,12 @@ Assert the observable result: which paths changed, which operation was refused, 
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
 copies of the policy in the expected result and assertions that merely repeat the implementation.
 
+For hook parity, distinguish event registration, callback output and host consumption. An event name
+in a binary establishes no delivery. A payload fixture proves the adapter's answer, not that the host
+puts it in a model request. Cite the host's output parser or a live request for a delivery claim, including
+whether it reads plain stdout or JSON; otherwise state what remains unverified. The compaction checklist's
+[Codex limit](providers/codex.md#the-compaction-checklist-does-not-reach-codex) is one such distinction.
+
 A test that holds a set names what must be in it, never only how many: compare it with an expectation derived from
 another source, or, where extra rows are allowed, assert each required member and that the selection is not empty.
 A pinned count breaks when another branch adds an unrelated row, after both branches passed their checks alone.
@@ -18,6 +24,9 @@ The [child-process budgets](test-processes.md#child-process-budget) cap cost and
 
 - Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the
   failure's message and diff. The end of the file holds the [run summary](contributing.md#build-and-check).
+- For this repository's runner, use the unique file its `Run output:` line names; its adjacent record names
+  the checkout and invocation. For another command, create a private run file exclusively, such as with
+  `mktemp` in the session's own folder. A fixed name in a shared temporary folder is not run-owned evidence.
 - Read the test command's own exit status, never that of a pipeline or of the command that shows the log.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.

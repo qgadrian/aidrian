@@ -32,11 +32,19 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { formatSummary, reporterArgs } from './run-failures.mjs';
+import { runEvidence } from './run-evidence.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;
 const BUDGET_FILE = path.join('test', 'child-process-budget.json');
 const DEFAULT_BUDGET = 300;
+// Keep output location independent of TMPDIR: changing TMPDIR also relocates test fixtures.
+const evidence = runEvidence({ outputDir: process.env.AIDRIAN_TEST_OUTPUT_DIR ?? tmpdir() });
+const writeError = (text, done) => {
+  evidence.append(text);
+  return process.stderr.write(text, done);
+};
+attempt('name the output file', () => writeError(`Run output: ${evidence.file}\n`));
 
 // The JSON lines of a log's text, skipping a line a killed process left half written.
 function parseLines(text) {
@@ -158,10 +166,19 @@ if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg ===
   args.unshift('--test-concurrency=2');
 }
 const reporters = reporterArgs(args, report, { env: process.env.NODE_OPTIONS, tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
+const childEnv = { ...process.env, AIDRIAN_TEST_LOG: log };
+delete childEnv.AIDRIAN_TEST_OUTPUT_DIR;
 const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...reporters, ...args], {
-  stdio: 'inherit',
-  env: { ...process.env, AIDRIAN_TEST_LOG: log },
+  stdio: ['inherit', 'pipe', 'pipe'],
+  env: childEnv,
 });
+for (const [source, target] of [[runner.stdout, process.stdout], [runner.stderr, process.stderr]]) {
+  // A test seam may supply no streams. A real spawned runner always supplies both.
+  if (!source) continue;
+  source.on('data', chunk => evidence.append(chunk));
+  source.pipe(target, { end: false });
+  target.on('error', () => source.resume());
+}
 // Ctrl-C reaches the runner too: this script waits for it to end, then cleans up.
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => runner.kill(signal));
 // The table and the cleanup are each best effort: the one that fails is named on stderr when stderr takes it, the other
@@ -171,7 +188,7 @@ function attempt(what, step) {
     step();
   } catch (error) {
     try {
-      process.stderr.write(`Could not ${what}: ${error.message}\n`);
+      writeError(`Could not ${what}: ${error.message}\n`);
     } catch {
       // Stderr is gone too: nothing is left to tell.
     }
@@ -182,21 +199,21 @@ function attempt(what, step) {
 // or a budget that cannot be read fails the run. Gives the problems the summary repeats, or none.
 function judge(lines, unreadable) {
   if (unreadable) {
-    attempt('name the log it could not read', () => process.stderr.write(`Could not read the test log ${log}: ${unreadable.message}\n`));
+    attempt('name the log it could not read', () => writeError(`Could not read the test log ${log}: ${unreadable.message}\n`));
     return ['The test log could not be read, so no budget was judged.'];
   }
   const lost = rowsLost(lines);
-  if (lost.length) attempt('name the files that left no row', () => process.stderr.write(`\n${lost.join('\n')}\n`));
+  if (lost.length) attempt('name the files that left no row', () => writeError(`\n${lost.join('\n')}\n`));
   let over;
   try {
     const budget = readBudget();
     // The budget counts a run with quick fixture calls; with git answering them all, only a lost row is judged.
     over = process.env.AIDRIAN_TEST_GIT === 'real' ? [] : overBudget(lines, budget);
   } catch (error) {
-    attempt('name the budget it could not read', () => process.stderr.write(`Could not read the child-process budget ${BUDGET_FILE}: ${error.message}\n`));
+    attempt('name the budget it could not read', () => writeError(`Could not read the child-process budget ${BUDGET_FILE}: ${error.message}\n`));
     return [...lost, `The child-process budget ${BUDGET_FILE} could not be read.`];
   }
-  if (over.length) attempt('name the files over their budget', () => process.stderr.write(['', ...over, ...WAYS_OUT, ''].join('\n')));
+  if (over.length) attempt('name the files over their budget', () => writeError(['', ...over, ...WAYS_OUT, ''].join('\n')));
   return [...lost, ...over];
 }
 
@@ -214,7 +231,8 @@ function readReport() {
   };
 }
 
-runner.on('exit', (code, signal) => {
+// close follows the final output chunks; exit can arrive before those pipes have drained.
+runner.on('close', (code, signal) => {
   let status = code ?? 1;
   try {
     let lines = [];
@@ -225,15 +243,21 @@ runner.on('exit', (code, signal) => {
       unreadable = error;
     }
     const rows = lines.filter((line) => !isStart(line));
-    attempt('print the table of test files', () => process.stderr.write(formatTable(rows)));
+    attempt('print the table of test files', () => writeError(formatTable(rows)));
     const problems = status === 0 ? judge(lines, unreadable) : [];
     if (problems.length) status = 1;
     const { failed, skipped } = readReport();
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+    attempt('check overlapping test runs', () => {
+      const { overlaps, unreadable } = evidence.finish();
+      writeError(`Run output: ${evidence.file}\n`);
+      if (overlaps) writeError(`Concurrent test runs: ${overlaps} overlapping run(s) in this temporary directory. Contention is possible, not a diagnosis; failures remain failures.\n`);
+      if (unreadable) writeError(`Concurrent test runs: ${unreadable} unreadable record(s); overlap coverage is incomplete.\n`);
+    });
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
     process.stderr.on('error', () => {});
-    process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
+    writeError(formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
   } catch {
     process.exit(status);
   }

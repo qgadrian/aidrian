@@ -84,6 +84,25 @@ A run that names its own `--test-reporter`, in its arguments or `NODE_OPTIONS`, 
 budget check and the exit status.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
 
+Every invocation of the script also retains its complete stdout, stderr and summary in a private, uniquely
+created `aidrian-test-runs-<uid>/run-<random>/output.log` under the system temporary directory.
+Set `AIDRIAN_TEST_OUTPUT_DIR` to a session-owned directory to put evidence there without relocating
+test fixtures. The runner does not pass that setting to its tests or their nested runners.
+`Run output:` names that file at start and again before the final summary. The adjacent `run.json` names
+the working directory, arguments, process and interval. Read that output file as evidence, not a caller's
+shared redirection. The process-count scratch log is still removed; retained output is not automatically
+removed and may contain private test output. Remove a finished run's folder when its evidence is no longer needed.
+
+Interval records also stay in the system temporary directory when output is moved elsewhere, so sessions
+with different output folders still see one another. Runs sharing that temporary directory compare their
+intervals at completion, including an overlapping run
+that already ended. A `Concurrent test runs:` line reports possible contention, not its cause and never a
+waiver of a failure. Unreadable records are reported as incomplete coverage. An unfinished record counts
+only while its process ID exists; PID reuse can produce a conservative warning. This observes selected-file
+runs as well as full suites, but not direct `node --test`, other runners, or runs with different temporary
+directories. No warning therefore proves no contention. Avoid concurrent full suites; investigate the
+named failure before retrying the affected cases. No lock, waiting, skip or changed deadline is introduced.
+
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention
 but can make a run take longer on an idle machine. The limit applies per invocation, not across simultaneous runs.

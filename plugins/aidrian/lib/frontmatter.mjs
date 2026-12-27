@@ -54,6 +54,10 @@ export function decodeScalar(raw) {
 const BLOCK = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const blockOf = (text) => BLOCK.exec(text)?.[1] ?? null;
 
+// The frontmatter block of `text`, or null without one: what a reader that asks about one field alone reads, so it
+// reads the fields the host registers and never a line of the instructions below them.
+export const frontmatterBlock = (text) => blockOf(String(text));
+
 // What `text` holds below its frontmatter block, trimmed: an agent definition's instructions. The whole text, trimmed,
 // when there is no block, since nothing then separates the fields from the body.
 export const frontmatterBody = (text) => String(text).replace(BLOCK, '').trim();
@@ -141,36 +145,120 @@ function endOfField(lines, from, empty) {
 
 // Whether this reader can vouch that `rest`, the inline value of a key it does not read, is a value YAML reads at all:
 // null when it can, else the one line naming what it cannot. An empty value carries a nested block or nothing, both
-// judged elsewhere; a block scalar folds the lines below it; a plain scalar may hold a stray bracket, which YAML reads
-// as part of it. What is left is a quoted scalar, which must close, a flow collection, which must balance, and the
-// indicators of a tag, an anchor, an alias or a reserved form, which this reader never resolves.
+// judged elsewhere. Every other shape is established here or refused by name: the host loads the whole file as YAML, so
+// a value this reader waves through and YAML rejects is a role registered for a host that will not load the file at all.
+// Checking only how a value starts is what let `model: [{]}`, `model: a: b` and an invalid block-scalar header through.
 function unvouchedValue(rest) {
-  if (rest === '' || /^[|>]/.test(rest)) return null;
+  if (rest === '') return null;
+  if (/^[|>]/.test(rest)) {
+    return BLOCK_HEADER.test(rest) ? null
+      : 'a block scalar header this reader cannot read; write "|" or ">" with at most one indentation and one chomping indicator';
+  }
   if (/^[!&*%@`]/.test(rest)) return `a value starting with "${rest[0]}", a tag, an anchor, an alias or a reserved indicator, which this reader does not resolve`;
   if (/^["']/.test(rest)) return decodeScalar(rest).problem ? `an unterminated or unreadable quoted value: ${decodeScalar(rest).problem}` : null;
-  if (/^[[{]/.test(rest)) return closedFlow(rest) ? null : 'an unterminated flow collection';
+  if (/^[[{]/.test(rest)) return flowProblem(rest);
+  return plainProblem(rest);
+}
+
+// A block scalar header YAML reads: the indicator, then at most one indentation digit and one chomping sign in either
+// order, then at most a comment. `|2x` is none, and the lines below such a header are read as nothing this reader knows.
+const BLOCK_HEADER = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/u;
+
+// Whether `rest` is a plain scalar YAML reads as one, which a stray bracket and a "#" with no space before it are part
+// of: null, or the line naming what it is instead. After `key: `, a `: ` or a trailing `:` opens a nested mapping and a
+// leading `- ` a block sequence, neither of which YAML allows there, so neither is a value this reader vouches for.
+function plainProblem(rest) {
+  if (/^[-?:](\s|$)/.test(rest)) return `a plain string cannot start with "${rest[0]}"; quote it`;
+  if (rest.includes(': ') || rest.endsWith(':')) return 'a plain string cannot hold ": " or end with ":", which YAML reads there as a nested mapping; quote it';
   return null;
 }
 
-// Whether every `[` and `{` of `rest` closes on this line, quotes read as quotes: a flow collection YAML would carry
-// on to the next line is one this reader cannot judge, so it is no value it vouches for.
-function closedFlow(rest) {
-  let depth = 0;
-  let quote = null;
+// The tokens of a flow value written on one line: each bracket, each comma, each `key:` separator and each scalar run,
+// with quotes read as quotes and an unquoted "#" after a space ending the value as the comment it starts. Null when a
+// quote never closes. A `:` separates a key only where YAML reads it as one: at the end, before a space, a comma or a
+// closing bracket, or straight after a quoted scalar, so `{a:1}` stays the one scalar YAML reads it as.
+function flowTokens(rest) {
+  const tokens = [];
+  let text = '';
+  const flush = () => {
+    if (text.trim() !== '') tokens.push({ kind: 'text', text: text.trim() });
+    text = '';
+  };
   for (let at = 0; at < rest.length; at += 1) {
     const char = rest[at];
-    if (quote) {
-      if (char === '\\' && quote === '"') at += 1;
-      else if (char === quote) quote = null;
+    if (char === '"' || char === "'") {
+      const quoted = (char === '"' ? /^"(?:[^"\\]|\\.)*"/u : /^'(?:[^']|'')*'/u).exec(rest.slice(at));
+      if (!quoted) return null;
+      text += quoted[0];
+      at += quoted[0].length - 1;
+    } else if (char === '#' && (at === 0 || /[ \t]/u.test(rest[at - 1]))) break;
+    else if ('[{]},'.includes(char)) {
+      flush();
+      tokens.push({ kind: char });
+    } else if (char === ':' && (at + 1 === rest.length || /[\s,\]}]/u.test(rest[at + 1]) || /["']$/u.test(text))) {
+      flush();
+      tokens.push({ kind: ':' });
+    } else text += char;
+  }
+  flush();
+  return tokens;
+}
+
+// What this reader can establish about the flow collection `rest` holds: null when every bracket closes with its own
+// kind, every entry carries something, no key repeats in a flow map and nothing follows the close, else the one line
+// naming what it cannot. One depth counter for both kinds of bracket read `[a}` as balanced while YAML rejects it, as
+// YAML rejects a duplicate flow-map key, an empty entry and a scalar after the collection ends.
+function flowProblem(rest) {
+  const tokens = flowTokens(rest);
+  if (tokens === null) return 'an unterminated quoted value in a flow collection';
+  const stack = [];
+  let entry = null;
+  let done = false;
+  for (const token of tokens) {
+    if (done) return 'a value after the flow collection, which YAML does not read there';
+    const frame = stack[stack.length - 1];
+    if (token.kind === '[' || token.kind === '{') {
+      if (entry && (entry.filled || entry.text !== '')) return 'a flow collection this reader cannot tell one entry of from the next';
+      stack.push({ close: token.kind === '[' ? ']' : '}', map: token.kind === '{', keys: new Set(), parent: entry });
+      entry = { text: '', key: null, filled: false };
       continue;
     }
-    if (char === '"' || char === "'") quote = char;
-    else if (char === '[' || char === '{') depth += 1;
-    else if (char === ']' || char === '}') depth -= 1;
-    if (depth < 0) return false;
+    const problem = inFlow(token, frame, entry);
+    if (typeof problem === 'string') return problem;
+    if (token.kind === ']' || token.kind === '}') {
+      stack.pop();
+      entry = frame.parent;
+      if (entry) entry.filled = true;
+      else done = true;
+    } else entry = problem;
   }
-  return depth === 0 && quote === null;
+  return stack.length ? 'an unterminated flow collection' : null;
 }
+
+// One token inside a flow collection: the entry it leaves being read, or the line naming what this reader cannot read.
+function inFlow(token, frame, entry) {
+  if (!frame) return 'a value before the flow collection, which YAML does not read there';
+  if (token.kind === ']' || token.kind === '}') {
+    return token.kind === frame.close ? entry : 'a flow collection closed by the other kind of bracket';
+  }
+  if (token.kind === ',') {
+    if (entry.key === null && entry.text === '' && !entry.filled) return 'an empty entry in a flow collection';
+    return { text: '', key: null, filled: false };
+  }
+  if (token.kind === ':') {
+    if (entry.key !== null) return 'a second ":" in one flow entry, which this reader does not read';
+    const key = keyText(entry.text);
+    if (frame.map && frame.keys.has(key)) return 'a key that repeats in a flow map, which YAML rejects';
+    if (frame.map) frame.keys.add(key);
+    return { ...entry, key: entry.text, text: '' };
+  }
+  if (entry.filled) return 'a flow collection this reader cannot tell one entry of from the next';
+  return { ...entry, text: token.text };
+}
+
+// A flow-map key as the duplicate check compares it: what a strict loader reads it as, so `a`, `"a"` and `'a'` are the
+// one key YAML rejects the second of, and the raw text where this reader cannot decode it.
+const keyText = (raw) => decodeScalar(raw).value ?? raw;
 
 // A needed key's value from its own text `rest` and the lines `own` below it: { value } or { problem, at }.
 function valueOf(rest, own) {

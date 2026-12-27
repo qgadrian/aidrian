@@ -13,13 +13,15 @@
 //   - the caveats about the rules a generated role carries are printed before the first write, never after the last,
 //     so a run that throws between them cannot install a role and say nothing about what its rules mean;
 //   - the retirements run before the writes, and one write that fails stops neither the rest nor them, so a grant the
-//     project has narrowed is gone even where an unrelated role could not be written.
+//     project has narrowed is gone even where an unrelated role could not be written;
+//   - the writes that make room run before the ones that take it, and each is held against what the run has completed
+//     rather than what it planned, so a removal or a shrink that failed cannot let a later write pass the budget.
 
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
+import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
@@ -102,6 +104,31 @@ function remove(root, { target, current }) {
 // The roles a sync would write: an unregistered one, and one whose generated definition no longer matches its source.
 const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'].includes(role.state));
 
+// The roles this run actually wrote, each held against what the run has **completed** rather than what it planned: the
+// whole-run projection credits every removal and every shrink, and a run goes on after one of those fails, so a later
+// addition could pass the limit the projection was taken against and leave the folders unreadable to the next scan.
+// The writes that make room go first, smallest change in bytes first, so no moment of a run that stops part way --
+// a failure, an interruption -- leaves the folders larger than the finished run would.
+function publish(root, updates, folders, failures) {
+  const written = new Set();
+  for (const role of [...updates].sort((a, b) => writeChange(a).bytes - writeChange(b).bytes)) {
+    const change = writeChange(role);
+    const over = folders.over(change);
+    if (over) {
+      failures.push(`${role.target}: not written (it would leave the folders OpenCode reads at ${over}, which the next run could not read whole); rerun sync after resolving it`);
+      continue;
+    }
+    try {
+      write(root, role);
+      folders.apply(change);
+      written.add(role);
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  return written;
+}
+
 // What a run says it did or would do to a role it writes, so a dry run never reads as a write and a check never reads
 // as either: a state alone for `--check`, and the file for the other two.
 function wording(values) {
@@ -111,7 +138,7 @@ function wording(values) {
 }
 
 function sync(root, values) {
-  const { stop, roles, removals } = registration(root);
+  const { stop, roles, removals, inventory } = registration(root);
   if (stop) throw new Error(stop);
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');
@@ -119,6 +146,7 @@ function sync(root, values) {
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
   const failures = [];
+  const folders = ledger(inventory);
   // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
   // carry rules nothing had said anything about.
   if (writing && (updates.length || removals.length)) print(...caveats(roles));
@@ -129,22 +157,16 @@ function sync(root, values) {
     }
     try {
       remove(root, removal);
+      folders.apply(removalChange(removal));
       print(`${removal.id}: removed ${removal.target}`);
     } catch (error) {
       failures.push(error.message);
       print(`${removal.id}: still there (${removal.target})`);
     }
   }
+  const written = writing ? publish(root, updates, folders, failures) : new Set(updates);
   for (const role of roles) {
-    let wrote = updates.includes(role);
-    if (wrote && writing) {
-      try {
-        write(root, role);
-      } catch (error) {
-        failures.push(error.message);
-        wrote = false;
-      }
-    }
+    const wrote = written.has(role);
     print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;

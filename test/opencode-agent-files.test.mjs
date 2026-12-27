@@ -12,7 +12,8 @@ import { translate } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, acceptDefinition, capabilitiesOf, declaredSkills,
+  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, acceptDefinition, capabilitiesOf, carriedPermissions,
+  declaredSkills, definitionBytes, grantsMoreThan,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -187,6 +188,29 @@ test('a malformed, reserved or empty role is refused rather than rendered', () =
   assert.throws(() => renderDefinition({ ...base, id: 'reviewer', prompt: '' }), /expected instructions/);
 });
 
+// What an installed definition already grants is read back off its frontmatter alone. A search of the whole file
+// matched a `permissions:` line in the role's own instructions as readily as the field, so a deny-only example in the
+// body answered for a frontmatter table this reader cannot read -- a hand edit to a YAML block list -- and an
+// over-budget run then read a shell grant as no wider than a read-only source and left it installed.
+test('an installed definition`s grants are read back from its frontmatter, never from its instructions', () => {
+  const asks = (action) => [{ action: '*', resource: '*', effect: 'deny' }, { action, resource: '*', effect: 'ask' }];
+  const file = (fields, body) => `---\n${GENERATED_MARKER}\ndescription: "A role."\nmode: subagent\n${fields}\n---\n\n${body}\n`;
+  const written = (action) => `permissions: ${JSON.stringify(asks(action))}`;
+  // The field as renderDefinition writes it is read back and compared.
+  assert.deepEqual(carriedPermissions(file(written('shell'), 'Review it.')), asks('shell'));
+  assert.equal(grantsMoreThan(file(written('shell'), 'Review it.'), asks('read')), true);
+  assert.equal(grantsMoreThan(file(written('read'), 'Review it.'), asks('read')), false);
+  // A table this reader cannot read back, with a deny-only example standing at the start of a line of the body.
+  const example = `permissions: ${JSON.stringify([{ action: '*', resource: '*', effect: 'deny' }])}`;
+  const edited = file('permissions:\n  - action: shell\n    resource: "*"\n    effect: ask', `Write it as\n${example}\nand nothing else.`);
+  assert.equal(carriedPermissions(edited), null, 'a block list is a table whose grants are unknown');
+  assert.equal(grantsMoreThan(edited, asks('read')), true, 'unknown counts as wider, so the installed rules are retired');
+  // Two of them in the frontmatter: which one the host reads is YAML's answer and not this reader's.
+  assert.equal(carriedPermissions(file(`${written('read')}\n${written('shell')}`, 'Review it.')), null);
+  // No frontmatter block at all, and a `permissions:` line in the text: nothing is read back from it.
+  assert.equal(carriedPermissions(`${written('read')}\n`), null);
+});
+
 // The one risk the two readers carry: the checkout exporter reads YAML and the plugin reads frontmatter with Node
 // built-ins alone. Each fixture below is run through both, accepted forms and refused ones alike, because the refusals
 // are where they drifted: a block list whose second item is indented deeper reads as one folded scalar in YAML and as
@@ -217,6 +241,20 @@ const FIXTURES = [
   { title: 'an ignored key whose flow collection never closes', lines: ['model: ['] },
   { title: 'an ignored key whose quoted value never closes', lines: ['extra: "unterminated'] },
   { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
+  // Checking only how an ignored value starts let each of these through, and the host rejects the whole file on all
+  // five: a flow collection whose brackets balance by count alone, a plain scalar that opens a nested mapping, a block
+  // scalar header with a character too many, a nested collection that never closes, and a repeated flow-map key. One
+  // depth counter for `[` and `{` is what read the first and the fourth as balanced.
+  { title: 'an ignored flow collection closed by the other kind of bracket', lines: ['model: [{]}'] },
+  { title: 'an ignored plain value that opens a nested mapping', lines: ['model: a: b'] },
+  { title: 'an ignored key whose block scalar header holds an extra character', lines: ['model: |2x', '  hi'] },
+  { title: 'an ignored key whose nested flow collection never closes', lines: ['model: [ { a: [ } ]'] },
+  { title: 'an ignored flow map with a key twice', lines: ['model: {a: 1, a: 2}'] },
+  { title: 'an ignored flow collection with a value after it', lines: ['model: [a] b'] },
+  { title: 'an ignored flow collection with an empty entry', lines: ['model: [,a]'] },
+  { title: 'an ignored key carrying a balanced nested flow collection', accepted: true, lines: ['model: {a: [1, 2], b: {c: 3}}'] },
+  { title: 'an ignored key carrying a block scalar with both indicators', accepted: true, lines: ['notes: |2-', '  hi'] },
+  { title: 'an ignored plain value holding a colon no space follows', accepted: true, lines: ['model: a:b'] },
   { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
   { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
   { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },

@@ -339,7 +339,10 @@ An ID that an `agents` entry in `opencode.json`, `opencode.jsonc`, `.opencode/op
 nothing here, so the command neither writes nor retires that ID and never guesses. With no generated definition there,
 that is the project's own answer for the ID and every mode exits 0 on it; where a Markdown definition for the same ID
 still stands, generated here or written by hand, two layers claim the role, which is a conflict: the file is left
-exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two. A definition whose frontmatter `name` claims a role other
+exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two.
+That holds whether or not the ID still has a source: a project that removed the source in the same change
+that added the ID to config gets the conflict and keeps the file, not the retirement a generated definition
+with no source left would otherwise get. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
 one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
 A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run for the same
@@ -376,7 +379,14 @@ not that role alone: such a link can claim any ID through its own frontmatter `n
 reading through it, which nothing here does, so no refusal could be held to one ID. A folder whose name ends `.md`
 claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition. A run whose writes would leave the folders
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
-cannot read holds no check, no update and no retirement of any role. Such a run still retires the generated file of a
+cannot read holds no check, no update and no retirement of any role.
+Every generated definition is measured at the size a CRLF checkout gives it, against the per-file cap and that folder
+budget alike: the scan that reads one back reads the file as the checkout holds it, not as the write left it, so a
+definition sized at its own line endings alone could pass both on the way out and be rejected on the way back.
+Each write is also held against what the run has already **completed**, not against the plan: a removal or a shrink
+that fails frees nothing, so the write that counted on it is refused by name and the rest of the run still stands.
+The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
+larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
 cannot replace them; a role that is merely out of sync, by a changed description or a reordered tool list, keeps the
 definition it has and is reported as refused. Where the installed file's own `permissions:` line cannot be read back,
@@ -385,15 +395,16 @@ grants, which is the opposite case from a **source** that cannot be read, where 
 and the installed role is therefore left exactly as it stands.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
-about it at check time instead of mid-task. It ends with the one command that fixes it, unless the project sits below
-the top of its checkout: `aidrian agents` reads the whole checkout from that top level, so there it would register
-another set of roles and leave these untouched, and the warning says that instead of offering it. It asks for the
-inventory by name alone, rendering no definition, so it judges the folder budget on each source's own size, a floor for
-what its render would be. That floor is short by more than what a render adds: with nothing rendered there is nothing
-to compare a generated file against, so every role already registered reads as up to date and counts as unchanged, and
-the projection can be short by the whole growth of every registered source. It is short in one direction only, which is
-why it stands: the check names a budget it is sure of and says nothing where it cannot be, so it may stay silent about
-a run the sync still refuses, and never the other way round. The gap stays a warning: a read of the
+about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those
+definitions live in, since `aidrian agents` reads the checkout it is run in and a bare command would register whatever
+checkout the shell that runs it stands in; where the project sits below the top of its checkout, that command would
+register another set of roles and leave these untouched, and the warning says that instead of offering it, as it does
+where git could not establish a checkout at all. It asks for the inventory by name alone, which hands on no definition,
+and judges the folder budget on the same projection the writing run takes: both measure each role by the definition it
+renders to, so a check never claims a refusal the sync does not reach and never misses one it does. A source's own size
+is no stand-in for that render in either direction — translation drops the value of every key the mapping does not read,
+so a source can be larger than what it renders to, and a generated file already installed may be one the run would
+rewrite smaller or retire. The gap stays a warning: a read of the
 inventory that fails is reported with the path and the check's exit code is unchanged.
 
 Two ownership markers for OpenCode roles exist on a machine that runs both tools, and neither reads the other's:

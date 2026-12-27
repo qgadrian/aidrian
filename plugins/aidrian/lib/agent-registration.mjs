@@ -46,16 +46,28 @@ export function agentSources(root) {
     return { sources: [], problem: `${SOURCE_FOLDER}: cannot be listed (${error.code ?? 'unreadable'})` };
   }
   if (entries.length > SCAN_BUDGET.entries) return { sources: [], problem: overBudget(SOURCE_FOLDER, `${entries.length} entries, over ${SCAN_BUDGET.entries}`) };
-  const names = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.md')).map((entry) => entry.name).sort();
-  if (names.length > SCAN_BUDGET.files) return { sources: [], problem: overBudget(SOURCE_FOLDER, `${names.length} definitions, over ${SCAN_BUDGET.files}`) };
+  // Every `.md` entry is a source, whatever kind of entry it is. One that is not an unlinked regular file is refused by
+  // name, with `kept` saying so: a filter that simply left it out would drop the ID from the run, and a generated
+  // definition under an ID no source claims reads as a definition whose source is gone, which a sync then removes --
+  // silently, and exiting 0, because nothing was refused. A link is refused rather than followed, which is also what
+  // the checkout exporter does, so the two readers keep one verdict and no source resolves outside the project.
+  const found = entries.filter((entry) => entry.name.endsWith('.md'))
+    .map((entry) => ({ name: entry.name, kind: entry.isFile() ? 'file' : entry.isSymbolicLink() ? 'link' : 'other' }))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+  if (found.length > SCAN_BUDGET.files) return { sources: [], problem: overBudget(SOURCE_FOLDER, `${found.length} definitions, over ${SCAN_BUDGET.files}`) };
   const sources = [];
   let left = SCAN_BUDGET.bytes;
-  for (const name of names) {
+  for (const { name, kind } of found) {
     const file = `${SOURCE_FOLDER}/${name}`;
+    const id = name.slice(0, -3);
+    if (kind !== 'file') {
+      sources.push({ id, file, text: null, bytes: 0, kept: kind === 'link' ? 'a link, where an unlinked regular file is expected' : 'not a regular file' });
+      continue;
+    }
     const read = readDefinition(path.join(folder, name), left);
     if (read?.over) return { sources: [], problem: overBudget(file, `more bytes than the ${SCAN_BUDGET.bytes}-byte scan leaves`) };
     left -= read?.bytes ?? 0;
-    sources.push({ id: name.slice(0, -3), file, text: read?.text ?? null });
+    sources.push({ id, file, text: read?.text ?? null, bytes: read?.bytes ?? 0 });
   }
   return { sources, problem: null };
 }
@@ -129,7 +141,7 @@ const owned = (entry, target) => Boolean(entry?.generated) && entry.file === tar
 // layer wins.
 function roleOf(source, existing, configured, names) {
   const target = `${TARGET_FOLDER}/${source.id}.md`;
-  const role = { id: shownValue(source.id), file: source.file, target, warnings: [], reason: '', text: null };
+  const role = { id: shownValue(source.id), file: source.file, target, warnings: [], reason: '', text: null, bytes: source.bytes ?? 0 };
   const ours = owned(existing, target);
   if (configured.has(source.id)) {
     // Which layer OpenCode gives the role is proven by nothing here, so a config entry alone leaves the ID to the
@@ -174,11 +186,13 @@ function stateOf(existing, text) {
 // only what state the role is in, and the render is the one part of this no reader of that answer uses.
 // Exported for the equivalence table that holds this reader against the checkout exporter's YAML one
 // (test/opencode-agent-files.test.mjs): a table that rebuilt these steps itself could not catch them drifting.
-export function translate({ id, file, text }, names = false) {
-  // A source this scan could not read at all: unreadable, not a regular file, or larger than the cap. It is refused
-  // like any other, and it is the one refusal that carries `unread`, because it says nothing whatever about what the
-  // source grants. Nothing may be retired on it (roleOf): a definition an earlier sync wrote from a source that was
-  // readable then is working state, and removing it on a read that failed would destroy that state on no evidence.
+export function translate({ id, file, text, kept }, names = false) {
+  // A source this scan did not read: an entry that is not an unlinked regular file (`kept`), or one it could not read
+  // at all -- unreadable, or larger than the cap. Both are refused like any other role, and both carry `unread`,
+  // because neither says anything whatever about what the source grants. Nothing may be retired on either (roleOf):
+  // a definition an earlier sync wrote from a source that was a readable regular file then is working state, and
+  // removing it on a read that did not happen would destroy that state on no evidence.
+  if (kept) return { problem: `${file}: ${kept}`, unread: true };
   if (text === null) return { problem: `${file}: not a readable regular file of at most ${DEFINITION_CAP} bytes`, unread: true };
   if (!projectSpecialistId(id) || reservedSpecialist(id)) return { problem: 'its file name is no usable OpenCode agent ID, or names a reserved role' };
   const source = text.replaceAll('\r\n', '\n');
@@ -234,6 +248,15 @@ function discover(root) {
     }
     if (entries.length > SCAN_BUDGET.entries) return { problem: overBudget(folder, `${entries.length} entries, over ${SCAN_BUDGET.entries}`) };
     folders.set(folder, { entries: entries.length });
+    // A link is refused here by the same rule as a source, and said rather than left to be traced: the host would load
+    // what it points at, so leaving it out would have a source under that ID read as unregistered and its write then
+    // fail on the link that is already there. A directory whose name ends `.md` is no definition to this host's own
+    // scan either, and claims no role, so it is passed over rather than refused.
+    const link = entries.find((each) => each.isSymbolicLink() && each.name.endsWith('.md'));
+    if (link) {
+      const file = `${folder}/${path.relative(base, path.join(link.parentPath, link.name)).split(path.sep).join('/')}`;
+      return { problem: `${file}: a link, where an unlinked regular file is expected, so which role it defines is unknown; replace it with a regular file, then run again` };
+    }
     for (const entry of entries.filter((each) => each.isFile() && each.name.endsWith('.md'))) {
       const full = path.join(entry.parentPath, entry.name);
       const file = `${folder}/${path.relative(base, full).split(path.sep).join('/')}`;
@@ -294,13 +317,13 @@ const quotedValue = (value) => (shownValue(value) === String(value) ? `"${value}
 // a source that passed the input cap on its own, so a sync that only checked its input could leave a folder the next
 // run refuses to read, and then no later check, update or retirement of any role happens at all.
 function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, removals) {
-  const written = roles.filter((role) => typeof role.text === 'string' && ['unregistered', 'out-of-sync'].includes(role.state));
+  const written = roles.filter((role) => writable(role) && (typeof role.text === 'string' || role.bytes > 0));
   if (!written.length) return null;
   const added = written.filter((role) => role.state === 'unregistered');
   const removed = removals.filter((each) => typeof each.current === 'string');
   const plannedFiles = files + added.length - removed.length;
   const plannedBytes = bytes
-    + written.reduce((total, role) => total + Buffer.byteLength(role.text, 'utf8'), 0)
+    + written.reduce((total, role) => total + plannedSize(role), 0)
     - written.filter((role) => role.state === 'out-of-sync').reduce((total, role) => total + Buffer.byteLength(role.current ?? '', 'utf8'), 0)
     - removed.reduce((total, each) => total + Buffer.byteLength(each.current, 'utf8'), 0);
   const inTarget = (folders.get(TARGET_FOLDER)?.entries ?? 0) + added.length
@@ -312,6 +335,13 @@ function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, 
   return over === null ? null
     : `writing them would leave the folders OpenCode reads at ${over}, which the next run could not read whole; nothing is written, so split or shorten the sources first`;
 }
+
+// What a role's generated definition would take, in bytes: its own render where the caller asked for one, and its
+// source's own size where it did not (`names`). The source is a sound floor for the render, which adds its marker, its
+// fields and its preamble to the body and never takes anything away, so an answer by name alone names a budget it is
+// sure of and stays silent where it cannot be: a check may therefore say nothing of a projection a sync still refuses,
+// and never the other way round.
+const plannedSize = (role) => (typeof role.text === 'string' ? Buffer.byteLength(role.text, 'utf8') : role.bytes);
 
 // The IDs the project's OpenCode config files already define, each with the file that defines it: { ids, problem }.
 // A config file that exists and cannot be read stops the run: it could be the one that claims a role's ID. A read that

@@ -300,6 +300,52 @@ test('a source that cannot be read leaves its generated definition exactly where
   assert.equal(typeof get(target('other-reviewer')), 'string');
 });
 
+// An entry that is not an unlinked regular file was left out of the sources altogether, so the ID went with it and the
+// generated definition read as one whose source was gone: a sync removed a working role silently, exiting 0. Each kind
+// is refused by name now, and retires nothing, since none of them says what the role grants. A link is refused rather
+// than followed, which is the checkout exporter's verdict too, and keeps a source from resolving outside the project.
+test('a source that is a link, a broken link, or no regular file is refused by name and retires nothing', async (t) => {
+  const shapes = [
+    ['a working link', (cwd, file) => {
+      const target_ = path.join(cwd, 'elsewhere.md');
+      writeFileSync(target_, definition({ name: 'local-reviewer' }));
+      symlinkSync(target_, file);
+    }, /a link, where an unlinked regular file is expected/],
+    ['a broken link', (cwd, file) => symlinkSync(path.join(cwd, 'nothing-here.md'), file), /a link, where an unlinked regular file is expected/],
+    ['a directory', (cwd, file) => mkdirSync(file), /not a regular file/],
+  ];
+  for (const [what, make, reason] of shapes) {
+    const { cwd, get, run, source } = fixture(t);
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, what);
+    const written = get(target('local-reviewer'));
+    const file = path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`);
+    rmSync(file);
+    make(cwd, file);
+
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, `${what}: ${result.stdout}`);
+    assert.match(result.stdout, new RegExp(`local-reviewer: refused: \\.claude/agents/local-reviewer\\.md: ${reason.source}`), what);
+    assert.doesNotMatch(result.stdout, /local-reviewer: removed/, `${what}: ${result.stdout}`);
+    assert.doesNotMatch(result.stdout, /up to date/, `${what}: ${result.stdout}`);
+    assert.equal(get(target('local-reviewer')), written, `${what}: the working definition is untouched`);
+  }
+});
+
+// The same rule on the other side, said rather than left to be traced: the host would load what a link points at, so a
+// definition folder holding one leaves the role it claims unknown and stops the run by name.
+test('a linked definition in a folder the host reads stops the run by name', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('local-reviewer');
+  mkdirSync(path.join(cwd, '.opencode/agents'), { recursive: true });
+  writeFileSync(path.join(cwd, 'elsewhere.md'), '---\ndescription: "Theirs."\nmode: subagent\n---\n\nTheirs.\n');
+  symlinkSync(path.join(cwd, 'elsewhere.md'), path.join(cwd, '.opencode/agents/other.md'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^\.opencode\/agents\/other\.md: a link, where an unlinked regular file is expected, so which role it defines is unknown; replace it with a regular file, then run again$/mu);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'nothing is registered while the run is stopped');
+});
+
 // A stale **grant** goes whatever else the run cannot do; a stale definition does not. Over budget, a role whose
 // grants did not narrow keeps the file it had, and one whose grants did narrow loses it.
 test('an over-budget run retires only the roles whose grants narrowed', async (t) => {
@@ -427,6 +473,33 @@ test('a sync that would leave the agents folders over the scan budget writes not
   assert.match(again.stdout, /stale-reviewer: removed \.opencode\/agents\/stale-reviewer\.md/);
   assert.throws(() => get(target('stale-reviewer')), { code: 'ENOENT' });
   assert.equal((await run('preview')).status, 0, 'preview reports the same state and never fails for it');
+});
+
+// `aidrian check` asks for the inventory by name, which renders nothing, so it judges the budget on each source's own
+// size: a floor for what its render would be, since the render only ever adds. Without that the check reported no
+// budget at all and ended by offering a command that would refuse every write. The floor is sure of what it names and
+// silent where it cannot be, so a check may say nothing of a projection a sync still refuses, and never the reverse.
+test('an inventory asked by name still names a budget its sources alone pass', async (t) => {
+  const { cwd, put, run } = fixture(t);
+  const size = 60_000;
+  // Definitions already in the folders the host reads, which the next scan must read too.
+  for (const id of ['their-one', 'their-two']) {
+    const head = `---\ndescription: "Theirs."\nmode: subagent\n---\n\n`;
+    put(`${TARGET_FOLDER}/${id}.md`, head + 'x'.repeat(size - head.length));
+  }
+  for (let each = 0; each < 16; each += 1) {
+    const head = definition({ name: `local-reviewer-${each}`, body: '' });
+    put(`${SOURCE_FOLDER}/local-reviewer-${each}.md`, head + 'x'.repeat(size - Buffer.byteLength(head)));
+  }
+  const named = registration(cwd, { names: true });
+  assert.equal(named.stop, null);
+  const refused = named.roles.filter((role) => role.state === 'refused' && /over the 1048576 a scan reads/u.test(role.reason));
+  assert.equal(refused.length, named.roles.length, JSON.stringify(named.roles.map((role) => [role.id, role.state])));
+  assert.deepEqual(named.roles.map((role) => role.text), named.roles.map(() => null), 'by name renders nothing');
+  // The writing answer refuses the same run, and writes nothing.
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer-0: refused: writing them would leave the folders OpenCode reads at/);
 });
 
 // The render adds its marker, fields and preamble to a source that passed the input cap on its own, so a source just

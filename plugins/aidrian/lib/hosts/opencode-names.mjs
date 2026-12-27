@@ -19,7 +19,10 @@ const TABLE = new Map([
 // The namespaces OpenCode's own tools register under: none of them is an MCP server's, though a server may be named
 // so. An MCP server's namespace is its name with each character outside [a-zA-Z0-9_-] as `_` (core/src/tool/mcp.ts),
 // so it holds no `.`, and a namespace past this list, a plugin's included, reads as a server.
-const OWN_NAMESPACES = new Set(['opencode', 'automation', 'machine', 'browser']);
+// Exported because a permission action built from a server and a tool has to be held to these too: an action whose
+// first segment is one of them is an action one of OpenCode's own namespaced tools could ask under
+// (lib/hosts/opencode-agent-files.mjs mcpAction), whatever the server a rule meant.
+export const OWN_NAMESPACES = new Set(['opencode', 'automation', 'machine', 'browser']);
 const SERVER = /^[A-Za-z0-9_-]+$/u;
 
 const normalized = (name) => name.replace(/[^a-zA-Z0-9_-]/gu, '_');

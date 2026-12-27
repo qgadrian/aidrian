@@ -12,7 +12,7 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
   acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -75,7 +75,7 @@ test('what a source grants is what the permission table asks for, for every shap
 });
 
 // The guarantee this holds, which is the whole of what the mapping promises: the leading `*`/`*` deny, an `ask` for
-// each tool the source grants, and no `allow` anywhere. It is a floor on what a role's own definition grants, and it is
+// each grant it could map -- a grant it could not gets a `not mapped:` warning and no rule -- and no `allow` anywhere. It is a floor on what a role's own definition grants, and it is
 // not a sandbox: what a call resolves to is OpenCode's own permission resolution, which this suite does not model and
 // this plugin does not control (https://opencode.ai/docs/permissions). An `allow` effect, or a `*`/`*` deny no longer
 // first, removes the floor, so it fails here rather than shifting the residual in silence.
@@ -350,23 +350,54 @@ test('the missing-server warning says the project, not the host', () => {
 // carries one now: they state what this mapping writes -- which it controls, and a test holds -- and point at the
 // host's own documentation for the resolution. This test pins that division, so a later convenience cannot put a claim
 // about session rules, approvals, flags or policy back into a warning.
-test('the caveats state this mapping`s guarantee and claim nothing about the evaluator', () => {
-  assert.match(PERMISSION_CAVEAT, /^Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow\.$/u);
-  assert.match(ATTENDED_CAVEAT, /^What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
-  // Every claim either line has made about the host, in each shape it was written in.
+test('the caveats state the guarantee, the precedence risk, and nothing more of the evaluator', () => {
+  assert.match(PERMISSION_CAVEAT, /^Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow\.$/u);
+  assert.match(ATTENDED_CAVEAT, /^What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
+  // R7-17: the precedence warning is not part of the model that went out, and is not to be cut with it again. Both
+  // halves are pinned: an ordinary config deny is overridable, a managed hard denial is not.
+  assert.match(PRECEDENCE_CAVEAT, /^An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool\.use deny stays terminal\.$/u);
+  assert.match(PRECEDENCE_CAVEAT, /can replace a global permission deny/u, 'the risk a reader must weigh before installing');
+  assert.match(PRECEDENCE_CAVEAT, /managed policies tool\.use deny stays terminal/u, 'and the limit that keeps it narrow');
+  // R7-18: the summary says `mapped`, since a grant that carried nothing over gets no ask and its own warning instead.
+  assert.match(PERMISSION_CAVEAT, /each mapped grant is asked for/u);
+  const { permissions: partial, unmapped, warnings } = permissionsFor({ tools: ['Read', 'Bash'] });
+  assert.deepEqual(asked(partial), ['read:*'], 'Bash without both Write and Edit carries no ask');
+  assert.deepEqual(unmapped, ['Bash']);
+  assert.deepEqual(warnings, ['not mapped: Bash (dependent checks unresolved)']);
+  // Every claim these lines made about the host's resolution and had wrong, in each shape it was written in. The
+  // precedence sentence is not among them: it is one effect of installing the rules, which a security review held.
   const asserted = [
     /no person attends cannot/u, /attended session answers/u, /dispatch fails there/u, /without a permission answer/u,
-    /leading deny refuses outright/u, /deny is terminal/u, /last match/u, /session rules are combined/u,
-    /saved approval/u, /auto-approve/u, /as policy allows/u, /can override global denials/u,
+    /leading deny refuses outright/u, /deny is terminal/u, /session rules are combined/u, /saved approval/u,
+    /auto-approve/u, /as policy allows/u, /permission\.evaluate/u, /experimental\./u,
   ];
   for (const claim of asserted) {
-    assert.doesNotMatch(`${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`, claim, 'no evaluator claim belongs in a caveat');
+    assert.doesNotMatch(`${PERMISSION_CAVEAT} ${PRECEDENCE_CAVEAT} ${ATTENDED_CAVEAT}`, claim, 'no model of the evaluator belongs in a caveat');
   }
   // What the lines do say is this mapping's own guarantee, and the table keeps it.
   const { permissions } = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
   assert.deepEqual(permissions[0], { action: '*', resource: '*', effect: 'deny' });
   assert.equal(deniedFirstAsks(permissions), true);
   assert.deepEqual(permissions.filter((rule) => rule.effect === 'allow'), []);
+});
+
+// R7-16: the reserved-action refusal has to cover every split of every name OpenCode's own tools ask under, not the one
+// case that was tested. A list cannot be complete, so the namespace half carries the general guard.
+test('a flattened name matching one of OpenCode`s own actions is refused, whatever the split', () => {
+  const reserved = ['mcp__external__directory', 'mcp__artifact__publish', 'mcp__doom__loop', 'mcp__generate__image',
+    'mcp__generate__video', 'mcp__opencode_list__mcp_resources', 'mcp__opencode_read__mcp_resource',
+    'mcp__machine_learning__run', 'mcp__automation_job__create', 'mcp__browser_tab__open'];
+  for (const tool of reserved) {
+    assert.throws(() => mcpAction(tool), /which is one of OpenCode's own tools|which is in "[a-z]+", a namespace of OpenCode's own tools/u, tool);
+    assert.throws(() => permissionsFor({ tools: ['Read', tool] }), /OpenCode would read its rule as the action/u, tool);
+  }
+  for (const action of ['generate_image', 'generate_video', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource',
+    'doom_loop', 'artifact_publish', 'external_directory']) {
+    assert.ok(HOST_ACTIONS.includes(action), action);
+  }
+  // A server whose name merely starts like one of OpenCode's namespaces still carries: the `_` boundary decides.
+  assert.deepEqual(mcpAction('mcp__opencoder__run_task').action, 'opencoder_run_task');
+  assert.deepEqual(mcpAction('mcp__machinery__run').action, 'machinery_run');
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.
@@ -440,6 +471,7 @@ test('a generated file carries the marker first and names every loss to the role
   assert.match(text, /\ndescription: "Reviews the diff\."\nmode: subagent\npermissions: \[/);
   const lines = text.split('\n');
   const first = lines.indexOf('Report unavailable skills and unsupported checks as unresolved.');
+  assert.ok(first >= 0, text); // never let a missing preamble line slide through as an offset of -1 (R7-19).
   assert.deepEqual(lines.slice(first + 1, first + 4), [
     'Tools your source grants are unavailable to you here: ToolSearch, mcp__supabase__execute_sql.',
     'Report work that needs them as blocked with the tool named, and never substitute another route.',

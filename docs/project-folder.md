@@ -308,21 +308,30 @@ mean — a writing run before it touches the first file, the other three after t
 ```console
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
-Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow.
-What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
+Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.
+An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal.
+What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
 A shell rule is not sandboxed on OpenCode.
 ```
 
 **The table is a floor, not a sandbox.** What the translation guarantees is its shape: everything denied first, an
-`ask` for each tool the source grants, and no `allow` anywhere, which a test holds. It does not guarantee what a call
-resolves to. OpenCode decides that across its own permission layers — the dispatching session's rules, config and
+`ask` for each grant it could map, and no `allow` anywhere, which a test holds. A grant it could not map gets no rule
+and a `not mapped:` warning of its own, so read the summary as covering the mapped grants and the warnings for the
+rest. It does not guarantee what a call resolves to. OpenCode decides that across its own permission layers — the dispatching session's rules, config and
 managed policy, saved approvals, its plugin hook and its auto-approval flags — and this page deliberately does not
 restate them: read [OpenCode's permission documentation](https://opencode.ai/docs/permissions), which is current for the
 host you run. Three attempts to state that model here were each found wrong by the review after the one that wrote it,
 so what is left is the part this plugin owns.
 
-Two things follow for a reader of generated roles. The table bounds what a role's own definition grants, never what the
-session dispatching it grants; and a call can resolve to an allowance even though no rule in the file carries `allow`.
+**One effect of installing such a definition is worth weighing before you do.** OpenCode appends an agent's rules after
+the ordinary config rules and takes the last match, so an `ask` here lands after a global `permission` deny for the same
+action and resource and replaces it: an operator who relied on that global rule gets a prompt where they had a refusal,
+and an approval then permits the operation. It stops at a managed hard denial — a `policies` `tool.use` deny is
+terminal, and no agent rule overrides it — which is the line between this warning and the over-broad reading of it.
+
+Two further things follow for a reader of generated roles. The table bounds what a role's own definition grants, never
+what the session dispatching it grants; and a call can resolve to an allowance even though no rule in the file carries
+`allow`.
 An unattended dispatch with nothing else in play does fail with `permission.rejected` and
 `non-interactive run cannot ask`, measured in [Project specialists](providers/opencode.md#project-specialists) — read
 that as one measurement, not as the rule. Dispatch a registered role from a session whose own permissions you know.
@@ -395,7 +404,11 @@ preview, the checkout export, and the structural comparison — so the blind spo
 warning. The residual that leaves is bounded on both sides: such a server can claim a rule's
 action, and an approval saved for that action then covers the colliding tool as well as the granted one — but the
 host's own registry collapses those two tools as well, under one effective name, so reading further configs could only
-refuse the role and never write a correct rule. It does not pass through the declaration at all: the rule carries
+refuse the role and never write a correct rule. **A second tool of the same configured server collides the same way and
+takes nothing else at all**: OpenCode normalizes a raw tool name before it builds the action, so one server publishing
+both `execute_sql` and `execute.sql` offers two tools under one action, with no second server and no unread config layer
+involved. Nothing here can detect that — it would need the server's published tool list, which only the running host
+has — so it stands as a residual too. It does not pass through the declaration at all: the rule carries
 whether or not this project declares its own server, and the evaluator matches an action string without mapping it back
 to a server. It is an accident class and not an attack path — whoever can write a personal config can declare any server
 with any tools outright, and needs no collision to do it. The four conditions reaching it, and why the second is the

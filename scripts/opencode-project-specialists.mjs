@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { sources, specialist } from './opencode-specialist-source.mjs';
 
 export function projectSpecialists(project, ids, warn) {
@@ -10,10 +10,11 @@ export function projectSpecialists(project, ids, warn) {
     if (warnings.length) warn(`${id}: ${warnings.join('; ')}`);
     return [id, definition];
   }));
-  // Both caveats, as `aidrian agents` prints them: whoever exports definitions by hand and pastes them into a config is
-  // exactly the reader who needs the second line, which says that how an `ask` resolves is the host's own business and
-  // where to read it. The guide said this reader already got both lines; only the first was printed.
+  // Every caveat `aidrian agents` prints: whoever exports definitions by hand and pastes them into a config is exactly
+  // the reader who needs the precedence risk and the pointer, not the review line alone. The guide said this reader
+  // already got them; only the first was printed.
   warn(PERMISSION_CAVEAT);
+  warn(PRECEDENCE_CAVEAT);
   warn(ATTENDED_CAVEAT);
   return { agents };
 }

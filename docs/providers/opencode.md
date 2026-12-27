@@ -223,15 +223,27 @@ nothing here, so an ID both define stops that ID alone and names the file; where
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
 
 Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
-four modes ends with the same two lines the exporter below warns with: what the table is — everything denied first, each
-granted tool asked for, no rule an `allow` — and that what OpenCode does with an `ask` is its own permission resolution,
-which these rules do not decide, with a link to the host's documentation for it. A third line, printed only where a role
+four modes ends with the same three lines the exporter below warns with: what the table is — everything denied first,
+each **mapped** grant asked for, no rule an `allow`, a grant that mapped to nothing carrying a `not mapped:` warning
+instead; that an `ask` here is appended after the ordinary config rules and wins by last match, so it can replace a
+global `permission` deny for the same action and resource, while a managed `policies` `tool.use` deny stays terminal;
+and that what OpenCode otherwise does with an `ask` is its own permission resolution, with a link to its documentation. A third line, printed only where a role
 was granted a shell, says that a shell is not sandboxed here. A test holds the deny-first, ask-only property of every
 table the mapping returns, and pins that wording.
 
 **The table is a floor, not a sandbox, and this page does not model the evaluator.** What the mapping guarantees is the
-table's shape: everything denied first, an `ask` for each tool the source grants, no `allow` anywhere, held by a test.
-What a call then resolves to is OpenCode's own resolution across its session rules, config and managed policy, saved
+table's shape: everything denied first, an `ask` for each grant it could map, no `allow` anywhere, held by a test. A
+grant it could not map — `Bash` without both `Write` and `Edit`, say — gets no rule at all and a `not mapped:` warning,
+so the summary covers the mapped grants and those warnings cover the rest.
+
+**The one effect worth weighing before installing such a definition**, which is a property of these rules rather than a
+model of the host: OpenCode appends an agent's rules after the ordinary config rules and takes the last match, so an
+`ask` here lands after a global `permission` deny for the same action and resource and replaces it. Whoever relied on
+that global rule gets a prompt instead of a refusal, and an approval then permits the operation. It stops at a managed
+hard denial: a `policies` `tool.use` deny is terminal and no agent rule overrides it, which is the distinction that
+keeps this from reading as "agent rules beat everything" — the reading the warning used to invite by omitting it.
+
+What a call otherwise resolves to is OpenCode's own resolution across its session rules, config and managed policy, saved
 approvals, plugin hook and auto-approval rulesets — read it at
 [OpenCode's permission documentation](https://opencode.ai/docs/permissions), which is current for the host you are
 running, as this page cannot be.
@@ -300,11 +312,13 @@ and a native entry may carry that skill only as an `ask`, the effect the generat
 carries more than the generated policy ever writes, whatever the host then resolves either to, so it is reported as
 wider than the source.
 Each successful export warns on stderr in the one wording every surface uses
-(`PERMISSION_CAVEAT` and `ATTENDED_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the permissions these
-definitions carry, everything is denied first, each tool the source grants is asked for, and no rule is an `allow`; and
-what OpenCode does with an `ask` is its own permission resolution, which these rules do not decide, with a link to its
-documentation. The second line used to be printed by `aidrian agents` and `aidrian check` alone, which left whoever
-exported definitions by hand — the reader who then pastes them into a config — without it.
+(`PERMISSION_CAVEAT`, `PRECEDENCE_CAVEAT` and `ATTENDED_CAVEAT` in `lib/hosts/opencode-agent-files.mjs`): review the
+permissions these definitions carry, everything is denied first, each mapped grant is asked for, and no rule is an
+`allow`; an `ask` here is appended after the ordinary config rules and can replace a global `permission` deny for the
+same action and resource, while a managed `policies` `tool.use` deny stays terminal; and what OpenCode otherwise does
+with an `ask` is its own resolution, with a link to its documentation. The last two used to be printed by
+`aidrian agents` and `aidrian check` alone, which left whoever exported definitions by hand — the reader who then pastes
+them into a config — without them.
 Shell access is not sandboxed. No live dispatch is part of this check.
 Whether a source is accepted at all is the plugin's own verdict (`acceptDefinition` in the same file), which the sync
 applies too, so this reader and that one cannot accept or refuse different definitions; what a source grants is read

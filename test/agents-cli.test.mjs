@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { SOURCE_FOLDER, registration } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -615,8 +615,16 @@ test('the caveats come before the first write, not after the last', async (t) =>
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
   const printed = result.stdout.split('\n');
-  assert.ok(printed.indexOf(PERMISSION_CAVEAT) >= 0, result.stdout);
-  assert.ok(printed.indexOf(ATTENDED_CAVEAT) < printed.findIndex((line) => line.includes('local-reviewer:')), result.stdout);
+  const role = printed.findIndex((line) => line.includes('local-reviewer:'));
+  assert.ok(role >= 0, result.stdout);
+  // R7-19: each index is held to being found **and** earlier than the role's line. `indexOf` returns -1 for a caveat
+  // that was never printed, and -1 is less than any index, so comparing the two alone passed on the very absence this
+  // is here to catch.
+  for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+    const at = printed.indexOf(caveat);
+    assert.ok(at >= 0, `not printed: ${caveat}\n${result.stdout}`);
+    assert.ok(at < role, `printed after the role's own line: ${caveat}\n${result.stdout}`);
+  }
 });
 
 // The one place a project's own text reaches this output, which never prints a definition's body: a double-quoted YAML
@@ -771,8 +779,9 @@ test('every mode says what the rules a generated role carries mean', async (t) =
   for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
     const { stdout } = await run(...args);
     // The wording itself is pinned once, in test/opencode-agent-files.test.mjs; these modes are held to printing it.
-    assert.ok(stdout.includes(PERMISSION_CAVEAT), `${args.join(' ')}: ${stdout}`);
-    assert.ok(stdout.includes(ATTENDED_CAVEAT), `${args.join(' ')}: ${stdout}`);
+    for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+      assert.ok(stdout.includes(caveat), `${args.join(' ')}: ${stdout}`);
+    }
     assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));
   }
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });

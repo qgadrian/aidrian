@@ -18,7 +18,7 @@
 
 import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestration.mjs';
 import { quoteName } from '../fs.mjs';
-import { mcpToolName, standardToolName } from './opencode-names.mjs';
+import { OWN_NAMESPACES, mcpToolName, standardToolName } from './opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
 
 // A name or path a project's own file gave, plain: a frontmatter key, a tool, a file stem, or a path below the project
@@ -69,12 +69,22 @@ export const ACTIONS = new Map([
 const MCP = 'mcp__';
 
 // Every permission action one of OpenCode's own tools asks for, so a server's tool whose OpenCode action name would be
-// one of them is refused rather than carried: only an action holding `_` can collide with `<server>_<tool>` at all, and
-// `external_directory`, the one that takes a role outside the workspace, is exactly such a name. Read on 2026-12-27
-// from the installed OpenCode 2.6.7 binary, where each built-in tool declares its own `permission` key, beside the
-// action set `nativeRoles` reads (plugins/aidrian/opencode/orchestration.mjs).
+// one of them is refused rather than carried. Only an action holding `_` can collide with `<server>_<tool>` at all, and
+// several do: `external_directory`, which takes a role outside the workspace, `artifact_publish`, `doom_loop`, the
+// media tools, and every resource tool of OpenCode's own namespaces. Read on 2026-12-27 from the installed OpenCode
+// 2.6.7 binary -- each built-in tool's own `permission` key, the action set its permission renderer switches on, and
+// the set `nativeRoles` reads (plugins/aidrian/opencode/orchestration.mjs).
+//
+// **This list is not assumed complete, and a list cannot be.** A host release adds a tool whenever it likes, and a name
+// absent here is a name this mapping would carry. That is why `mcpAction` refuses by two tests and not one: this list,
+// and any action whose first segment is a namespace OpenCode's own tools register under (OWN_NAMESPACES), which covers
+// every split of every namespaced tool it has now or adds later -- `opencode_list_mcp_resources` and
+// `opencode_read_mcp_resource` among them, from a server named `opencode_list` or `opencode_read` as much as from
+// `opencode` itself, which the namespace check alone rejected only in its exact form.
 export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'glob', 'grep', 'shell', 'subagent',
-  'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'external_directory', 'artifact_publish', 'bash']);
+  'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'external_directory', 'artifact_publish',
+  'bash', 'codemode', 'doom_loop', 'image', 'video', 'list', 'lsp', 'generate_image', 'generate_video',
+  'opencode_list_mcp_resources', 'opencode_read_mcp_resource']);
 
 // The OpenCode permission rule a standard MCP tool name becomes: { action, server }, or null for a name that is no MCP
 // tool's. A name this mapping cannot carry over exactly throws, naming the rule and what is wrong with it, rather than
@@ -125,6 +135,12 @@ export function mcpAction(tool) {
     refuse('OpenCode gives its tools no name this rule could be told apart by; its server shares a namespace of OpenCode\'s own tools, holds `__`, or ends in `_`, or its tool name would be respelled');
   }
   if (HOST_ACTIONS.includes(action)) refuse(`OpenCode would read its rule as the action "${action}", which is one of OpenCode's own tools`);
+  // Every split of every tool in a namespace of OpenCode's own, not the exact namespace alone: the server `opencode_list`
+  // with the tool `mcp_resources` gives the action `opencode_list_mcp_resources`, which is OpenCode's own resource tool.
+  const own = [...OWN_NAMESPACES].find((namespace) => action.startsWith(`${namespace}_`));
+  if (own !== undefined) {
+    refuse(`OpenCode would read its rule as the action "${action}", which is in "${own}", a namespace of OpenCode's own tools`);
+  }
   // `server` and `name` are the identity the host registers the tool under, kept apart: the action is what joining them
   // loses, so nothing downstream may rebuild one from the other (ambiguousAction). `tool` is only ever printed.
   return { action, server, name, tool };
@@ -268,7 +284,8 @@ export function declaredSkills(skills, id, resolve) {
 //
 // **Deny first, and never `allow`.** `deniedFirstAsks` holds it, and a test asserts it of every table this function
 // returns. That is this mapping's whole guarantee and the only thing stated about it here: the table denies everything
-// first, asks for what the source grants, and carries no `allow`. An `allow` effect, or a `*`/`*` deny no longer first,
+// first, asks for each grant it could map, and carries no `allow`. A grant it could not map gets no rule and its own
+// `not mapped:` warning, so neither this comment nor a caveat may say "every tool the source grants". An `allow` effect, or a `*`/`*` deny no longer first,
 // would remove that in silence, so it fails a test instead.
 //
 // What OpenCode then does with an `ask` is its own permission resolution -- session rules, config and managed policy,
@@ -361,17 +378,28 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcp
 
 // What a generated definition's rules are, in the one wording every surface that reports them uses: `aidrian agents` in
 // each of its four modes, the gap `aidrian check` names, and the checkout exporter's own line before an installation.
-// It states the shape of the table and nothing about how a call resolves: that shape is what this mapping guarantees
-// (deniedFirstAsks), and the resolution is the host's (ATTENDED_CAVEAT).
-// These two lines asserted the host's semantics three times -- that an `ask` gates an unattended run, that the leading
-// deny is terminal, that an `ask` is answered by a saved approval or a flag -- and each assertion was found wrong by the
-// review after the one that wrote it. A one-line stderr warning is no place to restate a layered evaluator, so neither
-// line does: they say what this plugin writes, and point at the host's own documentation for the rest.
-export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: everything is denied first, each tool the source grants is asked for, and no rule is an allow.';
+// The first states the shape of the table, which is what this mapping guarantees (deniedFirstAsks); the second the one
+// concrete risk installing such a definition carries; the third where the rest of the resolution lives.
+//
+// A note on how these three came to be, because the shape is easy to undo by accident. These lines asserted the host's
+// semantics three times over -- that an `ask` gates an unattended run, that the leading deny is terminal, that an `ask`
+// is answered by a saved approval or a flag -- and each assertion was found wrong by the review after the one that wrote
+// it, so the model went out. **The precedence warning below is not part of that model and was wrongly swept out with
+// it**: it names one effect of installing these rules, a security reviewer held it correct, and it is back, with the
+// distinction it always lacked -- an ordinary config `permission` deny is overridable here, a managed `policies`
+// `tool.use` deny is not. Nothing broader belongs in a one-line warning; for the rest, these point at the host's docs.
+export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.';
+
+// The one risk that follows from installing such a definition, stated narrowly enough to be true: OpenCode appends an
+// agent's rules after the ordinary config rules and takes the last match, so an `ask` here lands after a global
+// `permission` deny for the same action and resource and replaces it, turning a refusal into a prompt for whoever
+// relied on that global rule. It stops at a managed hard denial: a `policies` `tool.use` deny is terminal, and no
+// agent rule overrides it, which is the half that keeps this from reading as "agent rules beat everything".
+export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal.';
 
 // Where the resolution of an `ask` actually lives, and the one thing about this host that is a property of the shell
 // rather than of a permission layer.
-export const ATTENDED_CAVEAT = 'What OpenCode does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.';
+export const ATTENDED_CAVEAT = 'What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.';
 export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
 
 // What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it

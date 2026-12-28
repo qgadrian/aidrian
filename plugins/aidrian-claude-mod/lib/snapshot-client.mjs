@@ -264,6 +264,21 @@ export async function findTranscript(io, { configDir, session }) {
   return newest?.realPath ?? null;
 }
 
+// How often a session publishes the limits it measured itself, when no pane poller publishes them for it.
+export const SHARE_EVERY_MS = 120000;
+
+// Whether this session publishes the measurement it holds. A terminal session's pane poller already publishes on its
+// own schedule, so the measure hook stays out of its way; on every other surface, such as the SDK, a `-p` run, or the
+// desktop app, no poller runs and an unpublished measurement dies with the process. That is the case this exists for:
+// a client driving Claude Code through the SDK measures the account's limits on every reply and would otherwise leave
+// another client's sidebar showing a reading from the last terminal session, hours old, while it spends that account.
+// A clock that moved backwards counts as due, so one bad reading cannot block every later measurement.
+export function sharesNow({ at, lastAt, hasMeasurement, hasPoller }) {
+  if (!hasMeasurement || hasPoller) return false;
+  if (!Number.isFinite(lastAt)) return true;
+  return at - lastAt >= SHARE_EVERY_MS || at < lastAt;
+}
+
 export async function refreshLimits(io, target, pending) {
   const at = await io.now();
   if (pending.current && at - pending.current.at >= 600000) pending.current = null;

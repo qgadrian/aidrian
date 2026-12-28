@@ -1744,8 +1744,12 @@ Subscription meters are independent of the Context meter:
   absolute executable path and enables reads unless explicitly disabled.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
-  only measurements under ten minutes old. It also shares Codex readings with that pane. Enable `shareLimits` in that mod as well and update the
-  installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
+  only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
+  subscription window of its own, so this row is only ever as current as that mod's last measurement.
+  Every session of that mod shares one, whatever its surface, so a client driving Claude Code through the
+  SDK keeps this row current while it spends the account.
+  It also shares Codex readings with that pane.
+  Enable `shareLimits` in that mod as well and update the installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
   Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
   or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
@@ -1759,8 +1763,10 @@ Context gauges keep their separate 20/40/70 thresholds. Refresh runs every two m
 five-hour and weekly windows appear, and a window that has already reset disappears, since a
 percentage for it describes nothing.
 
-A reading at least ten minutes old stays on display and explicitly says `Stale · last read 26m ago`
-under its meters. The bars and percentages keep their utilization colours; the explicit stale label
+A reading at least ten minutes old stays on display and explicitly says `Stale · last measured 26m ago`
+under its meters. The age dates the measurement the account answered with, not this sidebar's read of it:
+a shared Claude reading is measured by another client and mirrored here, so a row read seconds ago can
+carry a measurement from hours ago. The bars and percentages keep their utilization colours; the explicit stale label
 states that the reading is not current, without renewing its measurement time or asking the account again.
 The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age

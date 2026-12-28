@@ -45,17 +45,17 @@ test('provider usage keeps its risk colour from fresh to stale to fresh, with fr
   assert.deepEqual(tone(fresh.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   const stale = shown(at + 600000);
   assert.equal(stale.age, '10m');
-  assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last read 10m ago');
-  assert.equal(readingLabel('1m', false), 'Last read 1m ago', 'a freshly expired window is not stale');
+  assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last measured 10m ago');
+  assert.equal(readingLabel('1m', false), 'Last measured 1m ago', 'a freshly expired window is not stale');
   assert.equal(stale.stale, true);
   assert.deepEqual(tone(stale.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   const older = shown(at + 37 * 60000);
-  assert.equal(readingLabel(older.age, older.stale), 'Stale · last read 37m ago');
+  assert.equal(readingLabel(older.age, older.stale), 'Stale · last measured 37m ago');
   assert.deepEqual(tone(older.limits[0].percent), tone(fresh.limits[0].percent));
   assert.equal(limits[0].at, at, 'display ageing never renews the measurement');
   const expired = shown(at + 86400000);
   assert.deepEqual(expired.limits, []);
-  assert.equal(readingLabel(expired.age, expired.stale), 'Stale · last read 1d ago');
+  assert.equal(readingLabel(expired.age, expired.stale), 'Stale · last measured 1d ago');
   // Only a new source measurement makes the same utilization fresh again.
   limits[0].at = at + 600000;
   const refreshed = shown(at + 600001);

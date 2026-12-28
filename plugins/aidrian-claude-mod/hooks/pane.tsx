@@ -7,7 +7,7 @@ import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
+import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, sharesNow } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -41,6 +41,9 @@ const effort = atom({ plugin: 'aidrian-mod', key: 'effort' } as const, null)
 const usage = atom({ plugin: 'aidrian-mod', key: 'usage' } as const, null)
 const codexLimits = atom({ plugin: 'aidrian-mod', key: 'codexLimits' } as const, [])
 const pendingLimits: { current: { at: number; limits: Usage['limits'] } | null } = { current: null }
+// When this session last tried to publish its own measurement (shareMeasurement). In the module, like `live`, since it
+// paces one process's publications and a reload starts the session anew.
+let sharedAt: number | null = null
 const cacheAt = atom({ plugin: 'aidrian-mod', key: 'cacheAt' } as const, null)
 const cacheTtl = atom({ plugin: 'aidrian-mod', key: 'cacheTtlMs' } as const, null)
 const now = atom({ plugin: 'aidrian-mod', key: 'now' } as const, 0)
@@ -109,7 +112,11 @@ export async function engineIo($: EngineInterface) {
   }
 }
 
-const targetOf = async ($: EngineInterface): Promise<Target> => ({ session: await $.session.id(), cwd: await $.session.cwd(), root: await $.session.root() })
+// A function declaration, not an expression: shareMeasurement is called from hooks/register.ts, and past an import the
+// engine follows $ only into a declaration.
+async function targetOf($: EngineInterface): Promise<Target> {
+  return { session: await $.session.id(), cwd: await $.session.cwd(), root: await $.session.root() }
+}
 
 export function registerPane(on: On, options: PluginOptions) {
   const settings: Settings = {
@@ -744,6 +751,22 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
 
   await update($, usage, () => latest)
   pendingLimits.current = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
+}
+
+// The limits this session measured, published through the exchange for another client's sidebar, which has no way of
+// its own to read them. lib/snapshot-client.mjs's sharesNow says which sessions publish here and how often; a terminal
+// session's poller does it instead. Awaited rather than left running, because a `-p` run or an SDK session can exit as
+// soon as its turn ends, and a publication its process never finished is the whole point of this path.
+export async function shareMeasurement($: EngineInterface) {
+  const at = await $.clock.now()
+  const input = { at, lastAt: sharedAt, hasMeasurement: pendingLimits.current !== null, hasPoller: live.client !== null }
+
+  if (!sharesNow(input)) {
+    return
+  }
+
+  sharedAt = at
+  await refreshLimits(await engineIo($), await targetOf($), pendingLimits)
 }
 
 // The cache lifetime of the last main-chain reply, read through $.fs from the tail of the session's transcript, which

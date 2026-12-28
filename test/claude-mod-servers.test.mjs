@@ -13,7 +13,8 @@ import test from 'node:test';
 import { bandSegments, changesParts } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS, ticketPrefixes } from '../plugins/aidrian-claude-mod/lib/servers.mjs';
 import {
-  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, refreshLimits, runnerFor, runSnapshot, SESSION_ID, SNAPSHOT_TIMEOUT_MS, snapshotArgs,
+  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, refreshLimits, runnerFor, runSnapshot, SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS,
+  snapshotArgs,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
@@ -115,6 +116,19 @@ test('refresh retries the same measurement, expires it and preserves arrivals du
   await refreshLimits(io, target, pending);
   assert.equal(pending.current, null);
   assert.deepEqual(sent, [first, first, newer, null]);
+});
+
+// Without this the only publisher is the terminal pane's poller, so a session on another surface measures the account's
+// limits on every reply and drops every one of them, leaving another client's sidebar on the last terminal session's
+// reading for as long as that takes.
+test('sharesNow: a session with a measurement and no poller publishes, at most every two minutes', () => {
+  const session = { at: 0, lastAt: null, hasMeasurement: true, hasPoller: false };
+  assert.equal(sharesNow(session), true, 'the first measurement of a session publishes at once');
+  assert.equal(sharesNow({ ...session, hasMeasurement: false }), false, 'nothing measured, nothing to publish');
+  assert.equal(sharesNow({ ...session, hasPoller: true }), false, 'the pane poller publishes for a terminal session');
+  assert.equal(sharesNow({ ...session, at: SHARE_EVERY_MS - 1, lastAt: 0 }), false, 'one publication per window, however many replies');
+  assert.equal(sharesNow({ ...session, at: SHARE_EVERY_MS, lastAt: 0 }), true);
+  assert.equal(sharesNow({ ...session, at: 5, lastAt: 1000 }), true, 'a clock that went backwards blocks no later measurement');
 });
 
 test('limit exchange only runs the installed helper through the checked runner', async () => {

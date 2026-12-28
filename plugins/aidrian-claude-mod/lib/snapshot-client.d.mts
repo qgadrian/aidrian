@@ -15,6 +15,8 @@ export type Io = {
   enabledPlugins: () => Promise<unknown>
 }
 export type Target = { session: string; cwd: string; root: string }
+export const SHARE_EVERY_MS: number
+export function sharesNow(input: { at: number; lastAt: number | null; hasMeasurement: boolean; hasPoller: boolean }): boolean
 export function refreshLimits(io: Io, target: Target, pending: { current: { at: number; limits: import('../types').Limit[] } | null }): Promise<import('../types').SharedLimit[] | null>
 export function exchangeLimits(io: Io, target: Target, measured: unknown): Promise<import('../types').SharedLimit[] | null>
 export type Place = { configDir: string; marketplace: string }

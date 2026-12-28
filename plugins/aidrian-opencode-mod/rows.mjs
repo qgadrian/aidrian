@@ -107,15 +107,22 @@ function markedSentence(progress) {
   return progress.phase === 'done' ? marked : `${marked} (${Math.floor((complete * 100) / total)}%)`;
 }
 
-// `#1348 · round 2 of 10 · fix_required · 1 owed · this machine's record`: which pull request the round belongs to,
-// since the phase comes from the plan of this checkout and the review from the newest pull request the session's ledger
-// names; the cap, which a compact row must not read as a denominator because `github.extraRounds` can lift it; the
-// exact outcome word the stage folds; the owed count; and whose record it is, since under `review.record: "comment"`
-// the authoritative copy lives in a comment the snapshot does not read. '' when no record was read.
+// `#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull request
+// the round belongs to, since the phase comes from the plan of this checkout and the review from the newest pull
+// request the session's ledger names; the round, on its own; the cap, named for where it was read; the exact outcome
+// word the stage folds; the owed count; and whose record it is, since under `review.record: "comment"` the
+// authoritative copy lives in a comment the snapshot does not read. '' when no record was read.
+//
+// **The cap is never written as a denominator of the round.** `maxRounds` is this working copy's own
+// `github.maxReviewRounds`, while the review engine takes the cap from the base branch and can lift it with
+// `github.extraRounds` and with granted rounds, so the two numbers can disagree in both directions and a valid review
+// can hold round 4 under a configured 3. `round 4 of 3` would read as a broken count rather than as the two
+// independent numbers it is, so the panel names each for what it is.
 function recordSentence(review) {
   if (!isCount(review?.pr) || review.pr === 0) return '';
   const parts = [`#${review.pr}`];
-  if (isCount(review.round)) parts.push(isCount(review.maxRounds) ? `round ${review.round} of ${review.maxRounds}` : `round ${review.round}`);
+  if (isCount(review.round)) parts.push(`round ${review.round}`);
+  if (isCount(review.maxRounds)) parts.push(`this working copy's cap ${review.maxRounds}`);
   if (typeof review.outcome === 'string' && review.outcome !== '') parts.push(review.outcome);
   if (isCount(review.owed) && review.owed > 0) parts.push(`${review.owed} owed`);
   return [...parts, "this machine's record"].join(' · ');

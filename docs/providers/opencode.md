@@ -2022,10 +2022,15 @@ The panel adds, under the row, the full sentence the compact row has no room for
 `2 of 4 slices marked complete (50%)` — the one place any surface shows a percentage, and none for a plan whose own
 status is already `complete`, which shows `4 of 4 slices marked complete`: finished plans are kept as the durable
 record, so a `100%` of one would read as a live task that has just finished. Under it, where a record was read,
-`#1348 · round 2 of 10 · fix_required · 1 owed · this machine's record`: which pull request the round belongs to, the
-cap a compact row must not read as a denominator, the exact outcome word the stage folds, the owed count, and whose
-record it is, since under `review.record: "comment"` the authoritative copy lives in a comment the snapshot does not
-read. The plan's own file name follows, as today. No row appears when no plan resolved, which is most sessions, and that is
+`#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull request the
+round belongs to, the round on its own, the cap named for where it was read, the exact outcome word the stage folds,
+the owed count, and whose record it is, since under `review.record: "comment"` the authoritative copy lives in a
+comment the snapshot does not read. The cap is **never** written as a denominator of the round: it is this working
+copy's `github.maxReviewRounds`, while the review engine takes the cap from the base branch and can lift it with
+`github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3, and
+`round 4 of 3` would read as a broken count rather than as the two independent numbers it is.
+The plan's own file name follows, as today.
+No row appears when no plan resolved, which is most sessions, and that is
 no failure; a plan that is there but could not be read names `progress` in `Unavailable or partial` instead. Turn the
 row off with **Plan progress** in **Aidrian: Configure cockpit**, where it is on until a person turns it off: the
 review data has no row of its own, so that one key turns the whole row off.

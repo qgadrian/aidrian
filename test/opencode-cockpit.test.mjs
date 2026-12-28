@@ -154,7 +154,7 @@ test('the detail panel draws the full sentence, this machine`s record, and the p
   assert.deepEqual(plain(rows({ progress, review }, true)), [
     '📋 Plan: in review · round 2 · 1 owed',
     '4 of 4 slices marked complete (100%)',
-    "#1348 · round 2 of 10 · fix_required · 1 owed · this machine's record",
+    "#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record",
     'sidebar-plan.md',
   ]);
   const panel = (fields, detail = {}) => plain(rows({ progress: { ...progress, ...fields }, ...detail }, true));
@@ -174,9 +174,17 @@ test('the detail panel draws the full sentence, this machine`s record, and the p
   // A record whose values the panel may not read drops the line, or the part it could not read.
   const line = fields => panel({}, { review: { ...review, ...fields } })[2];
   assert.equal(line({ maxRounds: null }), "#1348 · round 2 · fix_required · 1 owed · this machine's record", 'no cap read, no cap drawn');
-  assert.equal(line({ outcome: null }), "#1348 · round 2 of 10 · 1 owed · this machine's record", 'no step recorded an outcome');
-  assert.equal(line({ owed: 0 }), "#1348 · round 2 of 10 · fix_required · this machine's record", 'nothing owed');
-  assert.equal(line({ round: '2' }), "#1348 · fix_required · 1 owed · this machine's record", 'a round that is no count is no round');
+  assert.equal(line({ outcome: null }), "#1348 · round 2 · this working copy's cap 10 · 1 owed · this machine's record", 'no step recorded an outcome');
+  assert.equal(line({ owed: 0 }), "#1348 · round 2 · this working copy's cap 10 · fix_required · this machine's record", 'nothing owed');
+  assert.equal(line({ round: '2' }), "#1348 · this working copy's cap 10 · fix_required · 1 owed · this machine's record", 'a round that is no count is no round');
+  // The cap is never written as a denominator of the round: `maxRounds` is this working copy's config, while the
+  // engine takes the cap from the base branch and can lift it, so a valid review can hold round 4 under a configured 3,
+  // and `round 4 of 3` would read as a broken count rather than as the two independent numbers it is.
+  const granted = panel({}, { review: { ...review, round: 4, maxRounds: 3 } })[2];
+  assert.equal(granted, "#1348 · round 4 · this working copy's cap 3 · fix_required · 1 owed · this machine's record");
+  for (const fields of [{}, { round: 4, maxRounds: 3 }, { round: 2, maxRounds: 10 }]) {
+    assert.doesNotMatch(panel({}, { review: { ...review, ...fields } }).join('\n'), /round \d+ of \d+/u, JSON.stringify(fields));
+  }
   for (const pr of [null, 0, '1348', 1.5]) {
     assert.deepEqual(panel({}, { review: { ...review, pr } }).length, 3, `no pull request to name the record by: ${JSON.stringify(pr)}`);
   }

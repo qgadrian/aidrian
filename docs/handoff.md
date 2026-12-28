@@ -1743,8 +1743,9 @@ At `in review` the review measure draws only when `review.round` is above 0. Whe
 or the record holds no round yet, the row falls back to `4/4 complete`, which is true though uninformative, and the
 failure, where there was one, is reported through `errors` alone: **no surface ever prints a round or a finding count
 it did not read.** Behind `round N` comes the one fact of the record's `stage`, `3 open`, `1 owed`, `head moved`,
-`stopped`, or `reviewed`, and nothing at all for a `null` stage. The round's cap is not on the compact row:
-`github.extraRounds` can grant rounds past `maxReviewRounds`, so `round 2 of 10` would read as a denominator it is not.
+`stopped`, or `reviewed`, and nothing at all for a `null` stage. The round's cap is on no surface behind the round:
+the engine's cap is the base branch's and `github.extraRounds` can lift it, so `round 2 of 10` would read as a
+denominator it is not, and `round 4 of 3` as a broken count.
 `N owed` carries no noun, which parallels `N open` and needs no plural agreement.
 
 **No compact surface draws a percentage.** A percentage and the fraction encode the same number twice, and at the
@@ -1821,7 +1822,7 @@ one hard link and at most 2 MiB, the review engine's own per-file bound.
 | `pr` | The pull request's number. |
 | `stage` | The one word for how the review stands, from the ladder below, or null. |
 | `round` | How many rounds the record holds. `github.extraRounds` can grant rounds past the cap, so this can be above `maxRounds`. |
-| `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, not a denominator: a round can be given back. |
+| `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, **not a denominator**: the review engine takes the cap from the base branch and can lift it with `github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3. No surface writes it behind the round; the cockpit's panel names it `this working copy's cap 10`. |
 | `open` | The open finding count of the last round, when that round is for the pull request's current head and left some; else null. |
 | `owed` | How many requested reviews are neither answered nor moved to another repository's record. |
 | `outcome` | The recorded `outcome.status`, such as `fix_required` or `received`, or null when no step recorded one. |

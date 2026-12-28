@@ -1551,49 +1551,36 @@ snapshot reads no host variable, so a host that gives its shell calls no session
 
 <a id="plan-progress"></a>**Plan progress.** `progress` counts how far the session's own [local plan](project-folder.md#marking-a-plan) is
 marked. It reads what the snapshot already holds, so it starts no process: the current folder, the top folder git
-reported for it when the project was opened, and the worktree list the `worktrees` section reads once a run, with the
-folder that list was read from.
+reported for it when the project was opened, and the worktree list the `worktrees` section reads once a run.
 
 The session's checkout is the **innermost** entry of that list whose resolved path holds the resolved current folder,
 entries git marks prunable skipped: a task worktree under `.worktrees/` lies inside the main checkout, so both hold the
 folder, and the entry is the one with the longest resolved path. Two distinct paths cannot both hold it and both be the
-longest, so there is no tie. That entry gives one path and one branch.
+longest, so there is no tie. That entry gives the checkout's path, as git spells it.
 
 Where no entry holds the folder, and where that list could not be read at all, the checkout is the top folder git
 itself reported for this folder, read once when the project was opened, so no git call is added. Several layouts get
 there, and in each the list names no checkout of this folder, which would otherwise make a live plan vanish with
-nothing said:
+nothing said: with `git init --separate-git-dir`, `git worktree list` gives the repository's metadata directory where
+the main checkout goes, so no entry names the checkout; from a linked worktree of such a repository the list is read
+from that directory's parent, which describes another repository, or no repository at all; and for a project run's
+attempt clone it is read from the run's source repository, which names no folder of the clone. In every one of them
+the folder git named for this one still names this checkout, and that path is the whole identifier, so a list that
+could not be read costs the section nothing but the spelling git would have listed.
 
-- With `git init --separate-git-dir`, `git worktree list` gives the repository's metadata directory where the main
-  checkout goes, so no entry names the checkout. That entry carries the checkout's branch, and a main entry whose
-  folder is there and holds no checkout is such a directory, so the branch comes from it and both identifiers hold —
-  but only where the list was read from this very checkout, which is where that directory is this repository's own.
-- Read anywhere else, the list describes another repository, and a metadata directory it names carries another task's
-  branch, which is never borrowed: from a linked worktree of such a repository the list is read from the metadata
-  directory's parent, and for a project run's attempt clone it is the run's source repository's, which names no folder
-  of the clone. The branch stays null, so a plan's `worktree_path` can name such a checkout and a `branch_name` cannot:
-  its branch would need a read of HEAD, and this section starts no process of its own.
-- Where that parent holds no repository at all the list cannot be read, and the folder git named for this one still
-  names the checkout by path, so a plan whose `worktree_path` names it is counted. A plan that names only a branch is
-  then the read that could not finish, below.
-
-A plan **matches** the session when every identifier its frontmatter `workspace_decision` holds names this checkout,
-and at least one does: an absolute `worktree_path` that is a spelling of that entry's path, and `branch_name` equal,
-string for string, to that entry's branch. One identifier naming another checkout is a conflict, not a match, even
-beside one that agrees: a `worktree_path` of this checkout beside a `branch_name` of another branch is the plan of a
-worktree that has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another
-checkout is a worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either
-would show another task's progress as this session's.
+A plan **matches** the session when its frontmatter `workspace_decision` holds an absolute `worktree_path` that is a
+spelling of that path. That is the one identifier, and it is compared with nothing else: a plan names a folder, and
+the session is in a folder. `branch_name` is read nowhere, since a branch never says which checkout of it a session is
+in — a worktree-bound plan of a clone that shares this one's origin, and so its state folder, carries this branch
+beside another checkout's path, and counting it would show another task's progress as this session's.
 A **spelling** of that path is the same path, by the disk's own case rule, or one that resolves to it: git lists a
 worktree by its resolved path, while a plan carries the spelling its planner was given, and `git.worktrees.dir` may
 point through a symlink, which `aidrian worktree new --plan` prints as it is configured. So two spellings of one
-checkout are one checkout, and a path that resolves elsewhere, or that no folder answers for, is another checkout and a
-conflict. The plan's text reaches the filesystem only where the spellings differ, and only to resolve it. A relative
-`worktree_path`, such as the prose real plans hold, is no path to compare and so no identifier at all, and its
-`branch_name` alone decides, as it does in the `new_branch` and `current_branch` modes, which carry no `worktree_path`.
-A checkout git lists with no branch, such as one detached during a rebase, carries no branch to
-compare either, so the plan's path alone decides. Either key may be absent; a value the frontmatter reader refuses, and
-an empty one, name no branch and no path, so neither can match.
+checkout are one checkout, and a path that resolves elsewhere, or that no folder answers for, is another checkout.
+The plan's text reaches the filesystem only where the spellings differ, and only to resolve it.
+A relative `worktree_path`, such as the prose real plans hold, is no path to compare; a value the frontmatter reader
+refuses, and an empty one, name no path at all; and a plan of the `current_branch` or `new_branch` mode carries no
+`worktree_path`, so it names no checkout and resolves to no session, whatever branch it was written on.
 The scan lists the state folder's own `plans/`, the folder `aidrian plan` edits in, and reads the first 4 KiB of each
 `.md` entry, no-follow, non-blocking, and only as a regular file this user owns: a plan's frontmatter block ends within
 its first lines, so no whole plan is read to resolve one. It reads at most 512 entries, far above the largest real
@@ -1603,7 +1590,7 @@ writes a plan by replacing the file, so a plan selected from its head and replac
 would otherwise give a phase from the revision that matched beside counts from the one that followed. A plan whose
 whole text no longer names this checkout is a read that could not finish, and the section says so.
 When two or more plans match, the ones whose own `status:` is `complete` are dropped: a finished plan is no longer the
-session's work, so a live plan of the same branch is. Never by modification time, neither as the rule nor as a
+session's work, so a live plan of the same checkout is. Never by modification time, neither as the rule nor as a
 tie-break: a plan's mtime records when any session on the machine last marked a slice or added a note, which says
 nothing about whose work it is.
 Where that rule selected the plan, its own `status:` is checked against the whole read too: a plan that crossed the
@@ -1615,11 +1602,15 @@ What a failure does. The two shapes the sections share decide it, and which one 
 
 | Case | What `progress` is |
 | --- | --- |
-| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout or its branch, a plan's two identifiers disagree, every plan that names it is already `complete`, or neither an entry of the worktree list nor the folder git reported for this one holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another branch has answered the question: it is not this session's. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a branch with one finished plan and no other still counts it. |
+| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout, every plan that names it is already `complete`, or neither an entry of the worktree list nor the folder git reported for this one holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another checkout has answered the question: it is not this session's. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout and lands here too, with nothing shown and nothing refused: a plan with no path is the shape this reader does not support, and it is the rare one, since task work is planned in a worktree and [issue-plan](agents-and-skills.md) records the path `aidrian worktree new --plan` printed. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a checkout with one finished plan and no other still counts it. |
 | A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, whose slices or `status:` lines the parser refuses, or whose whole text no longer names this checkout, or whose own `status:` crossed the `complete` boundary where that status selected it among two or more matching plans, as a file replaced between the head read and the whole one does | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
 | Two or more plans still match once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. |
 | `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |
-| The worktree list could not be read, and no plan's `worktree_path` named the folder git reported for this one | Null, and **`progress` in `errors`**: the branch is the identifier only that list could give, so a plan of this session may be one it named by branch alone, and "no plan" would stand in for the read that failed. Where such a plan did name the checkout by path, it is counted, and nothing is named: the path identified the checkout on its own. The list is the same one read the `worktrees` section asks for, so a failed list is one failure, and no git call is added. |
+
+A worktree list that could not be read is not one of these cases: the folder git named for this one still names this
+checkout by path, which is the whole identifier, so the section answers as it would have and only `worktrees` names
+the failure. The list is the same one read the `worktrees` section asks for, so a failed list is one failure, and no
+git call is added.
 
 A file whose head does not open a frontmatter block at all is no plan of this shape: it carries no `workspace_decision`,
 so it is no candidate, and that is no failed read. That is the one line between a plan that cannot be read and a file

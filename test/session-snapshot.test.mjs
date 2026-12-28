@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
+import { planFacts, planStatus, sliceCounts, workspacePath } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
@@ -796,8 +796,8 @@ test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at t
   // A plans folder larger than the largest real one, which the progress section scans head-first on every run, and one
   // plan of this checkout with 40 slices, which it reads whole: the same bound covers that scan.
   const plans = plansFolder(env.projectState());
-  for (let n = 0; n < 149; n += 1) writeFileSync(path.join(plans, `other-${n}.md`), planText({ branch: `fix/other-${n}`, slices: Array.from({ length: 40 }, () => 'complete'), rationale: 'y'.repeat(500) }));
-  writeFileSync(path.join(plans, 'mine.md'), planText({ branch: 'main', slices: Array.from({ length: 40 }, (_, n) => (n < 10 ? 'complete' : 'pending')) }));
+  for (let n = 0; n < 149; n += 1) writeFileSync(path.join(plans, `other-${n}.md`), planText({ worktree: path.join(env.base, 'other', `task-${n}`), slices: Array.from({ length: 40 }, () => 'complete'), rationale: 'y'.repeat(500) }));
+  writeFileSync(path.join(plans, 'mine.md'), planText({ worktree: env.dir, slices: Array.from({ length: 40 }, (_, n) => (n < 10 ? 'complete' : 'pending')) }));
   // process-proof: the processor time of a whole snapshot process is what this bounds
   const warm = env.runProcess(['--session', ID, '--transcript', transcript]);
   t.diagnostic(`warm snapshot of a 60 MB transcript and 150 plans: ${warm.cpuMs} ms of processor time in ${warm.ms} ms; cold: ${cold.ms} ms`);
@@ -1509,13 +1509,13 @@ test('the session`s checkout is the innermost worktree holding the folder, never
     { path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false },
     { path: tree, main: false, head: 'b', branch: 'feat/task', locked: false, prunable: false },
   ];
-  assert.deepEqual(sessionCheckout(tree, list), { path: tree, branch: 'feat/task' }, 'the task worktree lies inside the main checkout, which the list names first');
-  assert.deepEqual(sessionCheckout(path.join(tree, 'lib'), list), { path: tree, branch: 'feat/task' }, 'a folder below it is still its own');
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), list), { path: main, branch: 'main' });
+  assert.equal(sessionCheckout(tree, list), tree, 'the task worktree lies inside the main checkout, which the list names first');
+  assert.equal(sessionCheckout(path.join(tree, 'lib'), list), tree, 'a folder below it is still its own');
+  assert.equal(sessionCheckout(path.join(main, 'src'), list), main);
   assert.equal(sessionCheckout(base, list), null, 'a folder no entry holds');
   const pruned = [...list, { path: gone, main: false, head: null, branch: 'feat/gone', locked: false, prunable: true }];
   assert.equal(sessionCheckout(gone, pruned), null, 'a prunable entry is skipped');
-  assert.deepEqual(sessionCheckout(tree, [...pruned].reverse()), { path: tree, branch: 'feat/task' }, 'the list`s order decides nothing');
+  assert.equal(sessionCheckout(tree, [...pruned].reverse()), tree, 'the list`s order decides nothing');
 });
 
 test('the session`s checkout is the folder git named for it where the worktree list names no folder holding it', () => {
@@ -1524,37 +1524,31 @@ test('the session`s checkout is the folder git named for it where the worktree l
   const tree = path.join(main, '.worktrees', 'task');
   for (const dir of [path.join(main, '.git'), path.join(main, 'src'), tree]) mkdirSync(dir, { recursive: true });
   // `git init --separate-git-dir` puts the repository's metadata directory in the list where the main checkout goes,
-  // with the checkout's own branch on it, so no entry of the list names the checkout at all.
+  // so no entry of the list names the checkout at all.
   const meta = path.join(base, 'notes.git');
   mkdirSync(meta);
   const separate = [
     { path: meta, main: true, head: 'a', branch: 'main', locked: false, prunable: false },
     { path: tree, main: false, head: 'b', branch: 'feat/task', locked: false, prunable: false },
   ];
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main, main), { path: main, branch: 'main' },
-    'the folder git reported as this checkout`s top, with the branch the metadata entry carries');
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main, base), { path: main, branch: null },
-    'a list read somewhere else describes another repository, whose metadata entry carries no branch of this checkout');
-  assert.deepEqual(sessionCheckout(tree, separate, tree), { path: tree, branch: 'feat/task' }, 'a linked worktree of such a repository is listed as itself');
-  assert.equal(sessionCheckout(base, separate, main, main), null, 'a folder that checkout does not hold either');
-  assert.equal(sessionCheckout(path.join(main, 'src'), separate, null, null), null, 'and with no folder from git there is nothing to fall back to');
-  // A project run's attempt clone: mainRoot sends the list to the run's source repository, which names no folder of
-  // the clone and carries no branch of it either, whatever its own main entry is.
+  assert.equal(sessionCheckout(path.join(main, 'src'), separate, main), main, 'the folder git reported as this checkout`s top');
+  assert.equal(sessionCheckout(tree, separate, tree), tree, 'a linked worktree of such a repository is listed as itself');
+  assert.equal(sessionCheckout(base, separate, main), null, 'a folder that checkout does not hold either');
+  assert.equal(sessionCheckout(path.join(main, 'src'), separate, null), null, 'and with no folder from git there is nothing to fall back to');
+  // A project run's attempt clone: mainRoot sends the list to the run's source repository, which names no folder of the clone.
   const clone = path.join(base, 'runs', 'r1', 'work');
   mkdirSync(path.join(clone, '.git'), { recursive: true });
   const source = [{ path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false }];
-  assert.deepEqual(sessionCheckout(clone, source, clone, main), { path: clone, branch: null },
-    'the clone`s own path, and no branch: a plan`s worktree_path can name it, a branch of the source repository never could');
-  assert.deepEqual(sessionCheckout(clone, separate, clone, main), { path: clone, branch: null },
-    'nor where that source keeps its own metadata apart, whose branch is another task`s');
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), source, main, main), { path: main, branch: 'main' }, 'the entry that holds the folder still decides where there is one');
+  assert.equal(sessionCheckout(clone, source, clone), clone, 'the clone`s own path, which a plan`s worktree_path can name');
+  assert.equal(sessionCheckout(clone, separate, clone), clone, 'nor does a source repository keeping its own metadata apart name any folder of the clone');
+  assert.equal(sessionCheckout(path.join(main, 'src'), source, main), main, 'the entry that holds the folder still decides where there is one');
 });
 
 test('progress resolves the one plan of this checkout, counts the slices it marks complete, and names its phase', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const checkout = env.dir;
   // The section over the plans `files`, each written fresh: { progress, errors }.
   const read = (files) => {
     for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
@@ -1562,13 +1556,17 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
     const errors = new Set();
     return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
   };
-  const byPath = read({ 'task-plan.md': planText({ worktree: checkout.path, slices: ['complete', 'complete', 'in_progress', 'pending'] }) });
+  const byPath = read({ 'task-plan.md': planText({ worktree: checkout, slices: ['complete', 'complete', 'in_progress', 'pending'] }) });
   assert.deepEqual(byPath, { progress: { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 4, complete: 2, inProgress: 1, pending: 1 }) }, errors: [] });
-  const byBranch = read({ 'by-branch.md': planText({ branch: checkout.branch, slices: ['pending', 'pending'] }) });
-  assert.deepEqual(byBranch, { progress: { plan: 'by-branch.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }, errors: [] });
-  // What every session`s plans folder is full of: plans of other branches and other worktrees, which are answered, not failed.
-  const others = { 'other-branch.md': planText({ branch: 'fix/other', slices: ['complete'] }), 'other-tree.md': planText({ worktree: '/w/notes/.worktrees/other', slices: ['pending'] }), 'no-decision.md': planText({ slices: ['pending'] }) };
-  assert.deepEqual(read(others), { progress: null, errors: [] }, 'no plan of this checkout: unsupported, not failed');
+  // What every session`s plans folder is full of: plans of other worktrees, and plans that name no checkout at all,
+  // which are answered, not failed. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so
+  // its branch alone resolves to no session, whatever branch this checkout is on.
+  const others = {
+    'other-tree.md': planText({ worktree: path.join(env.base, 'other'), slices: ['pending'] }),
+    'by-branch.md': planText({ branch: 'main', slices: ['complete'] }),
+    'no-decision.md': planText({ slices: ['pending'] }),
+  };
+  assert.deepEqual(read(others), { progress: null, errors: [] }, 'no plan names this checkout: unsupported, not failed');
   assert.deepEqual(read({}), { progress: null, errors: [] }, 'an empty plans folder');
   rmSync(dir, { recursive: true, force: true });
   const absent = new Set();
@@ -1577,15 +1575,15 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
   assert.equal(progressSection(ctx, null, absent), null, 'no checkout holds the folder');
   assert.deepEqual([...absent], []);
   mkdirSync(dir, { recursive: true });
-  // A `worktree_path` holding prose, which real plans hold, is no path and matches nothing; its branch still can.
-  const prose = read({ 'prose.md': planText({ branch: checkout.branch, worktree: 'one per slice, from `aidrian worktree new <branch>` when the slice starts', slices: ['blocked', 'complete'] }) });
-  assert.deepEqual(prose, { progress: { plan: 'prose.md', phase: 'blocked', slices: counts({ total: 2, complete: 1, blocked: 1 }) }, errors: [] });
+  // A `worktree_path` holding prose, which real plans hold, is no path to compare, so such a plan names no checkout.
+  const prose = read({ 'prose.md': planText({ branch: 'main', worktree: 'one per slice, from `aidrian worktree new <branch>` when the slice starts', slices: ['blocked', 'complete'] }) });
+  assert.deepEqual(prose, { progress: null, errors: [] }, 'and the branch beside it names none either');
   // A status outside the four `aidrian plan` writes counts in the denominator and in `other`, never in `complete`.
-  const words = read({ 'words.md': planText({ branch: checkout.branch, slices: ['done', 'skipped', 'complete'] }) });
+  const words = read({ 'words.md': planText({ worktree: checkout, slices: ['done', 'skipped', 'complete'] }) });
   assert.deepEqual(words.progress.slices, counts({ total: 3, complete: 1, other: 2 }));
   assert.deepEqual([words.progress.phase, words.errors], ['implementing', []]);
   // The ladder, from the plan`s own fields alone: the first row that holds.
-  const phase = (fields) => read({ 'ladder.md': planText({ branch: checkout.branch, ...fields }) }).progress.phase;
+  const phase = (fields) => read({ 'ladder.md': planText({ worktree: checkout, ...fields }) }).progress.phase;
   assert.equal(phase({ status: 'complete', slices: ['complete', 'pending'] }), 'done', 'the frontmatter status wins over the slices');
   assert.equal(phase({ status: 'blocked', slices: ['pending'] }), 'blocked');
   assert.equal(phase({ slices: ['complete', 'blocked'] }), 'blocked', 'one blocked slice is enough');
@@ -1595,57 +1593,31 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
   assert.equal(phase({ slices: ['pending', 'pending'] }), 'not started');
   assert.equal(phase({ slices: [] }), null, 'a plan with no slice');
   assert.equal(phase({ slices: ['done'] }), null, 'no row holds: every slice carries a word no command writes');
-  assert.deepEqual(read({ 'empty.md': planText({ branch: checkout.branch }) }).progress.slices, counts({}));
+  assert.deepEqual(read({ 'empty.md': planText({ worktree: checkout }) }).progress.slices, counts({}));
 });
 
 test('the phase and the counts come from one revision: a plan the two reads disagree about is a partial read', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const checkout = env.dir;
   // A plan the 4 KiB head read and the whole read cannot agree about: the head's last line is cut at a `---`, which
   // closes a frontmatter block the whole file does not hold, so the head names this checkout and the bytes the counts
   // come from carry no `workspace_decision` at all. That is what an `aidrian plan` write — a replacement of the file —
   // leaves behind between the two reads, and the question is which revision the section reports from.
-  const open = `---\nstatus: "in-progress"\nworkspace_decision:\n  branch_name: ${JSON.stringify(checkout.branch)}\n`;
+  const open = `---\nstatus: "in-progress"\nworkspace_decision:\n  worktree_path: ${JSON.stringify(checkout)}\n`;
   const pad = `notes: ${JSON.stringify('x'.repeat(PLANS_SCAN.head - open.length - 'notes: ""\n'.length - 3))}\n`;
   const slices = ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n${FENCE}yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n${FENCE}\n`);
   const text = `${open}${pad}--- and the line goes on, so the whole file closes no block\n\n# A plan\n\n${slices.join('\n')}`;
   assert.equal(Buffer.byteLength(`${open}${pad}---`), PLANS_SCAN.head, 'the head read ends exactly after a ---');
-  assert.deepEqual(workspaceDecision(text.slice(0, PLANS_SCAN.head)), { branchName: checkout.branch, worktreePath: null }, 'the head names this checkout');
-  assert.deepEqual(workspaceDecision(text), { branchName: null, worktreePath: null }, 'the whole text does not');
+  assert.equal(workspacePath(text.slice(0, PLANS_SCAN.head)), checkout, 'the head names this checkout');
+  assert.equal(workspacePath(text), null, 'the whole text does not');
   assert.deepEqual(sliceCounts(text), counts({ total: 2, complete: 1, pending: 1 }), 'and its slices are countable, which is the phase a count alone would report');
   writeFileSync(path.join(dir, 'replaced.md'), text);
   const errors = new Set();
   assert.deepEqual(progressSection(ctx, checkout, errors), { plan: 'replaced.md', phase: null, slices: null },
     'the name alone: a phase from the revision that matched beside counts from another is a guess dressed as a measurement');
   assert.deepEqual([...errors], ['progress'], 'the read could not finish, so the section says which read failed');
-});
-
-test('a plan whose two workspace identifiers disagree names no checkout, and one naming both of this one still matches', (t) => {
-  const env = setup(t);
-  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
-  const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
-  const read = (files) => {
-    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
-    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
-    const errors = new Set();
-    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
-  };
-  const switched = read({ 'switched.md': planText({ worktree: checkout.path, branch: 'fix/unrelated', slices: ['complete', 'pending'] }) });
-  assert.deepEqual(switched, { progress: null, errors: [] },
-    'the worktree this plan names has since switched to an unrelated branch, so the plan names no checkout: unsupported, not failed');
-  const clone = read({ 'clone.md': planText({ worktree: '/w/other-clone/.worktrees/task', branch: checkout.branch, slices: ['complete', 'pending'] }) });
-  assert.deepEqual(clone, { progress: null, errors: [] }, 'a worktree-bound plan of another clone of the same origin, which shares this state folder, on the same branch');
-  const mine = read({ 'mine.md': planText({ worktree: checkout.path, branch: checkout.branch, slices: ['complete', 'pending'] }) });
-  assert.deepEqual(mine, { progress: { plan: 'mine.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) }, errors: [] },
-    'both identifiers naming this checkout is the plan of this checkout');
-  // A detached checkout, as during a rebase, carries no branch to compare, so the plan's path alone decides.
-  const detached = new Set();
-  const onPath = progressSection(ctx, { path: checkout.path, branch: null }, detached);
-  assert.deepEqual([onPath?.plan, [...detached]], ['mine.md', []]);
-  assert.equal(progressSection(ctx, { path: '/w/notes/.worktrees/other', branch: null }, detached), null, 'and no plan names a detached checkout it does not name by path');
 });
 
 test('a plan naming this checkout in another spelling of its path matches; one naming another checkout still does not', { skip: WITHOUT_POSIX }, (t) => {
@@ -1659,7 +1631,7 @@ test('a plan naming this checkout in another spelling of its path matches; one n
   // plan carries the spelling `aidrian worktree new --plan` printed, which is the configured one.
   const link = path.join(env.base, 'linked');
   symlinkSync(trees, link);
-  const checkout = { path: tree, branch: 'feat/task' };
+  const checkout = tree;
   const read = (files) => {
     for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
@@ -1668,40 +1640,37 @@ test('a plan naming this checkout in another spelling of its path matches; one n
   };
   const slices = ['complete', 'pending'];
   const marked = counts({ total: 2, complete: 1, pending: 1 });
-  const spelled = read({ 'spelled.md': planText({ worktree: path.join(link, 'task'), branch: checkout.branch, slices }) });
+  const spelled = read({ 'spelled.md': planText({ worktree: path.join(link, 'task'), slices }) });
   assert.deepEqual(spelled, { progress: { plan: 'spelled.md', phase: 'implementing', slices: marked }, errors: [] },
-    'two spellings of one checkout are one checkout, so the path agrees with the branch instead of conflicting with it');
-  const alone = read({ 'alone.md': planText({ worktree: path.join(link, 'task'), slices }) });
-  assert.deepEqual(alone, { progress: { plan: 'alone.md', phase: 'implementing', slices: marked }, errors: [] }, 'and such a spelling is an identifier on its own');
-  const sibling = read({ 'sibling.md': planText({ worktree: path.join(link, 'other'), branch: checkout.branch, slices }) });
-  assert.deepEqual(sibling, { progress: null, errors: [] },
-    'a path that resolves to another checkout under the same spelling is a conflict, not a spelling of this one');
-  const gone = read({ 'gone.md': planText({ worktree: path.join(env.base, 'removed', 'task'), branch: checkout.branch, slices }) });
+    'two spellings of one checkout are one checkout');
+  const sibling = read({ 'sibling.md': planText({ worktree: path.join(link, 'other'), slices }) });
+  assert.deepEqual(sibling, { progress: null, errors: [] }, 'a path that resolves to another folder under the same spelling is no spelling of this one');
+  const gone = read({ 'gone.md': planText({ worktree: path.join(env.base, 'removed', 'task'), slices }) });
   assert.deepEqual(gone, { progress: null, errors: [] }, 'and so is one no folder answers for, such as a checkout of another machine');
 });
 
-test('two plans of one branch resolve to the live one, and two live ones leave the section silent', (t) => {
+test('two plans of one checkout resolve to the live one, and two live ones leave the section silent', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const checkout = env.dir;
   const read = (files) => {
     for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
     const errors = new Set();
     return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
   };
-  const done = planText({ status: 'complete', branch: checkout.branch, slices: ['complete'] });
-  const live = planText({ status: 'in-progress', branch: checkout.branch, slices: ['complete', 'pending'] });
+  const done = planText({ status: 'complete', worktree: checkout, slices: ['complete'] });
+  const live = planText({ status: 'in-progress', worktree: checkout, slices: ['complete', 'pending'] });
   const resolved = read({ 'a-finished.md': done, 'b-live.md': live });
   assert.deepEqual(resolved, { progress: { plan: 'b-live.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) }, errors: [] },
-    'a finished plan of the same branch is dropped, never a tie-break by modification time');
-  const both = read({ 'a-ready.md': live, 'b-ready.md': planText({ status: 'ready', branch: checkout.branch, slices: ['pending'] }) });
+    'a finished plan of the same checkout is dropped, never a tie-break by modification time');
+  const both = read({ 'a-ready.md': live, 'b-ready.md': planText({ status: 'ready', worktree: checkout, slices: ['pending'] }) });
   assert.deepEqual(both, { progress: null, errors: ['progress'] }, 'either plan could be the one in force, which the reader says rather than counting the wrong one');
   const single = read({ 'only-finished.md': done });
   assert.deepEqual(single.progress, { plan: 'only-finished.md', phase: 'done', slices: counts({ total: 1, complete: 1 }) }, 'one plan is not dropped for being finished');
   assert.deepEqual(single.errors, []);
-  const finished = read({ 'a-finished.md': done, 'b-finished.md': planText({ status: 'complete', branch: checkout.branch, slices: ['complete', 'complete'] }) });
+  const finished = read({ 'a-finished.md': done, 'b-finished.md': planText({ status: 'complete', worktree: checkout, slices: ['complete', 'complete'] }) });
   assert.deepEqual(finished, { progress: null, errors: [] },
     'every matching plan already complete leaves no live plan to count, which is unsupported, not failed: nothing was refused');
 });
@@ -1710,22 +1679,22 @@ test('a plan that crosses the complete boundary between the two reads, where tha
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const checkout = env.dir;
   // A plan the 4 KiB head read and the whole read cannot agree about, as the moment between them holds when `aidrian
   // plan set --plan complete` replaces the file: the head's last line is cut at a `---`, which closes a frontmatter block
   // the whole file closes later, so the head carries no `status:` at all and the whole text carries `complete`. Both
   // name this checkout, so the match holds and the status alone crossed.
-  const open = `---\nworkspace_decision:\n  branch_name: ${JSON.stringify(checkout.branch)}\n`;
+  const open = `---\nworkspace_decision:\n  worktree_path: ${JSON.stringify(checkout)}\n`;
   const pad = `notes: ${JSON.stringify('x'.repeat(PLANS_SCAN.head - open.length - 'notes: ""\n'.length - 3))}\n`;
   const head = `${open}${pad}---`;
   const marks = ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n${FENCE}yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n${FENCE}\n`);
   const text = `${head} and the line goes on, so the head's close closes nothing here\nstatus: "complete"\n---\n\n# A plan\n\n${marks.join('\n')}`;
   assert.equal(Buffer.byteLength(head), PLANS_SCAN.head, 'the head read ends exactly after a ---');
   assert.equal(planStatus(head), null, 'the head says nothing about where the plan stands, which is a plan that is live');
-  assert.deepEqual([planFacts(text).status, planFacts(text).decision], ['complete', { branchName: checkout.branch, worktreePath: null }],
+  assert.deepEqual([planFacts(text).status, planFacts(text).worktreePath], ['complete', checkout],
     'and the whole text says it is finished, naming this checkout as the head did');
   // Two plans match, so the `complete` one is dropped to select this one: its status is what selected it.
-  writeFileSync(path.join(dir, 'a-finished.md'), planText({ status: 'complete', branch: checkout.branch, slices: ['complete'] }));
+  writeFileSync(path.join(dir, 'a-finished.md'), planText({ status: 'complete', worktree: checkout, slices: ['complete'] }));
   writeFileSync(path.join(dir, 'b-crosses.md'), text);
   const errors = new Set();
   assert.deepEqual(progressSection(ctx, checkout, errors), { plan: 'b-crosses.md', phase: null, slices: null },
@@ -1742,8 +1711,8 @@ test('a plan that cannot be read names progress in errors; a file that is no pla
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = plansFolder(ctx.state);
-  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
-  const mine = planText({ branch: checkout.branch, slices: ['complete', 'pending'] });
+  const checkout = env.dir;
+  const mine = planText({ worktree: checkout, slices: ['complete', 'pending'] });
   const resolved = { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) };
   const read = (files) => {
     for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
@@ -1766,9 +1735,9 @@ test('a plan that cannot be read names progress in errors; a file that is no pla
     assert.deepEqual(read({ 'pipe.md': (file) => spawnSync('mkfifo', [file]) }), { progress: resolved, errors: ['progress'] }, 'and none waits on a FIFO');
   }
   // The resolved plan itself: what cannot be read of it leaves its name and no count, with the section named in `errors`.
-  const broken = read({ 'task-plan.md': text(planText({ branch: checkout.branch, slices: ['pending'] }).replace('status: "pending"', 'status: "pending"\nstatus: "complete"')) });
+  const broken = read({ 'task-plan.md': text(planText({ worktree: checkout, slices: ['pending'] }).replace('status: "pending"', 'status: "pending"\nstatus: "complete"')) });
   assert.deepEqual(broken, { progress: { plan: 'task-plan.md', phase: null, slices: null }, errors: ['progress'] }, 'a slice the parser refuses refuses the count, as `aidrian plan` refuses to mark it');
-  const huge = read({ 'task-plan.md': text(`${planText({ branch: checkout.branch, slices: ['pending'] })}\n${'x'.repeat(1024 * 1024)}`) });
+  const huge = read({ 'task-plan.md': text(`${planText({ worktree: checkout, slices: ['pending'] })}\n${'x'.repeat(1024 * 1024)}`) });
   assert.deepEqual(huge, { progress: { plan: 'task-plan.md', phase: null, slices: null }, errors: ['progress'] }, 'a plan past the 1 MiB cap is refused, not truncated');
   // Above the scan`s cap the answer would come from a listing it had to stop reading, so it reads nothing: the section
   // throws, which the snapshot`s own runner turns into a null section with `progress` in `errors`, as it does for a
@@ -1821,7 +1790,7 @@ test('a checkout whose git folder is separate resolves its own plan, though git 
   assert.match(git(work, 'worktree', 'list', '--porcelain'), new RegExp(`^worktree ${meta}$`, 'mu'),
     'the main entry is the metadata directory, which holds no checkout, so no entry of the list names the checkout');
   const dir = plansFolder(commandCall(['state'], { cwd: work, env: env.env }).stdout.trim());
-  writeFileSync(path.join(dir, 'separate-plan.md'), planText({ branch: 'main', slices: ['complete', 'pending'] }));
+  writeFileSync(path.join(dir, 'separate-plan.md'), planText({ worktree: work, slices: ['complete', 'pending'] }));
   const run = env.run([], { cwd: work });
   assert.deepEqual(run.json.progress, { plan: 'separate-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
     'the checkout git named with no work tree is still the session`s own');
@@ -1872,37 +1841,12 @@ test('a linked worktree of such a repository resolves its own plan where the one
   assert.ok(run.json.errors.includes('worktrees'), 'the list itself still failed, which every section that needs it says');
   assert.equal(env.run(['--line'], { cwd: tree }).stdout, '⚠️ unavailable: worktrees · 📋 implementing · 50% (1/2 marked complete)\n',
     'the line says the list failed and still shows the plan it did not need it for');
-  // The branch is the identifier only the list could give, so a plan that names one alone is a read that failed, never "no plan".
+  // A plan of another checkout stays another task's, with no list to go by and nothing refused.
   rmSync(path.join(plans, 'task-plan.md'));
-  writeFileSync(path.join(plans, 'branch-plan.md'), planText({ branch: 'feat/task', slices: ['pending'] }));
-  const byBranch = env.run([], { cwd: tree });
-  assert.equal(byBranch.json.progress, null);
-  assert.ok(byBranch.json.errors.includes('progress'), 'a list that could not be read leaves no answer about a plan that names only a branch');
-});
-
-test('a linked worktree of such a repository never borrows the branch of the repository the list describes', (t) => {
-  const env = setup(t);
-  const { tree, holder } = separateWorktree(env, 'nest');
-  // The metadata directory's parent is a repository of its own here, whose own metadata stands apart too: the list the
-  // snapshot reads succeeds, names that repository's one checkout, and carries its branch, which is another task's.
-  // process-proof: only git itself lists a metadata directory as the main checkout, which is what makes that branch borrowable
-  git(env.base, 'init', '-q', '-b', 'other/branch', `--separate-git-dir=${holder}.git`, holder);
-  writeFileSync(path.join(holder, 'outer.txt'), 'x');
-  // process-proof: git names a branch on its main entry only once that branch points at a commit, which only a real commit does
-  git(holder, 'add', 'outer.txt');
-  // process-proof: and the branch this session must not borrow is the one that commit leaves on that entry
-  git(holder, 'commit', '-q', '-m', 'outer');
-  // process-proof: what git lists for that repository is the premise of this case, and no fixture may stand in for it
-  assert.match(git(holder, 'worktree', 'list', '--porcelain'), /^branch refs\/heads\/other\/branch$/mu,
-    'the list read from that folder carries the other repository`s branch on its main entry');
-  const plans = plansOf(env, tree);
-  writeFileSync(path.join(plans, 'outer-plan.md'), planText({ branch: 'other/branch', slices: ['complete', 'pending'] }));
-  const borrowed = env.run([], { cwd: tree });
-  assert.deepEqual([borrowed.json.progress, borrowed.json.errors.includes('progress')], [null, false],
-    'the plan of another repository`s branch is another task`s: unsupported, not failed, and never counted as this session`s');
-  writeFileSync(path.join(plans, 'own-plan.md'), planText({ worktree: tree, slices: ['complete', 'pending'] }));
-  assert.deepEqual(env.run([], { cwd: tree }).json.progress, { plan: 'own-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
-    'and the plan that names this checkout by path still resolves beside it');
+  writeFileSync(path.join(plans, 'other-plan.md'), planText({ worktree: path.join(env.base, 'other'), slices: ['pending'] }));
+  const other = env.run([], { cwd: tree });
+  assert.deepEqual([other.json.progress, other.json.errors.includes('progress')], [null, false],
+    'no plan names this checkout: unsupported, not failed, and the path identified the checkout without the list');
 });
 
 test('the line pairs the fraction with the phase word, and shows neither without it', () => {

@@ -255,9 +255,10 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   const before = [target, sibling].map(file => readFileSync(file, 'utf8'));
   const original = { open: fs.openSync, read: fs.readFileSync };
   let failedFile = sibling;
+  let legacy = null;
   let failures = 0;
   const observe = file => {
-    if (file === (failedFile ?? sibling)) failures += 1;
+    if (file === (failedFile ?? sibling) || file === legacy) failures += 1;
     if (file === failedFile) {
       throw Object.assign(new Error('injected EIO'), { code: 'EIO' });
     }
@@ -328,32 +329,45 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   results.map(({ unreadable, override, surface }) => ({ unreadable, override, surface, correct: true })));
 
   // Unlike the already-sent no-op above, each request here owes a durable marking write.
-  // All sources are readable for that write; the same observers still detect sibling reads before emission.
+  // The unrelated sibling is unreadable during authorization, then becomes readable at emission so the
+  // writer can capture all sources. The readable legacy source must be adopted by actual post-request marking.
   for (const override of ['0', '1']) {
     process.env[OVERRIDE] = override;
     const unsent = { id: `request-unsent-${override}`, kind: 'request', repo: 'acme/notes', head };
     const seed = readLocalState(project, pr, 'acme/notes');
     seed.pending = [...pending, unsent];
     writeLocalState(project, seed);
+    legacy = recordFile(project, pr, 'legacy/repo');
+    const adopted = { id: `legacy-review-${override}`, kind: 'review', repo: 'acme/notes', head };
+    const foreign = { id: 'foreign-review', kind: 'review', repo: 'legacy/repo', head };
+    writeFileSync(legacy, JSON.stringify({ ...emptyState(pr, 'legacy/repo'), pending: [adopted, foreign] }));
+    const legacyBefore = readFileSync(legacy, 'utf8');
     const beforeMarking = readFileSync(target, 'utf8');
     const forge = quietForge();
     const post = forge.postComment;
+    failedFile = sibling;
     failures = 0;
     forge.postComment = (...args) => {
       assert.equal(failures, 0, 'even with an unsent obligation, the gate reads no sibling before emission');
       assert.equal(readFileSync(target, 'utf8'), beforeMarking, 'marking cannot precede request emission');
+      assert.equal(readFileSync(legacy, 'utf8'), legacyBefore, 'the gate cannot move a legacy obligation');
+      failedFile = null;
       return post(...args);
     };
     assert.equal(await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge }), 2);
     assert.equal(forge.posts.length, 1);
     const saved = readLocalState(project, pr, 'acme/notes');
     const marked = saved.pending.find(entry => entry.id === unsent.id);
-    assert.deepEqual(saved.pending.filter(entry => entry.id !== unsent.id), pending, 'other obligations remain unchanged');
+    assert.deepEqual(saved.pending.filter(entry => entry.id !== unsent.id), [...pending, adopted],
+      'marking retains existing obligations and adopts the legacy target obligation exactly once');
+    assert.deepEqual(saved.passes, seed.passes, 'the qualifying target pass remains the selected evidence');
     assert.deepEqual({ ...marked, sent: undefined }, { ...unsent, sent: undefined });
     assert.equal(marked.sent.head, 'abcdef1234');
     assert.ok(Number.isFinite(Date.parse(marked.sent.at)), 'the unsent request is durably marked with a timestamp');
     assert.notEqual(readFileSync(target, 'utf8'), beforeMarking);
     assert.equal(readFileSync(sibling, 'utf8'), before[1], 'unrelated repository remains byte-identical');
+    assert.deepEqual(JSON.parse(readFileSync(legacy, 'utf8')).pending, [{ ...adopted, moved: 'acme/notes' }, foreign],
+      'the durable source marks only the adopted target obligation moved and retains its own obligation');
   }
 });
 

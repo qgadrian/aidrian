@@ -164,6 +164,7 @@ test('the README agent install says where the checkout it runs from comes from',
   const body = openCode();
   const beforeOption = commands(body.slice(0, body.indexOf('"orchestration": true')));
   const apply = beforeOption.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
+  assert.notEqual(apply, -1, 'the install section applies nothing, so no restart in it can follow an apply');
   assert.ok(beforeOption.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
     'nothing restarts the service for the install itself, so a reader who installs only roles never restarts');
   assert.match(openCode(), /started after/u,
@@ -224,7 +225,7 @@ test('every script the README tells a reader to run is in this repository', () =
     .map(([line]) => line.slice('node '.length).replaceAll('"', ''));
   // A path inside the installed package, written against a shell variable holding its root, resolves to the same
   // file in this repository: `${aidrian_dir}codex/install-agents.mjs` is `plugins/aidrian/codex/install-agents.mjs`.
-  const local = args.map((arg) => arg.replace(/^\$\{[a-z_]+\}/u, 'plugins/aidrian/'))
+  const local = args.map((arg) => arg.replace(/^\$\{aidrian_dir\}/u, 'plugins/aidrian/'))
     .filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
   assert.equal(local.length, args.length, `a script path this check cannot resolve: ${args.join(', ')}`);
   assert.ok(local.length >= 3, 'the README runs fewer scripts than its install sections have, so this reads too few');

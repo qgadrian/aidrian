@@ -693,15 +693,17 @@ This is the ordinary route for installing any selection of the packaged roles; t
 [manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines,
 for every role but the coordinator. `aidrian-coordinator` is in no catalog an export reads: this setup is what makes
 it, from `aidrian-orchestrator`, as a primary role. A configuration this setup declines reaches it only through the
-[profile export](#coordinated-sessions-and-personal-settings), which needs a project path and at least one specialist
-ID and prints JSON to merge under `agents`, rather than writing the Markdown this setup writes.
+[profile export](#coordinated-sessions-and-personal-settings), which prints JSON to merge under `agents` rather than
+writing the Markdown this setup writes, and needs a project path, at least one specialist ID, and a valid aidrian
+team configuration in that project: without one it exits with `Missing or invalid team project configuration` and no
+coordinator, however well formed its arguments are.
 A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
 `--review-team`, the selection the
 [README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary
 `aidrian-coordinator` and the default product quorum subagents. Check each action, then repeat with `--apply`:
 
 ```sh
-setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
+setup=plugins/aidrian/scripts/opencode-agent-setup.mjs   # from the installed package root: scripts/opencode-agent-setup.mjs
 node "$setup" install --review-team
 node "$setup" --apply install --review-team
 node "$setup" sync --review-team

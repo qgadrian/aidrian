@@ -1458,14 +1458,15 @@ running or shell-waiting synchronizes its messages if its cache is empty.
 A row that is working also says how long it has been at it, beside its state, as `3m12s`: seconds under a
 minute, minutes and seconds under an hour, then hours and minutes. It is counted from the ask that row is
 working on, the last message of its own the session was given, since a session asked again is working on
-the newer ask; a session with no ask of its own, such as one started with a reply already in hand, counts
-from its first message, and only when its cache can hold that first message: a cache filled a page at a
-time begins wherever that page began. A prompt waiting to be delivered sits in that same cache and is not
-an ask yet, so the queued ones are left out — counting from one would restart the clock on work that never
-paused, and an agent forty minutes into an ask would read as seconds old the moment a follow-up was typed.
-A row whose messages are not loaded yet, whose messages carry no time, or whose paged cache holds no ask of
-its own, shows no duration at all: one counted from when this sidebar first looked would read as the age of
-the work without being it. An idle row shows none either, since it is not working. The age follows the same five-second clock as the
+the newer ask. An ask is the only thing a duration is counted from: the cache a row reads is whatever
+the host has — filled from history, a page of it, or from live events alone — and nothing in it says which,
+so the oldest reply it happens to hold dates nothing. A prompt waiting to be delivered sits in that same
+cache and is not an ask yet, so the queued ones are left out, read through `session.pending.list`: counting
+from one would restart the clock on work that never paused, and an agent forty minutes into an ask would
+read as seconds old the moment a follow-up was typed. A row whose messages are not loaded yet, or which
+holds no ask of its own, shows no duration: one counted from when this sidebar first looked would read as
+the age of the work without being it. An idle row shows none either, since it is not working.
+The age follows the same five-second clock as the
 rest of the sidebar, so it moves in steps of about that, and a shell-waiting row counts from its ask too,
 which includes the wait.
 

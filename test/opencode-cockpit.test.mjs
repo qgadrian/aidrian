@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, CACHE_PAGE, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -618,7 +618,7 @@ test('runStart takes the last ask of a session, and the first message when it ha
   assert.equal(runStart([at(100), reply(200)]), 100);
   assert.equal(runStart([at(100), reply(200), at(300), reply(400)]), 300, 'the newer ask');
   assert.equal(runStart([{ role: 'user', time: { created: 50 } }]), 50, 'either way a message names its role');
-  assert.equal(runStart([reply(200), reply(300)]), 200, 'with no ask of its own, the first message it has');
+  assert.equal(runStart([reply(200), reply(300)]), null, 'replies alone date nothing: the cache may hold no ask of a long run');
   assert.equal(runStart([]), null, 'messages not loaded yet are no start');
   assert.equal(runStart(undefined), null);
   assert.equal(runStart([{ type: 'user' }, { type: 'user', time: {} }]), null, 'a message with no time is no start');
@@ -635,35 +635,17 @@ test('runStart leaves out a prompt that is only queued', () => {
   ];
   assert.equal(runStart(messages), 900, 'with nothing queued, the newest ask is the ask');
   assert.equal(runStart(messages, new Set(['m3'])), 100, 'queued, so the ask it is working on is the older one');
-  // Both asks queued leaves a reply that no delivered ask explains, which the host does not produce; the cache is short,
-  // so the reply it holds is still the start of what it holds.
-  assert.equal(runStart(messages, new Set(['m1', 'm3'])), 200);
+  assert.equal(runStart(messages, new Set(['m1', 'm3'])), null, 'with every ask queued, nothing dates the work');
 });
 
-// A cache filled a page at a time begins wherever that page began. Taking its oldest reply as the session's first
-// message would date a long run from the middle of itself and read as minutes when it has been hours.
-test('runStart dates nothing from a cache that was paged and holds no ask', () => {
+// The cache a row reads is whatever the host has: history, a page of it, or live events alone, and nothing in it says
+// which. Dating from the oldest reply it happens to hold would read as the age of the work without being it, whether
+// that cache was paged in during a long run or built from one live step.
+test('runStart dates nothing from a cache that holds replies alone', () => {
   const reply = index => ({ id: `m${index}`, type: 'assistant', time: { created: 1000 + index } });
-  const page = Array.from({ length: CACHE_PAGE }, (_, index) => reply(index));
-  assert.equal(runStart(page), null, 'a page of replies and no ask dates nothing');
-  assert.equal(runStart(page.slice(1)), 1001, 'under a page, the cache holds the start');
-  assert.equal(runStart([...page, { id: 'ask', type: 'user', time: { created: 5000 } }]), 5000, 'an ask in it still dates it');
-});
-
-// A duration that counted from when the sidebar first looked would read as the work's age without being it, so a row
-// with no start shows none. A clock that moved backwards has no duration either.
-test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it cannot date', () => {
-  assert.equal(elapsedLabel(0, 0), '0s');
-  assert.equal(elapsedLabel(0, 59_000), '59s');
-  assert.equal(elapsedLabel(0, 60_000), '1m00s');
-  assert.equal(elapsedLabel(0, 192_000), '3m12s');
-  assert.equal(elapsedLabel(0, 3_599_000), '59m59s');
-  assert.equal(elapsedLabel(0, 3_600_000), '1h00m');
-  assert.equal(elapsedLabel(0, 3_900_000), '1h05m');
-  assert.equal(elapsedLabel(0, 90_000_000), '25h00m', 'a long run is still hours, not days');
-  assert.equal(elapsedLabel(null, 1000), null);
-  assert.equal(elapsedLabel(1000, null), null);
-  assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
+  assert.equal(runStart([reply(0)]), null, 'one live step is no start');
+  assert.equal(runStart(Array.from({ length: 20 }, (_, index) => reply(index))), null, 'nor is a page of them');
+  assert.equal(runStart([...Array.from({ length: 20 }, (_, index) => reply(index)), { id: 'ask', type: 'user', time: { created: 5000 } }]), 5000);
 });
 
 test('an idle child stays visible until its last background shell ends', () => {

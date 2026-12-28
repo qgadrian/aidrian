@@ -142,15 +142,25 @@ const openCode = () => section('### OpenCode', readme);
 // A fenced block of any language, for a snippet a reader pastes rather than runs.
 const fenced = (body) => [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/gu)].map(([, block]) => block);
 
-// The one block that installs the roles: the block holding the preview, which a reader runs whatever they do about
-// the optional coordinated launch. Every step the install itself needs is read from this block and not from the
-// section around it, where a step placed under an optional heading reads as present while a reader never reaches it.
+// Required setup, by the section's own boundary: everything before its first optional subsection. A step below that
+// heading reads as present in the section while a reader who skips the optional part never reaches it, so the install
+// is read from above the line and not from the section as a whole.
+function requiredSetup() {
+  const body = openCode();
+  const optional = body.search(/^#### .*\(optional\)$/mu);
+  assert.notEqual(optional, -1,
+    'the OpenCode section marks no optional subsection, so required setup has no boundary to read it from');
+  return body.slice(0, optional);
+}
+
+// The block of required setup that installs the roles: the one that both previews and applies. A further block
+// showing another selection is left alone, since a reader who runs the one found here has the roles either way.
 function installBlock() {
-  const blocks = fenced(openCode())
-    .filter((text) => /opencode-agent-setup\.mjs install /u.test(text));
-  assert.equal(blocks.length, 1,
-    `the section has ${blocks.length} blocks previewing the agent install, so which one installs the roles is unclear`);
-  return blocks[0].split('\n').map((line) => line.trim()).filter(Boolean);
+  const block = fenced(requiredSetup()).find((text) =>
+    /opencode-agent-setup\.mjs install /u.test(text) && /opencode-agent-setup\.mjs --apply install /u.test(text));
+  assert.ok(block, 'no block of required setup both previews and applies the agent install, so a reader who skips '
+    + 'the optional steps installs no roles');
+  return block.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
 test('the README OpenCode section installs the agents, not the plugin alone', () => {
@@ -164,7 +174,7 @@ test('the README OpenCode section installs the agents, not the plugin alone', ()
 test('the README agent install says where the checkout it runs from comes from', () => {
   // `opencode plugin add` makes no checkout, and the installed plugin puts `aidrian` on the PATH only inside an
   // OpenCode shell, so a bare relative path here leaves a reader in their own terminal with nothing to run.
-  const lines = commands(openCode());
+  const lines = commands(requiredSetup());
   const setup = lines.findIndex((line) => /opencode-agent-setup\.mjs/u.test(line));
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,

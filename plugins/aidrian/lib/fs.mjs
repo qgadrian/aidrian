@@ -313,6 +313,10 @@ function readPart(file, bytes, uid, { head = false } = {}) {
 // The text of the last `bytes` of the regular file `file` of user `uid`, whose first line may be cut, or null (readPart).
 export const tailText = (file, bytes, uid) => readPart(file, bytes, uid)?.text ?? null;
 
+// The text of the first `bytes` of the regular file `file` of user `uid`, whose last line may be cut, or null (readPart):
+// the head a reader of a Markdown file's frontmatter needs, where the whole file is far larger than the block it reads.
+export const headText = (file, bytes, uid) => readPart(file, bytes, uid, { head: true })?.text ?? null;
+
 // The JSON objects of the last `bytes` of the regular file `file`, one a whole line, in order, read without following a
 // link: a line cut at the start of the read, or that is no JSON object, is left out. null when it cannot be read, and,
 // with `wholeEnd`, when any line after the cut one that is not blank is no JSON object, such as a row still being written

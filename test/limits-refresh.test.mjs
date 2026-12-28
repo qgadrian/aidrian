@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { decide, findClaude, outcome, parseAge, refreshArgs } from '../plugins/aidrian/lib/limits-refresh.mjs';
+import { decide, findClaude, outcome, parseAge, refreshArgs, safePath } from '../plugins/aidrian/lib/limits-refresh.mjs';
 import { publish } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -44,10 +44,10 @@ test('parseAge takes seconds and a unit, and names the flag it refuses', () => {
 // Without the user settings the mod is not enabled for the turn, so it would publish nothing: the flag is the command.
 test('the turn asks for the user settings, prints nothing of the reply, and names a model', () => {
   const args = refreshArgs();
-  assert.deepEqual(args.slice(0, 4), ['-p', '--setting-sources', 'user', '--model']);
-  assert.equal(args.length, 6);
-  assert.deepEqual(refreshArgs({ model: 'sonnet' })[4], 'sonnet');
-  assert.deepEqual(refreshArgs({ prompt: 'hello' })[5], 'hello');
+  assert.deepEqual(args.slice(0, 6), ['-p', '--max-turns', '1', '--setting-sources', 'user', '--model']);
+  assert.equal(args.length, 8, 'the cap is what keeps a reading to one reply: print mode runs as many turns as asked');
+  assert.equal(refreshArgs({ model: 'sonnet' })[6], 'sonnet');
+  assert.equal(refreshArgs({ prompt: 'hello' })[7], 'hello');
 });
 
 // A turn costs tokens, so one that would say what the disk already says is not run. This is what lets a schedule run
@@ -133,7 +133,8 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
   assert.equal(calls[0].file, join(await realpath(bin), 'claude'), 'the checked executable, by its real path');
   assert.notEqual(calls[0].options.cwd, home, 'the home folder can hold the node the publication needs');
   assert.ok(calls[0].options.cwd.startsWith(await realpath(tmpdir())) || calls[0].options.cwd.startsWith(tmpdir()), 'a folder of its own');
-  assert.ok(calls[0].options.timeout > 0, 'a turn that never answers does not hang the schedule');
+  assert.ok(calls[0].options.timeout > 0, 'a run that never answers does not hang the schedule');
+  assert.equal(typeof calls[0].options.env.PATH, 'string', 'the run is given a PATH of its own, not the caller\'s');
   assert.equal(existsSync(calls[0].options.cwd), false, 'and it is removed again');
 });
 
@@ -160,6 +161,22 @@ test('findClaude leaves out a relative entry, one inside the checkout, and a fil
   assert.equal(await findClaude(good, caller), null, 'a file anyone else can write is not run');
 });
 
+// The executable passed its checks and the run then looks up node itself, against the PATH it was given: the same
+// boundary has to hold for that lookup, or a checkout's node runs under the caller's account anyway.
+test('safePath drops a relative entry and one inside the checkout, and keeps the rest', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'limits-path-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const checkout = join(base, 'checkout');
+  const outside = join(base, 'outside');
+  await mkdir(join(checkout, '.git'), { recursive: true });
+  await mkdir(join(checkout, 'bin'), { recursive: true });
+  await mkdir(outside, { recursive: true });
+
+  const kept = await safePath([join(checkout, 'bin'), outside, 'relative/bin', ''].join(':'), checkout);
+  assert.deepEqual(kept.split(':'), [outside], 'the checkout and the relative entry are gone');
+  assert.equal(await safePath(outside, checkout), outside);
+});
+
 // A key that bills the API reports no subscription window, and print mode prefers it to a saved login, so a run under
 // one spends on every invocation and leaves the reading as stale as it was.
 test('limits refresh spends nothing while a key that bills the API is in the environment', async (t) => {
@@ -174,6 +191,28 @@ test('limits refresh spends nothing while a key that bills the API is in the env
     const answer = await withEnv({ HOME: home, [name]: 'sk-test' }, () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
     assert.equal(answer, 1, `${name}: reported, not spent`);
   }
+  assert.deepEqual(calls, [], 'no run was made');
+});
+
+// The run loads the user settings, so a key they name is a key it bills: `apiKeyHelper` outranks a saved subscription
+// login. A runnable executable is on PATH here, so the settings are what stop the run rather than the lookup.
+test('limits refresh spends nothing while the user settings name a key helper', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(join(bin, 'claude'), '', { mode: 0o755 });
+  await mkdir(join(home, '.claude'), { recursive: true });
+  await writeFile(join(home, '.claude/settings.json'), JSON.stringify({ apiKeyHelper: '/bin/echo key' }));
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+
+  const calls = [];
+  const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  const answer = await withEnv({ HOME: home, PATH: bin, CLAUDE_CONFIG_DIR: join(home, '.claude') },
+    () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+
+  assert.equal(answer, 1);
   assert.deepEqual(calls, [], 'no run was made');
 });
 

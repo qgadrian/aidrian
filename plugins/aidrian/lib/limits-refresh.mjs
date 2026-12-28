@@ -18,7 +18,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
-import { withLocks } from './jsonl.mjs';
+import { configDir } from './hosts/claude-code-config.mjs';
 import { file, last } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
 
@@ -35,12 +35,13 @@ export function parseAge(text, flag = '--max-age') {
 }
 
 // The argv of the run this makes. `--setting-sources user` is the whole point: without the user settings the mod is not
-// enabled, and the run publishes nothing, which is the state this command exists to repair. The model is the cheapest
-// one that answers, since the windows it reports are the account's and not the model's. A fixed argv, run by absolute
-// path and never through a shell; the reply is neither read nor printed. The CLI offers no turn limit, so the timeout
-// is what bounds the run: a Stop hook of the user's own can ask for another turn, and the wall clock ends it.
+// enabled, and the run publishes nothing, which is the state this command exists to repair. `--max-turns 1` is what keeps
+// it short: print mode runs as many turns as it is asked for, and a `Stop` hook of this machine's own can ask for
+// another, so without the cap a reading could cost any number of replies. The model is the cheapest one that answers,
+// since the windows it reports are the account's and not the model's. A fixed argv, run by absolute path and never
+// through a shell; the reply is neither read nor printed.
 export function refreshArgs({ model = DEFAULT_MODEL, prompt = PROMPT } = {}) {
-  return ['-p', '--setting-sources', 'user', '--model', model, prompt];
+  return ['-p', '--max-turns', '1', '--setting-sources', 'user', '--model', model, prompt];
 }
 
 // What to do with the reading on disk. One younger than the age asked for is left alone: another run would cost tokens
@@ -104,17 +105,44 @@ export async function findClaude(pathValue = process.env.PATH ?? '', directory =
   return null;
 }
 
-// The reading, and whether the file could be read at all. A file that is there and cannot be read or parsed is not the
-// same as no reading: a schedule that cannot tell them apart keeps buying runs that can never land.
-async function readingOf(now, home = homedir()) {
-  const windows = await last('anthropic', now, home);
-  if (windows.length) return { reading: { at: windows[0].at, windows }, readable: true };
-  try {
-    JSON.parse(await readFile(file('anthropic', home), 'utf8'));
-  } catch (error) {
-    if (error.code !== 'ENOENT') return { reading: null, readable: false, reason: `the reading cannot be read: ${error.code ?? 'invalid JSON'}` };
+// The PATH the run is given: the same boundary the executable passed, applied to every lookup the run itself makes. The
+// mod inside it resolves node against this PATH and judges it against the run's own folder, a temporary one that
+// vouches for nothing, so without this a checkout's node could run under the caller's account even though the `claude`
+// chosen was outside it.
+export async function safePath(pathValue = process.env.PATH ?? '', directory = process.cwd()) {
+  const project = await projectOf(await realpath(directory).catch(() => directory));
+  const kept = [];
+  for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
+    if (!path.isAbsolute(dir)) continue;
+    const real = await realpath(dir).catch(() => null);
+    if (real === null || within(project, real)) continue;
+    kept.push(dir);
   }
-  return { reading: null, readable: true };
+  return kept.join(path.delimiter);
+}
+
+// One read of the file, classified once: a reading, nothing there, or a file that is there and cannot be used. The last
+// is not the same as nothing there, and a schedule that cannot tell them apart keeps buying runs that can never land.
+// Whatever the file holds, the windows themselves come from `last`, which is the exchange's own validation.
+async function readingOf(now, home = homedir()) {
+  let text;
+  try {
+    text = await readFile(file('anthropic', home), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { reading: null, readable: true };
+    return { reading: null, readable: false, reason: `the reading cannot be read: ${error.code}` };
+  }
+  let record;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return { reading: null, readable: false, reason: 'the reading cannot be read: invalid JSON' };
+  }
+  if (record === null || typeof record !== 'object' || !Number.isSafeInteger(record.at) || !Array.isArray(record.limits)) {
+    return { reading: null, readable: false, reason: 'the reading cannot be read: not a reading' };
+  }
+  const windows = await last('anthropic', now, home);
+  return { reading: windows.length ? { at: windows[0].at, windows } : null, readable: true };
 }
 
 const shown = (found, now) => (found
@@ -131,6 +159,18 @@ const print = (value) => {
 // A key that bills the API answers no subscription window, and in print mode it is preferred to a saved subscription
 // login, so a run under one spends on every invocation and leaves the reading exactly as stale as it was.
 const BILLED_BY_KEY = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+
+// The run loads the user settings, so a key they name is a key it bills: `apiKeyHelper` runs a command for a Console key
+// and outranks a saved subscription login. Only the settings this reads are checked; Claude Code's own precedence has
+// more in it, which is why a run that bills anyway answers that nothing newer was published rather than nothing at all.
+async function billedBySettings(env = process.env) {
+  try {
+    const settings = JSON.parse(await readFile(path.join(configDir(env), 'settings.json'), 'utf8'));
+    return typeof settings?.apiKeyHelper === 'string' && settings.apiKeyHelper !== '' ? 'apiKeyHelper in the user settings' : null;
+  } catch {
+    return null;
+  }
+}
 
 async function run(args, { exec = promisify(execFile) } = {}) {
   let values;
@@ -160,40 +200,43 @@ async function run(args, { exec = promisify(execFile) } = {}) {
   if (action === 'show') return print({ status: before ? 'read' : 'none', spent: false, ...shown(before, now) });
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
 
-  const billed = BILLED_BY_KEY.find((name) => (process.env[name] ?? '') !== '');
-  if (billed) return print({ status: 'unavailable', spent: false, reason: `${billed} is set: the run would bill that key, which reports no subscription window`, ...shown(before, now) });
+  const billed = BILLED_BY_KEY.find((name) => (process.env[name] ?? '') !== '') ?? await billedBySettings();
+  if (billed) {
+    const named = BILLED_BY_KEY.includes(billed) ? `${billed} is set` : billed;
+    return print({ status: 'unavailable', spent: false, reason: `${named}: the run would bill that key, which reports no subscription window`, ...shown(before, now) });
+  }
 
   const binary = await findClaude();
   if (!binary) return print({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });
 
-  // One refresh of this reading at a time, so a schedule and a person asking at once buy one run between them rather
-  // than one each: both would have read the same stale reading. The lock is released as this returns.
-  return withLocks([`${file('anthropic')}.refresh`], async () => {
-    const at = Date.now();
-    const { reading: fresh } = await readingOf(at);
-    if (decide({ reading: fresh, now: at, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(fresh, at) });
-
-    // An empty folder of its own, not the home folder and not a project. The mod publishes through a runner that refuses
-    // any PATH entry inside the session's own folder, so a run in the home folder cannot see a node installed under it,
-    // as a version manager installs one, and publishes nothing. This folder is above nothing, and goes afterwards.
-    const workspace = await mkdtemp(path.join(tmpdir(), 'aidrian-limits-'));
-    try {
-      await exec(binary, refreshArgs({ model: values.model }), { cwd: workspace, timeout: TIMEOUT_MS, maxBuffer: 1048576 });
-    } catch (error) {
-      return print({ status: 'failed', spent: true, reason: error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed', ...shown(fresh, at) });
-    } finally {
-      await rm(workspace, { recursive: true, force: true });
-    }
-
-    const done = Date.now();
-    const { reading: after } = await readingOf(done);
-    const status = outcome({ before: fresh, after });
-    return print({
-      status,
-      spent: true,
-      ...shown(after ?? fresh, done),
-      ...(status === 'unwritten' ? { reason: 'nothing newer was published: the mod is not enabled for that run, or shareLimits is off' } : {}),
+  // No lock stands between two runs started at once: the one this repository has releases as soon as its callback
+  // returns a promise, which is before any of the work below, so it would promise what it cannot keep. Two runs
+  // overlapping therefore make one reply each, which is the residual this change accepts rather than a new mechanism.
+  const workspace = await mkdtemp(path.join(tmpdir(), 'aidrian-limits-'));
+  try {
+    await exec(binary, refreshArgs({ model: values.model }), {
+      cwd: workspace,
+      env: { ...process.env, PATH: await safePath() },
+      timeout: TIMEOUT_MS,
+      maxBuffer: 1048576,
     });
+  } catch (error) {
+    return print({ status: 'failed', spent: true, reason: error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed', ...shown(before, now) });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+
+  const done = Date.now();
+  const { reading: after, readable: stillReadable, reason: unreadable } = await readingOf(done);
+  if (!stillReadable) return print({ status: 'unreadable', spent: true, reason: unreadable, ...shown(null, done) });
+  const status = outcome({ before, after });
+  return print({
+    status,
+    spent: true,
+    ...shown(after ?? before, done),
+    // What the shared file can establish, and no more: another session can write it while this runs, so a reading no
+    // newer than the one before says only that. The mod not being enabled for the run is the usual cause, not the only.
+    ...(status === 'unwritten' ? { reason: 'no newer reading is there: the run published nothing, as a run without the mod does, or something replaced it with an older measurement' } : {}),
   });
 }
 

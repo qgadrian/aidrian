@@ -505,6 +505,24 @@ test('the pane`s notice for each result that holds no snapshot', () => {
   for (const result of [{ kind: 'ok', snapshot: {} }, { kind: 'toString' }, null]) assert.equal(noticeOf(result), null);
 });
 
+test('each declaration file of the Claude mod`s lib names every export of its module, and every band segment id', () => {
+  // The mod's hooks are type-checked against these files alone (plugins/aidrian-claude-mod/tsconfig.json), so an export
+  // or an id they do not name is one a TypeScript caller cannot reach, however well the module answers at run time.
+  for (const name of readdirSync(MOD_LIB).filter((each) => each.endsWith('.mjs'))) {
+    const code = readFileSync(path.join(MOD_LIB, name), 'utf8');
+    const declared = readFileSync(path.join(MOD_LIB, name.replace(/\.mjs$/u, '.d.mts')), 'utf8');
+    const exported = [...code.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gmu)].map(([, each]) => each);
+    assert.ok(exported.length > 0, `${name}: the check read no export of it`);
+    for (const each of exported) {
+      assert.match(declared, new RegExp(`^export\\s+(?:declare\\s+)?(?:function|const|type|class)\\s+${each}\\b`, 'mu'), `${name} exports ${each}`);
+    }
+  }
+  const union = /^export type Segment = \{ id: ([^;]+);/mu.exec(readFileSync(path.join(MOD_LIB, 'format.d.mts'), 'utf8'))?.[1] ?? '';
+  const ids = [...readFileSync(path.join(MOD_LIB, 'format.mjs'), 'utf8').matchAll(/\{ id: '([^']+)', parts:/gu)].map(([, id]) => id);
+  assert.ok(ids.includes('progress'), `the band's own ids: ${ids.join(', ')}`);
+  assert.deepEqual([...union.matchAll(/'([^']+)'/gu)].map(([, id]) => id).sort(), [...ids].sort(), 'the declared Segment ids are the ones bandSegments gives');
+});
+
 test('no file of the Claude mod`s lib imports a Node built-in or uses process', () => {
   const files = readdirSync(MOD_LIB).filter((name) => name.endsWith('.mjs'));
   assert.deepEqual(files.sort(), ['cache-clock.mjs', 'format.mjs', 'pane-data.mjs', 'servers.mjs', 'snapshot-client.mjs']);

@@ -123,7 +123,7 @@ export function gateReview(project, pr, repo = null, options = {}) {
   const ofRepo = (named) => target === null || repoName(named ?? null) === null || repoName(named) === target;
   const record = readRecord(project, pr, target, options);
   if (record && ofRepo(record.repo)) return record;
-  const state = readLocalState(project, pr, target ?? undefined, options);
+  const state = readLocalState(project, pr, target ?? undefined, { ...options, snapshot: false });
   if (!ofRepo(state?.repo)) return null;
   for (const [id, pass] of Object.entries(state?.passes ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
     if (!AGENT_PASS.test(id) || pass?.files !== null || typeof pass?.head !== 'string' || !SHA.test(pass.head)) continue;

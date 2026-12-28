@@ -519,11 +519,12 @@ export function owedElsewhere(project, pr, repo) {
 // When the repository's own file and an old-name record for it both sit in one folder, as when a session on an older
 // plugin kept writing the old name, the record is their merge (mergeRecords), so neither's Human entries are lost.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
-export function readLocalState(project, pr, repo, { strict = false } = {}) {
+// Evidence-only readers do not prepare a future write's adoption baseline; normal readers keep exact source snapshots.
+export function readLocalState(project, pr, repo, { strict = false, snapshot = true } = {}) {
   const previous = strictReads;
   strictReads ||= strict;
   try {
-    return withGitFacts(() => localSnapshot(project, pr, repo).state);
+    return withGitFacts(() => snapshot ? localSnapshot(project, pr, repo).state : localState(project, pr, repo));
   } finally {
     strictReads = previous;
   }

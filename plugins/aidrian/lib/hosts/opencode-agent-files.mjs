@@ -141,20 +141,41 @@ export class RuleRefusal extends Error {}
 // and the comparison all print such a line. The scope is what the rest of this feature redacts, so it is redacted here,
 // at the one place every one of those outputs reads from, rather than at each of them. A host-visible name, whose
 // server and tool are `[A-Za-z0-9_-]`, passes through unchanged, and so does a glob, which carries no value.
+// It is also **bounded**. A name made only of characters the host could have in one passes the redaction untouched, so
+// a 64 KiB run of `a` -- a malformed rule inside the source cap -- was printed back whole, onto one line of `aidrian
+// agents`, `aidrian check`, the exporter and the comparison. No host-visible name comes near this bound; a name that
+// does is a name no rule could have carried anyway.
+const RULE_SHOWN = 120;
 export const shownRule = (tool) => {
   const text = String(tool);
   const at = text.search(/[^A-Za-z0-9_*?-]/u);
-  return at === -1 ? shownValue(text) : shownValue(`${text.slice(0, at)}(...)`);
+  const kept = at === -1 ? text : text.slice(0, at);
+  const cut = at !== -1 || kept.length > RULE_SHOWN;
+  return shownValue(`${kept.slice(0, RULE_SHOWN)}${cut ? '(...)' : ''}`);
+};
+
+// Where a standard MCP name splits: at the **first** `__` after the prefix, found once with `indexOf` rather than by a
+// regex that retries each delimiter. One function, so a grant and an exclusion cannot split differently -- two regexes
+// that merely look alike are two places to drift, which is how they drifted once -- and linear, which a non-greedy
+// group with a trailing anchor is not: on a malformed rule the engine rescans to the end at every candidate delimiter,
+// and a 60 KiB name inside the source cap cost seconds that way.
+// Returns { server, name }, each possibly empty, or null for a name that is no MCP name at all. Emptiness is the
+// caller's to judge: a rule needs both parts, an exclusion's prefix may be empty.
+const mcpParts = (tool) => {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  const body = tool.slice(MCP.length);
+  const at = body.indexOf('__');
+  return at === -1 ? null : { server: body.slice(0, at), name: body.slice(at + 2) };
 };
 
 export function mcpAction(tool) {
   if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
   const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
-  if (/[()]/u.test(tool)) refuse('an MCP rule carries no pattern in parentheses; name the tool as mcp__<server>__<tool>');
-  if (/[*?]/u.test(tool)) refuse('an MCP rule names one tool; a glob would carry every tool its server offers, now and later');
-  const match = /^mcp__(.+?)__(.+)$/u.exec(tool);
-  if (!match) refuse('an MCP rule names a server and a tool; write mcp__<server>__<tool>');
-  const [, server, name] = match;
+  if (tool.includes('(') || tool.includes(')')) refuse('an MCP rule carries no pattern in parentheses; name the tool as mcp__<server>__<tool>');
+  if (tool.includes('*') || tool.includes('?')) refuse('an MCP rule names one tool; a glob would carry every tool its server offers, now and later');
+  const parts = mcpParts(tool);
+  if (!parts || parts.server === '' || parts.name === '') refuse('an MCP rule names a server and a tool; write mcp__<server>__<tool>');
+  const { server, name } = parts;
   const action = mcpToolName(tool);
   // The name must come back as the one the source wrote: a server of one of OpenCode's own namespaces, a server whose
   // name holds `__` or ends in `_`, and a tool whose name the registry would respell all give an action that another
@@ -194,16 +215,18 @@ export function mcpExclusion(tool) {
     return parsed && { kind: 'exact', ...parsed };
   }
   const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
-  if (/[()]/u.test(tool)) refuse('an MCP exclusion carries no pattern in parentheses; this reader cannot say which tools it bars, so it can check no grant against it');
-  // The **same** split as a name in `tools`: the server ends at the **first** `__`, non-greedy, so `mcp__team___read*`
-  // bars `_read` on `team` exactly as `mcp__team___read` grants it. A greedy group here read the last delimiter
-  // instead -- `team_` and `read` -- and refused, and refusing an exclusion retires the role, so the two paths
-  // disagreeing about where a name splits cost a project its working definition. The prefix may be empty
-  // (`mcp__team__*`) and may itself hold `__`, since a tool's own name may (mcpAction's round-trip accepts
-  // `mcp__acme__get__thing`).
-  const match = /^mcp__(.+?)__(.*)\*$/u.exec(tool);
-  if (!match) refuse('an MCP exclusion bars a server\'s tools as mcp__<server>__<prefix>*; with a glob or a `?` anywhere else, this reader cannot say which tools it bars, so it can check no grant against it');
-  const [, server, prefix] = match;
+  if (tool.includes('(') || tool.includes(')')) refuse('an MCP exclusion carries no pattern in parentheses; this reader cannot say which tools it bars, so it can check no grant against it');
+  // The **same** split as a name in `tools`, through the same function (mcpParts): the server ends at the first `__`,
+  // so `mcp__team___read*` bars `_read` on `team` exactly as `mcp__team___read` grants it. The prefix may be empty
+  // (`mcp__team__*`) and may itself hold `__`, since a tool's own name may. Each part is validated after the split
+  // rather than inside it: a pattern built into the match is what made this quadratic on a malformed rule, and a
+  // refused exclusion retires the role, so the cost of rejecting one is a cost a project pays.
+  const parts = mcpParts(tool);
+  const prefix = parts?.name.endsWith('*') ? parts.name.slice(0, -1) : null;
+  if (!parts || prefix === null || parts.server === '') {
+    refuse('an MCP exclusion bars a server\'s tools as mcp__<server>__<prefix>*; with a glob or a `?` anywhere else, this reader cannot say which tools it bars, so it can check no grant against it');
+  }
+  const { server } = parts;
   if (!/^[A-Za-z0-9_-]+$/u.test(server) || !/^[A-Za-z0-9_-]*$/u.test(prefix)) {
     refuse('an MCP exclusion names a server and a tool prefix in the characters OpenCode keeps, [A-Za-z0-9_-]; anything else bars a set this reader cannot say');
   }
@@ -501,9 +524,12 @@ export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry
 // everything".
 // The second clause belongs to the person running the sync because that is the person who dispatches the role and
 // answers its prompts: read from the host's own dialog builder, an MCP tool's prompt shows the normalized name in both
-// of its displayed identifiers, so where one action could be borne by more than one of a server's published tools, the
-// arguments of the call are the only thing telling them apart for whoever is answering.
-export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule\'s action could be borne by more than one of a server\'s published tools, the prompt names the action, not the tool: the call\'s arguments are the only thing that distinguishes them.';
+// of its displayed identifiers, so the prompt names the action rather than the tool.
+// It said the call's arguments are what distinguishes the tools, which reads as though they do. Two tools sharing an
+// action can accept identical arguments -- one reading where the other writes -- so a prompt can look the same either
+// way, and an operator told to look at the arguments would be relying on a discriminator that may not exist. What the
+// line promises now is the absence of one.
+export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule\'s action could be borne by more than one of a server\'s published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.';
 
 // Where the resolution of an `ask` actually lives, and the one thing about this host that is a property of the shell
 // rather than of a permission layer.

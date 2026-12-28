@@ -309,7 +309,7 @@ mean — a writing run before it touches the first file, the other three after t
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
 Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.
-An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them.
+An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.
 What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
 A shell rule is not sandboxed on OpenCode.
 ```

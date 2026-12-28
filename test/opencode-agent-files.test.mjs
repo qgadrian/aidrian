@@ -13,7 +13,7 @@ import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
   ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
-  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, shownRule,
+  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, RuleRefusal, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -165,44 +165,46 @@ test('an MCP tool a source grants becomes the ask rule OpenCode asks that tool b
 // Every MCP shape this mapping cannot carry over exactly is refused by name, rather than narrowed to one tool or
 // widened to a server: the refusal names the rule and what is wrong with it.
 test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
+  // R10-29: each row records what `disallowedTools` must do with the same name, as **data**. The previous version asked
+  // `mcpExclusion` -- the parser `permissionsFor` uses -- which meant a parser that started accepting an unsupported
+  // pattern moved the expectation with it, and the table could not fail for its own subject. `bars` is the one shape an
+  // exclusion carries: a glob in the tool position. Every other row names the reason the exclusion must refuse by.
   const refusals = [
-    ['mcp__supabase__execute_sql(select *)', /pattern in parentheses/u],
-    ['mcp__supabase__*', /names one tool; a glob would carry every tool its server offers/u],
-    ['mcp__*__execute_sql', /names one tool; a glob would carry every tool its server offers/u],
-    ['mcp__supabase__execute_?ql', /names one tool; a glob would carry every tool its server offers/u],
-    ['mcp__', /names a server and a tool/u],
-    ['mcp__supabase', /names a server and a tool/u],
-    ['mcp__supabase__', /names a server and a tool/u],
+    ['mcp__supabase__execute_sql(select *)', /pattern in parentheses/u, /exclusion carries no pattern in parentheses/u],
+    ['mcp__supabase__*', /names one tool; a glob would carry every tool its server offers/u, 'bars'],
+    ['mcp__supabase__execute_*', /names one tool; a glob would carry every tool its server offers/u, 'bars'],
+    ['mcp__*__execute_sql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    ['mcp__supabase__execute_?ql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    ['mcp__supabase__*ql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    // No glob in these three, so an exclusion reads them by the exact-name path and refuses by its reason, not by the
+    // pattern reason -- which the row records rather than the table guessing.
+    ['mcp__', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
+    ['mcp__supabase', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
+    ['mcp__supabase__', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
     // A server OpenCode's own tools use, one whose name cannot be told apart, and a tool name it would respell.
-    ['mcp__opencode__list_mcp_resources', /no name this rule could be told apart by/u],
-    ['mcp__supabase__execute.sql', /no name this rule could be told apart by/u],
+    ['mcp__opencode__list_mcp_resources', /no name this rule could be told apart by/u, /no name this rule could be told apart by/u],
+    ['mcp__supabase__execute.sql', /no name this rule could be told apart by/u, /no name this rule could be told apart by/u],
+    ['mcp__opencode__*', /names one tool; a glob would carry every tool its server offers/u, /no namespace this exclusion could be told apart by/u],
   ];
   // `external_directory` takes a role outside the workspace, and a server named `external` must not reach it -- but
   // that is a refusal of the **rule**, not of the name, so it is asserted where a rule is emitted (R8-21) rather than
   // here, where a name from `disallowedTools` arrives too.
   assert.deepEqual(mcpAction('mcp__external__directory').action, 'external_directory');
   assert.throws(() => permissionsFor({ tools: ['mcp__external__directory'] }), /which is one of OpenCode's own/u);
-  for (const [tool, expected] of refusals) {
+  for (const [tool, expected, inExclusions] of refusals) {
     assert.throws(() => mcpAction(tool), expected, tool);
     assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
     assert.throws(() => toolList(['Read', tool]), expected, `${tool} beside a plain tool`);
     // F1: `disallowedTools` refuses the shapes whose barred set cannot be named, by a reason true of an exclusion --
     // nothing is carried from that list, so no reason there may speak of carrying. A glob in the **tool** position is
-    // not among them: it is a project locking a role out of a server, and it bars rather than refuses (below).
-    // R9-25: asked of the parser rather than restated as a pattern of its own. A copy of its expression here is a
-    // second place the split can be written differently from `mcpAction`, which is the defect this round found.
-    let barsAServer = false;
-    try {
-      barsAServer = mcpExclusion(tool)?.kind === 'pattern';
-    } catch {
-      barsAServer = false;
-    }
-    if (barsAServer) {
+    // not among them: it is a project locking a role out of a server, and it bars rather than refuses.
+    assert.ok(inExclusions === 'bars' || inExclusions instanceof RegExp, `${tool}: the row must say what the exclusion list does`);
+    if (inExclusions === 'bars') {
       assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: [tool] }).permissions), ['read:*'], `${tool} in disallowedTools`);
     } else {
-      assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }),
-        /cannot say which tools it bars|an MCP rule names a server and a tool|no name this rule could be told apart by|one of OpenCode's own/u,
-        `${tool} in disallowedTools`);
+      // The row's own reason, not a disjunction of every reason this list can give: a refusal for the wrong cause is a
+      // refusal the table should catch.
+      assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }), inExclusions, `${tool} in disallowedTools`);
     }
     const named = shownRule(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     assert.throws(() => mcpAction(tool), new RegExp(`^Error: ${named}:`, 'u'), `${tool} is named in its own refusal`);
@@ -377,12 +379,14 @@ test('the caveats state the guarantee, the precedence risk, and nothing more of 
   assert.match(ATTENDED_CAVEAT, /^What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
   // R7-17: the precedence warning is not part of the model that went out, and is not to be cut with it again. Both
   // halves are pinned: an ordinary config deny is overridable, a managed hard denial is not.
-  assert.equal(PRECEDENCE_CAVEAT, "An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them.");
+  assert.equal(PRECEDENCE_CAVEAT, "An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.");
   assert.match(PRECEDENCE_CAVEAT, /can replace a global permission deny/u, 'the risk a reader must weigh before installing');
   assert.match(PRECEDENCE_CAVEAT, /managed policies tool\.use deny stays terminal/u, 'and the limit that keeps it narrow');
-  // The clause for whoever answers the prompt: an MCP tool's dialog shows the normalized name in both identifiers, so
-  // the arguments are the only discriminator where one action could be borne by more than one published tool.
-  assert.match(PRECEDENCE_CAVEAT, /the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them\.$/u);
+  // R10-27: the clause for whoever answers the prompt promises the **absence** of a discriminator, not one to rely on.
+  // Two tools sharing an action can take identical arguments, one reading where the other writes, so a prompt can show
+  // no way to tell them apart; an earlier wording offered the arguments as the thing that distinguishes them.
+  assert.match(PRECEDENCE_CAVEAT, /the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run\.$/u);
+  assert.doesNotMatch(PRECEDENCE_CAVEAT, /the only thing that distinguishes/u, 'no discriminator is offered');
   // R7-18: the summary says `mapped`, since a grant that carried nothing over gets no ask and its own warning instead.
   assert.match(PERMISSION_CAVEAT, /each mapped grant is asked for/u);
   const { permissions: partial, unmapped, warnings } = permissionsFor({ tools: ['Read', 'Bash'] });
@@ -499,6 +503,49 @@ test('an exclusion splits where a grant splits, at the first delimiter', () => {
   assert.deepEqual(asked(kept.permissions), ['read:*', 'team_other:*']);
   // A server-wide bar on the same server still takes both of its tools.
   assert.deepEqual(asked(permissionsFor({ tools: ['Read', 'mcp__team___read', 'mcp__team__other'], disallowedTools: ['mcp__team__*'], mcpServers: new Set(['team']) }).permissions), ['read:*']);
+});
+
+// R10-28: the split the two parsers share is found once with `indexOf`, not by a non-greedy group that retries each
+// delimiter. With a trailing anchor behind it, that retry rescanned to the end at every candidate `__`, so a malformed
+// rule the size of the source cap cost about 1.6 seconds where the plain form costs under a millisecond -- and a sync
+// parses an exclusion more than once. A refused exclusion also retires a role, so the cost of rejecting one is a cost
+// a project pays. The bound here is loose by two orders of magnitude against the fixed path and still an order below
+// the quadratic one, so a regression shows as time rather than as a wrong answer.
+test('a malformed rule the size of the source cap is rejected in linear time', () => {
+  const cap = 60 * 1024;
+  // The cost needs **many delimiters and no delimiter-terminated match**, and the exclusion path reaches that regex
+  // only for a name holding a glob -- so these are the shapes that reproduced it, measured at 1.67 s and 0.55 s against
+  // the retrying form and under a millisecond against this one. A body of plain letters fails on the first delimiter
+  // test and was never slow, which is why a size case built only from those would have passed either way.
+  const shapes = {
+    'underscores and a question mark': `${'_'.repeat(cap)}?`,
+    'underscores around a glob': `${'_'.repeat(cap / 2)}*${'_'.repeat(cap / 2)}`,
+    'a delimiter every third character, with a glob': `${'a__'.repeat(Math.floor(cap / 3))}?`,
+    'underscores with no glob at all': '_'.repeat(cap),
+    'plain letters, no delimiter': 'a'.repeat(cap),
+  };
+  for (const [label, body] of Object.entries(shapes)) {
+    for (const tool of [`mcp__${body}`, `mcp__${body}*`, `mcp__${body}(x)`]) {
+      const started = performance.now();
+      for (const parse of [mcpAction, mcpExclusion]) {
+        try {
+          parse(tool);
+        } catch (error) {
+          assert.ok(error instanceof RuleRefusal, `${label}: refused by its own class`);
+          // Whatever it refuses, it never prints the body back: `shownRule` is bounded as well as redacted, which this
+          // case is what found -- a name of only host-safe characters passed the redaction untouched, so a 64 KiB rule
+          // reached one line of every surface that prints a refusal. The reason itself may be long; the **name** may not.
+          assert.doesNotMatch(error.message, /[a_]{200}/u, `${label}: the refusal carries the rule back`);
+          assert.ok(error.message.length < 400, `${label}: ${error.message.length} characters`);
+        }
+      }
+      const spent = performance.now() - started;
+      assert.ok(spent < 200, `${label} (${tool.length} bytes) took ${spent.toFixed(0)} ms`);
+    }
+  }
+  // The split itself is unchanged by the rewrite, which the parser-to-parser test above holds in both directions.
+  assert.deepEqual(mcpAction('mcp__a__b__c').name, 'b__c');
+  assert.deepEqual(mcpExclusion('mcp__a__b__c*').prefix, 'b__c');
 });
 
 // R9-26: a prefix test on the action alone called `team_docs_` a tool of `team_docs`, which leaves no tool name at all.

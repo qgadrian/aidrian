@@ -374,6 +374,9 @@ function checkFlows(flows, bad) {
     else if (pathsProblem(flow.files)) problems.push(`"${at}.files" ${pathsProblem(flow.files)}`);
     if (texts(flow.tests ?? []) && pathsProblem(flow.tests ?? [])) problems.push(`"${at}.tests" ${pathsProblem(flow.tests)}`);
     for (const key of ['tests', 'checks']) if (flow[key] !== undefined && !texts(flow[key])) problems.push(`"${at}.${key}" must be a list`);
+    // A flow's checks name a head's rows the way the `github` lists do (check-names.mjs), read by the evidence step
+    // (review/stages.mjs), so `=` alone names the empty name here too and would hold the flow on a check with no name.
+    if (Array.isArray(flow.checks) && flow.checks.includes('=')) problems.push(`"${at}.checks" has "=", which names no check: write the whole name after it, such as "=\u{1F3AD} E2E"`);
     if (flow.added !== undefined) {
       if (!texts(flow.added)) problems.push(`"${at}.added" must be a list of regular expressions`);
       else for (const source of flow.added) if (regexProblem(source)) problems.push(`"${at}.added" has /${source}/: ${regexProblem(source)}`);

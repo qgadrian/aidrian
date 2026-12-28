@@ -222,6 +222,35 @@ test('check says what the two check lists permit while github.conditionalChecks 
   }
 });
 
+test('an entry of a check list that names no check is refused where it is written, not where the verdict holds a head', async (t) => {
+  const dir = exampleRepo(t);
+  const check = async (value) => {
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...value }));
+    return run(['check'], dir);
+  };
+  // `=` alone names the empty name (check-names.mjs), so it matches no row the forge reports: before this type the
+  // entry passed the schema and the verdict then held the head on a required check that printed as nothing, with
+  // neither the line nor `--json` naming anything to look for. An empty entry was already refused here, and would be
+  // the mirror of it: `name.includes('')` once made every row required, and the whole-name reading makes it none.
+  const phrase = 'must be a list of check names, each a part of a check\'s name or, with a leading "=", a whole name, so "=" alone names nothing';
+  for (const key of ['requiredChecks', 'conditionalChecks', 'ignoreCancelledChecks']) {
+    const refused = await check({ github: { [key]: ['=🎭 E2E', '='] } });
+    assert.deepEqual([refused.status, refused.stdout], [1, ''], key);
+    assert.equal(refused.stderr, `.aidrian/config.json: "github.${key}" ${phrase}\n`, key);
+    for (const bad of [[''], ['  ']]) {
+      assert.match((await check({ github: { [key]: bad } })).stderr, new RegExp(`"github\\.${key}" ${phrase.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'), `${key} ${JSON.stringify(bad)}`);
+    }
+    const taken = await check({ github: { [key]: ['=🎭 E2E', 'Tests (Node 22,'] } });
+    assert.equal(taken.status, 0, `${key} takes a whole name beside a part of one: ${taken.stderr}`);
+  }
+  // A flow's own `checks` reach the same matcher through the evidence step, so they are held to the same rule.
+  const flow = (checks) => ({ review: { flows: { booking: { files: ['src/**'], checks, invariants: [{ id: 'one', text: 'it holds' }] } } } });
+  const flowed = await check(flow(['=']));
+  assert.equal(flowed.status, 1);
+  assert.match(flowed.stderr, /"review\.flows\.booking\.checks" has "=", which names no check: write the whole name after it, such as "=🎭 E2E"/u, flowed.stderr);
+  assert.equal((await check(flow(['=🎭 E2E']))).status, 0, 'a whole name is a flow check like any other');
+});
+
 test('check flags each write tool no read can clear, and only while the read rule applies', async (t) => {
   const dir = exampleRepo(t);
   const check = async (tracker) => {

@@ -23,17 +23,23 @@ function file(source, home) {
   return join(home, '.cache', 'aidrian', `${source}-limits.json`);
 }
 
+// Whether a reading was written. The windows are judged at the write as well as at their measurement, since a caller
+// takes time to reach this point and one of them can reset on the way: a reading with nothing left is not written at
+// all. An empty reading on disk does not read as "no limits" but as "no reading", so writing one over a reading that
+// still stands leaves a reader with none, rather than an older one it can date.
 export async function publish(source, values, at, home = homedir()) {
   const path = file(source, home);
+  const limits = windows(windows(values, at), Date.now());
+  if (limits.length === 0) return false;
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}`;
-  const limits = windows(values, at);
   await writeFile(tmp, JSON.stringify({ at, limits }), { mode: 0o600, flag: 'wx' });
   try {
     await rename(tmp, path);
   } finally {
     await rm(tmp, { force: true });
   }
+  return true;
 }
 
 // The reading on disk whatever its age, carrying the `at` it was taken at, for a reader that shows an
@@ -61,6 +67,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const input = JSON.parse(process.argv[2]);
   const previous = await recent('anthropic', now);
   if (input && Number.isSafeInteger(input.at) && input.at > (previous[0]?.at ?? 0) && input.at <= now && now - input.at < 600000) {
+    // `publish` judges the windows at the write itself, so one that reset while this ran writes nothing.
     await publish('anthropic', input.limits, input.at);
   }
   console.log(JSON.stringify(await recent('openai', now)));

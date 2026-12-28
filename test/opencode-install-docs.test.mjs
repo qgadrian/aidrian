@@ -156,23 +156,25 @@ function requiredSetup() {
 // The block of required setup that installs the roles: the one that previews and applies the selection this section
 // tells a reader to install. A further block showing a custom selection is left alone, and cannot stand in for this
 // one, since a reader who follows the section runs this selection and no other.
+// The whole argument list, anchored: the installer takes `--review-team` as the only selection, so
+// `--review-team-only` or `--review-team aidrian-explorer` is a command that installs nothing. These two patterns
+// are the only ones any check of the install uses, so no looser match of a neighbouring example can satisfy one.
+const PREVIEW = /^node \S*opencode-agent-setup\.mjs install --review-team$/u;
+const APPLY = /^node \S*opencode-agent-setup\.mjs --apply install --review-team$/u;
+
 function installBlock() {
-  // The whole argument list, anchored: the installer takes `--review-team` as the only selection, so
-  // `--review-team-only` or `--review-team aidrian-explorer` is a command that installs nothing.
-  const previewLine = /^node \S*opencode-agent-setup\.mjs install --review-team$/mu;
-  const applyLine = /^node \S*opencode-agent-setup\.mjs --apply install --review-team$/mu;
-  const block = fenced(requiredSetup()).find((text) => previewLine.test(text) && applyLine.test(text));
-  assert.ok(block, 'no block of required setup previews and applies the install of --review-team, the selection the '
-    + 'section gives, so a reader who follows it installs no roles');
-  return block.split('\n').map((line) => line.trim()).filter(Boolean);
+  const blocks = fenced(requiredSetup())
+    .map((text) => text.split('\n').map((line) => line.trim()).filter(Boolean))
+    .filter((lines) => lines.some((line) => PREVIEW.test(line)) && lines.some((line) => APPLY.test(line)));
+  assert.equal(blocks.length, 1, 'required setup must hold exactly one block that previews and applies the install '
+    + `of --review-team, the selection the section gives; it holds ${blocks.length}`);
+  return blocks[0];
 }
 
 test('the README OpenCode section installs the agents, not the plugin alone', () => {
   const lines = installBlock();
-  const preview = lines.findIndex((line) => /opencode-agent-setup\.mjs install /u.test(line));
-  const apply = lines.findIndex((line) => /opencode-agent-setup\.mjs --apply install /u.test(line));
-  assert.ok(apply !== -1, 'the block that previews the agent install never applies it');
-  assert.ok(preview < apply, 'the README applies the agent install before previewing it');
+  assert.ok(lines.findIndex((line) => PREVIEW.test(line)) < lines.findIndex((line) => APPLY.test(line)),
+    'the README applies the agent install before previewing it');
 });
 
 test('the README agent install says where the checkout it runs from comes from', () => {
@@ -187,7 +189,7 @@ test('the README agent install says where the checkout it runs from comes from',
   // still have been told to restart, so neither the later restart for the orchestration option nor one under its
   // heading can stand in for this one, wherever the option's own literal happens to sit.
   const inBlock = installBlock();
-  const apply = inBlock.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
+  const apply = inBlock.findIndex((line) => APPLY.test(line));
   assert.ok(inBlock.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
     'the block that installs the roles never restarts the service, so a reader who stops there never does');
   assert.match(openCode(), /started after/u,

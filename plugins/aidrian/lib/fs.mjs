@@ -135,16 +135,21 @@ export function isWithin(dir, file) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-// Whether two paths name the same folder: the same spelling, by the disk's own case rule (foldCase), or two spellings
-// the filesystem answers for with one existing folder (realDir). Where the spellings differ each is resolved as
-// written, and the folders they land on are compared, so a spelling that reaches another folder, one no folder answers
-// for, and one the filesystem cannot traverse each name another place. The disk is asked only where the spellings
-// differ, so the common case stays a string comparison. Either value that is no string is no path and names nothing.
+// Whether two paths name the same folder: the very same spelling, or two spellings the filesystem answers for with one
+// existing folder (realDir). Where the spellings differ at all each is resolved as written, and the folders they land
+// on are compared, so a spelling that reaches another folder, one no folder answers for, and one the filesystem cannot
+// traverse each name another place. The disk is asked only where the spellings differ, so the common case stays a
+// string comparison. Either value that is no string is no path and names nothing.
+// Neither comparison folds case: this is a check that lets paths through, and foldCase takes the operating system for
+// the volume's case rule, so on a case-sensitive volume under macOS or Windows it would let two distinct folders named
+// `Task` and `task` through before either was resolved. The volume itself answers instead, once per differing
+// spelling: realpathSync.native gives the path as the filesystem holds it, so one folder a case-folding volume answers
+// for under both spellings resolves to one path, while a volume that keeps them apart answers for at most one of them.
 export function samePlace(one, other) {
   if (typeof one !== 'string' || typeof other !== 'string') return false;
-  if (foldCase(one) === foldCase(other)) return true;
+  if (one === other) return true;
   const [first, second] = [realDir(one), realDir(other)];
-  return first !== null && second !== null && foldCase(first) === foldCase(second);
+  return first !== null && second !== null && first === second;
 }
 
 // The existing folder `file` names, as the system takes the path as written: realpathSync.native follows each link in

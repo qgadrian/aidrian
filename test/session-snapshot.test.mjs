@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { isDirectory, samePlace } from '../plugins/aidrian/lib/fs.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
@@ -1676,6 +1677,23 @@ test('the phase and the counts come from one revision: a plan the two reads disa
   assert.deepEqual(progressSection(ctx, checkout, errors), { plan: 'replaced.md', phase: null, slices: null },
     'the name alone: a phase from the revision that matched beside counts from another is a guess dressed as a measurement');
   assert.deepEqual([...errors], ['progress'], 'the read could not finish, so the section says which read failed');
+});
+
+test('two spellings name one place only where the filesystem answers for both, never where a fold of their text agrees', () => {
+  const base = scratch();
+  const task = path.join(base, 'Task');
+  mkdirSync(task);
+  assert.equal(samePlace(task, task), true, 'the very same spelling needs no disk');
+  // Whether the other spelling reaches this folder is the volume's answer, never the operating system's: a volume that
+  // folds case answers for both spellings with this one folder, and one that keeps them apart answers for neither
+  // spelling of a name it does not hold.
+  const folded = path.join(base, 'task');
+  assert.equal(samePlace(task, folded), isDirectory(folded), 'the volume decides whether one folder answers for both spellings');
+  // No folder answers for either spelling, so neither names a place. A comparator that took equal folds for one place
+  // called them the same folder on macOS and Windows, whatever the volume held.
+  assert.equal(samePlace(path.join(base, 'Gone'), path.join(base, 'gone')), false, 'a path no folder answers for names no place, in any spelling');
+  assert.equal(samePlace(task, path.join(base, 'other')), false, 'and two names the disk keeps apart are two places');
+  assert.equal(samePlace(task, null), false, 'a value that is no string is no path at all');
 });
 
 test('a plan naming this checkout in another spelling of its path matches; one naming another checkout still does not', { skip: WITHOUT_POSIX }, (t) => {

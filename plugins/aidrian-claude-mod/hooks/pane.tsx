@@ -7,7 +7,7 @@ import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, sharesNow, usableLimits } from '../lib/snapshot-client.mjs'
+import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, publishable, sharesNow, usableLimits } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -767,15 +767,10 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
 // soon as its turn ends, and a publication its process never finished is the whole point of this path.
 export async function shareMeasurement($: EngineInterface) {
   const at = await $.clock.now()
-  // What is queued, judged again at this moment: a window measured minutes ago can have reset since. With nothing left
-  // to publish this session spends neither its turn nor a process, and the next valid measurement is still eligible.
-  const queued = pendingLimits.current
-  const input = {
-    at,
-    lastAt: sharedAt,
-    hasMeasurement: queued !== null && usableLimits(queued.limits, at).length > 0,
-    hasPoller: live.client !== null,
-  }
+  // What is queued, judged again at this moment by the rule the publication itself applies: a window measured minutes
+  // ago can have reset since, and a record too old for the exchange cannot land. With nothing publishable this session
+  // spends neither its turn nor a process, so the next valid measurement is still eligible at once.
+  const input = { at, lastAt: sharedAt, hasMeasurement: publishable(pendingLimits.current, at), hasPoller: live.client !== null }
 
   if (!sharesNow(input)) {
     return

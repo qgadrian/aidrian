@@ -61,7 +61,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const input = JSON.parse(process.argv[2]);
   const previous = await recent('anthropic', now);
   if (input && Number.isSafeInteger(input.at) && input.at > (previous[0]?.at ?? 0) && input.at <= now && now - input.at < 600000) {
-    await publish('anthropic', input.limits, input.at);
+    // Judged at this write, not at the measurement alone: a window can reset while the client resolves and starts this
+    // helper, and a reading left empty by that is still written over a good one, which leaves a sidebar mirroring this
+    // file with no reading at all rather than an old one. Nothing is written unless a window survives both instants.
+    const live = windows(input.limits, now);
+    if (windows(live, input.at).length > 0) await publish('anthropic', live, input.at);
   }
   console.log(JSON.stringify(await recent('openai', now)));
 }

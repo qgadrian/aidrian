@@ -13,8 +13,8 @@ import test from 'node:test';
 import { bandSegments, changesParts } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS, ticketPrefixes } from '../plugins/aidrian-claude-mod/lib/servers.mjs';
 import {
-  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, refreshLimits, runnerFor, runSnapshot, SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS, usableLimits,
-  snapshotArgs,
+  exchangeLimits, findCli, findTranscript, OSASCRIPT, PENDING_MAX_AGE_MS, poller, publishable, refreshLimits, runnerFor, runSnapshot,
+  SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS, snapshotArgs, usableLimits,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
@@ -165,6 +165,18 @@ test('usableLimits agrees with the exchange`s own validator on every case', () =
     assert.equal(windows([item], 0).length > 0, kept, `${name}: the validator`);
     assert.equal(usableLimits([item], 0).length > 0, windows([item], 0).length > 0, `${name}: the mod and the validator agree`);
   }
+});
+
+// One rule for both publishers: a record the exchange would refuse costs a process and a session's turn, and the valid
+// measurement behind it then waits for the next window.
+test('publishable: a record young enough for the exchange with a window that still stands', () => {
+  const live = [{ kind: 'seven_day', percent: 30, resetsAt: 86400000 }];
+  assert.equal(publishable({ at: 0, limits: live }, 0), true);
+  assert.equal(publishable(null, 0), false);
+  assert.equal(publishable({ at: 0, limits: live }, PENDING_MAX_AGE_MS - 1), true, 'the exchange still accepts it');
+  assert.equal(publishable({ at: 0, limits: live }, PENDING_MAX_AGE_MS), false, 'the exchange refuses it, so it cannot land');
+  assert.equal(publishable({ at: 0, limits: [{ kind: 'five_hour', percent: 30, resetsAt: 300000 }] }, 300000), false, 'its window has reset');
+  assert.equal(publishable({ at: 0, limits: [] }, 0), false);
 });
 
 // Age alone does not catch a window that reset while the record waited: publishing it would empty the cache.

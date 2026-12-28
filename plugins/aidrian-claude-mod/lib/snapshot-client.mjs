@@ -285,6 +285,17 @@ export function usableLimits(limits, at) {
     && Number.isSafeInteger(item.resetsAt) && item.resetsAt > at && item.resetsAt <= at + WINDOW_AHEAD_MAX_MS);
 }
 
+// How old a queued measurement may be when it is published. The exchange refuses an older one, so publishing it would
+// spend a process, and a session's turn, on a reading that cannot land.
+export const PENDING_MAX_AGE_MS = 600000;
+
+// Whether a queued measurement is worth publishing at this instant: one exists, it is young enough for the exchange to
+// accept, and a window of it survives the validator. One rule in one place, asked by the poller's publication and by a
+// session's own alike, so neither admits a record the other would drop.
+export function publishable(record, at) {
+  return record !== null && record !== undefined && at - record.at < PENDING_MAX_AGE_MS && usableLimits(record.limits, at).length > 0;
+}
+
 // Whether this session publishes the measurement it holds. A terminal session's pane poller already publishes on its
 // own schedule, so the measure hook stays out of its way; on every other surface, such as the SDK, a `-p` run, or the
 // desktop app, no poller runs and an unpublished measurement dies with the process. That is the case this exists for:
@@ -299,11 +310,8 @@ export function sharesNow({ at, lastAt, hasMeasurement, hasPoller }) {
 
 export async function refreshLimits(io, target, pending) {
   const at = await io.now();
-  if (pending.current && at - pending.current.at >= 600000) pending.current = null;
-  // A queued window can reset between the measurement and this publication, which the age alone does not catch: a
-  // five-hour window measured eight minutes ago may be over. The validator would then drop it and the exchange would
-  // write an empty reading over a good one, so a record with nothing left to publish is dropped here rather than sent.
-  if (pending.current && usableLimits(pending.current.limits, at).length === 0) pending.current = null;
+  // Age and content together: a five-hour window measured eight minutes ago may be over, which its age does not catch.
+  if (!publishable(pending.current, at)) pending.current = null;
   const measured = pending.current;
   const limits = await exchangeLimits(io, target, measured).catch(() => null);
   if (limits !== null && pending.current === measured) pending.current = null;

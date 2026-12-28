@@ -98,6 +98,11 @@ Keep existing entries, including disabled ones. The command reads the packaged c
 only to standard output: it installs nothing, and it takes agent IDs alone. A role selection such as
 `--review-team` belongs to [Managed global setup](#managed-global-setup), which installs the roles;
 given one here, this command says so and exits 1.
+**It cannot produce `aidrian-coordinator`**, which is in no catalog it reads and which it refuses as an unknown ID:
+that role is made by managed global setup, or by the
+[profile export](#coordinated-sessions-and-personal-settings) on the terms stated there. So wherever this page
+offers manual export as the way out of a refusal, the specialists come from here and the coordinator from one of
+those two. Exporting the specialists alone leaves a selection such as `--review-team` with no primary role.
 Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
@@ -762,7 +767,8 @@ stale over one file setup was never going to write.
 A file setup cannot identify is different, and stops **every** role deliberately: any name in the agents
 folder other than `aidrian-<role>.md` could declare a `name` of its own in Markdown and override another
 role's ID, so no role's destination is trustworthy. The message says so and names every such file by its
-full path. Move, delete or review them, or use manual export. `remove` reports an edited role as `preserve`
+full path. Move, delete or review them, or use [manual export](#optional-agent-definitions), whose own note says
+which role it cannot write. `remove` reports an edited role as `preserve`
 and leaves its bytes untouched; restoring or deleting that file stays the person's call.
 Review the preview before deciding whether to repeat with `--apply` before `sync`.
 Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation

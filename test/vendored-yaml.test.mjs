@@ -278,6 +278,17 @@ test('converting a definition writes none of it to stderr, where the parser`s ow
   assert.doesNotMatch(run.stderr, /GUARDED-KEY/u, 'the guarded read wrote a definition`s own decoded key to stderr');
 });
 
+// The `node_modules` the installed `yaml` actually lives in, found by **Node's own resolution** and not assumed to be
+// `ROOT/node_modules`: a task worktree of this repository has none of its own and resolves the package by walking up
+// to the main checkout's, so a fixture linking `ROOT/node_modules` links a path that is not there, the script reports
+// `the yaml package is not installed`, and six rows below fail on their own fixture rather than on what they test.
+function installedModules() {
+  const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
+  const folder = path.dirname(path.dirname(manifest));
+  assert.equal(path.basename(folder), 'node_modules', `the installed yaml is not in a node_modules folder but in ${folder}`);
+  return folder;
+}
+
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
 // `node_modules` so `yaml` resolves, and a copy of the carried tree for the fixture to spoil.
 // The path is realpathed: on macOS the temporary folder is reached through a symlink, and the script decides whether
@@ -289,7 +300,7 @@ function fixtureRoot(t, pin = PINNED) {
   writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'fixture', devDependencies: { yaml: pin } }, null, 2)}\n`);
   mkdirSync(path.join(root, 'scripts'), { recursive: true });
   cpSync(SCRIPT, path.join(root, 'scripts/vendor-yaml.mjs'));
-  symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+  symlinkSync(installedModules(), path.join(root, 'node_modules'), 'dir');
   const vendor = path.join(root, 'plugins/aidrian/lib/vendor/yaml');
   mkdirSync(path.dirname(vendor), { recursive: true });
   cpSync(VENDOR_PATH, vendor, { recursive: true });
@@ -352,7 +363,7 @@ test('--check refuses a carried tree that was edited, dropped from or added to',
 test('--check refuses a carried file that is a link to the installed package, however well its bytes match', (t) => {
   const { root, vendor } = fixtureRoot(t);
   const linked = path.join(vendor, 'dist/public-api.js');
-  const target = path.join(ROOT, 'node_modules/yaml/dist/public-api.js');
+  const target = path.join(installedModules(), 'yaml/dist/public-api.js');
   assert.ok(readFileSync(linked).equals(readFileSync(target)), 'the link must point at the very bytes the check compares');
   rmSync(linked);
   symlinkSync(target, linked, 'file');

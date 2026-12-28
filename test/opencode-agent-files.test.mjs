@@ -681,13 +681,14 @@ test('an installed definition`s grants are read back from its frontmatter, never
 // line, which granted a shell the source never carried (R1-1), and a definition with no `name` was refused by one and
 // written by the other.
 //
-// What this table holds, and what it no longer does. The rule is: **where both readers accept a definition, the
-// permissions and the warnings are equal.** The old second rule -- the exporter refuses, so the plugin must refuse too
-// -- is gone with the validator behind it. A source is read by nothing but these two readers: no host ever loads it
-// (DISCOVERY_FOLDERS names the folders a host reads, and the sources are in none of them), and the definition this
-// command generates carries no text from a key the mapping does not read. So the plugin accepts frontmatter the
-// exporter's YAML reader rejects, by design, and each such row says so with `exporterRefuses`. Chasing that direction
-// cost three rounds of false refusals, each of which retires a working role.
+// What this table holds. Two rules, and neither is "the same message":
+//   - where both readers accept a definition, the permissions and the warnings are equal;
+//   - **neither accepts a document the other refuses, in either direction.** Both read with the same carried parser
+//     and both judge a document sound by the same four faults, asked of the whole document and never of one key
+//     (definition-fields.mjs `soundness`), so the escape this table used to carry for the one direction that was
+//     allowed -- the plugin accepting what the exporter's reader rejects, in the value of a key the mapping does not
+//     read -- no longer has a case to cover. The four rows that used it are refused by both now, and are classed here
+//     as refused.
 // A newly accepted form belongs in this table. That is this table's convention and no gate: which inputs the readers
 // accept is a grammar, not a set a test can enumerate, so nothing here fails merely because a row is missing. What
 // does fail is the rule above, on every row that is here.
@@ -723,11 +724,11 @@ const FIXTURES = [
   // value is never resolved, so a tag, an alias and a duplicate flow key are text under a name rather than something
   // this reader judges. The rows marked `accepted: false` below used to be this direction too and are not any more:
   // the document is parsed as a whole now, so a source that is not YAML is refused here as it is there.
-  { title: 'an ignored key carrying a tag', accepted: true, exporterRefuses: true, lines: ['extra: !private value'] },
+  { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
   { title: 'an ignored flow sequence of adjacent quoted scalars', accepted: false, lines: ['model: ["a" "b"]'] },
-  { title: 'an ignored flow collection holding an unresolved alias', accepted: true, exporterRefuses: true, lines: ['model: [*a]'] },
-  { title: 'an ignored flow map with an implicitly keyed duplicate', accepted: true, exporterRefuses: true, lines: ['model: {a, a: 2}'] },
-  { title: 'an ignored flow map keyed by two numbers of one value', accepted: true, exporterRefuses: true, lines: ['model: {1: a, 1.0: b}'] },
+  { title: 'an ignored flow collection holding an unresolved alias', lines: ['model: [*a]'] },
+  { title: 'an ignored flow map with an implicitly keyed duplicate', lines: ['model: {a, a: 2}'] },
+  { title: 'an ignored flow map keyed by two numbers of one value', lines: ['model: {1: a, 1.0: b}'] },
   { title: 'an ignored plain value whose colon is followed by a tab', accepted: false, lines: ['model: a:\tb'] },
   { title: 'an ignored flow collection with a line below it', accepted: false, lines: ['model: []', '  a: 1'] },
   { title: 'an ignored quoted value with a line below it', accepted: false, lines: ['model: "a"', '  b'] },
@@ -804,7 +805,6 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
   mkdirSync(path.join(project, PROJECT_AGENTS), { recursive: true });
   const id = 'local-reviewer';
   let accepted = 0;
-  let refusedThere = 0;
   for (const fixture of FIXTURES) {
     const omit = fixture.omit ?? [];
     const head = [
@@ -822,11 +822,6 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
       continue;
     }
     assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
-    if (fixture.exporterRefuses) {
-      assert.ok(exported.problem, `${fixture.title}: the exporter reads this now, so the row no longer needs exporterRefuses`);
-      refusedThere += 1;
-      continue;
-    }
     assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
     assert.deepEqual(built.permissions, exported.permissions, fixture.title);
     assert.deepEqual(built.warnings, exported.warnings, fixture.title);
@@ -835,13 +830,11 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
   // Floors against degeneracy, not measures of coverage: the first catches a table that stopped holding forms both
   // readers accept, the second one that stopped holding the forms only the plugin reads.
   assert.ok(accepted >= 6, 'the table holds forms both readers accept');
-  // **This floor fell from 6 to 4 when the plugin took the parser up**, and the drop is the point. The bucket it
-  // guards is no longer "forms the plugin's own reader happens to accept": it is the one difference that remains by
-  // design, an **ignored** key's value never being resolved, which is a tag not applied, an alias not followed and a
-  // flow key not compared. Nine other rows that used to sit here are refused by both readers now, because the
-  // document is parsed as a whole. If this bucket ever empties, the two readers agree completely and the row kind can
-  // go; while it holds, it is what the comparison is for.
-  assert.ok(refusedThere >= 4, 'the table holds the forms whose ignored values the plugin leaves unresolved');
+  // **The second floor is gone, and its going is the point.** It counted the forms only the plugin read -- an ignored
+  // key's value it never resolved -- and that bucket emptied when soundness was asked of the whole document: a tag it
+  // would apply, an alias it would follow and a flow key it would compare are faults wherever they sit, so the four
+  // rows that used to fill the bucket are refused by both readers and are classed as refused above. The two readers
+  // agree completely now, and a row that reopened the gap would fail the refused branch rather than be counted here.
 
   // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
   // verdict covers the warning too: with the server declared neither warns, and with it gone both do.

@@ -1536,6 +1536,14 @@ test('the session`s checkout is the folder git named for it where the worktree l
   ];
   assert.equal(sessionCheckout(path.join(main, 'src'), separate, main), main, 'the folder git reported as this checkout`s top');
   assert.equal(sessionCheckout(tree, separate, tree), tree, 'a linked worktree of such a repository is listed as itself');
+  // The same layout read from another repository: the list succeeds and holds a checkout that *encloses* this folder
+  // while naming no checkout of it, as a linked worktree whose git metadata is its own leaves behind. Taking that
+  // entry would resolve the enclosing checkout's plan in place of this session's.
+  const enclosing = [{ path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false }];
+  assert.equal(sessionCheckout(tree, enclosing, tree), tree, 'the checkout git reported for this folder lies deeper than the entry that encloses it');
+  assert.equal(sessionCheckout(path.join(tree, 'lib'), enclosing, tree), tree, 'and a folder below it is still that checkout`s');
+  assert.equal(sessionCheckout(path.join(main, 'src'), enclosing, main), main, 'where git named the entry`s own folder, the entry decides');
+  assert.equal(sessionCheckout(path.join(tree, 'lib'), enclosing, main), main, 'and where it named one above the entry, so does the entry');
   assert.equal(sessionCheckout(base, separate, main), null, 'a folder that checkout does not hold either');
   assert.equal(sessionCheckout(path.join(main, 'src'), separate, null), null, 'and with no folder from git there is nothing to fall back to');
   // A project run's attempt clone: mainRoot sends the list to the run's source repository, which names no folder of the clone.

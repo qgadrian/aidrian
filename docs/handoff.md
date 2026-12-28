@@ -1558,15 +1558,19 @@ entries git marks prunable skipped: a task worktree under `.worktrees/` lies ins
 folder, and the entry is the one with the longest resolved path. Two distinct paths cannot both hold it and both be the
 longest, so there is no tie. That entry gives the checkout's path, as git spells it.
 
-Where no entry holds the folder, and where that list could not be read at all, the checkout is the top folder git
-itself reported for this folder, read once when the project was opened, so no git call is added. Several layouts get
-there, and in each the list names no checkout of this folder, which would otherwise make a live plan vanish with
-nothing said: with `git init --separate-git-dir`, `git worktree list` gives the repository's metadata directory where
-the main checkout goes, so no entry names the checkout; from a linked worktree of such a repository the list is read
-from that directory's parent, which describes another repository, or no repository at all; and for a project run's
-attempt clone it is read from the run's source repository, which names no folder of the clone. In every one of them
-the folder git named for this one still names this checkout, and that path is the whole identifier, so a list that
-could not be read costs the section nothing but the spelling git would have listed.
+Where no entry holds the folder, where every entry that holds it lies **above** the folder git itself reported for
+this one, and where that list could not be read at all, the checkout is that top folder git reported, read once when
+the project was opened, so no git call is added. Several layouts get there, and in each the list names no checkout of
+this folder, or only a folder above it, which would otherwise make a live plan vanish with nothing said or, worse,
+show an enclosing checkout's plan as this session's: with `git init --separate-git-dir`, `git worktree list` gives the
+repository's metadata directory where the main checkout goes, so no entry names the checkout; from a linked worktree
+of such a repository the list is read from that directory's parent, which describes another repository, holds this
+worktree without naming it, or is no repository at all; and for a project run's attempt clone it is read from the
+run's source repository, which names no folder of the clone. In every one of them the folder git named for this one
+still names this checkout, and that path is the whole identifier, so a list that could not be read costs the section
+nothing but the spelling git would have listed. Both that folder and an entry that holds this one lie on one line, so
+the longer path is the inner, and the inner is the checkout; where git named the entry's own folder, or one above it,
+the entry decides and its path is the spelling git lists.
 
 A plan **matches** the session when its frontmatter `workspace_decision` holds an absolute `worktree_path` that is a
 spelling of that path. That is the one identifier, and it is compared with nothing else: a plan names a folder, and

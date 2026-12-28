@@ -95,11 +95,16 @@ export function auditsSection(ctx) {
 export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 1024 * 1024 });
 
 // The path of the worktree-list entry whose resolved path holds the resolved folder `cwd` innermost, prunable entries
-// skipped; with none, the checkout `top` names (ownCheckout); null when neither holds `cwd`. Innermost, not first: a
-// task worktree under `.worktrees/` lies inside the main checkout, so both hold `cwd`, and checkoutHolding
-// (lib/fs.mjs) answers with the first of the list, which listWorktrees makes the main checkout. The entry is the
-// longest resolved path among the holders, and two distinct paths cannot both hold `cwd` and both be the longest, so
-// there is no tie. The path is given as git lists it, since a plan's `worktree_path` is compared with it (samePlace).
+// skipped, or the checkout `top` names (ownCheckout) wherever that one lies deeper; null when neither holds `cwd`.
+// Innermost, not first: a task worktree under `.worktrees/` lies inside the main checkout, so both hold `cwd`, and
+// checkoutHolding (lib/fs.mjs) answers with the first of the list, which listWorktrees makes the main checkout. The
+// entry is the longest resolved path among the holders, and two distinct paths cannot both hold `cwd` and both be the
+// longest, so there is no tie. Deeper still than every holder is the checkout git itself reported for `cwd`: a list
+// read in another repository can hold an entry that *encloses* this folder while naming no checkout of it, as a linked
+// worktree whose git metadata is its own, under the folder that supplied the list, and taking the enclosing entry
+// would resolve another checkout's plan in place of this session's. Both folders hold `cwd`, so one lies inside the
+// other, and the longer path is the inner one. Where git named that holder's own folder, or one above it, the entry
+// decides. The path is given as git lists it, since a plan's `worktree_path` is compared with it (samePlace).
 // `top` is the top folder git reported for `cwd` itself, which the project was opened with (project.top), so asking it
 // adds no git call. No entry's branch is read: a plan is resolved by path alone.
 export function sessionCheckout(cwd, list, top = null) {
@@ -107,8 +112,10 @@ export function sessionCheckout(cwd, list, top = null) {
   if (real === null) return null;
   const holders = list.filter((each) => each.prunable !== true).map((each) => ({ each, root: resolvedPath(each.path) }))
     .filter(({ root }) => root !== null && isWithin(foldCase(root), foldCase(real)));
-  if (holders.length === 0) return ownCheckout(real, top);
-  return holders.reduce((deepest, each) => (each.root.length > deepest.root.length ? each : deepest)).each.path;
+  const deepest = holders.reduce((deep, each) => (deep === null || each.root.length > deep.root.length ? each : deep), null);
+  const own = ownCheckout(real, top);
+  if (own !== null && (deepest === null || own.root.length > deepest.root.length)) return own.path;
+  return deepest === null ? null : deepest.each.path;
 }
 
 // The checkout a plan is resolved against, as sessionCheckout gives it. `list` is the thunk the worktrees section
@@ -123,16 +130,18 @@ export function planCheckout(cwd, top, list) {
   }
 }
 
-// The checkout of `real` when no entry of the list names it: the folder git itself reported as the top of this one, or
-// null when that folder does not hold `real` either. Several layouts get here, and in each the list names no checkout
-// of `real`, so a plan of this session would otherwise vanish with nothing said: with `git init --separate-git-dir`,
+// The folder git itself reported as the top of `real`, as { path, root }: `path` as git spelled it, which a plan's
+// `worktree_path` can name, and `root` resolved, which its caller compares with a list entry's. Null when that folder
+// does not hold `real`. Several layouts need it, and in each the list names no checkout of `real`, or only a folder
+// above it, so a plan of this session would otherwise vanish with nothing said: with `git init --separate-git-dir`,
 // `git worktree list` gives the repository's metadata directory in place of the main checkout; from a linked worktree
-// of such a repository the list is read from that directory's parent, which describes another repository or none at
-// all; and for a project run's attempt clone mainRoot sends it to the run's source repository, which names no folder
-// of the clone. In every one of them the folder git named for this one still names this checkout by path.
+// of such a repository the list is read from that directory's parent, which describes another repository, holds the
+// worktree without naming it, or is no repository at all; and for a project run's attempt clone mainRoot sends it to
+// the run's source repository, which names no folder of the clone. In every one of them the folder git named for this
+// one still names this checkout by path.
 function ownCheckout(real, top) {
   const root = typeof top === 'string' ? resolvedPath(top) : null;
-  return root !== null && isWithin(foldCase(root), foldCase(real)) ? top : null;
+  return root !== null && isWithin(foldCase(root), foldCase(real)) ? { path: top, root } : null;
 }
 
 // { plan, phase, slices }: the one local plan that resolves to this session's checkout, the folder `checkout`, by its

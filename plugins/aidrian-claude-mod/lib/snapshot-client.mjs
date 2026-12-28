@@ -308,6 +308,11 @@ export function sharesNow({ at, lastAt, hasMeasurement, hasPoller }) {
   return at - lastAt >= SHARE_EVERY_MS || at < lastAt;
 }
 
+// `{ limits, sent }`: the Codex reading the exchange answered with, or null when it could not run or its answer could
+// not be read, and whether a measurement of ours was handed over at all. A caller paces its publications by the second,
+// never by the first: the exchange is asked for Codex even with nothing of ours to send, and a record dropped here was
+// never sent, so the next measurement should not wait out an interval spent on it. A run that reached the exchange
+// counts as sent whatever came back, since the write happens before the answer is read.
 export async function refreshLimits(io, target, pending) {
   const at = await io.now();
   // Age and content together: a five-hour window measured eight minutes ago may be over, which its age does not catch.
@@ -315,7 +320,7 @@ export async function refreshLimits(io, target, pending) {
   const measured = pending.current;
   const limits = await exchangeLimits(io, target, measured).catch(() => null);
   if (limits !== null && pending.current === measured) pending.current = null;
-  return limits;
+  return { limits, sent: measured !== null };
 }
 
 export async function exchangeLimits(io, target, measured) {

@@ -283,28 +283,27 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   assert.deepEqual(await last('anthropic', at, await mkdtemp(join(tmpdir(), 'limits-'))), [], 'and neither is no file');
 });
 
-// A client sends a measurement it judged before resolving and starting this helper. A window that reset in between is
-// no longer a reading, and writing what is left of it would replace a good reading with nothing: the sidebar mirroring
-// this file would then show no reading at all, rather than an older one it can date.
-test('the exchange writes nothing when the windows it was sent have reset by the write', async t => {
+// A caller judges a measurement, then takes time to reach the write: the cache helper is resolved and started, and its
+// own earlier read is awaited. A window that reset on the way is no longer a reading, and writing what is left of it
+// replaces a reading that still stands with an empty one, which a reader shows as no reading at all rather than as an
+// old one it can date.
+test('publish writes nothing, and keeps the reading on disk, when every window has reset by the write', async t => {
   const home = await mkdtemp(join(tmpdir(), 'limits-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
-  const run = (input, env = {}) => execFileSync(process.execPath, ['plugins/aidrian/lib/subscription-cache.mjs', JSON.stringify(input)],
-    { env: { ...process.env, HOME: home, ...env } });
 
-  // Seeded well before the send, so the exchange's own newer-reading rule admits it and this guard is what turns it away.
   const kept = { kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 };
-  await publish('anthropic', [kept], Date.now() - 120000, home);
+  assert.equal(await publish('anthropic', [kept], Date.now() - 120000, home), true);
   const before = await readFile(file, 'utf8');
 
-  // Measured a minute ago, inside the freshness cut, with a five-hour window that has since run out.
-  run({ at: Date.now() - 60000, limits: [{ kind: 'five_hour', percent: 90, resetsAt: Date.now() - 1000 }] });
+  // Measured a minute ago, inside the freshness cut, with a five-hour window that has run out since.
+  const expired = { kind: 'five_hour', percent: 90, resetsAt: Date.now() - 1000 };
+  assert.equal(await publish('anthropic', [expired], Date.now() - 60000, home), false, 'nothing left to write');
   assert.equal(await readFile(file, 'utf8'), before, 'the reading on disk is the one that still stands');
 
-  // The same send with its window still ahead replaces it, so the guard turns nothing valid away.
+  // The same reading with its window still ahead replaces it, so the guard turns nothing valid away.
   const live = { kind: 'five_hour', percent: 90, resetsAt: Date.now() + 3600000 };
   const sentAt = Date.now();
-  run({ at: sentAt, limits: [live] });
+  assert.equal(await publish('anthropic', [live], sentAt, home), true);
   assert.deepEqual(JSON.parse(await readFile(file)), { at: sentAt, limits: [live] });
 });

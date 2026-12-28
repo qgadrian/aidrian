@@ -143,7 +143,7 @@ export function registerPane(on: On, options: PluginOptions) {
       target: () => targetOf($),
       snapshot: async (asked: Target) => {
         if (options.shareLimits === true) {
-          const limits = await refreshLimits(io, asked, pendingLimits)
+          const { limits } = await refreshLimits(io, asked, pendingLimits)
           if (limits !== null) await update($, codexLimits, () => limits)
         }
         return readAll(io, asked, settings.prefixes)
@@ -776,8 +776,16 @@ export async function shareMeasurement($: EngineInterface) {
     return
   }
 
-  sharedAt = at
-  await refreshLimits(await engineIo($), await targetOf($), pendingLimits)
+  const io = await engineIo($)
+  const target = await targetOf($)
+  const { sent } = await refreshLimits(io, target, pendingLimits)
+
+  // The interval is spent on a measurement that was handed over. A five-hour window can reset while the engine answers
+  // the reads above, and the publication judges the record again and sends nothing: the next valid measurement is then
+  // eligible at once, rather than waiting out an interval spent on a reading that could not land.
+  if (sent) {
+    sharedAt = await $.clock.now()
+  }
 }
 
 // The cache lifetime of the last main-chain reply, read through $.fs from the tail of the session's transcript, which

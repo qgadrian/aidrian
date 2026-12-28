@@ -106,9 +106,9 @@ test('refresh retries the same measurement, expires it and preserves arrivals du
     return { exitCode: 0, stdout: '[]' };
   } });
   io.clock = 200;
-  assert.equal(await refreshLimits(io, target, pending), null);
+  assert.deepEqual(await refreshLimits(io, target, pending), { limits: null, sent: true }, 'the measurement was handed over, whatever came back');
   assert.equal(pending.current, first);
-  assert.deepEqual(await refreshLimits(io, target, pending), []);
+  assert.deepEqual(await refreshLimits(io, target, pending), { limits: [], sent: true });
   assert.equal(pending.current, newer);
   await refreshLimits(io, target, pending);
   assert.equal(pending.current, null);
@@ -188,7 +188,7 @@ test('refreshLimits drops a queued record whose windows have all reset, and keep
   const io = env.io({ run: async argv => (sent.push(JSON.parse(argv[2])), { exitCode: 0, stdout: '[]' }) });
   const pending = { current: { at: 0, limits: [{ kind: 'five_hour', percent: 30, resetsAt: 300000 }] } };
   io.clock = 300000;
-  assert.deepEqual(await refreshLimits(io, target, pending), []);
+  assert.deepEqual(await refreshLimits(io, target, pending), { limits: [], sent: false }, 'the Codex answer alone, with nothing of ours sent');
   assert.equal(pending.current, null, 'the record is dropped rather than published');
   assert.deepEqual(sent, [null], 'the exchange is asked for Codex alone, so no empty reading is written');
   const valid = { at: io.clock, limits: [{ kind: 'seven_day', percent: 30, resetsAt: io.clock + 86400000 }] };

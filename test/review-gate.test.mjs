@@ -253,16 +253,17 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   const sibling = recordFile(project, pr, 'other/repo');
   writeFileSync(sibling, JSON.stringify(emptyState(pr, 'other/repo')));
   const before = [target, sibling].map(file => readFileSync(file, 'utf8'));
-  const open = fs.openSync;
+  const original = { open: fs.openSync, read: fs.readFileSync };
   let failedFile = sibling;
   let failures = 0;
-  t.mock.method(fs, 'openSync', (file, ...args) => {
+  const observe = file => {
+    if (file === (failedFile ?? sibling)) failures += 1;
     if (file === failedFile) {
-      failures += 1;
       throw Object.assign(new Error('injected EIO'), { code: 'EIO' });
     }
-    return open(file, ...args);
-  });
+  };
+  t.mock.method(fs, 'openSync', (file, ...args) => { observe(file); return original.open(file, ...args); });
+  t.mock.method(fs, 'readFileSync', (file, ...args) => { observe(file); return original.read(file, ...args); });
   syncBuiltinESMExports();
   const priorOverride = process.env[OVERRIDE];
   t.after(() => {
@@ -273,6 +274,12 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   });
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});
+  // Prove both read APIs are observed, including Node's direct readFileSync fast path.
+  for (const read of [() => fs.openSync(sibling, 'r'), () => fs.readFileSync(sibling, 'utf8')]) {
+    failures = 0;
+    assert.throws(read, /injected EIO/u);
+    assert.ok(failures > 0, 'the attempted sibling read is observable');
+  }
   const results = [];
   for (const unreadable of ['sibling', 'target']) {
     failedFile = unreadable === 'sibling' ? sibling : target;
@@ -291,7 +298,6 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
         denied: code === 5 && forge.posts.length === 0, failures: failuresAtEmission ?? failures });
       if (unreadable === 'sibling') {
         assert.equal(failuresAtEmission, 0, 'authorization reads no unrelated sibling before emitting the request');
-        assert.ok(failures > failuresAtEmission, 'post-request marking retains its full adoption snapshot');
       } else {
         assert.equal(failuresAtEmission, null, 'failed target evidence never reaches request emission');
       }
@@ -320,6 +326,35 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   assert.deepEqual(results.map(({ unreadable, override, surface, allowed, denied, failures }) =>
     ({ unreadable, override, surface, correct: unreadable === 'sibling' ? allowed && failures === 0 : denied && failures > 0 })),
   results.map(({ unreadable, override, surface }) => ({ unreadable, override, surface, correct: true })));
+
+  // Unlike the already-sent no-op above, each request here owes a durable marking write.
+  // All sources are readable for that write; the same observers still detect sibling reads before emission.
+  for (const override of ['0', '1']) {
+    process.env[OVERRIDE] = override;
+    const unsent = { id: `request-unsent-${override}`, kind: 'request', repo: 'acme/notes', head };
+    const seed = readLocalState(project, pr, 'acme/notes');
+    seed.pending = [...pending, unsent];
+    writeLocalState(project, seed);
+    const beforeMarking = readFileSync(target, 'utf8');
+    const forge = quietForge();
+    const post = forge.postComment;
+    failures = 0;
+    forge.postComment = (...args) => {
+      assert.equal(failures, 0, 'even with an unsent obligation, the gate reads no sibling before emission');
+      assert.equal(readFileSync(target, 'utf8'), beforeMarking, 'marking cannot precede request emission');
+      return post(...args);
+    };
+    assert.equal(await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge }), 2);
+    assert.equal(forge.posts.length, 1);
+    const saved = readLocalState(project, pr, 'acme/notes');
+    const marked = saved.pending.find(entry => entry.id === unsent.id);
+    assert.deepEqual(saved.pending.filter(entry => entry.id !== unsent.id), pending, 'other obligations remain unchanged');
+    assert.deepEqual({ ...marked, sent: undefined }, { ...unsent, sent: undefined });
+    assert.equal(marked.sent.head, 'abcdef1234');
+    assert.ok(Number.isFinite(Date.parse(marked.sent.at)), 'the unsent request is durably marked with a timestamp');
+    assert.notEqual(readFileSync(target, 'utf8'), beforeMarking);
+    assert.equal(readFileSync(sibling, 'utf8'), before[1], 'unrelated repository remains byte-identical');
+  }
 });
 
 test('gh comment requests are refused until a review is on record, in every way gh takes a body', (t) => {

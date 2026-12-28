@@ -1751,14 +1751,18 @@ provider had no matching replies. Account limits are separate. For example, Deep
 reported cost without reading an API key or querying a prepaid balance. Every count behind those
 figures, including the five token counters, stays in the totals for the profile outcomes that read them.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
-`options` alongside `binary`. This example pins three providers and hides empty usage labels:
+`options` alongside `binary`. This example pins three providers, hides empty usage labels, and turns on
+`claudeLimits`, the one setting here that spends: with it the cockpit asks Claude for a reading when the row
+has aged out, at most one short reply per poll. Leave that line out to keep every reading mirrored from
+another client.
 
 ```json
 {
   "providerUsage": {
     "enabled": true,
     "alwaysShowProviders": ["openai", "anthropic", "deepseek"],
-    "showNoSessionUsage": false
+    "showNoSessionUsage": false,
+    "claudeLimits": true
   }
 }
 ```
@@ -1768,7 +1772,8 @@ subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pin
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
 default in either direction for totals, pins and all limit reads. Go checks for available limits
-even before the first model reply; Codex and Claude need a used or pinned provider.
+even before the first model reply; Codex and Claude need a used or pinned provider, except that
+`claudeLimits` pins the Anthropic row itself, so that row needs no entry of its own in the list.
 
 Each mounted sidebar reads limits only when the selected session's directory matches the launch
 directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the
@@ -1793,6 +1798,25 @@ Subscription meters are independent of the Context meter:
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.
+- `claudeLimits`, inside `providerUsage` as above: `true` has this cockpit take a Claude reading of its own when the one on display has aged
+  out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
+  OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
+  without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it
+  current. It needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
+  `shareLimits` on, since that mod is what publishes a measurement; without it a reading costs a reply and
+  writes nothing. It is off by default, because taking a reading costs one short reply: the poll takes one
+  only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
+  the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
+  the row shows what is on disk now and the next poll shows what arrived. One terminal takes one reading at
+  a time, however many cockpits are open in it. A reply that published nothing buys half an hour's quiet
+  rather than another reply on the next poll, and so does a run that left no answer to read, since a run
+  killed after its reply and before its answer spent one all the same; a command that never started, or that
+  reports spending nothing, buys no quiet, so repairing what stopped it and asking again works at once.
+  The row is pinned by this setting on its own, with no `alwaysShowProviders` entry, and reads
+  `No account limit reading` until the first one lands. The row appears for this on its own,
+  without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
+  while its sidebar is mounted in the launch directory, so readings are taken while someone is looking at
+  them and not otherwise.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
   only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
@@ -1849,8 +1873,8 @@ session of that mod, its desktop app, or a `-p` run.
 Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources ""` writes no reading
 and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
 
-To keep the row current while the work happens in OpenCode, take the reading from outside such a
-session:
+To keep the row current while the work happens in OpenCode, let the cockpit take the reading itself with
+`claudeLimits: true` above, or take one by hand from outside such a session:
 
 ```sh
 aidrian limits show                      # the reading on disk, and its age

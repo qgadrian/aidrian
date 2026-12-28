@@ -687,17 +687,20 @@ test('a refusal of this reader fails closed, and one of the bytes preserves', as
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 });
 
-// The two sources the review reproduced, each a real shape a project writes and each one this reader cannot establish:
-// the first refuses four lines above `tools` and holds nothing about tools at all, the second holds `tools` and holds
-// it wrong -- `''` where YAML reads `[Read]`. Partial fields from such a read are misleading, not incomplete, which is
-// why no comparison stands in for retiring the installed grant.
-test('a source this reader cannot establish loses its installed grant, in either reproduced shape', async (t) => {
+// **These two were fixtures that pinned a defect.** Both shapes are ordinary YAML a real loader reads -- a note folded
+// over the line below it, and a comment above an indentless tool list -- and both were asserted here as deletions of an
+// installed role, which turned the reader's own bugs into this suite's contract. They assert the role **survives** now:
+// an edit to an ignored note, or a comment above a list, changes what the role is granted by nothing at all.
+test('an ordinary edit a loader reads keeps the role it belongs to, and its grant', async (t) => {
   const shapes = [
-    ['a continuation that opens a collection', ['notes: First line', '  [draft', 'tools: Read']],
-    ['a comment after a key, with a column-zero list', ['tools: # only read', '- Read']],
+    ['a note folded over the line below it', ['tools: Read, Write, Edit, Bash', 'notes: First line', '  [draft'],
+      ['read', 'edit', 'shell']],
+    ['a comment above an indentless tool list', ['tools: # only read', '- Read'], ['read']],
+    ['a comment above an indented tool list', ['tools: # only read', '  - Read', '  - Grep'], ['read', 'grep']],
+    ['a nested block scalar holding a bracket', ['tools: Read', 'notes:', '  body: |', '    [a', '    b'], ['read']],
   ];
-  for (const [what, extra] of shapes) {
-    const { cwd, get, put, run, source } = fixture(t);
+  for (const [what, extra, granted] of shapes) {
+    const { get, put, run, source } = fixture(t);
     source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
     assert.equal((await run('sync', '--opencode')).status, 0, what);
     assert.match(get(target('local-reviewer')), /"action":"shell"/, what);
@@ -705,24 +708,40 @@ test('a source this reader cannot establish loses its installed grant, in either
     put(`${SOURCE_FOLDER}/local-reviewer.md`, [
       '---', 'name: local-reviewer', 'description: Reviews a change.', ...extra, '---', '', 'Review it.', '',
     ].join('\n'));
-    // Every mode says the same thing about the same state, in its own words.
-    const previewed = await run('preview');
-    assert.equal(previewed.status, 0, what);
-    assert.match(previewed.stdout, /local-reviewer: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/, what);
-    const checked = await run('sync', '--opencode', '--check');
-    assert.equal(checked.status, 1, what);
-    assert.match(checked.stdout, /local-reviewer: generated for a source this reader could not establish/, what);
-    const dry = await run('sync', '--opencode', '--dry-run');
-    assert.equal(dry.status, 1, `${what}: the role is refused, which this exit says`);
-    assert.match(dry.stdout, /local-reviewer: would remove: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/, what);
-    assert.equal(typeof get(target('local-reviewer')), 'string', `${what}: a dry run removes nothing`);
-
     const result = await run('sync', '--opencode');
-    assert.equal(result.status, 1, what);
-    assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/, what);
-    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, what);
-    assert.equal(typeof cwd, 'string');
+    assert.equal(result.status, 0, `${what}: ${result.stdout}${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /local-reviewer: (refused|removed)/u, `${what}: nothing about this edit refuses the role`);
+    const text = get(target('local-reviewer'));
+    assert.deepEqual(JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action),
+      granted, `${what}: the grant is what the source says, read as a loader reads it`);
   }
+});
+
+// The retirement those two used to stand for, on a source that really is one this reader cannot establish: the same
+// key twice, which no loader reads either. Every mode says it in its own words.
+test('a source this reader cannot establish loses its installed grant', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+
+  source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
+  const previewed = await run('preview');
+  assert.equal(previewed.status, 0);
+  assert.match(previewed.stdout, /local-reviewer: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/);
+  const checked = await run('sync', '--opencode', '--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stdout, /local-reviewer: generated for a source this reader could not establish/);
+  const dry = await run('sync', '--opencode', '--dry-run');
+  assert.equal(dry.status, 1, 'the role is refused, which this exit says');
+  assert.match(dry.stdout, /local-reviewer: would remove: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/);
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'a dry run removes nothing');
+
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof cwd, 'string');
 });
 
 // A source the translation stops carrying over leaves the rules of an earlier sync installed, so its generated file is
@@ -1101,6 +1120,41 @@ test('a generated definition kept from an earlier sync carries the same CRLF all
   assert.doesNotMatch(`${crlf.stdout}${crlf.stderr}`, /could not read the folder whole|over the 1048576/u);
 });
 
+// The same rule, where the shrink is **not** enough: the test above ends back under the budget, which let the whole
+// plan keep being held against the end state rather than against the direction it moves in. A checkout over the limit
+// by more than its rewrites free is the ordinary case -- one definition shrinks today, another tomorrow -- and
+// refusing every one of them wedged it, with the stale-grant rule then retiring a role whose rewrite would have run.
+// So the write lands, the folders come closer to the limit, and the run still says they are over it.
+test('a rewrite that shrinks the folders without clearing the excess still runs, and the revocation in it lands', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  const body = (lines) => 'xxxxxxxx\n'.repeat(lines);
+  source('a-reviewer', { body: body(5_000), extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const before = get(target('a-reviewer'));
+  assert.match(before, /"action":"shell"/, 'the grant the edit below revokes');
+
+  // The state this finding is about: folders a scan **does** read whole, whose CRLF projection is past the budget, and
+  // past it by more than this rewrite frees -- the ordinary case, where one definition shrinks today and another
+  // tomorrow. The projection charges a byte per line of a generated file, so filling to 500 bytes under the budget
+  // leaves roughly the body's 5,000 lines over it, against the 2,000 bytes shrinking that body by 200 lines frees.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes - Buffer.byteLength(before, 'utf8') - 500;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
+  }
+  source('a-reviewer', { body: body(4_800), extra: ['tools: Read'] });
+
+  const result = await run('sync', '--opencode');
+  assert.match(result.stdout, new RegExp(`a-reviewer: rewrote ${TARGET_FOLDER}/a-reviewer\\.md`, 'u'), `${result.stdout}${result.stderr}`);
+  const after = get(target('a-reviewer'));
+  assert.ok(Buffer.byteLength(after, 'utf8') < Buffer.byteLength(before, 'utf8'), 'the folders are closer to the limit than the run found them');
+  assert.doesNotMatch(after, /"action":"shell"/, 'the revocation reached the host rather than being refused with the write');
+  // And the role is still there: a refused write retires the definition, which is the loss this finding named.
+  assert.match(after, /"action":"read"/);
+});
+
 // Both layers claim the role whatever wrote the Markdown definition: the conflict is the project's to resolve, and a
 // run that reported neither claim left a project believing its own agents were in order.
 test('a config entry claiming a hand-written definition with no source is a conflict too', async (t) => {
@@ -1384,6 +1438,52 @@ test('a definition the reader cannot read claims its stem, whatever its frontmat
     assert.match(kept.stdout, /local-reviewer: (wrote|up to date)/, frontmatter);
     assert.throws(() => get(target('local-editor')), { code: 'ENOENT' }, frontmatter);
   }
+});
+
+// **The one claim a file name does not settle.** The fixtures above are all documents no parser reads, so their stem
+// is the only ID anything could give them. A hand-written definition with a *valid* `name` this reader happens not to
+// read -- a folded `name: >-`, which YAML resolves to whatever it holds -- is the opposite: the host gives it that
+// name, and indexing it by its stem let the sync generate a **second** definition for the role the host actually
+// loads, two files claiming it with different instructions and different permissions. So while such a claim stands,
+// no definition is written for a role that is not installed yet, and what is installed keeps being maintained.
+test('a definition carrying a name this reader could not read holds back a role that is not installed yet', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: >-\n  local-reviewer\nmode: primary\n---\n\nTheirs.\n');
+
+  const refused = await run('sync', '--opencode');
+  assert.equal(refused.status, 1, `${refused.stdout}${refused.stderr}`);
+  assert.match(refused.stdout, /local-reviewer: refused: \.opencode\/mode\/theirs\.md carries a `name` this reader could not read, so the role it claims may be this one; no definition is written for a role that is not installed yet while that stands -- give that `name` a plain value, or remove it/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'a second definition for the role the host loads is exactly what must not appear');
+  // The report says which of the two it is: a file whose own name could not be read does not have its stem for a role.
+  assert.match(refused.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(`name` \(line 3\): a block scalar \(\| or >\), which this reader does not read\), and it carries a `name` this reader could not read, so the role it claims may not be its file name/);
+
+  // A claim this reader can read says what it says, so neither a plain `name` nor an unreadable value on another key
+  // holds anything back: only the key that names a role, carrying a value this reader did not resolve.
+  for (const frontmatter of ['name: theirs', 'description: "Theirs."\nmode: >-\n  primary', 'notes:\n  name: local-reviewer']) {
+    put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\n${frontmatter}\n---\n\nTheirs.\n`);
+    const freed = await run('sync', '--opencode');
+    assert.equal(freed.status, 0, `${frontmatter}: ${freed.stdout}${freed.stderr}`);
+    assert.equal(typeof get(target('local-reviewer')), 'string', frontmatter);
+  }
+});
+
+// And a role that **is** installed is still maintained while such a claim stands: the rewrite replaces one file and
+// adds no second claimant, so a revocation in the source still reaches the host. Holding rewrites back here would
+// leave a widened grant installed for as long as one unreadable `name` sat in the folder.
+test('a name this reader could not read does not freeze the role it may claim, where that role is installed', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  // Write and Edit beside Bash, since a source that grants no write carries no shell either (`writable`).
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/, 'the grant this edit revokes');
+
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: >-\n  local-reviewer\nmode: primary\n---\n\nTheirs.\n');
+  source('local-reviewer', { extra: ['tools: Read'] });
+  const rewritten = await run('sync', '--opencode');
+  assert.equal(rewritten.status, 0, `${rewritten.stdout}${rewritten.stderr}`);
+  assert.match(rewritten.stdout, /local-reviewer: rewrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.doesNotMatch(get(target('local-reviewer')), /"action":"shell"/, 'the revocation landed rather than waiting on an unreadable name');
 });
 
 // A role's ID is set in its frontmatter and nowhere else, so a `name:` line in a prompt -- a YAML snippet in the

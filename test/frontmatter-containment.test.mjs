@@ -265,6 +265,43 @@ test('the scanner says a value ends exactly where YAML stops carrying it past th
   assert.equal(carried, 0, 'a column-zero field was absorbed rather than refused: the header`s bucket 2 is no longer empty');
 });
 
+// Bucket 3 above counts the documents no loader reads and requires nothing of the scanner on them, which left the
+// **fail-open** direction unasserted: a value that leaves a collection or a quote open and is read as ending lets the
+// sync install rules from the fields below it, on a source the span check exists to refuse. A block sequence marker
+// hid exactly that, because reading the marker as a scalar closed the open position before its item was scanned.
+// So each opener is placed at every position a value can start -- the key's own line, a list item, a nested key, one
+// of each nested a level deeper -- and the scanner must say every one of them carries on. The oracle is the table,
+// not a count over the text: a bracket inside a plain scalar is balanced by nothing and opens nothing, so counting
+// would demand a refusal where YAML reads a scalar.
+test('the scanner says a value that leaves a collection or a quote open carries on, wherever it opens', () => {
+  const openers = ['[', '{', '[a,', '{a:', '"', "'", '[a, {', '["a",', '&x [', '!!str [', '[ ', '{ '];
+  const places = [
+    (open) => [`notes: ${open}`],
+    (open) => ['notes:', `  ${open}`],
+    (open) => ['notes:', `- ${open}`],
+    (open) => ['notes:', `  - ${open}`],
+    (open) => ['notes:', `  item: ${open}`],
+    (open) => ['notes:', '  - first', `  - ${open}`],
+    (open) => ['notes:', '  item: one', `  other: ${open}`],
+    (open) => [`notes: ${open}`, '  more'],
+    (open) => ['notes:', `  - ${open}`, 'tools: Read'],
+  ];
+  const missed = [];
+  for (const open of openers) {
+    for (const place of places) {
+      const [rest, ...own] = place(open);
+      const inline = rest.replace(/^notes:[ \t]*/u, '');
+      if (!unterminatedValue(inline, own.map((text, index) => ({ text, index })))) missed.push(place(open).join(' / '));
+    }
+  }
+  assert.deepEqual(missed, [], 'the scanner read an open value as one that ends, so a source could install rules from the fields below it');
+  // And the same openers closed on a later line of the span end there, so the rule is not simply "refuse everything".
+  for (const [open, close] of [['[', '  a]'], ['{', '  a}'], ['"', '  a"'], ["'", "  a'"], ['[a,', '  b]']]) {
+    const own = [{ text: close, index: 0 }];
+    assert.equal(unterminatedValue(open, own), false, `${open} closed by ${close}`);
+  }
+});
+
 // What the YAML reader makes of a block: its fields, or null where it refuses the document.
 function read(block) {
   try {

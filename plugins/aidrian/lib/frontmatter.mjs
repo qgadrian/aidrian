@@ -51,7 +51,10 @@ export function decodeScalar(raw) {
 }
 
 // The text of the frontmatter block of `text`, or null without one. The block ends at the first column-0 `---` line.
-const BLOCK = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/;
+// The closing fence is the **next** `---`, so the empty block is tried first: with the nonempty form first, a
+// `---`/`---` pair followed by a thematic break in the body took that break for the fence and read the prose between
+// them as frontmatter. Every reader of a block shares this (frontmatter, definitionFields, frontmatterBlock, body).
+const BLOCK = /^---\r?\n(?:---(?:\r?\n|$)|([\s\S]*?)\r?\n---(?:\r?\n|$))/;
 const blockOf = (text) => (BLOCK.test(text) ? BLOCK.exec(text)[1] ?? '' : null);
 // A file that opens a frontmatter block, whether or not it closes one.
 const OPENING_FENCE = /^---\r?\n/u;
@@ -115,7 +118,10 @@ export function definitionFields(text, { needed = [], spans = false } = {}) {
     const key = decodedKey.value;
     if (seen.has(key)) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(start)}): the key appears twice` };
     seen.add(key);
-    at = endOfField(lines, start + 1, rest === '');
+    // The boundary is asked of the value the line really carries: a key whose only inline text is a comment has no
+    // value of its own, so the block below it is its value -- including a list at column zero, which YAML reads and
+    // which choosing the boundary before the comment came off excluded, refusing a tool list the host reads whole.
+    at = endOfField(lines, start + 1, withoutComment(rest) === '');
     const own = lines.slice(start + 1, at).map((line, index) => ({ text: line, index: start + 1 + index })).filter(({ text: line }) => !blank(line));
     const tabbed = own.find(({ text: line }) => /^[ ]*\t/.test(line));
     if (tabbed) return { fields, ignored, problem: `\`${key}\` (line ${fileLine(tabbed.index)}): a tab in the indentation, which YAML does not allow` };
@@ -222,19 +228,54 @@ function endOfField(lines, from, empty) {
 export function unterminatedValue(rest, own = []) {
   // A block scalar's value **is** the indented lines below it, whatever they hold: its span ends where they end, so a
   // bracket in its body opens nothing. That is framing, not a judgement on the body, which this reader never reads.
-  if (/^[|>]/u.test(rest)) return false;
-  // Every line of the value's span, in order: a flow collection or a quoted scalar that opens on the key's own line may
-  // close on a line below it, and one that opens on a line below carries on past the span just the same. Reading the
-  // key's own line alone missed a `model:` with a `[` on the line under it, and read the next column-zero field as a
-  // field while YAML had that collection open around it.
+  // **Only two things carry a value past the line it is written on**: a flow collection and a quoted scalar, each
+  // until it closes. Everything else ends where the key's span ends, and the span is what endOfField already answers.
+  // So each line is asked which of the three its value is, and only the third is scanned on:
+  //   - a block scalar's body is literal text, whatever brackets or quotes it holds;
+  //   - a plain scalar folds the lines below it into itself, and a quote or a bracket in them is one of its own
+  //     characters -- `notes: First line` above an indented `[draft` is one scalar reading "First line [draft", and
+  //     restarting the scan at that line read the bracket as an opener and refused a source a loader reads, which on
+  //     this branch deletes an installed role for an edit to a note;
+  //   - a flow collection or a quoted scalar is scanned, and carries its state across the lines of the span.
+  if (blockHeader(rest) || plainStart(rest)) return false;
   const state = { depth: 0, quote: null, opens: true, quoted: false };
-  for (const line of [rest, ...own.map(({ text }) => text)]) {
-    // A line of the span starts a node of its own, unless a collection or a quoted scalar is open across it.
-    if (state.depth === 0 && state.quote === null) state.opens = true;
-    scanLine(line, state);
+  scanLine(rest, state);
+  let literalBelow = null;
+  for (const { text } of own) {
+    const indent = /^[ \t]*/u.exec(text)[0].length;
+    // The body of a block scalar opened on a line of this span, which is literal text and opens nothing.
+    if (literalBelow !== null && indent > literalBelow) continue;
+    literalBelow = null;
+    if (state.depth > 0 || state.quote !== null) {
+      scanLine(text, state);
+      continue;
+    }
+    // At depth zero each line starts a node of its own, and the value position is after its `- ` or its `key:`. A
+    // block sequence marker is structure, not a scalar: reading it as one cleared the open position and hid an
+    // unterminated quote or collection in the item after it, which let a source install rules from the fields below.
+    const value = valuePart(text);
+    if (blockHeader(value)) {
+      literalBelow = indent;
+      continue;
+    }
+    if (plainStart(value)) continue;
+    state.opens = true;
+    scanLine(value, state);
   }
   return state.quote !== null || state.depth > 0;
 }
+
+// Whether a value is a block scalar header, and whether it starts a plain scalar: the two kinds that end with their
+// span. An anchor or a tag is a property of the node after it, so it is stepped over before the question is asked.
+const blockHeader = (value) => /^[|>]/u.test(undecorated(value));
+const plainStart = (value) => {
+  const bare = undecorated(value);
+  return bare !== '' && !/^["'[{|>#]/u.test(bare);
+};
+const undecorated = (value) => value.replace(/^(?:&[\w-]+|![^\s]*)[ \t]+/u, '').replace(/^(?:&[\w-]+|![^\s]*)[ \t]+/u, '').trim();
+
+// Where a line of a span puts its value: after a block sequence marker, after a `key:`, or at its start.
+const valuePart = (text) => text.trim().replace(/^-[ \t]+/u, '').replace(/^(?:[\w-]+|"[^"]*"|'[^']*'):[ \t]*/u, '');
 
 // One line of a value's span, read for what it leaves open: `depth` the flow collections, `quote` the quoted scalar,
 // `opens` whether the next character stands where YAML can open a token -- the value's start, and after a `[`, `{`,

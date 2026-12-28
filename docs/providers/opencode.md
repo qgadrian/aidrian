@@ -221,6 +221,10 @@ a role from this folder, on 2.6.6 and 2.6.7:
 Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
 nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
+A hand-written definition in those folders carrying a top-level `name` or `id` whose value this reader could not read
+claims a role this reader cannot name — the host resolves a folded `name: >-` to whatever it holds — so while it
+stands, no definition is written for a role that is not installed here yet, and the run names that file. The roles
+already installed keep being synced, so a revocation in a source still reaches the host.
 
 **Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
 are only installed while the file is: what could not be read decides it, and the full table with every refusal in each

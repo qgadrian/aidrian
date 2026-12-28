@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { blockingSegment, stat } from './checkout-writes.mjs';
-import { definitionFields, frontmatterBody } from './frontmatter.mjs';
+import { definitionFields, frontmatterBlock, frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
@@ -125,6 +125,19 @@ export function registration(root, { names = false } = {}) {
   for (const role of roles.filter((each) => each.state === 'refused' && each.retire)) {
     removals.push({ id: role.id, target: role.target, current: role.retire, bytes: role.currentBytes, digest: role.currentDigest, why: role.retireWhy });
   }
+  // A definition whose own `name` this reader could not read may claim any role, so no **new** definition is written
+  // while one stands: that is the only way this run could add a second definition for the role the host gives it.
+  // What is already installed keeps being maintained -- a rewrite replaces one file and adds no claimant, and a
+  // retirement takes one away -- so a revocation still lands. The old answer to this was to stop the whole run, which
+  // cost every role for a file it could not read, and the reasoning is in docs/project-folder.md.
+  const unresolved = [...found.byId.values()].filter((entry) => entry.unresolved);
+  if (unresolved.length) {
+    const claimant = shownValue(unresolved[0].file);
+    for (const [at, role] of roles.entries()) {
+      if (role.state !== 'unregistered') continue;
+      roles[at] = { ...role, state: 'refused', text: null, reason: `${claimant} carries a \`name\` this reader could not read, so the role it claims may be this one; no definition is written for a role that is not installed yet while that stands -- give that \`name\` a plain value, or remove it` };
+    }
+  }
   const over = inventoryProblem(found, roles, removals);
   if (over) return { stop: null, ...budgetAnswer(roles, removals, over, names), inventory };
   return { stop: null, roles: names ? roles.map(unrendered) : roles, removals, inventory };
@@ -170,7 +183,15 @@ const claimedTwice = (entry, configured) => ({
 const keptUnread = (entry) => `kept, not regenerated: ${entry.file}${unreadNote(entry)}`;
 // A file whose frontmatter could not be read carries no fields here, and its role is its own file name: the line says
 // so, since there is nothing for a project to resolve, only a file it may want to fix.
-const unreadNote = (entry) => (entry.unread ? `; its frontmatter could not be read (${entry.unread}), so it carries no fields here and its role is its file name` : '');
+const unreadNote = (entry) => {
+  if (!entry.unread) return '';
+  // A file carrying a `name` this reader could not read is the one case where the role is **not** settled by the file
+  // name, since the host reads that field and this reader did not.
+  const claims = entry.unresolved
+    ? 'and it carries a `name` this reader could not read, so the role it claims may not be its file name'
+    : 'so it carries no fields here and its role is its file name';
+  return `; its frontmatter could not be read (${entry.unread}), ${claims}`;
+};
 
 // A role as a reader that asked by name receives it: the render is what the projection and the drift needed, and no
 // line of either command prints it, so neither it nor the text of the file it would replace is handed on.
@@ -361,7 +382,7 @@ function discover(root) {
       // compares it byte for byte, so the raw text is the only text that may answer for a concurrent writer.
       const normal = read.text.replaceAll('\r\n', '\n');
       const generated = generatedByUs(normal);
-      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, unread: claim.unread ?? null, text: read.text, normal,
+      byId.set(claim.id, { file, folder, stem: claim.stem, claimed: claim.claimed, unread: claim.unread ?? null, unresolved: claim.unresolved ?? false, text: read.text, normal,
         bytes: read.bytes, digest: read.digest, generated, sized: sizedAt(read, normal, generated) });
     }
   }
@@ -379,6 +400,11 @@ function discover(root) {
 // wide, and a projection that credited that on removal would free bytes the file never took.
 const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, definitionBytes(normal)) : read.bytes);
 
+// A top-level `name` or `id` key, at column zero where a role's own name is written: a key nested under another, and
+// the word anywhere in a value or a prompt, are no claim on a role and do not count. An escaped or explicit spelling of
+// the key is invisible here, which is the residual stated in docs/project-folder.md.
+const NAME_KEY = /^(?:name|"name"|'name'|id|"id"|'id')[ \t]*:/mu;
+
 // **A definition's role is its file name.** Discovery keys every definition by its path stem below the folder, and
 // reads no frontmatter to decide it, so nothing about a role's identity depends on reading YAML this plugin reads by
 // hand. Everything else the sync needs of a file already asked no YAML either: ownership is the marker on its first
@@ -393,7 +419,10 @@ const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, d
 function claimedId(text, stem) {
   const { fields, problem } = definitionFields(text, { needed: IDENTITY, spans: true });
   // The read that failed is carried, never a refusal: a file this reader cannot read claims its stem like any other.
-  if (problem) return { id: stem, stem, claimed: null, unread: problem };
+  // `unresolved` is the one thing that claim cannot settle: where a top-level `name` or `id` key stands in the
+  // frontmatter and this reader could not read its value, the host may give the file an ID this one never saw -- a
+  // folded `name: >-` is valid YAML and resolves to whatever it holds -- so the file may claim any role, not its stem.
+  if (problem) return { id: stem, stem, claimed: null, unread: problem, unresolved: NAME_KEY.test(frontmatterBlock(text) ?? text) };
   // `claimed` is read for one purpose only, the cross-check below (ambiguousDefinition), and never as the role's ID.
   const claimed = IDENTITY.map((key) => fields[key]).find((value) => typeof value === 'string' && value !== '') ?? null;
   return { id: stem, stem, claimed };
@@ -418,15 +447,23 @@ const quotedValue = (value) => (shownValue(value) === String(value) ? `"${value}
 // scan holds: the one line that stops the run, or null. A render adds its metadata, its permissions and its prompt to
 // a source that passed the input cap on its own, so a sync that only checked its input could leave a folder the next
 // run refuses to read, and then no later check, update or retirement of any role happens at all.
+// The whole plan is held to the rule each write is held to: a limit it leaves **worse than it found it** refuses the
+// run, and one it finds broken and brings closer does not. Refusing on the end state alone wedged exactly the checkout
+// this branch's sizing created: one written by a released sync, readable as it was scanned and over the budget a CRLF
+// checkout projects, where every rewrite that shrinks it was refused for the excess it was reducing. A shrink that
+// revoked a grant then lost its role as well, since the run that could not write the replacement retires the file.
 function inventoryProblem(found, roles, removals) {
   const written = roles.filter((role) => writable(role) && typeof role.text === 'string');
   if (!written.length) return null;
   const removed = removals.filter((each) => typeof each.current === 'string');
-  const planned = written.reduce((total, role) => sum(total, writeChange(role)), removed.reduce((total, each) => sum(total, removalChange(each)), inventoryState(found)));
-  const over = overCapacity(planned);
+  const start = inventoryState(found);
+  const change = written.reduce((total, role) => sum(total, writeChange(role)), removed.reduce((total, each) => sum(total, removalChange(each)), ZERO));
+  const over = worseCapacity(start, change);
   return over === null ? null
     : `writing them would leave the folders OpenCode reads at ${over}, which the next run could not read whole; nothing is written, so split or shorten the sources first`;
 }
+
+const ZERO = Object.freeze({ files: 0, bytes: 0, entries: 0 });
 
 // The folders' measured state a run starts from, as the counts every capacity question is asked of: what discovery
 // read, and the entries the folder a sync writes into already holds.

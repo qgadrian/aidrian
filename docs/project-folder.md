@@ -377,14 +377,23 @@ with neither, where it is the only thing the run has to say. Everything else the
 without reading its fields: the ownership marker on its first line, a byte comparison against the render for drift, and
 its measured size.
 
-**The residual that makes explicit.** OpenCode takes a role's ID from a frontmatter `name` where it holds a string, so
-a definition whose `name` differs from its file name is one the host gives another ID than this does, and the sync can
-then write a second definition for that role: the two collide on the **role**, not on a path, so no write refuses and
-the host chooses between them. Keep a definition's file name and its `name` equal. Where the frontmatter can be read,
-that mismatch stops the run (above); where it cannot, nothing catches it. This was reachable before this rule as well:
-the guard that stood here searched for a `name` key by hand and could not see `"na\x6de":` or an explicit `? name`,
-both of which a real parser resolves to a `name` key, so it never covered the case it was written for — while it did
-stop a project's entire sync for every other file this reader could not read.
+**What a file name does not settle, and what holds it back.** OpenCode takes a role's ID from a frontmatter `name`
+where it holds a string, so a definition whose `name` differs from its file name is one the host gives another ID than
+this does, and a second definition written for that role collides on the **role**, not on a path: no write refuses it
+and the host chooses between them, with different instructions and different permissions. Keep a definition's file name
+and its `name` equal. Where the frontmatter can be read, that mismatch stops the run (above). Where it cannot, the
+claim is what is unresolved: a folded `name: >-` is valid YAML the host resolves to whatever it holds, so the file may
+claim any role rather than its stem. While a definition in those folders carries a top-level `name` or `id` key whose
+value this reader could not read, **no definition is written for a role that is not installed yet**, which is the only
+way one run could add a second claimant; the roles already installed keep being maintained, since a rewrite replaces
+one file and adds no claimant and a retirement takes one away, so a revocation in a source still reaches the host. The
+run names the file and says to give that `name` a plain value or remove it.
+
+**The residual that leaves.** The key is recognised by its own spelling at column zero, so an escaped or explicit one —
+`"na\x6de":`, an explicit `? name` — is invisible to it, and a real parser resolves both to a `name` key. That residual
+is what the guard which used to stand here was written for and never covered either, while it did stop a project's
+entire sync for every other file this reader could not read; holding back unwritten roles costs the roles that are not
+installed yet, and nothing that is.
 
 A source is asked a narrower question, and refused by itself for it, because the sync reads the source's own keys and
 those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so
@@ -398,8 +407,18 @@ Where a value ends is all that is asked. Whether it is YAML the host loads is th
 reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain scalar is no
 syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their line like any
 other value.
+**Only two things carry a value past the line it is written on**: a flow collection and a quoted scalar, each until it
+closes. A block scalar's body is literal text whatever brackets it holds, and a plain scalar folds the lines below it
+into itself, so a `[` or a `"` in them is one of its own characters — `notes: First line` above an indented `[draft` is
+one scalar, and the fields below it are fields. The question is asked at each place a value can start, the key's own
+line, a list item and a nested key alike, because a block sequence marker is structure and not a scalar: reading it as
+one hid an unterminated quote in the item after it, and a source whose span check should have refused it granted from
+the fields below. **A comment is not a value**, so a key whose only inline text is one has the block below it as its
+value, a list at column zero included: `tools: # only read` above a `- Read` grants read, as the host reads it.
 A frontmatter block opened by `---` and never closed is a file this reader could not frame; a block opened and closed
-with nothing between the fences is a definition with no fields, which is read and judged like any other.
+with nothing between the fences is a definition with no fields, which is read and judged like any other. The closing
+fence is the **next** `---`, never a later one, so a `---` thematic break in the Markdown below is body and not a fence:
+taking one for the fence read a role's own instructions as its fields.
 
 **A source need not be YAML at all**, which follows from the same rule: no host loads a source, so a definition whose
 frontmatter a loader would reject — a flow collection closed by the other kind of bracket, say — can still be read here
@@ -524,9 +543,15 @@ source resolves outside the project. Each of those refuses that role by itself a
 an unreadable source retires nothing. A link in a folder the host reads is refused by name and stops the whole run,
 not that role alone: such a link can claim any ID through its own frontmatter `name`, and learning which would mean
 reading through it, which nothing here does, so no refusal could be held to one ID. A folder whose name ends `.md`
-claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition. A run whose writes would leave the folders
+claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition.
+A run whose writes would leave the folders
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
-cannot read holds no check, no update and no retirement of any role.
+cannot read holds no check, no update and no retirement of any role. **A limit it finds already broken refuses nothing**:
+the whole plan is held to the rule each write is held to below, so a run that leaves a folder worse than it found it is
+refused and one that brings it closer is not, whether or not the shrink clears the whole excess. A checkout written
+under an earlier sizing policy sits past the projection above while a scan still reads it, and the only way back under
+it is the rewrites that shrink it; refusing them for the excess they reduce wedged every rerun, and the rule that
+retires a role whose grants narrowed then took a role whose rewrite would have fitted.
 Every generated definition is measured at the size a CRLF checkout gives it, against the per-file cap and that folder
 budget alike, and whether this run writes it or keeps one an earlier run wrote: the scan that reads one back reads the
 file as the checkout holds it, not as the write left it, so a definition sized at its own line endings alone could pass

@@ -329,14 +329,18 @@ const INVARIANTS = {
 // The caveat `aidrian pr checks` must carry wherever a delivered body names it, in one place rather than per body.
 // The two last clauses changed with #1202: the command names the pull request and the head its verdict is about, so the
 // caveat is no longer "it tells you neither" but "it tells you both, and they are what you check it against".
-// The first clause changed with the draft rules of commit 2022b3f3e, which made the old wording false: the command no
-// longer answers `ready` while the checks that must pass were held back on a draft, so a body warning of that warned of
-// a case the command had closed, and said nothing of the one it leaves. These phrases are retargeted at the current
-// rule, not relaxed: every body that names the command still carries the caveat, and the list is one clause longer than
-// it was. What a body must now carry is the verdict for that draft, `unproven`, and the limit that remains: off the
-// draft `ready` means the reported rows passed, which with `requiredChecks` naming nothing proves no job ran.
-// That commit changed this behaviour while touching neither the shared skill nor a body, so no digest here moved and
-// the false caveat stood for two commits; it surfaced only when an unrelated finding forced an edit to the shared file.
+// The first clause took two commits to become false, and naming only the first would misattribute it. 2022b3f3e closed
+// the case where no check that must pass had passed at all; a draft with `Tests 1/6=SUCCESS` and `2/6` … `6/6=SKIPPED`
+// still answered `ready` there, because one entry covers a matrix and one green row satisfied it, so the old wording
+// stayed true for a matrix entry. 274234fbe closed that case too, and only then did the clause become false: the
+// command no longer answers `ready` while the checks that must pass were held back on a draft, so a body warning of
+// that warns of a case the command has closed and says nothing of the one it leaves. These phrases are retargeted at
+// the current rule, not relaxed: every body that names the command still carries the caveat, and the list is one clause
+// longer than it was. What a body must now carry is the verdict for that draft, `unproven`, and the limit that remains:
+// off the draft `ready` means the reported rows passed, which with `requiredChecks` naming nothing proves no job ran.
+// Neither commit touched the shared skill or a body, so no digest here moved and the pinned text went on stating a rule
+// the code had left; it surfaced only when an unrelated finding forced an edit to the shared file. A pin on text cannot
+// see behaviour drifting away from it.
 const CHECKS_CAVEAT = ['`unproven`, exit 4', 'is not evidence that any test', "the project's own `github` configuration",
   'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
   'must not assert', 'names the pull request and the head its verdict is about',

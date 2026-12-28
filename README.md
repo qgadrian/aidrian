@@ -124,17 +124,27 @@ opencode service restart
 ```
 
 A session started after that restart lists the roles; a host already running is not known to pick one up.
-An action other than `install`
-is a role the setup leaves alone, with the reason beside it, and [managed global setup](docs/providers/opencode.md#managed-global-setup)
-says what each reason asks of the reader. That section also resolves the installed package's root, for the reader who
-runs the same commands from an OpenCode shell with no clone and no ref to match.
+A `preserve` action is a role the setup leaves alone, with the reason beside it, and
+[managed global setup](docs/providers/opencode.md#managed-global-setup) says what each reason asks of the reader;
+`unchanged` is a role whose file already matches the packaged definition, which is what a repeat of these commands
+reports for every role it wrote. That section also resolves the installed package's root, for the reader who runs
+these commands from an OpenCode shell with no clone and no ref to match, as `scripts/opencode-agent-setup.mjs`:
+the `plugins/aidrian/` prefix above is the path inside a checkout.
 
 `--review-team` installs six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
 `aidrian-product-manager`, `aidrian-ux-researcher`, `aidrian-ux-specialist` and `aidrian-architect`. It sets no model.
 It is one selection of the [31 packaged roles](docs/agents-and-skills.md), not all of them, and a skill reaches only
 for roles that are installed, so name the ones a project needs instead, as `install aidrian-coordinator aidrian-explorer`.
 
-For coordinated launch, add `"orchestration": true` to the plugin's `options` in the global
+The setup writes `aidrian-coordinator` as a primary agent, beside Build and Plan, and every other role as a subagent,
+which a session reaches by name rather than from the agent switcher
+([what the install wrote](docs/providers/opencode.md#managed-global-setup)).
+The hooks need Node 22 on the PATH of OpenCode's background service. Pinning a release, a project entry, and what
+runs there: [OpenCode](docs/providers/opencode.md).
+
+#### Coordinated launch (optional)
+
+Add `"orchestration": true` to the plugin's `options` in the global
 `$XDG_CONFIG_HOME/opencode/opencode.json` (by default `~/.config/opencode/opencode.json`), which turns the entry
 `plugin add` wrote there from a string into an object. Change that entry in place, keeping its ref and any
 `sessionGuards` already in its `options`: a second entry of this plugin fails as `Duplicate plugin ID: aidrian`
@@ -144,11 +154,11 @@ For coordinated launch, add `"orchestration": true` to the plugin's `options` in
 { "package": "github:qgadrian/aidrian#main::path:plugins/aidrian", "options": { "orchestration": true } }
 ```
 
-The setup writes `aidrian-coordinator` as a primary agent, beside Build and Plan, and every other role as a subagent,
-which a session reaches by name rather than from the agent switcher
-([what the install wrote](docs/providers/opencode.md#managed-global-setup)).
-The hooks need Node 22 on the PATH of OpenCode's background service. Pinning a release, a project entry, and what
-runs there: [OpenCode](docs/providers/opencode.md).
+Then restart the service again, because the plugin reads that option as it loads:
+
+```sh
+opencode service restart
+```
 
 ### In CI
 

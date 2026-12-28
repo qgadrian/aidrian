@@ -182,7 +182,7 @@ export function changesHeading(prs) {
 
 // How many sections a snapshot holds: the length of the plugin's `SECTIONS` in its lib/session-snapshot.mjs. A mod
 // cannot import across plugins, so this is its copy, and test/claude-mod-format.test.mjs holds it to that list.
-export const SECTION_COUNT = 9;
+export const SECTION_COUNT = 10;
 
 // The sections `errors` names, as the band's first segment, in the words of the line's own first segment
 // (session-snapshot.mjs, unavailableSegment). Without it a section whose read was refused draws the same as one that

@@ -1,0 +1,85 @@
+// The `review` section of `aidrian session snapshot` (docs/handoff.md#review-stage): this machine's review record for
+// the session's newest own open supported pull request, read through the review engine's own read-only reader. Display
+// data only, and read-only: the record is read, never written, and no command reads or decides differently because of it.
+// Under the default `review.record: "comment"` the authoritative copy lives in a summary comment on the pull request
+// that the snapshot does not read, so what this reports is always *this machine's* record, under either setting.
+//
+// It is its own module, beside lib/session-snapshot-state.mjs, because it is the one section that reads a record: that
+// module stays the three sections, lessons, audits, and progress, that read the state folder with no record reader
+// behind them, and the record reader's own import is named in one place.
+//
+// It starts no process: no git call (foreignRecords gives the reader a project with no checkout behind it, so
+// recordFolders answers with one folder and recordsOrigin from the value itself), no forge call, and no listing of the
+// records folder. The file name comes from the `prs` row the snapshot already read, through the same `repoKey` every
+// writer of that name uses, so nothing here calls recordProblem, recordNames, readdirSync, or opendirSync: that folder
+// holds every pull request this machine ever reviewed, plus lock and backup entries, and a per-render listing of it is
+// the cost this section exists to avoid.
+
+import { recordsFolder } from './project.mjs';
+import { FINISHED, foreignRecords, openCount, owed, readLocalState, sameCommit } from './review/state.mjs';
+import { ownPath, ownState } from './session-snapshot-state.mjs';
+
+// The review step's statuses that stop the loop on a head without a verdict: the round limit stands, a reviewer is out
+// of quota, or the step did not finish (lib/review/run.mjs). FINISHED is the engine's own set for the other two, the
+// statuses after which nothing is left to review on that head, so the ladder reads it rather than keeping a copy.
+const STOPPED = new Set(['round_limit', 'blocked_quota', 'incomplete']);
+
+// The pull request whose record the section reports: the newest own open supported row of `rows`. `inherited !== true`
+// is the whole of "own" — an earlier session's pull request is that session's review — and it is what the rows actually
+// carry: `rank` is set on a *ref* (lib/session-prs.mjs) and reaches no row, whole or shown. `state === 'open'` because a
+// review is owed only on an open pull request, and an `unsupported` row names a forge the review engine does not serve
+// and, on a branch row, no number to name a file by. The rows come newest first (shownChanges), so the first that holds
+// is the newest, and exactly one record is read however many pull requests the session's ledger names.
+const reviewedChange = (rows) => rows.find((row) => row.inherited !== true && row.state === 'open' && row.unsupported !== true) ?? null;
+
+// Whether the recorded outcome is for a commit that is no longer the pull request's head: true when both are commits
+// and they differ, false when they are the same commit (sameCommit, which allows a short prefix of 7 or more), and null
+// when either is missing — no outcome recorded yet, a row a cache an older plugin wrote with no `head`, or an
+// `unsupported` row, which nulls every key the forge would answer.
+// **Null is unknown, never false.** A missing head says nothing about whether the review is stale, and reviewStage
+// reads only `=== true`, so no surface ever reports a moved head from a head it did not read.
+const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof head === 'string' ? !sameCommit(recorded, head) : null);
+
+// The one word for how the review stands, the first row of the ladder that holds (docs/handoff.md#review-stage),
+// derived in the plugin so all three surfaces agree, exactly as phaseOf derives `progress.phase`. `head_moved` leads
+// because it is a guard on the rest, not an extra: where the head has moved, the open count and the outcome word both
+// describe a commit the branch no longer carries. Null where none holds, which is a record with a round and nothing
+// else to say about it.
+export function reviewStage({ headMoved, open, owed: owedCount, outcome }) {
+  if (headMoved === true) return 'head_moved';
+  if (open > 0) return 'open';
+  if (owedCount > 0) return 'owed';
+  if (STOPPED.has(outcome)) return 'stopped';
+  if (FINISHED.has(outcome)) return 'reviewed';
+  return null;
+}
+
+// { pr, stage, round, maxRounds, open, owed, outcome, headMoved }: this machine's review record for the newest own open
+// supported pull request of `rows`, the whole rows the `prs` section read, or null.
+// Null, with nothing named in `errors`, when no such row is there and when this machine keeps no record for it: most
+// sessions have no pull request, and a pull request with no record here is an answer, not a failed read.
+// It throws, so the section is null with `review` in `errors`, when the record file is there and cannot be read at all
+// — `strict: true` makes the reader throw on a file it cannot open as a plain file, one with more than one hard link,
+// one past RECORD_FILE_CAP, and one that is not JSON — and when the state folder is inside a checkout or is not the
+// user's own (ownState and ownPath). Without `strict` an unreadable record would read as an absent one, and the section
+// would report "no review" for a read that failed.
+// A file that parses and carries no record of that pull request (wellFormed) is no record, not a failed read: that is
+// the review engine's own verdict on the file, which every reader of a record takes, and this one does not overrule it.
+// `snapshot: false` skips the adoption baseline localSnapshot prepares for a future write: this reader never writes.
+export function reviewSection(ctx, rows) {
+  const row = reviewedChange(rows);
+  if (row === null) return null;
+  // The records folder is resolved again and must lie inside no checkout, as every folder this snapshot reads below
+  // the state folder is; the reader builds the one file name under the state folder it is given.
+  ownPath(ctx, recordsFolder(ownState(ctx)));
+  const state = readLocalState(foreignRecords(ownState(ctx), row.repo), row.number, row.repo, { strict: true, snapshot: false });
+  if (state === null) return null;
+  const facts = {
+    pr: row.number, round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
+    open: openCount(state, row.head), owed: owed(state).length,
+    outcome: typeof state.outcome?.status === 'string' ? state.outcome.status : null,
+    headMoved: headMovedOf(state.outcome?.head, row.head),
+  };
+  const { pr, ...rest } = facts;
+  return { pr, stage: reviewStage(facts), ...rest };
+}

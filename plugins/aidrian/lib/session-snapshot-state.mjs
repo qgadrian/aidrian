@@ -28,7 +28,7 @@ export const KILL = { killSignal: 'SIGKILL' };
 // one of them, or it or they cannot be resolved; `loose` says it, or a folder above it, fails stateHeld. `folder` is the
 // session's folder, or null; a session that was given and has none, whether its id fails or its folder cannot be made,
 // names the cached sections in `errors`: `worktrees`, `handoff` when the id fails or a transcript was given, and `prs`
-// when the id fails or the state folder is inside a checkout.
+// with `review`, its one source, when the id fails or the state folder is inside a checkout.
 export function snapshotContext(project, { session, transcript, validId }, errors) {
   const config = loadConfig(project).config;
   let named = null;
@@ -43,7 +43,7 @@ export function snapshotContext(project, { session, transcript, validId }, error
   const loose = state !== null && !stateHeld(state);
   const folder = validId && !inside ? sessionFolder(state, session, { checkouts }) : null;
   if (session !== null && folder === null) {
-    const failed = [['prs', !validId || inside], ['worktrees', true], ['handoff', !validId || transcript !== null], ['links', true]];
+    const failed = [['prs', !validId || inside], ['review', !validId || inside], ['worktrees', true], ['handoff', !validId || transcript !== null], ['links', true]];
     for (const [name, failing] of failed) if (failing) errors.add(name);
   }
   return { project, config, state, checkouts, inside, loose, folder };

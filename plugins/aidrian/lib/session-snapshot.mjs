@@ -1,7 +1,7 @@
 // `aidrian session snapshot`: what a status line shows about the session it runs for and the project at the current
 // folder, as one JSON object or one line of plain text (docs/handoff.md#the-snapshot). Display data only: no hook, gate,
 // skill, or agent decides anything from it, and the Stop hook keeps reading the whole transcript.
-//   { session: { id, transcript, cwd }, handoff, prs, lessons, worktrees, decisions, audits, tickets, links, progress, ticket, errors }
+//   { session: { id, transcript, cwd }, handoff, prs, lessons, worktrees, decisions, audits, tickets, links, progress, review, ticket, errors }
 // `ticket` is deprecated and no section: the first entry of `tickets`, or null, computed in snapshotOf alone, so an
 // aidrian-mod older than the one that reads `tickets` still shows one ticket (docs/handoff.md#the-snapshot names when
 // it goes). `errors` never names it. The caller passes what it needs, `--session` and `--transcript`: the command reads no host variable and no stdin.
@@ -25,13 +25,14 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { changesSummary, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
+import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, planCheckout, progressSection, snapshotContext } from './session-snapshot-state.mjs';
 import { handoffStatus, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
 import { listWorktrees, mergedHeads } from './worktree.mjs';
 
-export const SECTIONS = Object.freeze(['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress']);
+export const SECTIONS = Object.freeze(['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress', 'review']);
 // How long the forge calls of one snapshot may take together, in milliseconds; `--deadline-ms` shortens it.
 export const FORGE_BUDGET_MS = 4000;
 // The merged heads' and the change requests' caches: each refreshed at most once a minute, and never read past 1 MiB.
@@ -53,7 +54,7 @@ const OPTIONS = Object.fromEntries([...['session', 'transcript', 'ticket-prefixe
 export const commands = {
   session: {
     usage: 'snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
-    about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, links, and a plan's progress",
+    about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, links, a plan's progress, and its review",
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const deadline = values['deadline-ms'] ?? String(FORGE_BUDGET_MS);
@@ -164,6 +165,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the section shares that one read and `project.top`, git's own answer for this folder (planCheckout), so it starts no git call and a failed list still leaves a checkout.
   section('progress', () => shownProgress(progressSection(ctx, planCheckout(cwd, project.top, worktrees), errors)));
+  if (changes) section('review', () => shownReview(reviewSection(ctx, changes())));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -189,6 +191,17 @@ const shownLink = (link) => link && { branch: displayText(link.branch), worktree
 
 // A plan's progress as shown: its file name through displayText, as every name from a file is.
 const shownProgress = (progress) => progress && { plan: displayText(progress.plan), phase: progress.phase, slices: progress.slices };
+
+// The review record as shown: its documented keys in order, with `outcome`, the one string a record file supplies,
+// through displayText, as every string from a file is. `stage` is the plugin's own word, and the rest are numbers,
+// booleans, or null.
+// The section runs inside the memoized `changes` thunk's scope, so it reads the record of a pull request the prs
+// section already read and adds no read but the one record file; a failed prs read throws there too, which names
+// `review` in `errors`, since this section has one source and a bare null would read as "no pull request".
+const shownReview = (review) => review && {
+  pr: review.pr, stage: review.stage, round: review.round, maxRounds: review.maxRounds, open: review.open,
+  owed: review.owed, outcome: review.outcome === null ? null : displayText(review.outcome), headMoved: review.headMoved,
+};
 
 // `read`'s value, or what it threw, read once and given again.
 function once(read) {

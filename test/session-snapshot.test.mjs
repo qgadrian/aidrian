@@ -1,18 +1,22 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { isDirectory, samePlace } from '../plugins/aidrian/lib/fs.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
+import { RECORD_FILE_CAP } from '../plugins/aidrian/lib/review/state.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
+import { reviewSection, reviewStage } from '../plugins/aidrian/lib/session-snapshot-review.mjs';
 import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { auditsSection, lessonsSection, PLANS_SCAN, progressSection, sessionCheckout, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
@@ -34,7 +38,7 @@ const FIXTURES = path.join(ROOT, 'test/fixtures/transcripts');
 const POSIX = process.platform !== 'win32';
 const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 const ID = 'snap-1';
-const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress'];
+const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress', 'review'];
 // What a terminal must never receive: C0 but the line feed, DEL, and C1.
 const CLEAN = /^[^\u0000-\u0009\u000b-\u001f\u007f-\u009f]*\n?$/u;
 
@@ -371,7 +375,7 @@ test('a session id that fails SESSION_ID writes nothing, and names handoff and p
   assert.deepEqual(readdirSync(env.temp), []);
 });
 
-test('a state folder inside the checkout gives no session folder, and no handoff, lessons, audits, or progress section', { skip: WITHOUT_POSIX }, (t) => {
+test('a state folder inside the checkout gives no session folder, and no handoff, lessons, audits, progress, or review section', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t, { config: { state: { dir: '.state' } } });
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -381,8 +385,8 @@ test('a state folder inside the checkout gives no session folder, and no handoff
   const { json, status, ms } = env.run(['--session', ID, '--transcript', transcript]);
   assert.equal(status, 0);
   assert.ok(ms < 10_000, `${ms} ms`);
-  assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress], [null, null, null, null]);
-  assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
+  assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress, json.review], [null, null, null, null, null]);
+  assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress', 'review']);
   assert.equal(existsSync(path.join(env.dir, '.state', 'sessions')), false, 'no cache is written inside the checkout');
 });
 
@@ -949,8 +953,8 @@ test('a state folder in any checkout of the repository gets no session folder: a
   const refused = (cwd) => {
     const { json, status } = env.run(['--session', ID, '--transcript', transcript], { cwd });
     assert.equal(status, 0);
-    assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress], [null, null, null, null]);
-    assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
+    assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress, json.review], [null, null, null, null, null]);
+    assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress', 'review']);
   };
   // A project in a subfolder: a relative state.dir resolves against the repository root, inside the checkout.
   const sub = path.join(env.dir, 'sub');
@@ -1032,7 +1036,7 @@ test('project discovery is killed at git`s limit, even by a git that ignores SIG
   assert.ok(json.errors.every((name) => SECTIONS.includes(name)));
 });
 
-test('a state folder every user may write gives no lessons, audits, or progress section, as it gives no session folder', { skip: WITHOUT_POSIX }, (t) => {
+test('a state folder every user may write gives no lessons, audits, progress, or review section, as it gives no session folder', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const state = env.projectState();
   mkdirSync(path.join(state, 'lessons'), { recursive: true });
@@ -1045,8 +1049,8 @@ test('a state folder every user may write gives no lessons, audits, or progress 
   assert.deepEqual([json.lessons, json.audits, json.progress], [null, null, null]);
   assert.deepEqual(json.errors, ['lessons', 'audits', 'progress']);
   const session = env.run(['--session', ID]).json;
-  assert.equal(session.prs, null, 'nor a pull request ledger read');
-  assert.deepEqual(session.errors, ['prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
+  assert.deepEqual([session.prs, session.review], [null, null], 'nor a pull request ledger read, and so no record of one');
+  assert.deepEqual(session.errors, ['prs', 'lessons', 'worktrees', 'audits', 'links', 'progress', 'review']);
   assert.equal(existsSync(path.join(state, 'sessions', ID)), false);
 });
 
@@ -1221,7 +1225,7 @@ test('prs: the pull request`s head commit shows as head, in its one shape alone,
   assert.deepEqual([nulled.prs, nulled.errors], [[{ ...PR_ROW, head: null }], []], 'null, which the adapter writes when the forge gives no string, the entry keeps');
   for (const junk of ['nope', `${HEAD}9`, HEAD.slice(0, 7), ` ${HEAD}`, HEAD.replace('a', 'g'), 7, true, { oid: HEAD }, [HEAD]]) {
     const bad = cachedHead(junk);
-    assert.deepEqual([bad.prs, bad.errors], [null, ['prs']], `${JSON.stringify(junk)} is no head, so no row, and the cache answers none of the refs`);
+    assert.deepEqual([bad.prs, bad.errors], [null, ['prs', 'review']], `${JSON.stringify(junk)} is no head, so no row, and the cache answers none of the refs`);
   }
   assert.equal(env.calls().length, 1, 'every read above took the cache, inside the minute');
   writeFileSync(cache, JSON.stringify({ ...stored, attemptAt: Date.now() - 120_000 }), { mode: 0o600 });
@@ -1255,12 +1259,12 @@ test('prs: a cache that answers none of the refs the ledger selects fails the se
   assert.deepEqual(env.run(['--session', ID]).json.prs.map(({ number }) => number), [1]);
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 6 }, 1)]);
   const inside = env.run(['--session', ID]).json;
-  assert.deepEqual([inside.prs, inside.errors, env.calls().length], [null, ['prs'], 1], 'inside the window: no call, and no answer for #6');
+  assert.deepEqual([inside.prs, inside.errors, env.calls().length], [null, ['prs', 'review'], 1], 'inside the window: no call, and no answer for #6');
   const cache = path.join(env.folder, PRS_CACHE.name);
   writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), attemptAt: Date.now() - 120_000 }));
   env.answer({ data: {} }, { delay: 5000 });
   const late = env.run(['--session', ID, '--deadline-ms', '200']).json;
-  assert.deepEqual([late.prs, late.errors], [null, ['prs']], 'a refresh past the deadline');
+  assert.deepEqual([late.prs, late.errors], [null, ['prs', 'review']], 'a refresh past the deadline');
 });
 
 test('prs: a cached url other than the one the adapter builds for the row shows as null', { skip: WITHOUT_POSIX }, (t) => {
@@ -1302,7 +1306,7 @@ test('prs: results cache 60s; past the deadline the cached rows are stale, and w
   assert.equal(env.spawns(), 2, 'after a refresh that hit the deadline, the next snapshot in the window starts no gh call');
   rmSync(cache);
   const cold = env.run(['--session', ID, '--deadline-ms', '200']);
-  assert.deepEqual([cold.json.prs, cold.json.errors], [null, ['prs']], 'no cache: the section fails');
+  assert.deepEqual([cold.json.prs, cold.json.errors], [null, ['prs', 'review']], 'no cache: the section fails');
   rmSync(cache);
   env.ledger([]);
   assert.deepEqual([env.run(['--session', ID]).json.prs, env.spawns()], [[], 3], 'a ledger with no row: no call');
@@ -1321,7 +1325,7 @@ test('prs: a named pipe at prs.jsonl fails the section, one at prs-cache.json is
   spawnSync('mkfifo', [path.join(env.folder, 'prs.jsonl')]);
   const piped = env.run(['--session', ID]);
   assert.ok(piped.ms < 10_000, `${piped.ms} ms`);
-  assert.deepEqual([piped.json.prs, piped.json.errors, piped.json.tickets], [null, ['prs', 'tickets'], []]);
+  assert.deepEqual([piped.json.prs, piped.json.errors, piped.json.tickets], [null, ['prs', 'tickets', 'review'], []]);
   rmSync(path.join(env.folder, 'prs.jsonl'));
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7) } } });
@@ -1340,7 +1344,7 @@ test('prs: a symlinked prs.jsonl and a symlinked session folder receive no write
   symlinkSync(target, path.join(env.folder, 'prs.jsonl'));
   env.answer({ data: { r0: { pullRequest: prNode(7) } } });
   const linked = env.run(['--session', ID]).json;
-  assert.deepEqual([linked.prs, linked.errors, linked.tickets], [null, ['prs', 'tickets'], []]);
+  assert.deepEqual([linked.prs, linked.errors, linked.tickets], [null, ['prs', 'tickets', 'review'], []]);
   assert.deepEqual([readFileSync(target, 'utf8').split('\n').length, env.calls().length], [2, 0]);
   const elsewhere = path.join(env.base, 'folder-elsewhere');
   mkdirSync(elsewhere, { mode: 0o700 });
@@ -1349,6 +1353,254 @@ test('prs: a symlinked prs.jsonl and a symlinked session folder receive no write
   const folder = env.run(['--session', 'linked-1']).json;
   assert.deepEqual([folder.prs, folder.errors.includes('prs')], [null, true]);
   assert.deepEqual(readdirSync(elsewhere), ['prs.jsonl'], 'no cache or temporary file is written through the symlink');
+});
+
+// The review section (docs/handoff.md#review-stage). This machine's record of one pull request is one file a repository
+// and number under the state folder's `reviews/`, which the section names from the `prs` row and never lists.
+const recordsOf = (env) => path.join(env.projectState(), 'reviews');
+// A record as the review engine writes one (lib/review/state.mjs emptyState), for #7 of acme/notes.
+const record = ({ rounds = [], outcome = null, pending = [], ...rest } = {}) => ({
+  version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds, passes: {}, signoffs: {}, overrides: [], failures: {}, outcome, pending, ...rest,
+});
+// Writes `value` as this machine's record file of #7, and gives its path. `name` writes it under another name.
+function writeRecord(env, value, name = 'pr-7-review-acme--notes.json') {
+  mkdirSync(recordsOf(env), { recursive: true, mode: 0o700 });
+  const file = path.join(recordsOf(env), name);
+  writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value), { mode: 0o600 });
+  return file;
+}
+// A head commit that is not HEAD, in the same 40-hex shape: the pull request moved to it, or the record is for it.
+const MOVED = 'f'.repeat(40);
+const AT = '2026-11-18T10:05:00Z';
+// A session whose ledger names #7 of acme/notes, its forge answer cached, with `github.maxReviewRounds` of 7 so the
+// section's `maxRounds` is read from config and not from the default of 3.
+function withRecordSession(t, options = {}) {
+  const env = withLedger(t, { config: { github: { maxReviewRounds: 7 } }, ...options });
+  env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
+  env.answer({ data: { r0: { pullRequest: prNode(7) } } });
+  assert.deepEqual(env.run(['--session', ID]).json.prs, [PR_ROW], 'the pull request the record belongs to');
+  return env;
+}
+// The review section of one snapshot of `env`, with `errors`.
+const reviewOf = (env) => {
+  const { json } = env.run(['--session', ID]);
+  return { review: json.review, errors: json.errors };
+};
+
+test('review: the record of the session`s newest own open pull request reaches --json, with every row of the stage ladder', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  assert.deepEqual(reviewOf(env), { review: null, errors: [] }, 'no record file: null, and errors does not name it');
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  assert.deepEqual(reviewOf(env), {
+    review: { pr: 7, stage: 'open', round: 1, maxRounds: 7, open: 3, owed: 0, outcome: 'fix_required', headMoved: false },
+    errors: [],
+  }, 'the record`s own numbers, its outcome word, and maxRounds from config');
+  const stageOf = (fields) => {
+    writeRecord(env, record(fields));
+    const { review, errors } = reviewOf(env);
+    assert.deepEqual(errors, [], JSON.stringify(fields));
+    return { stage: review.stage, open: review.open, owed: review.owed, headMoved: review.headMoved, round: review.round };
+  };
+  const owedEntry = { kind: 'review', head: HEAD, at: AT, by: 'code-reviewer', id: 'r1' };
+  assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: MOVED, at: AT } }),
+    { stage: 'head_moved', open: 3, owed: 0, headMoved: true, round: 1 },
+    'head_moved leads: the 3 open findings describe a commit the branch no longer carries, so the stage guards them');
+  assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT, open: 2 }], outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [owedEntry] }),
+    { stage: 'open', open: 2, owed: 1, headMoved: false, round: 1 }, 'open comes before owed');
+  assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT }], outcome: { status: 'round_limit', head: HEAD, at: AT }, pending: [owedEntry] }),
+    { stage: 'owed', open: null, owed: 1, headMoved: false, round: 1 }, 'owed comes before stopped');
+  for (const status of ['round_limit', 'blocked_quota', 'incomplete']) {
+    assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT }], outcome: { status, head: HEAD, at: AT } }),
+      { stage: 'stopped', open: null, owed: 0, headMoved: false, round: 1 }, status);
+  }
+  for (const status of ['received', 'none_needed']) {
+    assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT }, { head: HEAD, at: AT }], outcome: { status, head: HEAD, at: AT } }),
+      { stage: 'reviewed', open: null, owed: 0, headMoved: false, round: 2 }, status);
+  }
+  assert.deepEqual(stageOf({ rounds: [{ head: HEAD, at: AT }], outcome: { status: 'dispatch', head: HEAD, at: AT } }),
+    { stage: null, open: null, owed: 0, headMoved: false, round: 1 }, 'a round and nothing to say about it: no stage');
+  assert.deepEqual(stageOf({}), { stage: null, open: null, owed: 0, headMoved: null, round: 0 }, 'a record with no round at all');
+  // An entry another repository's record adopted, and one already answered, are not owed here.
+  assert.equal(stageOf({ rounds: [{ head: HEAD, at: AT }], pending: [{ ...owedEntry, moved: true }, { ...owedEntry, id: 'r2', answered: { at: AT } }] }).owed, 0);
+  // `outcome` is the one string a record file supplies, so it passes displayText as every string from a file does.
+  const hostile = '\u001b]52;c;eA==\u0007\u001b[2Jre\u202e\u200fceived\u2060';
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT }], outcome: { status: hostile, head: HEAD, at: AT } }));
+  const { stdout } = env.run(['--session', ID]);
+  assert.deepEqual([JSON.parse(stdout).review.outcome, JSON.parse(stdout).review.stage], [']52;c;eA==[2Jreceived', null]);
+  assert.match(stdout, CLEAN);
+  assert.doesNotMatch(stdout, /[\u202e\u200f\u2060]/u);
+  assert.equal(env.calls().length, 1, 'every read above took the warm prs cache: the record read starts no forge call');
+});
+
+// `headMoved` is **null, never false**, where either head is missing: a head that was not read is an unknown, not a
+// match, so no stage of `head_moved` may come from one.
+test('review: a missing head on either side makes headMoved null, and no head_moved is derived from a null', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  const rounds = [{ head: HEAD, at: AT, open: 4 }];
+  writeRecord(env, record({ rounds, outcome: { status: 'fix_required', at: AT } }));
+  const outcomeless = reviewOf(env).review;
+  assert.deepEqual([outcomeless.headMoved, outcomeless.stage], [null, 'open'], 'an outcome with no head: unknown, and the ladder falls through');
+  writeRecord(env, record({ rounds }));
+  assert.deepEqual(reviewOf(env).review.headMoved, null, 'no outcome recorded yet');
+  // A cache an older plugin wrote holds no `head` for the row, so the pull request`s own side is missing.
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  const stored = JSON.parse(readFileSync(cache, 'utf8'));
+  const row = { ...stored.value.rows[0] };
+  delete row.head;
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [row] } }), { mode: 0o600 });
+  writeRecord(env, record({ rounds, outcome: { status: 'fix_required', head: MOVED, at: AT } }));
+  const older = reviewOf(env);
+  assert.deepEqual([older.review.headMoved, older.review.stage], [null, null],
+    'the record names another commit, and the row names none: unknown, so never head_moved');
+  assert.deepEqual([older.errors, older.review.open], [[], null], 'the open count is gated on that same head, so it is unknown too');
+  assert.equal(JSON.stringify(older.review).includes('head_moved'), false);
+  // Two spellings of one commit are one commit: the record`s short prefix of the row`s head is no move.
+  writeFileSync(cache, JSON.stringify(stored), { mode: 0o600 });
+  writeRecord(env, record({ rounds, outcome: { status: 'received', head: HEAD.slice(0, 7), at: AT } }));
+  assert.deepEqual(reviewOf(env).review.headMoved, false, 'a 7-character prefix of the head is the same commit');
+});
+
+test('review: a record file that cannot be read names review in errors; one that is no record of the pull request does not', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  const file = path.join(recordsOf(env), 'pr-7-review-acme--notes.json');
+  const planted = (make) => {
+    rmSync(file, { force: true, recursive: true });
+    mkdirSync(recordsOf(env), { recursive: true, mode: 0o700 });
+    make(file);
+    const read = reviewOf(env);
+    rmSync(file, { force: true, recursive: true });
+    return read;
+  };
+  const failed = { review: null, errors: ['review'] };
+  const fifo = (at) => {
+    // process-proof: only a real FIFO at the record's own name shows the record read refuses one rather than waiting on its open
+    spawnSync('mkfifo', [at]);
+  };
+  assert.deepEqual(planted(fifo), failed, 'a named pipe is no plain file, and the read does not wait on it');
+  assert.deepEqual(planted((at) => symlinkSync(writeRecord(env, record(), 'elsewhere.json'), at)), failed, 'a symlink is not followed');
+  assert.deepEqual(planted((at) => writeFileSync(at, 'x'.repeat(RECORD_FILE_CAP + 1), { mode: 0o600 })), failed, `past ${RECORD_FILE_CAP} bytes`);
+  assert.deepEqual(planted((at) => writeFileSync(at, '{"version": 1, ', { mode: 0o600 })), failed, 'not JSON');
+  assert.deepEqual(planted((at) => { mkdirSync(at); }), failed, 'a folder in its place');
+  const quiet = { review: null, errors: [] };
+  for (const [what, value] of [['another version', record({ version: 2 })], ['another number', record({ pr: 8 })], ['no rounds', { version: 1, pr: 7, repo: 'acme/notes', passes: {}, signoffs: {} }]]) {
+    assert.deepEqual(planted((at) => writeFileSync(at, JSON.stringify(value), { mode: 0o600 })), quiet,
+      `${what}: the review engine itself reads this as no record, and the section does not overrule it`);
+  }
+  assert.deepEqual(reviewOf(env), quiet, 'with the planted file gone the section reads no record again, and names nothing');
+  assert.equal(env.calls().length, 1, 'no read above started a forge call');
+});
+
+// Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The
+// distinction is `inherited !== true`: `rank` is set on a *ref* (lib/session-prs.mjs) and reaches no row, so a row
+// carrying one anyway must change nothing.
+test('review: the record is read for the newest own open supported row alone, and never by rank', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t, { config: { github: { maxReviewRounds: 7 } } });
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = path.join(ctx.state, 'reviews');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const [pr, open] of [[7, 3], [8, 4], [9, 5]]) {
+    writeFileSync(path.join(dir, `pr-${pr}-review-acme--notes.json`), JSON.stringify(record({ pr, rounds: [{ head: HEAD, at: AT, open }] })), { mode: 0o600 });
+  }
+  const row = (number, fields = {}) => ({ ...PR_ROW, number, url: `https://github.com/acme/notes/pull/${number}`, ...fields });
+  const pr = (rows) => reviewSection(ctx, rows)?.pr ?? null;
+  assert.equal(pr([row(9), row(7)]), 9, 'the rows come newest first, so the first that holds is the newest');
+  assert.equal(pr([row(9, { state: 'merged' }), row(7)]), 7, 'a merged pull request owes no review');
+  assert.equal(pr([row(9, { state: 'closed' }), row(7)]), 7);
+  assert.equal(pr([row(9, { inherited: true }), row(7)]), 7, 'an inherited pull request`s review belongs to the session that opened it');
+  assert.equal(pr([row(9, { unsupported: true }), row(7)]), 7, 'an unsupported row names no forge the review engine serves');
+  assert.equal(pr([row(9, { inherited: true, rank: 'own' }), row(7, { rank: 'open' })]), 7, 'rank decides nothing');
+  assert.equal(pr([row(9, { state: 'merged' }), row(8, { inherited: true }), row(7, { unsupported: true })]), null, 'no own open supported row at all');
+  assert.equal(reviewSection(ctx, []), null, 'a session with no pull request');
+  assert.deepEqual([reviewSection(ctx, [row(9), row(7)]).open, reviewSection(ctx, [row(7)]).open], [5, 3],
+    'the record read is the selected row`s own, never another row`s');
+  assert.deepEqual(reviewSection(ctx, [row(9)]),
+    { pr: 9, stage: 'open', round: 1, maxRounds: 7, open: 5, owed: 0, outcome: null, headMoved: null },
+    'the documented keys in order, maxRounds from this project`s config.json');
+});
+
+test('review: a failed prs read, a bad session id, and a state folder not the user`s own each name review in errors', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 1 }] }));
+  assert.equal(reviewOf(env).review.pr, 7);
+  const noSession = env.run([]).json;
+  assert.deepEqual([noSession.review, noSession.prs, noSession.errors], [null, null, []], 'no --session: null, and errors names neither prs nor review');
+  const badId = env.run(['--session', 'not a session id']).json;
+  assert.deepEqual([badId.review, badId.prs], [null, null]);
+  assert.deepEqual(badId.errors.filter((name) => ['prs', 'review'].includes(name)), ['prs', 'review'], 'review tracks prs, its one source');
+  // A ledger that cannot be read fails prs, and the section cannot name a pull request.
+  rmSync(path.join(env.folder, 'prs.jsonl'));
+  // process-proof: only a real FIFO at the ledger makes the prs read fail from the filesystem, which is what review has to track here
+  spawnSync('mkfifo', [path.join(env.folder, 'prs.jsonl')]);
+  const piped = env.run(['--session', ID]).json;
+  assert.ok(['prs', 'review'].every((name) => piped.errors.includes(name)), piped.errors.join(', '));
+  assert.deepEqual([piped.prs, piped.review], [null, null], 'never a bare null, which would read as no pull request');
+  // A state folder every user may write gives no session folder, so no pull request and no record.
+  const loose = withRecordSession(t);
+  chmodSync(loose.projectState(), 0o777);
+  const open = loose.run(['--session', ID]).json;
+  chmodSync(loose.projectState(), 0o700);
+  assert.deepEqual([open.review, open.errors.includes('review')], [null, true]);
+});
+
+// The read costs one record file and nothing else: no git call, no forge call, and no listing of a folder that holds
+// every pull request this machine ever reviewed, plus its lock and backup entries.
+test('review: the record read adds no child process and lists no folder under reviews/', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  const listed = [];
+  const realReaddir = fs.readdirSync;
+  const realOpendir = fs.opendirSync;
+  t.after(() => {
+    fs.readdirSync = realReaddir;
+    fs.opendirSync = realOpendir;
+    syncBuiltinESMExports();
+    stubGitSpawn();
+  });
+  fs.readdirSync = (at, ...rest) => {
+    listed.push(String(at));
+    return realReaddir(at, ...rest);
+  };
+  fs.opendirSync = (at, ...rest) => {
+    listed.push(String(at));
+    return realOpendir(at, ...rest);
+  };
+  syncBuiltinESMExports();
+  // Every git call the snapshot starts, counted where lib/git.mjs keeps a seam for a test; gh is counted by env.calls().
+  let starts = 0;
+  stubGitSpawn((...args) => {
+    starts += 1;
+    // process-proof: git answers for real, so the counted total is the snapshot's own and not a stub's
+    return spawnSync(...args);
+  });
+  const counted = () => {
+    const before = starts;
+    const ghBefore = env.calls().length;
+    const read = reviewOf(env);
+    return { ...read, git: starts - before, gh: env.calls().length - ghBefore };
+  };
+  env.run(['--session', ID]);
+  const without = counted();
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const withRecord = counted();
+  assert.deepEqual([without.review, withRecord.review.stage], [null, 'open'], 'the second run read the record the first had none of');
+  assert.ok(without.git > 0, `the snapshot's own git calls were counted, so the comparison below is of real numbers: ${without.git}`);
+  assert.deepEqual([withRecord.git, withRecord.gh], [without.git, without.gh],
+    `the record read starts no child process: ${withRecord.git} git and ${withRecord.gh} gh, against ${without.git} and ${without.gh}`);
+  assert.deepEqual(listed.filter((at) => at.includes(`${path.sep}reviews`)), [], listed.join(', '));
+  assert.ok(listed.length > 0, 'the listings of the other sections were seen, so the filter above is not reading an empty log');
+});
+
+test('reviewStage returns the first row of the ladder that holds, and null for none', () => {
+  const stage = (fields) => reviewStage({ headMoved: null, open: null, owed: 0, outcome: null, ...fields });
+  assert.equal(stage({ headMoved: true, open: 3, owed: 2, outcome: 'received' }), 'head_moved');
+  assert.equal(stage({ open: 3, owed: 2, outcome: 'received' }), 'open');
+  assert.equal(stage({ headMoved: false, owed: 2, outcome: 'received' }), 'owed');
+  for (const outcome of ['round_limit', 'blocked_quota', 'incomplete']) assert.equal(stage({ outcome }), 'stopped', outcome);
+  for (const outcome of ['received', 'none_needed']) assert.equal(stage({ outcome }), 'reviewed', outcome);
+  assert.equal(stage({}), null, 'nothing to say');
+  assert.equal(stage({ outcome: 'fix_required' }), null, 'a verdict with no finding open on this head and nothing owed');
+  for (const headMoved of [false, null, 'yes', 1]) assert.notEqual(stage({ headMoved, outcome: 'received' }), 'head_moved', String(headMoved));
+  // `open` is openCount's own value, an integer above 0 or null, and `owed` a list's length.
+  for (const open of [null, 0, -1]) assert.notEqual(stage({ open }), 'open', String(open));
 });
 
 // The tickets section, from the change requests the prs section read. A body's keys count for an author of the
@@ -1386,7 +1638,7 @@ test('tickets: pull requests for two issues show both, the newest pull request`s
   assert.deepEqual([json.errors, env.calls().length], [[], 1]);
 });
 
-test('tickets: past the deadline the branch`s key still shows, prs alone is in errors, and no second forge call starts', { skip: WITHOUT_POSIX }, (t) => {
+test('tickets: past the deadline the branch`s key still shows, prs and review alone are in errors, and no second forge call starts', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t, { branch: 'fix/42-login' });
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { title: 'ABC-12' }) } } });
@@ -1397,7 +1649,7 @@ test('tickets: past the deadline the branch`s key still shows, prs alone is in e
   // What the snapshot asked of the late gh, recorded in its own process before the spawn: the 200 ms deadline and SIGKILL.
   // Load cannot change what is asked, so no wall time is compared; 'a gh that ignores SIGTERM' shows the kill lands.
   assert.deepEqual((({ timeout, killSignal }) => ({ timeout, killSignal }))(ghSpawned(env.log).at(-1)), { timeout: 200, killSignal: 'SIGKILL' });
-  assert.deepEqual([late.json.tickets, late.json.prs, late.json.errors], [[{ key: '#42', source: 'branch' }], null, ['prs']]);
+  assert.deepEqual([late.json.tickets, late.json.prs, late.json.errors], [[{ key: '#42', source: 'branch' }], null, ['prs', 'review']]);
   // Calls the snapshot made, counted in its process: the 200 ms deadline can stop a slowly started gh before it logs one.
   assert.equal(env.spawns(), 2, 'the late snapshot started one forge call, and the tickets section none');
 });
@@ -1470,7 +1722,7 @@ test('tickets: a cached closes entry of another shape shows no key', { skip: WIT
   assert.deepEqual(stored.value.rows[0].closes, ['ABC-12']);
   writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...stored.value.rows[0], closes: ['ABC-12‮'] }] } }), { mode: 0o600 });
   const { json, stdout } = env.run(['--session', ID, '--ticket-prefixes', 'ABC']);
-  assert.deepEqual([json.prs, json.tickets, json.errors], [null, [], ['prs']], 'no cache: prs fails, and tickets shows no key of it and names no error');
+  assert.deepEqual([json.prs, json.tickets, json.errors], [null, [], ['prs', 'review']], 'no cache: prs fails, and tickets shows no key of it and names no error');
   assert.match(stdout, CLEAN);
   assert.ok(!stdout.includes('‮'));
 });
@@ -1510,8 +1762,8 @@ test('a state.dir of ".." in a repository folder named sessions makes no session
   const { json, status } = env.run(['--session', ID]);
   assert.equal(status, 0);
   assert.equal(existsSync(path.join(env.dir, ID)), false, 'no session folder inside the work tree');
-  assert.equal(json.prs, null);
-  assert.deepEqual(json.errors, ['prs', 'worktrees', 'links']);
+  assert.deepEqual([json.prs, json.review], [null, null]);
+  assert.deepEqual(json.errors, ['prs', 'worktrees', 'links', 'review']);
 });
 
 test('lessons and audits read the state folder the context resolved, though its symlink is repointed after', { skip: WITHOUT_POSIX }, async (t) => {

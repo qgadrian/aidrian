@@ -1306,6 +1306,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |
 | `links` | `{ branch, worktree, source }` or null: the worktree the session created with `aidrian worktree new`, while git still lists it, `source` `own`, else the one an earlier session created, `inherited` ([The worktree](#the-worktree)). |
 | `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
+| `review` | `{ pr, stage, round, maxRounds, open, owed, outcome, headMoved }` or null: this machine's [review record](review.md) for the session's newest own open supported pull request ([Review stage](#review-stage)), `stage` the one word for how that review stands. Null, with `errors` not naming it, when there is no such pull request or this machine keeps no record for it; null, with `review` in `errors`, when the record file cannot be read, when `prs` failed, and when the state folder is inside a checkout or is not the user's own. |
 | `errors` | The names of the sections that failed, never their error text. |
 <!-- aidrian:decision id=snapshot-legacy-ticket status=confirmed class=product-behaviour domain=product date=2026-11-20 pr=439 -->
 <!-- aidrian:decision-new id=snapshot-legacy-ticket text="| `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |" -->
@@ -1322,15 +1323,16 @@ the project chose, which may name another state folder and so another ledger ([L
 every section;
 when `.aidrian.local.json` is there but could not be read, `decisions` alone, the one section it feeds, through the
 knowledge sources it adds ([Local knowledge sources](project-folder.md#local-knowledge-sources)) and the classes it sets
-([Decisions](config.md#decisions)); it can move neither the state folder nor the project folder, so the other seven
-are what they are.
+([Decisions](config.md#decisions)); it can move neither the state folder nor the project folder, so every other
+section is what it is.
 A location change refreshes what the folder answers for, or shows it as unavailable; it never reports the layer below
 as the folder's own.
-Without `--session`, `handoff`, `prs`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does not name
-them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
+Without `--session`, `handoff`, `prs`, `review`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does
+not name them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
 `progress` needs no session: a plan belongs to a checkout and its branch, not to whoever reads it, so a call without
 `--session` reads it as a call with one does.
-A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `worktrees`, and `links` in `errors`.
+A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `review`, `worktrees`, and `links` in
+`errors`.
 More than 32 ticket prefixes, or one that is not a letter and up to 15 letters or digits, make `tickets` null.
 
 **The shared decision.** `handoffStatus` in `lib/session-length.mjs` decides the level, and the Stop hook's reminder
@@ -1354,11 +1356,11 @@ Like the reminder, the handoff section is verified on Claude Code transcripts on
 It needs the session's folder in the state folder, so when the state folder is inside a checkout of
 the repository, the main checkout or any linked worktree, as with `state.dir` set to a folder in the repository, or a
 relative `state.dir` of a project below the repository root, which resolves against that root,
-or when git cannot list the checkouts in time, the snapshot gives no handoff, lessons, or audits section, and
+or when git cannot list the checkouts in time, the snapshot gives no handoff, lessons, audits, or review section, and
 names those with `prs` and `worktrees` in `errors`. A disk whose modes cannot keep the session folder to its user alone
-gives no handoff section either, and names `handoff`, `prs`, and `worktrees`. A state folder that fails the session folder's
+gives no handoff section either, and names `handoff`, `prs`, `review`, and `worktrees`. A state folder that fails the session folder's
 rule for it and every folder above it ([Local state](project-folder.md#local-state)), such as one another user owns, or
-one below a folder every user may write, gives no lessons, audits, or pull requests section, as it gives no session folder.
+one below a folder every user may write, gives no lessons, audits, review, or pull requests section, as it gives no session folder.
 A state folder outside every checkout can still hold one: with `state.dir` set to `..` in a repository whose folder is
 named `lessons`, `audits`, or `sessions`, that folder below the state folder is the checkout itself. So each folder the
 snapshot reads or makes below the state folder, the lesson inbox, the audits folder, the sessions folder, and the
@@ -1675,6 +1677,8 @@ that section at once, as at a cache file or the ledger of the session's folder, 
 The progress section starts no process of any kind, so it moves neither arithmetic: it reads one directory listing, at
 most 512 heads of 4 KiB, and the one plan that resolved, and takes the session's checkout from the worktree list the
 `worktrees` section already read.
+The review section starts no process either, and lists no folder at all: it reads one record file pair, named from the
+`prs` row the snapshot already read ([Review stage](#review-stage)).
 
 **The line.** `--line` prints one line of plain text, its segments that hold something joined by ` · `, or an empty
 line: first the sections `errors` names, `⚠️ unavailable: decisions`, or `⚠️ unavailable: every section` when it names
@@ -1704,6 +1708,69 @@ all passed or were skipped; one with no check counts in none. A merged or closed
 or `+N`, and the segment is gone once none is left; `--json` still lists it, and the letters still count its repository.
 Every string from a file name, a cache, the ledger, or a forge loses its control, format, separator, and surrogate characters and is
 cut by code point, and neither output writes an escape sequence or any C0, C1, or DEL character but the final line feed.
+
+### Review stage
+
+`review` reports **this machine's** [review record](review.md) for one pull request. Under the default
+`review.record: "comment"` the authoritative copy of that record lives in a summary comment on the pull request, which
+the snapshot does not read: reading it would need a forge call, and this section makes none. Under `"local"` the file
+on this machine is the only copy. So under either setting the section answers for this machine alone, and a pull
+request another machine reviewed shows here as no record rather than as somebody else's review.
+
+The pull request is the **newest own open supported** entry of `prs`: not an earlier session's (`inherited` is not
+true, since an inherited pull request's review belongs to the session that opened it), `state` `open`, since a review
+is owed only on an open pull request, and not `unsupported`, since such a row names no forge the review engine serves.
+The entries come newest first, so that is the newest, and exactly one record is read however many pull requests the
+session's ledger names: the row has room for one, and reading more would multiply the only read this section makes.
+The record file is named from that entry's repository and number, `pr-<N>-review-<owner>--<name>.json`, with the old
+name `pr-<N>-review.json` read beside it, so **no folder is listed**: the records folder holds every pull request this
+machine ever reviewed, plus its lock and backup entries, and a listing of it per status-line render is the cost this
+section is shaped to avoid. Each file is read no-follow, non-blocking, and only as a regular file this user owns with
+one hard link and at most 2 MiB, the review engine's own per-file bound.
+
+| Key | What it holds |
+| --- | --- |
+| `pr` | The pull request's number. |
+| `stage` | The one word for how the review stands, from the ladder below, or null. |
+| `round` | How many rounds the record holds. `github.extraRounds` can grant rounds past the cap, so this can be above `maxRounds`. |
+| `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, not a denominator: a round can be given back. |
+| `open` | The open finding count of the last round, when that round is for the pull request's current head and left some; else null. |
+| `owed` | How many requested reviews are neither answered nor moved to another repository's record. |
+| `outcome` | The recorded `outcome.status`, such as `fix_required` or `received`, or null when no step recorded one. |
+| `headMoved` | Whether the recorded outcome is for a commit that is no longer the pull request's head: true, false, or **null** when either head is missing. |
+
+`stage` is derived in the plugin, so every surface agrees on the word, exactly as `progress.phase` is. The first row
+that holds wins:
+
+| `stage` | When |
+| --- | --- |
+| `head_moved` | `headMoved` is true: the recorded outcome is for a commit the pull request no longer carries. It leads because it is a guard on the rows below it, not an extra: there the open count and the outcome word both describe a commit a reviewer would no longer see. |
+| `open` | `open` is above 0: findings are open on the current head. |
+| `owed` | `owed` is above 0: a requested review is unanswered. |
+| `stopped` | `outcome` is `round_limit`, `blocked_quota`, or `incomplete`: the loop stopped on that head without a verdict. |
+| `reviewed` | `outcome` is `received` or `none_needed`: nothing is left to review on that head. |
+| `null` | None holds. |
+
+**`headMoved` is null, never false, when either head is missing**, and no `head_moved` is ever derived from a null: a
+head that was not read is an unknown, not a match. Either side can be missing — a record with no outcome yet, an entry
+a cache an older plugin wrote with no `head`, and an `unsupported` entry, which nulls every key the forge would answer.
+The two commits are compared allowing a short prefix of 7 or more, the review engine's own rule.
+The pull request's `head` is as fresh as the `prs` cache's own minute, like every other number this section and the
+`prs` section read, so within that window `headMoved` can be one push behind: a `head_moved` can arrive a minute after
+the push that moved the head, and until it does the open count and the outcome word are shown for the older commit.
+The cache's own window is the only thing that closes it, and the section adds no read to shorten it.
+
+What a failure does. The two shapes the sections share decide it, and which one each case gets:
+
+| Case | What `review` is |
+| --- | --- |
+| No own open supported entry in `prs`, or `prs` is null because the call passed no `--session` | Null, and **`errors` does not name it**: that is unsupported, not failed. Most sessions have no pull request, and a call with no session read nothing that could fail. |
+| This machine keeps no record file for that pull request | Null, and **`errors` does not name it**: the pull request has no review record here, which is an answer. A record another machine holds under `review.record: "comment"` lands here too, since the snapshot reads no comment. A file that parses but carries no record of that pull request — another `version`, another number, a missing `rounds` — lands here as well: that is the review engine's own verdict on the file, the one every reader of a record gives it, and the snapshot does not overrule it. |
+| The record file is there and cannot be read at all: not a regular file this user owns, such as a named pipe or a symlink; more than one hard link; past 2 MiB; or not JSON | Null, and **`review` in `errors`**: the read failed, and a reader that cannot read says which read failed rather than passing an absent record off as the answer. |
+| `prs` failed, so the section cannot name a pull request, including a session id that fails `SESSION_ID` | Null, and **`review` in `errors`**. Unlike `tickets`, which keeps the keys of its other rules, this section has one source, so a bare null would read as "no pull request". |
+| The state folder is inside a checkout, or is not the user's own, or its `reviews/` resolves inside one | Null, and **`review` in `errors`**, as `lessons`, `audits`, and `progress` are. |
+
+No surface draws this section yet: it reaches `--json` alone.
 
 ## The cost model
 

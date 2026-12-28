@@ -17,6 +17,7 @@ import {
   snapshotArgs,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
@@ -131,18 +132,57 @@ test('sharesNow: a session with a measurement and no poller publishes, at most e
   assert.equal(sharesNow({ ...session, at: 5, lastAt: 1000 }), true, 'a clock that went backwards blocks no later measurement');
 });
 
-// An empty reading published over a good one leaves the sidebar mirroring it with nothing, so a measurement with no
-// window worth sharing is never queued: an account with no subscription windows, a reset time that does not parse, and
-// one that has already passed all reach this.
-test('usableLimits: a named window whose reset lies ahead, and nothing else', () => {
-  const ahead = { kind: 'seven_day', percent: 30, resetsAt: 1000 };
-  assert.deepEqual(usableLimits([ahead], 999), [ahead]);
-  assert.deepEqual(usableLimits([ahead], 1000), [], 'a window that has reset describes nothing');
-  assert.deepEqual(usableLimits([{ ...ahead, kind: 'monthly' }], 0), [], 'only the two shared windows');
-  assert.deepEqual(usableLimits([{ ...ahead, resetsAt: null }], 0), [], 'a reset time that did not parse');
+// An empty reading published over a good one leaves the sidebar mirroring it with nothing, so a measurement the
+// exchange's validator would empty is never queued and never sent: an account with no subscription windows, a reset
+// time that does not parse, has passed, or is implausibly far ahead, and a percentage outside the scale all reach it.
+const WINDOW_CASES = [
+  ['a weekly window ahead', { kind: 'seven_day', percent: 30, resetsAt: 1000 }, true],
+  ['a five-hour window ahead', { kind: 'five_hour', percent: 0, resetsAt: 5 }, true],
+  ['a window at the top of the scale', { kind: 'seven_day', percent: 100, resetsAt: 1000 }, true],
+  ['another kind of window', { kind: 'monthly', percent: 30, resetsAt: 1000 }, false],
+  ['a reset time that did not parse', { kind: 'seven_day', percent: 30, resetsAt: null }, false],
+  ['a reset time that is not an integer', { kind: 'seven_day', percent: 30, resetsAt: 1000.5 }, false],
+  ['a window that has reset', { kind: 'seven_day', percent: 30, resetsAt: 0 }, false],
+  ['a reset time over eight days ahead', { kind: 'seven_day', percent: 30, resetsAt: 8 * 86400000 + 1 }, false],
+  ['a percentage over the scale', { kind: 'seven_day', percent: 120, resetsAt: 1000 }, false],
+  ['a percentage under the scale', { kind: 'seven_day', percent: -1, resetsAt: 1000 }, false],
+  ['a percentage that is not a number', { kind: 'seven_day', percent: Number.NaN, resetsAt: 1000 }, false],
+];
+
+test('usableLimits: a window the exchange would keep, and nothing else', () => {
+  for (const [name, item, kept] of WINDOW_CASES) {
+    assert.equal(usableLimits([item], 0).length, kept ? 1 : 0, name);
+  }
   assert.deepEqual(usableLimits([], 0), []);
   assert.deepEqual(usableLimits(undefined, 0), []);
-  assert.deepEqual(usableLimits([{ kind: 'five_hour', percent: 0, resetsAt: 5 }, ahead], 0).length, 2);
+  assert.equal(usableLimits([{ kind: 'five_hour', percent: 0, resetsAt: 5 }, { kind: 'seven_day', percent: 30, resetsAt: 1000 }], 0).length, 2);
+});
+
+// The mod cannot import the validator: it belongs to the aidrian plugin, which the mod reaches through the checked
+// runner at run time. This table is what keeps the copy honest, so a change to either is a failure here.
+test('usableLimits agrees with the exchange`s own validator on every case', () => {
+  for (const [name, item, kept] of WINDOW_CASES) {
+    assert.equal(windows([item], 0).length > 0, kept, `${name}: the validator`);
+    assert.equal(usableLimits([item], 0).length > 0, windows([item], 0).length > 0, `${name}: the mod and the validator agree`);
+  }
+});
+
+// Age alone does not catch a window that reset while the record waited: publishing it would empty the cache.
+test('refreshLimits drops a queued record whose windows have all reset, and keeps the cache', async () => {
+  const env = layout();
+  write(path.join(env.install, 'lib/subscription-cache.mjs'), '');
+  const target = { cwd: env.project, root: env.project };
+  const sent = [];
+  const io = env.io({ run: async argv => (sent.push(JSON.parse(argv[2])), { exitCode: 0, stdout: '[]' }) });
+  const pending = { current: { at: 0, limits: [{ kind: 'five_hour', percent: 30, resetsAt: 300000 }] } };
+  io.clock = 300000;
+  assert.deepEqual(await refreshLimits(io, target, pending), []);
+  assert.equal(pending.current, null, 'the record is dropped rather than published');
+  assert.deepEqual(sent, [null], 'the exchange is asked for Codex alone, so no empty reading is written');
+  const valid = { at: io.clock, limits: [{ kind: 'seven_day', percent: 30, resetsAt: io.clock + 86400000 }] };
+  pending.current = valid;
+  await refreshLimits(io, target, pending);
+  assert.deepEqual(sent[1], valid, 'the next valid record is still published');
 });
 
 test('limit exchange only runs the installed helper through the checked runner', async () => {

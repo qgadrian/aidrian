@@ -268,14 +268,21 @@ export async function findTranscript(io, { configDir, session }) {
 export const SHARE_EVERY_MS = 120000;
 
 const SHARED_KINDS = new Set(['five_hour', 'seven_day']);
+const WINDOW_AHEAD_MAX_MS = 8 * 86400000;
 
-// The windows of a measurement worth publishing: a named window whose reset still lies ahead, which is what the
-// exchange's own validation keeps. An engine reports no window at all for an account without a subscription, only the
-// weekly one on a plan with no five-hour window, and a reset time that does not parse or has already passed. A reading
-// with none of them publishes as an empty one, and an empty reading on disk does not read as "no limits" but as "no
-// reading": it replaces a good reading another session took, and the sidebar mirroring it has nothing left to show.
+// The windows of a measurement worth publishing, by the same test the exchange's own validator applies to each window
+// (the aidrian plugin's subscription-cache.mjs `windows`), which this cannot import: it belongs to another plugin,
+// resolved at run time through the checked runner. test/claude-mod-servers.test.mjs holds the two to one table of
+// cases, so neither drifts from the other.
+//
+// An engine reports no window at all for an account without a subscription, only the weekly one on a plan with no
+// five-hour window, and a reset time that does not parse, has passed, or is implausibly far ahead. Publishing a
+// reading the validator empties writes an empty one, and an empty reading on disk does not read as "no limits" but as
+// "no reading": it replaces a good reading another session took, and the sidebar mirroring it has nothing to show.
 export function usableLimits(limits, at) {
-  return (limits ?? []).filter((item) => SHARED_KINDS.has(item?.kind) && Number.isFinite(item?.resetsAt) && item.resetsAt > at);
+  return (limits ?? []).filter((item) => SHARED_KINDS.has(item?.kind)
+    && Number.isFinite(item.percent) && item.percent >= 0 && item.percent <= 100
+    && Number.isSafeInteger(item.resetsAt) && item.resetsAt > at && item.resetsAt <= at + WINDOW_AHEAD_MAX_MS);
 }
 
 // Whether this session publishes the measurement it holds. A terminal session's pane poller already publishes on its
@@ -293,6 +300,10 @@ export function sharesNow({ at, lastAt, hasMeasurement, hasPoller }) {
 export async function refreshLimits(io, target, pending) {
   const at = await io.now();
   if (pending.current && at - pending.current.at >= 600000) pending.current = null;
+  // A queued window can reset between the measurement and this publication, which the age alone does not catch: a
+  // five-hour window measured eight minutes ago may be over. The validator would then drop it and the exchange would
+  // write an empty reading over a good one, so a record with nothing left to publish is dropped here rather than sent.
+  if (pending.current && usableLimits(pending.current.limits, at).length === 0) pending.current = null;
   const measured = pending.current;
   const limits = await exchangeLimits(io, target, measured).catch(() => null);
   if (limits !== null && pending.current === measured) pending.current = null;

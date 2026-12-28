@@ -344,7 +344,13 @@ describe('the limit exchange off the terminal', () => {
     const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })
     const clock = await startIn($, on, state, 'desktop')
 
+    // No window at all, as for an account without a subscription, then one the exchange's validator would reject.
     await $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [] } as never)
+    await clock.settle()
+
+    expect(published(state)).toEqual([])
+
+    await $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 150, resetsAt: RESETS }] } as never)
     await clock.settle()
 
     expect(published(state)).toEqual([])

@@ -767,7 +767,15 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
 // soon as its turn ends, and a publication its process never finished is the whole point of this path.
 export async function shareMeasurement($: EngineInterface) {
   const at = await $.clock.now()
-  const input = { at, lastAt: sharedAt, hasMeasurement: pendingLimits.current !== null, hasPoller: live.client !== null }
+  // What is queued, judged again at this moment: a window measured minutes ago can have reset since. With nothing left
+  // to publish this session spends neither its turn nor a process, and the next valid measurement is still eligible.
+  const queued = pendingLimits.current
+  const input = {
+    at,
+    lastAt: sharedAt,
+    hasMeasurement: queued !== null && usableLimits(queued.limits, at).length > 0,
+    hasPoller: live.client !== null,
+  }
 
   if (!sharesNow(input)) {
     return

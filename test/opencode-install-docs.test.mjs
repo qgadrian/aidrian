@@ -6,7 +6,7 @@
 // service restarts. Both are instruction defects, so the contract is on the instructions.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
@@ -159,14 +159,15 @@ test('the README agent install says where the checkout it runs from comes from',
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,
     'the agent install runs a path out of a checkout the README never tells the reader to make');
-  // The restart the roles need, before any optional step: a reader who installs roles and stops there must still
-  // have been told to restart, so the later restart for the orchestration option cannot stand in for this one.
-  const body = openCode();
-  const beforeOption = commands(body.slice(0, body.indexOf('"orchestration": true')));
-  const apply = beforeOption.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
-  assert.notEqual(apply, -1, 'the install section applies nothing, so no restart in it can follow an apply');
-  assert.ok(beforeOption.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
-    'nothing restarts the service for the install itself, so a reader who installs only roles never restarts');
+  // The restart the roles need, in the block that installs them: a reader who installs roles and stops there must
+  // still have been told to restart, so neither the later restart for the orchestration option nor one in the prose
+  // introducing it can stand in for this one.
+  const block = fenced(openCode()).find((text) => /opencode-agent-setup\.mjs --apply /u.test(text));
+  assert.ok(block, 'no block of the section applies the install, so no restart of one can follow an apply');
+  const inBlock = block.split('\n').map((line) => line.trim()).filter(Boolean);
+  const apply = inBlock.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
+  assert.ok(inBlock.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
+    'the block that installs the roles never restarts the service, so a reader who stops there never does');
   assert.match(openCode(), /started after/u,
     'the README does not say that a session already open keeps the roles it started with');
 });
@@ -230,6 +231,8 @@ test('every script the README tells a reader to run is in this repository', () =
   assert.equal(local.length, args.length, `a script path this check cannot resolve: ${args.join(', ')}`);
   assert.ok(local.length >= 3, 'the README runs fewer scripts than its install sections have, so this reads too few');
   for (const arg of new Set(local)) {
-    assert.ok(existsSync(path.join(ROOT, arg)), `the README tells a reader to run ${arg}, which is not there`);
+    // A file, not merely a path: node reports MODULE_NOT_FOUND for a directory, which `existsSync` accepts.
+    const target = statSync(path.join(ROOT, arg), { throwIfNoEntry: false });
+    assert.ok(target?.isFile(), `the README tells a reader to run ${arg}, which is no file in this repository`);
   }
 });

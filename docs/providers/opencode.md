@@ -98,11 +98,13 @@ Keep existing entries, including disabled ones. The command reads the packaged c
 only to standard output: it installs nothing, and it takes agent IDs alone. A role selection such as
 `--review-team` belongs to [Managed global setup](#managed-global-setup), which installs the roles;
 given one here, this command says so and exits 1.
-**It cannot produce `aidrian-coordinator`**, which is in no catalog it reads and which it refuses as an unknown ID:
-that role is made by managed global setup, or by the
-[profile export](#coordinated-sessions-and-personal-settings) on the terms stated there. So wherever this page
-offers manual export as the way out of a refusal, the specialists come from here and the coordinator from one of
-those two. Exporting the specialists alone leaves a selection such as `--review-team` with no primary role.
+**`aidrian-coordinator` is not an ID it takes**, and it refuses that one as unknown, so exporting a selection such as
+`--review-team` by its member IDs leaves it with no primary role. The coordinator is the orchestrator under another
+name: export `aidrian-orchestrator`, then rename that entry's key to `aidrian-coordinator` and set its `mode` to
+`primary`, keeping its permissions as they are. That is what managed global setup writes, from the same catalog entry.
+This route needs nothing but this command, so it is the one for a configuration setup declines; the
+[profile export](#coordinated-sessions-and-personal-settings) writes the same role with a team's model defaults, on
+the terms stated there.
 Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
@@ -696,12 +698,7 @@ project rules. Keep existing denials when selecting approved inputs.
 
 This is the ordinary route for installing any selection of the packaged roles; the
 [manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines,
-for every role but the coordinator. `aidrian-coordinator` is in no catalog an export reads: this setup is what makes
-it, from `aidrian-orchestrator`, as a primary role. A configuration this setup declines reaches it only through the
-[profile export](#coordinated-sessions-and-personal-settings), which prints JSON to merge under `agents` rather than
-writing the Markdown this setup writes, and needs a project path, at least one specialist ID, and a valid aidrian
-team configuration in that project: without one it exits with `Missing or invalid team project configuration` and no
-coordinator, however well formed its arguments are.
+including the coordinator, which that section writes from `aidrian-orchestrator` the way this setup does.
 A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
 `--review-team`, the selection the
 [README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary
@@ -777,8 +774,8 @@ and primary mode; for permission differences, inspect effective deny rules inste
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
-whose names could override other IDs; for `aidrian-coordinator`, which no export reads, use the
-[profile export](#coordinated-sessions-and-personal-settings) on the terms stated there. Avoid concurrent edits; changes apply one file at a time.
+whose names could override other IDs; that section says how the coordinator is written there.
+Avoid concurrent edits; changes apply one file at a time.
 After an interruption, `--apply` also cleans up complete temporary definitions for selected
 roles when the operating system confirms the writer's process ID is unused. If another process
 has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
@@ -849,9 +846,9 @@ node plugins/aidrian/scripts/opencode-project-agents.mjs /path/to/project --prof
 ```
 
 The project it is given needs a valid aidrian team configuration of its own; without one the command exits with
-`Missing or invalid team project configuration` and prints nothing, however well formed its arguments are. This is the
-one route to `aidrian-coordinator` for a configuration that [managed global setup](#managed-global-setup) declines,
-so a reader who came here for that role meets the prerequisite first.
+`Missing or invalid team project configuration` and prints nothing, however well formed its arguments are. For
+`aidrian-coordinator` with no team defaults to carry, the [manual export](#optional-agent-definitions) writes the same
+role from `aidrian-orchestrator` and asks for no project at all.
 Choose specialists appropriate to the project. Review the printed JSON and add only
 missing entries under `agents`, checking global and project settings for disables
 and overrides first. The profile uses `models.opencode.agents.orchestrator` for

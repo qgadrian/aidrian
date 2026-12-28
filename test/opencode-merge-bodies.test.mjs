@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fencedLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 import { computeVerdict, EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
+import { titleSection } from './doc-sections.mjs';
 import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
 // The readers over a delivered body, shared with test/opencode-lesson-triage-body.test.mjs. A second test file
 // importing this one would have registered every case here twice, so they live in a module of their own; the cases
@@ -386,23 +386,10 @@ test('every delivered body that names the checks command carries its caveat, whi
 // too, found by the heading rather than by a line number, and on the same trigger as a body's: the section names
 // `aidrian pr checks`, so it is governed.
 const GUIDE = path.join(import.meta.dirname, '../docs/providers/opencode.md');
-const HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*$/u;
-
-// The text of one heading's section of the guide, whatever its level: its own line to the next heading of that level or
-// higher, with fenced code skipped, since a `#` comment in a shell example is no heading. Null when the guide has no
-// such heading, so a renamed section fails the case instead of passing it on an empty string.
-function guideSection(title) {
-  const page = read(GUIDE);
-  const lines = page.split('\n');
-  const fenced = fencedLines(page);
-  const found = lines.flatMap((line, at) => {
-    const match = fenced[at] ? null : HEADING.exec(line);
-    return match === null ? [] : [{ at, level: match[1].length, title: match[2] }];
-  });
-  const start = found.find((heading) => heading.title === title);
-  if (start === undefined) return null;
-  return lines.slice(start.at, found.find((heading) => heading.at > start.at && heading.level <= start.level)?.at).join('\n');
-}
+// `titleSection` reads a heading of any level outside fenced code (./doc-sections.mjs), which
+// test/opencode-capability-guide.test.mjs reads this same page with. Null for a heading the guide no longer has, so a
+// renamed section fails the case instead of passing it on an empty section.
+const guideSection = (title) => titleSection(read(GUIDE), title)?.join('\n') ?? null;
 
 test('the draft clause every text carrying the command must state is the verdict the function gives', () => {
   const verdict = verdictFor(HELD_BACK_DRAFT, true);
@@ -410,19 +397,22 @@ test('the draft clause every text carrying the command must state is the verdict
   // pair is checked before anything is required of a text.
   assert.ok(verdict in EXIT_BY_VERDICT, `computeVerdict answers ${verdict} here, which EXIT_BY_VERDICT does not name`);
   assert.equal(CHECKS_CAVEAT[0], DRAFT_CLAUSE, 'the caveat requires the derived clause, not one written in this file');
-  // Derived and not constant: the same rows off the draft, and a draft every required row passed on, each give another
-  // clause. So a change in what the function answers for the incident's draft changes what every text must say, which
-  // is the whole of the mechanism - a digest over the texts cannot see the function move.
-  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT, false)), DRAFT_CLAUSE, 'off the draft the same rows answer otherwise');
-  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT.map((row) => ({ ...row, state: 'SUCCESS' })), true)), DRAFT_CLAUSE,
-    'and a draft whose required rows all ran answers otherwise again');
-  // The guide's own section, which names the command and so carries the caveat for the same reason a body does.
+  // The guide's own section, which names the command and so carries the caveat for the same reason a body does. It is
+  // asserted before the two controls below, which are illustrations and not requirements over any text: on a real
+  // drift the all-SUCCESS control collides with the function's new answer, so leaving it first made the first message
+  // a reader saw the wrong one, while the failure to diagnose is the stale text named here.
   const section = guideSection('Attended skills');
   assert.ok(section, `${path.basename(GUIDE)} has no Attended skills section: the case reads the guide by that heading`);
   assert.ok(section.includes('`aidrian pr checks`'), 'the section does name the command, so it is governed too');
   assert.ok(section.includes(DRAFT_CLAUSE),
     `docs/providers/opencode.md § Attended skills states no verdict for a draft whose proving checks were held back. ` +
     `computeVerdict answers \`${verdict}\` there, so the section must say ${JSON.stringify(DRAFT_CLAUSE)}`);
+  // Derived and not constant: the same rows off the draft, and a draft every required row passed on, each give another
+  // clause. So a change in what the function answers for the incident's draft changes what every text must say, which
+  // is the whole of the mechanism - a digest over the texts cannot see the function move.
+  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT, false)), DRAFT_CLAUSE, 'off the draft the same rows answer otherwise');
+  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT.map((row) => ({ ...row, state: 'SUCCESS' })), true)), DRAFT_CLAUSE,
+    'and a draft whose required rows all ran answers otherwise again');
 });
 
 // R9-26 landed in the body and the notice kept the claim it contradicted, because the invariant governing it is

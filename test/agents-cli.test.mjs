@@ -771,8 +771,8 @@ test('a hand-written definition in a mode folder claims its role, and no target 
 });
 
 // What a reader of these definitions must weigh before installing them, said by every mode about the same state: the
-// rules are `ask`, so one can turn a configured global denial into a prompt, and only an attended session answers it.
-// The shell line is said only where a role was actually granted one.
+// mapping writes nothing but `ask` over a deny-first table, which is a floor on what a role's own definition grants and
+// never a bound on the session that dispatches it. The shell line is said only where a role was actually granted one.
 test('every mode says what the rules a generated role carries mean', async (t) => {
   const { run, source } = fixture(t);
   source('local-reviewer', { extra: ['tools: Read'] });

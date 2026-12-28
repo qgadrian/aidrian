@@ -95,7 +95,17 @@ node plugins/aidrian/opencode/agent-export.mjs aidrian-explorer aidrian-architec
 
 Copy only missing entries under `agents` into the global `opencode.json` or `opencode.jsonc`.
 Keep existing entries, including disabled ones. The command reads the packaged catalog and writes
-only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
+only to standard output: it installs nothing, and it takes agent IDs alone. A role selection such as
+`--review-team` belongs to [Managed global setup](#managed-global-setup), which installs the roles;
+given one here, this command says so and exits 1.
+**`aidrian-coordinator` is not an ID it takes**, and it refuses that one as unknown, so exporting a selection such as
+`--review-team` by its member IDs leaves it with no primary role. The coordinator is the orchestrator under another
+name: export `aidrian-orchestrator`, then rename that entry's key to `aidrian-coordinator` and set its `mode` to
+`primary`, keeping its permissions as they are. That is what managed global setup writes, from the same catalog entry.
+This route needs nothing but this command, so it is the one for a configuration setup declines; the
+[profile export](#coordinated-sessions-and-personal-settings) writes the same role with a team's model defaults, on
+the terms stated there.
+Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
 On OpenCode 2.6.6 and 2.6.7, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents
@@ -686,16 +696,27 @@ project rules. Keep existing denials when selecting approved inputs.
 
 ### Managed global setup
 
-**Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`
-and the default product quorum subagents. Check each action, then repeat with `--apply`:
+This is the ordinary route for installing any selection of the packaged roles; the
+[manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines,
+including the coordinator, which that section writes from `aidrian-orchestrator` the way this setup does.
+A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
+`--review-team`, the selection the
+[README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary
+`aidrian-coordinator` and the default product quorum subagents. Check each action, then repeat with `--apply`:
 
 ```sh
-setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
+setup=plugins/aidrian/scripts/opencode-agent-setup.mjs   # from the installed package root: scripts/opencode-agent-setup.mjs
 node "$setup" install --review-team
 node "$setup" --apply install --review-team
 node "$setup" sync --review-team
 node "$setup" remove --review-team
 ```
+
+On OpenCode 2.6.7, a `--review-team` install wrote six files, `aidrian-coordinator.md` with `mode: primary` and the
+other five with `mode: subagent`, which is the one role that joins Build and Plan as a primary agent; a subagent is
+reached by name and is not in that switcher. Whether a running host picks a new role up is not established here: the
+trial below checks fresh discovery, not refresh in a running host, so restart the service and open a session after
+it rather than expecting one already running to list a role the install has just written.
 
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
@@ -743,7 +764,8 @@ stale over one file setup was never going to write.
 A file setup cannot identify is different, and stops **every** role deliberately: any name in the agents
 folder other than `aidrian-<role>.md` could declare a `name` of its own in Markdown and override another
 role's ID, so no role's destination is trustworthy. The message says so and names every such file by its
-full path. Move, delete or review them, or use manual export. `remove` reports an edited role as `preserve`
+full path. Move, delete or review them, or use [manual export](#optional-agent-definitions), whose own note says
+which role it cannot write. `remove` reports an edited role as `preserve`
 and leaves its bytes untouched; restoring or deleting that file stays the person's call.
 Review the preview before deciding whether to repeat with `--apply` before `sync`.
 Run the preview again to check for remaining changes. For a missing or hidden coordinator, check installation
@@ -752,7 +774,8 @@ and primary mode; for permission differences, inspect effective deny rules inste
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
-whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
+whose names could override other IDs; that section says how the coordinator is written there.
+Avoid concurrent edits; changes apply one file at a time.
 After an interruption, `--apply` also cleans up complete temporary definitions for selected
 roles when the operating system confirms the writer's process ID is unused. If another process
 has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
@@ -822,6 +845,10 @@ For local orchestration on OpenCode 2.6.6, run from the harness checkout:
 node plugins/aidrian/scripts/opencode-project-agents.mjs /path/to/project --profile aidrian-explorer aidrian-harness-mechanic
 ```
 
+The project it is given needs a valid aidrian team configuration of its own; without one the command exits with
+`Missing or invalid team project configuration` and prints nothing, however well formed its arguments are. For
+`aidrian-coordinator` with no team defaults to carry, the [manual export](#optional-agent-definitions) writes the same
+role from `aidrian-orchestrator` and asks for no project at all.
 Choose specialists appropriate to the project. Review the printed JSON and add only
 missing entries under `agents`, checking global and project settings for disables
 and overrides first. The profile uses `models.opencode.agents.orchestrator` for
@@ -1731,8 +1758,12 @@ Subscription meters are independent of the Context meter:
   absolute executable path and enables reads unless explicitly disabled.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
-  only measurements under ten minutes old. It also shares Codex readings with that pane. Enable `shareLimits` in that mod as well and update the
-  installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
+  only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
+  subscription window of its own, so this row is only ever as current as that mod's last measurement.
+  Every session of that mod shares one, whatever its surface, so a client driving Claude Code through the
+  SDK keeps this row current while it spends the account.
+  It also shares Codex readings with that pane.
+  Enable `shareLimits` in that mod as well and update the installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
   Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
   or `~/.cache/aidrian/openai-limits.json`. Only window names, percentages, measurement times and reset
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
@@ -1746,8 +1777,10 @@ Context gauges keep their separate 20/40/70 thresholds. Refresh runs every two m
 five-hour and weekly windows appear, and a window that has already reset disappears, since a
 percentage for it describes nothing.
 
-A reading at least ten minutes old stays on display and explicitly says `Stale · last read 26m ago`
-under its meters. The bars and percentages keep their utilization colours; the explicit stale label
+A reading at least ten minutes old stays on display and explicitly says `Stale · last measured 26m ago`
+under its meters. The age dates the measurement the account answered with, not this sidebar's read of it:
+a shared Claude reading is measured by another client and mirrored here, so a row read seconds ago can
+carry a measurement from hours ago. The bars and percentages keep their utilization colours; the explicit stale label
 states that the reading is not current, without renewing its measurement time or asking the account again.
 The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
@@ -1827,16 +1860,33 @@ so the fall is read in that list and not in accumulated output, as for a row dis
 Terminal width is a hand reading. The reading above is at 140 columns. At 100 columns, read from
 the terminal's own output with the children still held, OpenCode mounts no sidebar at all: none of the
 cockpit's sidebar section is visible, and of the cockpit only its prompt-footer `no named profile` label
-remains, beside OpenCode's own `↓1 subagent` status. Whether the section comes back on the way out of a
-narrow terminal is **not read**: after a resize to 140 the heading never reached the reader, and accumulated
-output cannot tell a section that did not return from one redrawn as the few cells that changed. Reading
-that needs a person at the terminal, or a reader of the rendered cells rather than the bytes written to them.
+remains, beside OpenCode's own `↓1 subagent` status.
+
+Whether the section comes back on the way out of a narrow terminal **is read**, by
+`node scripts/opencode-sidebar-resize-proof.mjs`, from the rendered cells rather than the bytes written to them.
+On OpenCode 2.6.7, in a disposable 42-row standalone terminal sized to 140, then 100, then 140 columns, with one
+empty root selected and no prompt sent, the cockpit's own `Aidrian` heading is on screen at 140, no frame holds it
+at 100, and it is painted again on the way back to 140 beside `Local snapshot unavailable` and `Cache · TTL unknown`.
+That run holds no children, so of the 100-column state above it reads the cockpit half alone, and agrees with it from
+the cells: the only cockpit text left at 100 is the footer's `no named profile`. OpenCode's own `↓1 subagent` status
+is no part of this reading.
+
+Two scopes belong to the absence at 100, and to anything argued from it: it is the settle window after the resize,
+and it is a terminal that blanks revealed columns rather than reflowing them. What the reading tests is OpenCode
+remounting a `sidebar.content` slot on a widening, not a decision of this plugin's; every per-mount owner the
+section has is constructed inside the component body, so a remount gets fresh state and no disposed mount can
+poison a later one.
+
+Searching accumulated output for that heading is no reading of it in either direction, which is why this one is
+taken from the cells: the driver's stripped-stream matcher joins runs painted on different rows once the escapes
+are gone, so a multi-word heading such as `Running agents · 1` is not there to match even when the screen was
+right, and a section that did not return cannot be told from one redrawn as the few cells that changed.
 
 The criterion's remaining clauses, beside those terminal widths and the concurrent children above:
 
 | Clause | Where the plugin holds it |
 |---|---|
-| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one, the same limit as the terminal widths above. That reading needs a person at the terminal or a reader of rendered cells. |
+| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one. Reading the cells closes that gap only where the paint arrives as sequences the reader models, and whether the panel's scrolling does has never been recorded — the resize reading above settles nothing about it, since a resize and a scrollbox are different paint paths. That reading needs a recording of its own, or a person at the terminal. |
 | Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
 | Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
 | Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
@@ -4451,8 +4501,22 @@ double-width glyph shifts the rest of its own run as far as the next cursor move
 because a box narrower than the window wraps its own prose.
 
 This is the reader the hand readings elsewhere on this page ask for, where accumulated output could not tell a
-section that did not return from one redrawn in part. Those readings are still **not read**: each needs a run of its
-own.
+section that did not return from one redrawn in part. One of them is now read with it: the cockpit's sidebar
+section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`. Scrolling
+the panel still needs a recording of its own.
+
+**A resize is not a scroll**, so reading one needs no extension of this reader. The repaint a `SIGWINCH` brings is
+cursor moves, erases and text, every one of them already modelled: on OpenCode 2.6.7 a 140 → 100 → 140 recording
+held no `CSI r`, no `CSI S` or `CSI T`, no `CSI L` or `CSI M`, and no `ESC M`. The driver resizes from the parent
+with `termios.tcsetwinsize` as one step's callable, which it already accepts in place of keys.
+
+What such a reading does need is **one read per width**, because the grid is fixed-size by contract. Read a
+140 → 100 run on a single 140-wide grid and it reports the heading present whether or not the section returned: the
+frames of both widths land in one list, and the cells the narrow repaint left untouched still hold it. That false
+pass is reproduced against the reader in `test/opencode-sidebar-resize-proof.test.mjs`, and refusing it is the whole
+reason the run is cut at each resize and read once per width. Per-width reads are also required for plain
+correctness, since the grid wraps text at its own `columns`: a 100-column segment read on a 140-wide grid puts its
+own text in other cells, and a column the narrow window does not have is clamped into the last one it does.
 
 On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrides read back as rendered.`
 

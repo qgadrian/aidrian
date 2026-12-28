@@ -405,7 +405,8 @@ is a separate, open question of the identity it reports ([Merge trust](review.md
 | `allow: true`, `default: "on"` | On, attended sessions only | On | Off |
 
 With `default: "on"`, every machine with no local setting merges, without having chosen to, every merge the Human asks
-for, so a team sets it knowingly; it opts no machine in to a merge with nobody there.
+for, so a team sets it knowingly; it opts no machine in to a merge with nobody there, in the sense the paragraph above
+the table defines, which a session reaches only by the mark or the switches named there.
 A local file git tracks counts as `enabled: false`, and so does one the plugin cannot read at all, whatever it holds.
 What an error in a readable, untracked file turns off is one shared effect plus whatever the error's own place adds.
 

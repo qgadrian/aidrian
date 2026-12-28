@@ -195,6 +195,23 @@ test('the orchestrator checks the work against the project`s core invariants, an
   assert.match(orchestrator, /- Report a result, or name a file, that no agent's handoff or command output shows; give paths in full, never with `\.\.\.`/);
 });
 
+// The ordered Core loop said "Per slice, in order" and bound commit-and-push to every next slice, while a bullet in an
+// earlier unordered list asked for the fan-out; the ordered step won and the orchestrator re-serialised four times in one
+// session. The fan-out now has one home, the step a model follows, and the standing bullet is the single-writer rule.
+test('the orchestrator fans out disjoint slices in the ordered step, and sequences only a dependent slice', () => {
+  const orchestrator = readFileSync(path.join(PLUGIN, 'agents-src/coordination/orchestrator.md'), 'utf8').replace(/\s+/g, ' ');
+  const loop = orchestrator.slice(orchestrator.indexOf('## Core loop'), orchestrator.indexOf('## Checkpoint'));
+  assert.match(loop, /Dispatch all disjoint slices together;/);
+  assert.match(loop, /one that depends on another's output starts only after that one is committed and pushed\./);
+  assert.doesNotMatch(loop, /Per slice, in order/);
+  assert.match(orchestrator, /- No two writers in one worktree or on one file; a dispatch is done when its handoff is read, and holds back no other\./);
+  // Both halves had two homes; the fan-out keeps only the ordered one, so no bullet may state it again.
+  assert.doesNotMatch(orchestrator, /Dispatch disjoint slices together/);
+  // `lib/foreground-dispatch.mjs` already forces a subagent's dispatch into the foreground, and `orchestration/SKILL.md`
+  // owns the rule, so a background claim here is both host-coupled and the licence to idle this defect came from.
+  assert.doesNotMatch(orchestrator, /wait for the rest|run in the background/);
+});
+
 // A brief said "hospitality must not change", and the architect read it as the smallest diff to the shared picker:
 // it added a seam there for appointments instead of one entrypoint resolving a picker per mode, and the orchestrator
 // relayed that design without weighing the project's domain-separation invariant.

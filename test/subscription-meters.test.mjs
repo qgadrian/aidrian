@@ -45,17 +45,17 @@ test('provider usage keeps its risk colour from fresh to stale to fresh, with fr
   assert.deepEqual(tone(fresh.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   const stale = shown(at + 600000);
   assert.equal(stale.age, '10m');
-  assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last read 10m ago');
-  assert.equal(readingLabel('1m', false), 'Last read 1m ago', 'a freshly expired window is not stale');
+  assert.equal(readingLabel(stale.age, stale.stale), 'Stale · last measured 10m ago');
+  assert.equal(readingLabel('1m', false), 'Last measured 1m ago', 'a freshly expired window is not stale');
   assert.equal(stale.stale, true);
   assert.deepEqual(tone(stale.limits[0].percent), { filled: 'orange', label: 'orange', empty: 'muted' });
   const older = shown(at + 37 * 60000);
-  assert.equal(readingLabel(older.age, older.stale), 'Stale · last read 37m ago');
+  assert.equal(readingLabel(older.age, older.stale), 'Stale · last measured 37m ago');
   assert.deepEqual(tone(older.limits[0].percent), tone(fresh.limits[0].percent));
   assert.equal(limits[0].at, at, 'display ageing never renews the measurement');
   const expired = shown(at + 86400000);
   assert.deepEqual(expired.limits, []);
-  assert.equal(readingLabel(expired.age, expired.stale), 'Stale · last read 1d ago');
+  assert.equal(readingLabel(expired.age, expired.stale), 'Stale · last measured 1d ago');
   // Only a new source measurement makes the same utilization fresh again.
   limits[0].at = at + 600000;
   const refreshed = shown(at + 600001);
@@ -281,4 +281,29 @@ test('local exchange returns only recent windows and strips unrelated data in bo
   assert.deepEqual(await last('anthropic', at + 86400000, home), []);
   assert.deepEqual(await last('anthropic', at - 1, home), [], 'a reading from the future is no reading');
   assert.deepEqual(await last('anthropic', at, await mkdtemp(join(tmpdir(), 'limits-'))), [], 'and neither is no file');
+});
+
+// A caller judges a measurement, then takes time to reach the write: the cache helper is resolved and started, and its
+// own earlier read is awaited. A window that reset on the way is no longer a reading, and writing what is left of it
+// replaces a reading that still stands with an empty one, which a reader shows as no reading at all rather than as an
+// old one it can date.
+test('publish writes nothing, and keeps the reading on disk, when every window has reset by the write', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+
+  const kept = { kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 };
+  assert.equal(await publish('anthropic', [kept], Date.now() - 120000, home), true);
+  const before = await readFile(file, 'utf8');
+
+  // Measured a minute ago, inside the freshness cut, with a five-hour window that has run out since.
+  const expired = { kind: 'five_hour', percent: 90, resetsAt: Date.now() - 1000 };
+  assert.equal(await publish('anthropic', [expired], Date.now() - 60000, home), false, 'nothing left to write');
+  assert.equal(await readFile(file, 'utf8'), before, 'the reading on disk is the one that still stands');
+
+  // The same reading with its window still ahead replaces it, so the guard turns nothing valid away.
+  const live = { kind: 'five_hour', percent: 90, resetsAt: Date.now() + 3600000 };
+  const sentAt = Date.now();
+  assert.equal(await publish('anthropic', [live], sentAt, home), true);
+  assert.deepEqual(JSON.parse(await readFile(file)), { at: sentAt, limits: [live] });
 });

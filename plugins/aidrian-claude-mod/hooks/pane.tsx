@@ -7,7 +7,7 @@ import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot } from '../lib/snapshot-client.mjs'
+import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, publishable, sharesNow, usableLimits } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -41,6 +41,9 @@ const effort = atom({ plugin: 'aidrian-mod', key: 'effort' } as const, null)
 const usage = atom({ plugin: 'aidrian-mod', key: 'usage' } as const, null)
 const codexLimits = atom({ plugin: 'aidrian-mod', key: 'codexLimits' } as const, [])
 const pendingLimits: { current: { at: number; limits: Usage['limits'] } | null } = { current: null }
+// When this session last tried to publish its own measurement (shareMeasurement). In the module, like `live`, since it
+// paces one process's publications and a reload starts the session anew.
+let sharedAt: number | null = null
 const cacheAt = atom({ plugin: 'aidrian-mod', key: 'cacheAt' } as const, null)
 const cacheTtl = atom({ plugin: 'aidrian-mod', key: 'cacheTtlMs' } as const, null)
 const now = atom({ plugin: 'aidrian-mod', key: 'now' } as const, 0)
@@ -109,7 +112,11 @@ export async function engineIo($: EngineInterface) {
   }
 }
 
-const targetOf = async ($: EngineInterface): Promise<Target> => ({ session: await $.session.id(), cwd: await $.session.cwd(), root: await $.session.root() })
+// A function declaration, not an expression: shareMeasurement is called from hooks/register.ts, and past an import the
+// engine follows $ only into a declaration.
+async function targetOf($: EngineInterface): Promise<Target> {
+  return { session: await $.session.id(), cwd: await $.session.cwd(), root: await $.session.root() }
+}
 
 export function registerPane(on: On, options: PluginOptions) {
   const settings: Settings = {
@@ -136,7 +143,7 @@ export function registerPane(on: On, options: PluginOptions) {
       target: () => targetOf($),
       snapshot: async (asked: Target) => {
         if (options.shareLimits === true) {
-          const limits = await refreshLimits(io, asked, pendingLimits)
+          const { limits } = await refreshLimits(io, asked, pendingLimits)
           if (limits !== null) await update($, codexLimits, () => limits)
         }
         return readAll(io, asked, settings.prefixes)
@@ -743,7 +750,42 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
   const latest: Usage = { contextPercent: measured.context.percent ?? null, contextWindow: measured.context.window, limits }
 
   await update($, usage, () => latest)
-  pendingLimits.current = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
+  const at = await $.clock.now()
+  const shareable = usableLimits(limits, at)
+
+  // A measurement with no window worth publishing queues nothing and erases nothing: publishing it would replace a
+  // good reading on disk with an empty one, and would spend this session's next publication on it. Whatever is queued
+  // is still the last reading worth sharing. The pane draws `latest` above, measured windows and all.
+  if (shareable.length > 0) {
+    pendingLimits.current = { at, limits: shareable }
+  }
+}
+
+// The limits this session measured, published through the exchange for another client's sidebar, which has no way of
+// its own to read them. lib/snapshot-client.mjs's sharesNow says which sessions publish here and how often; a terminal
+// session's poller does it instead. Awaited rather than left running, because a `-p` run or an SDK session can exit as
+// soon as its turn ends, and a publication its process never finished is the whole point of this path.
+export async function shareMeasurement($: EngineInterface) {
+  const at = await $.clock.now()
+  // What is queued, judged again at this moment by the rule the publication itself applies: a window measured minutes
+  // ago can have reset since, and a record too old for the exchange cannot land. With nothing publishable this session
+  // spends neither its turn nor a process, so the next valid measurement is still eligible at once.
+  const input = { at, lastAt: sharedAt, hasMeasurement: publishable(pendingLimits.current, at), hasPoller: live.client !== null }
+
+  if (!sharesNow(input)) {
+    return
+  }
+
+  const io = await engineIo($)
+  const target = await targetOf($)
+  const { sent } = await refreshLimits(io, target, pendingLimits)
+
+  // The interval is spent on a measurement that was handed over. A five-hour window can reset while the engine answers
+  // the reads above, and the publication judges the record again and sends nothing: the next valid measurement is then
+  // eligible at once, rather than waiting out an interval spent on a reading that could not land.
+  if (sent) {
+    sharedAt = await $.clock.now()
+  }
 }
 
 // The cache lifetime of the last main-chain reply, read through $.fs from the tail of the session's transcript, which

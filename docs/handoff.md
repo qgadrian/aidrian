@@ -1703,11 +1703,16 @@ What `slices` counts is what the caller declared, since `aidrian plan` asks noth
 checks it, so the count is of the slices **marked** complete, never work left or an estimate of it. A slice is marked
 `complete` just before that slice's own commit, so the fraction saturates before review and merge, and the phase word
 beside it is what reports that window. The cockpit's detail panel says it in the row itself,
-`2 of 4 slices marked complete (50%)`, and the compact surfaces say it through the pairing: a measure never draws
-without the phase word. `total` counts every `### Slice <id>` section the parser finds, the
+`2 of 4 slices marked complete (50%)`.
+The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the
+guarantee there is the pairing, since a measure never draws without the phase word that reports the window.
+`total` counts every `### Slice <id>` section the parser finds, the
 `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
 none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
 would be a guess about a word no command writes.
+<!-- aidrian:decision id=plan-row-drop-marked status=unconfirmed class=product-behaviour domain=product date=2026-12-28 pr=none -->
+<!-- aidrian:decision-old id=plan-row-drop-marked text="The compact surfaces say the word too, as `2/4 marked complete`: every surface says that the fraction counts the\nslices marked complete." -->
+<!-- aidrian:decision-new id=plan-row-drop-marked text="The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the\nguarantee there is the pairing, since a measure never draws without the phase word that reports the window." -->
 
 <a id="the-plan-row"></a>**What the row shows behind the phase word.** Three of the phases force the fraction: `not started` holds only while
 every slice is `pending`, so it is always 0/N; `done` comes only from a frontmatter `complete`, which

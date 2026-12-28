@@ -480,9 +480,12 @@ const isCloses = (row) => !Object.hasOwn(row, 'closes')
   || (Array.isArray(row.closes) && row.closes.length <= MAX_CLOSES && row.closes.every((entry) => typeof entry === 'string' && CLOSES_ENTRY.test(entry)));
 // A row's `head`, the change request's head commit: absent, as a cache an older plugin wrote holds it; null, which the
 // adapter writes when the forge gives no string for it; or the commit, in the one full-commit shape the review record
-// is read by (SHA_FULL in lib/review/state.mjs), so the two are compared as the same spelling. Any other value is no
-// head, and makes the row no row: a reader that tells a stale review from a current one by this commit must never take
-// text of an unknown shape for the head, nor a null it cannot tell from a commit it could not read.
+// is read by (SHA_FULL in lib/review/state.mjs). The shape is the whole of what this gives, and not one spelling:
+// SHA_FULL folds letter case and the comparison does not (sameCommit, `===` and `startsWith`), so an uppercase head
+// beside a record's lowercase one reads as a head that moved. No forge adapter writes one — GitHub's `headRefOid` is a
+// `GitObjectID!`, always lowercase — and that reading is the safe direction, a review called stale rather than current.
+// Any other value is no head, and makes the row no row: a reader that tells a stale review from a current one by this
+// commit must never take text of an unknown shape for the head, nor a null it cannot tell from a commit it could not read.
 const isHead = (row) => !Object.hasOwn(row, 'head') || row.head === null || (typeof row.head === 'string' && SHA_FULL.test(row.head));
 
 // Whether `row` has the forge-neutral shape of a change request (docs/providers/adding-a-host.md#adding-a-forge), as a

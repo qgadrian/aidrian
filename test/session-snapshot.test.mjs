@@ -1473,6 +1473,16 @@ test('review: a missing head on either side makes headMoved null, and no head_mo
   writeFileSync(cache, JSON.stringify(stored), { mode: 0o600 });
   writeRecord(env, record({ rounds, outcome: { status: 'received', head: HEAD.slice(0, 7), at: AT } }));
   assert.deepEqual(reviewOf(env).review.headMoved, false, 'a 7-character prefix of the head is the same commit');
+  // The row's head is held to a shape and not to one spelling: `SHA_FULL` folds letter case (isHead in
+  // lib/session-prs.mjs) and `sameCommit` does not, so an uppercase spelling of the commit the record holds in
+  // lowercase reads as a head that moved, and the open count gated on that head reads as unknown. No forge adapter
+  // writes one — GitHub's `headRefOid` is a `GitObjectID!`, always lowercase — and this is the safe direction.
+  const upper = { ...stored.value.rows[0], head: HEAD.toUpperCase() };
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [upper] } }), { mode: 0o600 });
+  writeRecord(env, record({ rounds, outcome: { status: 'received', head: HEAD, at: AT } }));
+  const cased = reviewOf(env);
+  assert.deepEqual([cased.review.headMoved, cased.review.stage, cased.review.open, cased.errors], [true, 'head_moved', null, []],
+    'an uppercase spelling of the same commit is a row, and reads as a head that moved: stale rather than current');
 });
 
 test('review: a record file that cannot be read names review in errors; one that is no record of the pull request does not', { skip: WITHOUT_POSIX }, (t) => {

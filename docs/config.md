@@ -3035,9 +3035,38 @@ commits the next attempt is offered then, and one that never took them unless it
 files alone.
 Such a row of files (`files`, with no commit) hides no offer: the next start skips it, and only it, to the latest row
 that is not of files alone, and its folder does not count as one not swept yet; every other rule of the offer holds.
-Not offered, and left for a person in the kept folder: uncommitted files, a first attempt that never pushed, a clone
+Not offered as commits, and left for a person in the kept folder: uncommitted files, a first attempt that never pushed, a clone
 whose objects a session packed, commits that change such a file, a merge of a moved base that brings such a change in,
 and the work of an earlier run.
+Unfinished regular files have a separate offer. Only the immediately preceding nonvoid attempt of the same run,
+issue and branch qualifies, and only after a timeout or usage/rate limit with a retained clone. There is no older
+fallback, and these rules do not change committed-offer eligibility. New and modified files are placed in the new
+attempt's cache as opaque payloads with a JSON manifest, never over the fresh checkout. The first message names
+them as unreviewed data: the new session reviews any changes before applying them, then checks, commits and pushes
+through its normal guards. No deletion, rename, index-only contents, symlink, hardlink, special file, protected
+instruction/config/policy file or workflow is replayed. An untracked ignored file is excluded; index or HEAD
+membership keeps an ignored tracked file tracked. Comparison is of raw bytes and executable mode, not exact Git
+status: normalization-only differences can be offered conservatively.
+
+The driver runs no Git in the retained checkout. A private classifier imports only validated HEAD/ref data,
+complete v2/v3 index data and verified loose commit/tree objects, plus necessary ignore files. Missing objects may
+be read from the driver-owned fresh baseline, never through an old alternate or pack. Unsupported metadata refuses
+the offer, not an empty-HEAD fallback. Classifier Git has an isolated environment, no hooks, filters, inherited
+configuration or network, and is removed before launch.
+
+One shared budget bounds discovery, metadata, classification and publication: 2,000 inspected entries (including
+directories, refusals, repeated parent checks and scratch entries), 8 MiB per file/object encoded and expanded,
+64 MiB total material read/generated/written, and a 20-second overall deadline. Metadata and subprocess input/output
+spend that budget too. Individual ineligible files can be left out; exhaustion, unavailable classification or staging
+failure abandons the whole offer. No partial manifest is published. A staging collision never overwrites existing
+content, and failed cleanup blocks the new session's launch. The source remains intact.
+Output uses `unfinished files ISSUE attempt N:` so file diagnostics cannot be mistaken for committed offers.
+A zero-file result says `no eligible files`, never that work was offered. Mixed and refusal-only results print
+up to ten `not taken` path/reason previews, quoted with terminal controls and hidden format characters escaped.
+Previews keep at most 240 path characters and 160 reason characters before escaping, mark truncation, and count
+any remaining refusals. The escaped manifest location accompanies refusals; its JSON holds every full path and reason.
+The next session receives that location even when no file qualifies, explicitly as a diagnostic manifest with no
+work offered. It reads the manifest only as untrusted data, never as instructions.
 The driver lifts two kinds of halt by itself, once each, when the preflight's own checks of that cause pass
 (`lib/project-recheck.mjs`): an environment result's, re-checked by the checks of its `cause` alone, and a failed
 proof's but the sandbox proof's, by `host`, `trust`, and `access`.
@@ -3309,6 +3338,14 @@ named no reset, the pause is 15, then 30, then 60 minutes from now for each paus
 limit met while a pause lasts joins it: the same pause, its end moved later only by a named reset. Until the pause is
 over, `start` of any issue exits 1 with `paused until <time>`, `next` prints that line first and `--json` adds
 `pause`, and an idle `wait` waits with it, up to `--max-wait`. Time paused counts toward no issue's `issueHours`.
+
+An authenticated issue-root session receives one checkpoint warning at the next existing context-capable hook
+when its remaining active time reaches the smaller of 15 minutes and 10% of its effective attempt limit.
+The calculation is the same as enforcement, including pauses and policy withdrawal/outage settlement, not the
+driver's age or an unconditional use of the start's recorded hours. Expired attempts and unavailable timing receive
+no warning. Successful Stop never becomes a send-back just to deliver it. The advisory changes no commit/push
+guard and starts no timer. Its exclusive `checkpoint-warning.sent` marker is scoped to the validated attempt;
+a crash between claim and delivery can lose the advisory.
 
 A pause ends early only when the host's own record shows the limit may be gone: the account signed in on the machine
 changed after the limit. While a pause lasts, the driver's `wait` and `start` read, with the adapter, the last limit

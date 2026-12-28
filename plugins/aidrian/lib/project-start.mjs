@@ -39,6 +39,7 @@ import { hostName, nestedPathspecs, UNKNOWN_HOST } from './hosts/index.mjs';
 import { claimedSource, forgeToken, gitCredentialVars, keepTokenFiles, sessionToken, tokenDigest, tokenFiles, tokenRecordThere, tokenVars } from './project-token.mjs';
 import { loadConfig } from './config.mjs';
 import { keptCandidate, pinnedFolders, takeKept } from './project-kept.mjs';
+import { fileCandidate, takeKeptFiles } from './project-kept-files.mjs';
 import { ledgerKeep } from './project-tree.mjs';
 import { findProject, stateRoot } from './project.mjs';
 import { NPM_CONFIGS, SHELL_VAR_NAMES, varsProblem } from './project-registries.mjs';
@@ -463,8 +464,12 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
   const signing = signingProblem(work, env);
   if (signing) return { halt: gone(`the attempt's clone ${work} is not started: ${signing}`).problem };
   const plain = plainFolderProblem(drop) ?? plainFolderProblem(cache);
+  if (plain) return gone(plain);
+  const candidate = fileCandidate({ found, key, branch, state, folderOf: (each) => attemptFolder(state, run, key, each) });
+  const unfinished = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards });
+  if (unfinished?.problem) return gone(unfinished.problem);
   // `onForge`: the attempt goes on on the issue's branch the forge has, not one the forge lacks.
-  return plain ? gone(plain) : { folder, work, git: gitFolder, drop, cache, branch, onForge: later && listed.status === 0, head: onHead ?? tip, reviewed: passed, overlay, kept };
+  return { folder, work, git: gitFolder, drop, cache, branch, onForge: later && listed.status === 0, head: onHead ?? tip, reviewed: passed, overlay, kept, unfinished };
 }
 
 // Why the base tip's copies cannot be written safely over `overlay.files` in the clone `work`, read from the two

@@ -974,6 +974,18 @@ test('the ready hold`s calls: a node id`s pull request through GraphQL, and SIGK
   assert.deepEqual(plain.calls[0].options, { cwd: '/repo' });
 });
 
+test('gh timeout diagnostics retain structured identity and the original child failure', () => {
+  const failure = Object.assign(new Error('child stopped'), { code: 'ETIMEDOUT', signal: 'SIGKILL', stdout: 'partial' });
+  assert.throws(() => runGh(['api', 'user'], { timeoutMs: 1200, exec: () => { throw failure; } }), (error) => {
+    assert.equal(error.code, 'ETIMEDOUT');
+    assert.equal(error.cause, failure);
+    assert.match(error.message, /did not finish in 1.2 s/u);
+    return true;
+  });
+  const outage = new Error('network unavailable');
+  assert.throws(() => runGh(['api', 'user'], { exec: () => { throw outage; } }), (error) => error === outage);
+});
+
 test('the ready checks hold`s edit times: one GraphQL call, naming a host only when it is not github.com', () => {
   const { forge, args } = recorded(() => '{"data":{"repository":{"pullRequest":{"lastEditedAt":"2026-11-10T23:45:16Z","timelineItems":{"nodes":[]}}}}}');
   assert.equal(forge.changeEdits('acme/notes', 12).data.repository.pullRequest.lastEditedAt, '2026-11-10T23:45:16Z');

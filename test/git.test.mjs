@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { withGitReadOptions } from '../plugins/aidrian/lib/git.mjs';
 
 import { checkoutRoots, currentRoot, gateGit, gitConfigFiles, gitFolders, GIT_TIMEOUT_MS, isIgnored, isRefName, knownPrefix, mainRoot, memoGit, readOriginUrl, readPrefix, readRemoteUrls, REF_NAME_MAX_BYTES, repositoryCheckouts, resetGitStall, runGit, showPrefix, stubGitSpawn, underGit, WHOLE_TREE_BUFFER, withGitFacts, withoutGitFacts } from '../plugins/aidrian/lib/git.mjs';
 
@@ -32,6 +33,40 @@ test('the gate\'s git, which makes a project run\'s attempt clones, runs no repo
   assert.equal(existsSync(path.join(dir, 'hook-ran')), false);
   execFileSync('git', ['-C', dir, 'checkout', '-q', 'main'], { stdio: 'pipe' });
   assert.equal(existsSync(path.join(dir, 'hook-ran')), true, 'the hook runs for a git without the hardened settings');
+});
+
+test('advisory read scope clamps implicit Git, rejects exhausted facts and restores ordinary defaults', () => {
+  const seen = [];
+  let left = 300;
+  const supply = () => {
+    if (left <= 0) throw new Error('deadline exhausted');
+    return { timeout: left, killSignal: 'SIGKILL' };
+  };
+  stubGitSpawn((program, args, options) => {
+    seen.push({ args, timeout: options.timeout, signal: options.killSignal });
+    left -= 100;
+    return { status: 0, stdout: 'answer\n', stderr: '' };
+  });
+  try {
+    withGitReadOptions(supply, () => {
+      // process-proof: the in-process spawn stub observes a zero timeout clamped to the advisory remainder; no child starts.
+      runGit(['config', '--get', 'one'], '/', { timeout: 0, killSignal: 'SIGTERM' });
+      gateGit(['config', '--get', 'two'], '/');
+      // process-proof: the same stub observes a shorter caller limit surviving the shared deadline; no child starts.
+      runGit(['config', '--get', 'three'], '/', { timeout: 50 });
+      assert.throws(() => readPrefix('/'), /deadline/u);
+    });
+    assert.deepEqual(seen.map(({ timeout, signal }) => [timeout, signal]), [[300, 'SIGKILL'], [200, 'SIGKILL'], [50, 'SIGKILL']]);
+    assert.ok(seen.every(({ args }) => !args.includes('GIT_CONFIG_SYSTEM')));
+    assert.throws(() => withGitReadOptions(supply, () => { throw new Error('body'); }), /body/u);
+    // process-proof: the stub records ordinary options after the advisory scope unwinds; no child starts.
+    runGit(['--version'], '/');
+    assert.equal(seen.at(-1).timeout, GIT_TIMEOUT_MS);
+    assert.equal(seen.at(-1).signal, undefined);
+  } finally {
+    stubGitSpawn();
+    resetGitStall();
+  }
 });
 
 test('the main root is the same from the main checkout, a subfolder, and a worktree; the current root is not', (t) => {

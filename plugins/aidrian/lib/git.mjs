@@ -23,6 +23,26 @@ let stalled = null;
 let stopped = false;
 // Whether this process is about to end (windDownGit).
 let ending = false;
+let readOptions = null;
+
+// Synchronous advisory preparation only. Guards and ordinary commands retain their existing budgets.
+export function withGitReadOptions(supply, body) {
+  const before = readOptions;
+  readOptions = supply;
+  try {
+    return body();
+  } finally {
+    readOptions = before;
+  }
+}
+
+function scopedOptions(options) {
+  if (!readOptions) return options;
+  const left = readOptions().timeout;
+  if (!Number.isFinite(left) || Math.floor(left) <= 0) throw new Error('Git read deadline exhausted');
+  const own = options.timeout > 0 ? options.timeout : GIT_TIMEOUT_MS;
+  return { ...options, timeout: Math.min(own, Math.floor(left)), killSignal: 'SIGKILL' };
+}
 
 // Forgets a stopped call, as a new process starts: a test that runs hooks in its own process calls it before each call.
 export function resetGitStall() {
@@ -111,6 +131,7 @@ export function stubGitSpawn(fake = null) {
 }
 
 export function runGit(args, cwd, options = {}) {
+  options = scopedOptions(options);
   const held = heldBack(cwd, options);
   if (held) return held;
   const env = { ...(options.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1' };
@@ -125,7 +146,7 @@ export function runGit(args, cwd, options = {}) {
   };
   // The lookup's time comes off a limit the caller set, so both together keep it.
   const left = () => (spent && options.timeout ? { ...options, timeout: Math.max(1, Math.floor(options.timeout - spent)) } : options);
-  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, left(), env), mayLook(options) ? look : null);
+  return keptAnswer({ args, cwd, env, form }, () => startGit(args, cwd, left(), env), !readOptions && mayLook(options) ? look : null);
 }
 
 // The options of a call whose answer may be kept: none of them changes what git answers, only how long it may take and
@@ -149,6 +170,7 @@ function systemConfig(env) {
 
 // runGit's spawn, with no refusal and no kept answer.
 function startGit(args, cwd, options, env) {
+  options = scopedOptions(options);
   const result = (spawnGit ?? spawnSync)('git', hardenedArgs(args), { cwd, encoding: 'utf8', timeout: GIT_TIMEOUT_MS, ...(killSignal ? { killSignal } : {}), ...options, env });
   if (result.error?.code === 'ETIMEDOUT') stopped = true;
   if (result.error?.code === 'ETIMEDOUT' && options.timeout === undefined) stalled = { status: null, stdout: '', stderr: '', error: result.error };
@@ -186,8 +208,9 @@ export function filesHolding(text, pathspec, cwd, rev, options) {
 // The answer runGit gives without running git, or null: the stopped call's, while one stopped and `options` sets no
 // timeout, or the refusal of a call in an attempt clone git may not run in.
 function heldBack(cwd, options) {
+  scopedOptions(options);
   if (stalled && options.timeout === undefined) return stalled;
-  const refused = cloneGitProblem(cwd ?? process.cwd());
+  const refused = cloneGitProblem(cwd ?? process.cwd(), readOptions);
   return refused ? { status: null, signal: null, stdout: '', stderr: refused, error: Object.assign(new Error(refused), { code: 'EREFUSED' }) } : null;
 }
 
@@ -247,6 +270,7 @@ function readFact(args, cwd, options = {}, config = false) {
   }
   const key = [folder, ...args].join('\0');
   const known = scope.answers.get(key);
+  scopedOptions(options);
   if (known) return known;
   const result = runGit(args, cwd, options);
   const inRepository = () => readFact(ROOTS_ARGS, cwd, options).status === 0;

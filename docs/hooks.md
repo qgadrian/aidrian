@@ -1879,6 +1879,25 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   state folder must also be one the project at that main checkout names, so a ledger and a main checkout a session
   builds in its temporary folder or a state work folder link nothing; so must its git folder hold no `commondir` or
   `config.worktree` but the gate's placeholders. Any other reader, and a clone that fails a check, read every machine switch off.
+- **Attempt checkpoint advisory.** The existing root handlers for PreToolUse, PostToolUse, UserPromptSubmit,
+  SessionStart and PreCompact, and an already-refusing Stop, can append the attempt-time warning.
+  No subagent, SessionEnd or SubagentStop registration is added.
+  The original handler runs first, with its own start and guard budgets unchanged. Its stderr remains immediate;
+  up to 256 KiB of stdout is held for composition. Explicit exits are deferred only in this wrapper, then replayed
+  with their original code after capture is restored. Exceptions, overflow, malformed/conflicting output and
+  successful Stop flush the original output without advisory reads or a marker.
+  Preparation uses one monotonic cutoff, four seconds after the invocation's original start. Forge reads,
+  implicit project Git reads and the clone-config parser each receive the remaining budget and SIGKILL; no
+  optional system-config lookup runs in that scope. Unknown or exhausted timing omits the warning, even on a
+  hook whose registration allows more time. Ordinary Git callers and guard budgets are unchanged.
+  Forge timeout diagnostics preserve their structured timeout code and cause: a stopped read omits the advisory,
+  rather than becoming the promptly reported outage that enforcement's existing settlement can handle.
+  The synchronous finalizer starts no child, import, policy read, discovery, retry or lock wait. It rechecks local
+  authenticated identity, pinned roots, running ledger/latest start and paused time against the policy settled
+  for this invocation alone, then exclusively claims the marker and composes. Original decisions/fields remain;
+  exit-two stderr keeps the original reason before the labeled advisory. There is no cross-hook policy cache.
+  Unfinished-file recovery uses only the next attempt's existing cache grant, with no sandbox access expansion:
+  opaque payloads and an escaped data-only manifest, never the old checkout or classifier metadata.
 - **The write allowlist of a session no Human attends** (`lib/unattended-write.mjs`). A session its own unattended
   mark holds, read by the hook payload's session id, and every subagent of it, writes only the places below. A call that
   writes anything and names a target that climbs with `..` from a folder it names, as `<worktree>/a/out/../x`,
@@ -3741,3 +3760,33 @@ husky sets the relative `.husky/_` again on each install, so under husky the gua
 is elsewhere. This repository's `make hooks` sets its own `.githooks` by absolute path.
 A project without these lines still gets the [main-checkout](#main-checkout) Bash rule, which reads command text:
 it blocks an agent's commit in the main checkout, but not the Human's.
+
+## Recovery initialization budget
+
+The unfinished-file classifier charges 128 entries and 64 KiB before its empty-template, bare `git init`,
+without refunding that allowance to the final directory size. It covers transient files as well as persistent
+ones. This is private classifier overhead within the shared 2000-entry/64-MiB recovery budget, not another allowance.
+The subsequent source reads, snapshots, child input/output, validation reads and payload writes are charged separately.
+
+The bound follows Git's [2.30 initialization](https://github.com/git/git/blob/v2.30.0/builtin/init-db.c)
+and [2.50.1 initialization](https://github.com/git/git/blob/v2.50.1/setup.c):
+with no template, inherited config, shared mode or worktree, at most seven config setters write format,
+object format (SHA-256 only), file mode, bare mode, and the optional symlink, case and Unicode results.
+Each setter parses and maps the prior config and writes its replacement through `config.lock`, then renames it
+([config writer](https://github.com/git/git/blob/v2.50.1/config.c)).
+The config contains only those fixed keys and scalar values; it grows monotonically and stays below 1 KiB.
+For each of seven setters, two input passes, generated replacement material and the write cost at most 4 KiB,
+28 KiB in total. The generated default HEAD and its lock fit within another 4 KiB. The remaining half of the
+64 KiB envelope covers configuration rereads between initialization phases and filesystem probes.
+Empty file/symlink probes, including macOS's
+[Unicode probe](https://github.com/git/git/blob/v2.50.1/compat/precompose_utf8.c), leave the total below 64 KiB.
+The entry allowance covers the repeated lock/config inspections and creations, six generated directories,
+HEAD/ref probes and the filesystem probes; it is deliberately not the final eight persistent entries.
+The [files ref backend](https://github.com/git/git/blob/v2.50.1/refs/files-backend.c) writes HEAD through
+`HEAD.lock`; bare initialization with no log policy writes no reflog.
+
+Before any old snapshot enters the store, validation requires exactly the six directories plus regular,
+single-link `HEAD` and `config`, each at most 1 KiB. Any unexpected output refuses recovery.
+Tests exercise both accepted object formats with real system Git, check the precharged envelope and
+refusal before init with insufficient headroom. These checks complement the source-derived transient bound;
+final output inspection alone cannot measure a child's deleted or renamed files.

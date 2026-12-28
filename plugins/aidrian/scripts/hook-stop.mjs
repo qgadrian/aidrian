@@ -86,7 +86,8 @@ const MARKS = [ANNOUNCE_LEAD, REVIEW_LOOP_LEAD, MERGE_HAND_BACK_LEAD, HAND_BACK_
 const HAND_BACKS = new Set([MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD]);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
   // The result hold goes first, wherever the session's folder is.
@@ -178,6 +179,7 @@ function transcriptRead(read) {
   }
 }
 
+export const handle = withAttemptWarning('Stop', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The payload the checks read, the callback that records the obligation it names, and the obligations the session was

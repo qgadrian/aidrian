@@ -1,0 +1,300 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import fs, { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+
+import { warningOutput, withAttemptWarning } from '../plugins/aidrian/lib/hook-attempt-warning.mjs';
+import { callHook, deny, print } from '../plugins/aidrian/lib/hook-io.mjs';
+import { attemptTiming, checkpointAttempt } from '../plugins/aidrian/lib/project-run-gate.mjs';
+import { runGit, stubGitSpawn, withGitReadOptions } from '../plugins/aidrian/lib/git.mjs';
+import { boundedReads } from '../plugins/aidrian/lib/review/in-force.mjs';
+import { appendToRun, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { attemptFolder } from '../plugins/aidrian/lib/project-start.mjs';
+import { dropPending, markPending } from '../plugins/aidrian/lib/unattended-mark.mjs';
+import { hookCall } from './hook-call.mjs';
+import { runFixture, STARTED } from './project-start-fixture.mjs';
+
+test('warning composition retains original decisions and refuses conflicting output and successful Stop', () => {
+  const original = { decision: 'block', reason: 'original', extra: 7, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', additionalContext: 'prior' } };
+  const composed = warningOutput('PreToolUse', JSON.stringify(original), 0, 'warning');
+  const value = JSON.parse(composed.stdout);
+  assert.equal(value.decision, 'block');
+  assert.equal(value.reason, 'original');
+  assert.equal(value.extra, 7);
+  assert.equal(value.hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(value.hookSpecificOutput.additionalContext, 'prior\n\nwarning');
+  assert.equal(warningOutput('Stop', '', 0), null);
+  assert.equal(warningOutput('PreToolUse', 'plain text', 0), null);
+  assert.equal(warningOutput('SessionStart', '{broken', 0), null);
+  assert.equal(warningOutput('PreToolUse', '{"hookSpecificOutput":{"hookEventName":"Other"}}', 0), null);
+  assert.deepEqual(warningOutput('Stop', 'original stdout\n', 2, 'warning'), { stdout: 'original stdout\n', stderr: '\nwarning\n' });
+});
+
+test('wrapper preserves return, deny and exception output without an authenticated attempt', async () => {
+  const success = await callHook(withAttemptWarning('PreToolUse', () => { print('original'); }), {});
+  assert.deepEqual(success, { status: 0, stdout: 'original\n', stderr: '' });
+  const denial = await callHook(withAttemptWarning('PreToolUse', () => { print('original'); deny('reason'); }), {});
+  assert.deepEqual(denial, { status: 2, stdout: 'original\n', stderr: 'reason\n' });
+  const error = await callHook(withAttemptWarning('PreToolUse', () => { print('original'); throw new Error('failure'); }), {});
+  assert.deepEqual(error, success);
+});
+
+test('effective attempt timing uses the enforcement limit and start, not the driver age', () => {
+  const start = { at: '2026-01-01T00:00:00.000Z', issueHours: 24 };
+  const found = { rows: [] };
+  const beginning = Date.parse(start.at);
+  assert.equal(attemptTiming({ issueHours: 1 }, start, found, beginning + 54 * 60_000).remaining, 6 * 60_000);
+  assert.equal(attemptTiming({ issueHours: 1 }, start, found, beginning + 60 * 60_000).remaining, 0);
+  assert.equal(attemptTiming({ hoursOf: () => 2 }, start, found, beginning).limit, 2 * 60 * 60_000);
+});
+
+test('authenticated checkpoint and every fixed handler preserve verdicts, share policy time and claim only eligible warnings', async (t) => {
+  // process-proof: the driver start establishes genuine marks, ledger, configured state and an issue clone for all hook routes.
+  const fx = runFixture(t, { projectRun: { allow: true, unverifiedHosts: true, issueHours: 1 } });
+  const started = fx.cmd(['start', 'launch', 'ENG-1']);
+  assert.equal(started.exitCode, 0, started.err.join('\n'));
+  const folder = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  const cwd = path.join(folder, 'work');
+  const marker = path.join(folder, 'checkpoint-warning.sent');
+  const session = STARTED[0].session;
+  const env = fx.as(session);
+  const input = { cwd, session_id: session, tool_name: 'Read', tool_input: { file_path: 'README.md' } };
+  const start = fx.rows().findLast((row) => row.event === 'start');
+  const ledger = path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl');
+  const saved = readFileSync(ledger);
+  const at = Date.parse(start.at);
+  let now = at + 54 * 60_000;
+  let mono = 1000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(performance, 'now', () => mono);
+  const exec = childProcess.execFileSync;
+  const calls = [];
+  let policy = fx.committed;
+  let outage = null;
+  t.mock.method(childProcess, 'execFileSync', (program, args, options) => {
+    if (program !== 'gh') return exec(program, args, options);
+    calls.push({ args, options });
+    if (outage) throw outage;
+    const route = args.find((arg) => arg.startsWith('repos/'));
+    if (route?.includes('/contents/.aidrian/config.json')) return JSON.stringify({ type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(policy)).toString('base64') });
+    if (route?.includes('/contents/')) throw Object.assign(new Error('HTTP 404'), { stderr: 'HTTP 404' });
+    assert.equal(route, 'repos/acme/widgets');
+    return JSON.stringify({ default_branch: 'main' });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const prepare = (extra = {}) => checkpointAttempt(input, { env, home: fx.home, cutoff: 5000, monotonic: () => mono, clock: () => now, ...extra });
+  const ready = prepare();
+  assert.ok(ready, 'real root authenticates at the exact ten-percent threshold');
+  assert.equal(existsSync(marker), false, 'preparation never claims');
+  const count = calls.length;
+  stubGitSpawn(() => { assert.fail('finalizer started Git'); });
+  try { assert.equal(ready.current(), true); } finally { stubGitSpawn(); }
+  assert.equal(calls.length, count, 'finalizer never calls the forge');
+  appendFileSync(ledger, `${JSON.stringify({ event: 'limit', wait: 1, key: 'ENG-1', kind: 'usage', at: new Date(at + 10 * 60_000).toISOString(), until: new Date(at + 20 * 60_000).toISOString() })}\n`);
+  assert.equal(ready.current(), false, 'a newly recorded pause changes final local eligibility');
+  now += 10 * 60_000;
+  assert.ok(prepare(), 'paused time is excluded from active time');
+  writeFileSync(ledger, saved);
+  now -= 10 * 60_000;
+  now -= 1;
+  assert.equal(prepare(), null, 'before threshold');
+  now = at + 60 * 60_000;
+  assert.equal(prepare(), null, 'expiry');
+  now = at + 54 * 60_000;
+  assert.equal(checkpointAttempt({ ...input, agent_id: 'child' }, { env, home: fx.home, cutoff: 5000 }), null);
+  assert.equal(checkpointAttempt({ ...input, session_id: STARTED[1].session }, { env, home: fx.home, cutoff: 5000 }), null);
+  assert.equal(checkpointAttempt({ ...input, cwd: fx.dir }, { env, home: fx.home, cutoff: 5000 }), null);
+  for (const [state, run, key] of [[path.join(fx.root, 'wrong-state'), 'launch', 'ENG-1'], [fx.state, 'wrong-run', 'ENG-1'], [fx.state, 'launch', 'ENG-4']]) {
+    const wrong = path.join(attemptFolder(state, run, key, 1), 'work');
+    mkdirSync(wrong, { recursive: true });
+    assert.equal(checkpointAttempt({ ...input, cwd: wrong }, { env, home: fx.home, cutoff: 5000 }), null);
+  }
+  const pending = markPending(session, { cwd, root: fx.dir, known: [], env });
+  assert.ok(pending);
+  assert.equal(checkpointAttempt({ ...input, session_id: STARTED[1].session }, { env, home: fx.home, cutoff: 5000 }), null);
+  assert.equal(dropPending(pending), true);
+  policy = { ...fx.committed, projectRun: { ...fx.committed.projectRun, allow: false } };
+  assert.ok(prepare(), 'explicit withdrawal shares enforcement settlement');
+  outage = new Error('prompt outage');
+  assert.ok(prepare(), 'prompt outage retains the start limit capped by local policy');
+  outage = Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
+  assert.equal(prepare(), null, 'timeout is not an outage permission');
+  outage = null;
+  policy = 'not a policy object';
+  assert.equal(prepare(), null, 'malformed policy is not a withdrawal or a fallback permission');
+  policy = fx.committed;
+  mono = 5000;
+  const before = calls.length;
+  assert.equal(prepare(), null);
+  assert.equal(calls.length, before, 'exhaustion begins no advisory read');
+  mono = 1000;
+  const configFile = path.join(folder, 'git', 'config');
+  const boundedCalls = [];
+  assert.equal(prepare({ cutoff: 1900, forge: (options) => {
+    boundedCalls.push(options);
+    return Object.fromEntries(['repository', 'contents'].map((name) => [name, (...args) => {
+      mono += 450;
+      return fx.forge[name](...args);
+    }]));
+  } }), null, 'one cutoff spans every policy call, including an exhausted final answer');
+  assert.deepEqual(boundedCalls.map((options) => [options.timeoutMs, options.killSignal]), [[900, 'SIGKILL'], [450, 'SIGKILL']]);
+  mono = 1000;
+  stubGitSpawn(() => ({ status: null, stdout: '', stderr: 'unread', error: new Error('read failed') }));
+  try { assert.equal(prepare(), null, 'unread local policy is not fallback permission'); } finally { stubGitSpawn(); }
+  const changedHours = saved.toString().split('\n').filter(Boolean).map((line) => {
+    const row = JSON.parse(line);
+    return JSON.stringify(row.event === 'start' ? { ...row, issueHours: 24 } : row);
+  }).join('\n') + '\n';
+  writeFileSync(ledger, changedHours);
+  assert.ok(prepare(), 'current one-hour limit, not the recorded twenty-four hours, determines the threshold');
+  writeFileSync(ledger, saved);
+  const configText = readFileSync(configFile, 'utf8');
+  writeFileSync(configFile, `${configText}\n# advisory parser deadline\n`);
+  const spawn = childProcess.spawnSync;
+  const children = [];
+  t.mock.method(childProcess, 'spawnSync', (program, args, options) => {
+    children.push({ args, timeout: options.timeout, signal: options.killSignal });
+    mono += 400;
+    // process-proof: the clone's actual config parser and Git read must receive the same decreasing deadline.
+    return spawn(program, args, options);
+  });
+  syncBuiltinESMExports();
+  withGitReadOptions(boundedReads(1900, () => mono), () => {
+    // process-proof: an actual clone-config parse followed by Git must share, rather than restart, the advisory deadline.
+    runGit(['--version'], cwd);
+  });
+  assert.deepEqual(children.map(({ timeout, signal }) => [timeout, signal]), [[900, 'SIGKILL'], [500, 'SIGKILL']]);
+  writeFileSync(configFile, configText);
+  childProcess.spawnSync.mock.restore();
+  syncBuiltinESMExports();
+  mono = 1000;
+
+  const handlers = {
+    PreToolUse: ['agent-gates', 'enter-worktree', 'bash', 'write', 'mcp-github', 'tracker-pre', 'ask', 'agent-pre'],
+    PostToolUse: ['markdown-wrap', 'agent-post', 'plan-exit', 'tracker-post', 'bash-post'],
+    UserPromptSubmit: ['prompt'], SessionStart: ['session-start'], PreCompact: ['compact'], Stop: ['stop'],
+  };
+  for (const [event, scripts] of Object.entries(handlers)) {
+    for (const script of scripts) {
+      rmSync(marker, { force: true });
+      const payload = { ...input, ...(event === 'Stop' ? { stop_hook_active: false } : {}) };
+      const hook = path.join(import.meta.dirname, `../plugins/aidrian/scripts/hook-${script}.mjs`);
+      const enabled = await hookCall(hook, { input: JSON.stringify(payload), cwd, env });
+      assert.ok(`${enabled.stdout}${enabled.stderr}`.includes('Attempt checkpoint:'), `${script}: ${JSON.stringify(enabled)}`);
+      assert.ok(existsSync(marker), script);
+      const disabled = await hookCall(hook, { input: JSON.stringify(payload), cwd, env });
+      assert.equal(disabled.status, enabled.status, script);
+      assert.ok(!`${disabled.stdout}${disabled.stderr}`.includes('Attempt checkpoint:'), script);
+      if (enabled.status === 2) assert.ok(enabled.stderr.startsWith(disabled.stderr), script);
+    }
+  }
+  rmSync(marker, { force: true });
+  const successfulStop = await callHook(withAttemptWarning('Stop', () => {}), input, { cwd, env });
+  assert.deepEqual(successfulStop, { status: 0, stdout: '', stderr: '' });
+  assert.equal(existsSync(marker), false);
+  for (const badStart of [Number.NaN, Infinity, -1, 2000, -4001]) {
+    const before = calls.length;
+    const wrapped = withAttemptWarning('PreToolUse', () => deny('original'));
+    const answer = await callHook((payload) => wrapped(payload, { start: badStart }), input, { cwd, env });
+    assert.deepEqual(answer, { status: 2, stdout: '', stderr: 'original\n' });
+    assert.equal(calls.length, before);
+    assert.equal(existsSync(marker), false);
+  }
+  for (const text of ['{broken', '{"hookSpecificOutput":{"hookEventName":"Other"}}', 'x'.repeat(256 * 1024)]) {
+    const before = calls.length;
+    const answer = await callHook(withAttemptWarning('PreToolUse', () => { print(text); deny('original'); }), input, { cwd, env });
+    assert.deepEqual(answer, { status: 2, stdout: `${text}\n`, stderr: 'original\n' });
+    assert.equal(calls.length, before);
+    assert.equal(existsSync(marker), false);
+  }
+  const failed = await callHook(withAttemptWarning('PreToolUse', () => { print('original'); throw new Error('broken'); }), input, { cwd, env });
+  assert.deepEqual(failed, { status: 0, stdout: 'original\n', stderr: '' });
+  assert.equal(existsSync(marker), false);
+  mkdirSync(marker);
+  const contested = await callHook(withAttemptWarning('PreToolUse', () => deny('original')), input, { cwd, env });
+  assert.deepEqual(contested, { status: 2, stdout: '', stderr: 'original\n' });
+  rmSync(marker, { recursive: true });
+  const open = fs.openSync;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (file === marker) throw Object.assign(new Error('claim refused'), { code: 'EACCES' });
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  const unclaimed = await callHook(withAttemptWarning('PreToolUse', () => deny('original')), input, { cwd, env });
+  assert.deepEqual(unclaimed, { status: 2, stdout: '', stderr: 'original\n' });
+  assert.equal(existsSync(marker), false);
+  fs.openSync.mock.restore();
+  syncBuiltinESMExports();
+
+  // Two preparations may both qualify, but only the exclusive claim can deliver.
+  let claims = 0;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (file === marker && args[0] === 'wx') {
+      claims += 1;
+      fs.closeSync(open(marker, 'wx', 0o600));
+    }
+    return open(file, ...args);
+  });
+  syncBuiltinESMExports();
+  const lostClaim = await callHook(withAttemptWarning('PreToolUse', () => deny('original')), input, { cwd, env });
+  assert.equal(claims, 1);
+  assert.deepEqual(lostClaim, { status: 2, stdout: '', stderr: 'original\n' });
+  fs.openSync.mock.restore();
+  syncBuiltinESMExports();
+  rmSync(marker);
+
+  const ioUrl = pathToFileURL(path.join(import.meta.dirname, '../plugins/aidrian/lib/hook-io.mjs')).href;
+  const warningUrl = pathToFileURL(path.join(import.meta.dirname, '../plugins/aidrian/lib/hook-attempt-warning.mjs')).href;
+  const source = `
+    import fs from 'node:fs'; import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';
+    const write = fs.writeSync; let denied = false;
+    fs.writeSync = (fd, text, ...rest) => { if (fd === 2 && text === 'original reason\\n') denied = true; return write(fd, text, ...rest); };
+    const exec = cp.execFileSync;
+    cp.execFileSync = (program, args, options) => {
+      if (program !== 'gh') return exec(program, args, options);
+      if (!denied) process.exit(90);
+      if (options.killSignal !== 'SIGKILL' || options.timeout > 3000) process.exit(91);
+      throw new Error('prompt outage');
+    };
+    syncBuiltinESMExports(); Date.now = () => ${now}; performance.now = () => 1000;
+    const {runHook, deny, print} = await import(${JSON.stringify(ioUrl)});
+    const {withAttemptWarning} = await import(${JSON.stringify(warningUrl)});
+    await runHook(withAttemptWarning('PreToolUse', () => { print(''); deny('original reason'); process.exit(92); }));
+  `;
+  // process-proof: an authenticated production denial writes its reason before policy reads, then exits two without resuming its body.
+  const actual = childProcess.spawnSync(process.execPath, ['--input-type=module', '-e', source], { cwd, env, encoding: 'utf8', input: JSON.stringify(input) });
+  assert.equal(actual.status, 2, actual.stderr);
+  assert.equal(actual.stdout, '\n');
+  assert.ok(actual.stderr.startsWith('original reason\n'));
+  assert.match(actual.stderr, /Attempt checkpoint:/u);
+  assert.ok(existsSync(marker));
+  rmSync(marker);
+  assert.ok(calls.every(({ options }) => options.timeout > 0 && options.timeout <= 4000 && options.killSignal === 'SIGKILL'));
+  const prepared = prepare();
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ ...start, attempt: 2, at: new Date(now).toISOString() }] }));
+  assert.equal(prepared.current(), false, 'a newer start cannot inherit prepared policy');
+  writeFileSync(ledger, saved);
+});
+
+test('authenticated long attempts warn only at the fifteen-minute cap', (t) => {
+  // process-proof: the cap must use a real authenticated attempt with a committed long-limit policy, not a timing stub.
+  const fx = runFixture(t, { projectRun: { allow: true, unverifiedHosts: true, issueHours: 24 } });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const start = fx.rows().findLast((row) => row.event === 'start');
+  const input = { cwd: start.cwd, session_id: start.child };
+  const at = Date.parse(start.at);
+  let now = at + 24 * 60 * 60_000 - 15 * 60_000 - 1;
+  t.mock.method(performance, 'now', () => 1000);
+  const options = { env: fx.as(start.child), home: fx.home, forge: () => fx.forge, cutoff: 5000, clock: () => now };
+  assert.equal(checkpointAttempt(input, { ...options, home: fx.home }), null);
+  now += 1;
+  const ready = checkpointAttempt(input, { ...options, home: fx.home });
+  assert.ok(ready);
+  now = at + 24 * 60 * 60_000;
+  assert.equal(ready.current(), false);
+});

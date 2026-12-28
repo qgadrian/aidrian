@@ -60,14 +60,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { MACHINE_FILE, nextMachineSeq, RECORDED_SWITCHES } from './attempt-clone.mjs';
-import { baseBranchTip, machineSwitch } from './config.mjs';
+import { attemptOf, MACHINE_FILE, nextMachineSeq, RECORDED_SWITCHES, systemReal } from './attempt-clone.mjs';
+import { baseBranchTip, loadConfig, machineSwitch } from './config.mjs';
 import { DEFAULTS } from './config-defaults.mjs';
+import { withinDeadline } from './deadline.mjs';
 import { maskSecrets } from './clean-text.mjs';
 import { writeJson } from './confine-guard.mjs';
 import { pauseSync, resolvedPath } from './fs.mjs';
 import { changeNotFound, forgeDomains, forgeFor, forgeTokenVars } from './forges/index.mjs';
-import { gateGit, knownPrefix } from './git.mjs';
+import { gateGit, knownPrefix, withGitReadOptions } from './git.mjs';
+import { boundedReads } from './review/in-force.mjs';
+import { budgetedForge } from './review/waiver.mjs';
 import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectAt, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
@@ -90,7 +93,8 @@ import { ingestFeedback } from './project-feedback.mjs';
 import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from './project-decision-store.mjs';
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
-import { keptLines, keptPrompt } from './project-kept.mjs';
+import { keptLines, keptPrompt, pinnedFolders } from './project-kept.mjs';
+import { fileOfferLines, fileOfferPrompt } from './project-kept-files.mjs';
 import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, isStartRow, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, missingProjectStart, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
@@ -208,18 +212,19 @@ export function guardedFeedback(state, { env }) {
 // { problem }: with `transient` when the forge could not answer now, and with issueHours when it answered and
 // withdrew projectRun.allow. A forge read that fails refuses. With `tip`, the local half is read at that commit, the
 // base the start pinned, and never at the base ref, which may move after the pin.
-export function teamPolicy(project, repository, forge, { tip = null } = {}) {
+export function teamPolicy(project, repository, forge, { tip = null, requireReadable = false } = {}) {
   const local = baseBranchConfig(project, 'projectRun', undefined, tip);
-  if (local.why) return { problem: local.why };
+  if (local.why) return { problem: local.why, unread: true };
   if (local.config.projectRun.allow !== true) return { problem: 'the base branch\'s config.json does not set projectRun.allow to true, and a working copy cannot turn project runs on' };
   const prefix = knownPrefix(project.root);
-  if (prefix === null) return { problem: 'git cannot say where the project folder is in the repository, so the forge\'s config cannot be read' };
+  if (prefix === null) return { problem: 'git cannot say where the project folder is in the repository, so the forge\'s config cannot be read', unread: true };
   let policies;
   try {
     policies = branchPolicies(forge, { repo: `${repository.owner}/${repository.name}`, host: repository.host, base: null }, prefix);
   } catch (error) {
     return { problem: `the forge's copy of the default branch's config.json cannot be read (${String(error.message).split('\n')[0]}), so project runs stay off for now`, transient: true };
   }
+  if (requireReadable && (policies.unread || policies.policyErrors?.length)) throw new Error('checkpoint policy could not be read');
   const pick = (key) => Math.min(local.config.projectRun[key], policies.policy.projectRun[key], CEILINGS[key]);
   // A refusal the forge answers still carries the hours both reads hold, which wait's settlePolicy never exceeds.
   if (policies.policy.projectRun?.allow !== true) return { problem: `the default branch ${policies.main} on the forge does not set projectRun.allow to true`, issueHours: pick('issueHours') };
@@ -425,13 +430,14 @@ function machineProblem(project, policy) {
 // or a resumed one, runs stop-action's catch-up first, which names the one way it merges a base that moved (catchUpLine).
 // An attempt an ended attempt's kept commits are offered to (`kept`, project-kept.mjs) is told how to take them, as
 // unreviewed data, before the catch-up.
-export function projectPrompt({ run, key, attempt, branch, clone, skill = SKILL, note = null, afterLimit = false, issueFile = null, decisionFile = null, baseCopies = null, indexEdits = false, confine = false, resumed = null, includePolicyFiles = false, kept = null }) {
+export function projectPrompt({ run, key, attempt, branch, clone, skill = SKILL, note = null, afterLimit = false, issueFile = null, decisionFile = null, baseCopies = null, indexEdits = false, confine = false, resumed = null, includePolicyFiles = false, kept = null, unfinished = null }) {
   return [
     `Project run ${run}, issue ${key}, attempt ${attempt}: this session works one issue of a project run, started in the background by the run's driver session, with no Human attending.`,
     ...(confine ? [`Before anything else, as this session's first tool call, run exactly \`aidrian project confine ${run} ${key}\` with the Bash tool, alone: it proves this session's sandbox holds, and every other call is refused until the start has confirmed it, a few seconds after it passes.`] : []),
     ...(resumed?.head && attempt === 1 ? [`An earlier run of this project, ${resumed.run}, started this issue and parked it: the branch ${branch} on the forge holds the work it pushed, and an open pull request from that branch is this issue's own; go on from there, and open no second one.`] : []),
     ...(afterLimit ? [`Attempt ${attempt - 1} stopped when the host met a usage or rate limit: the branch ${branch} on the forge holds the work it pushed, and a pull request from that branch is this issue's own; go on from there.`] : []),
     ...keptPrompt(kept),
+    ...fileOfferPrompt(unfinished),
     ...(attempt > 1 || resumed?.head ? [catchUpLine(run, key)] : []),
     `Read the autopilot skill at ${skill} and follow it on the task ${key}, in the attempt's clone ${clone} on the branch ${branch}, which this session starts in.`,
     `Merge only through the pr-auto-merge skill, when \`aidrian pr auto-merge <number> --check\` exits 0. Push only with a full refspec, in a call of its own once the commit is made: \`git push origin HEAD:refs/heads/${branch}\`.`,
@@ -1033,7 +1039,7 @@ function confinedRoom({ project, state, run, key, branch, resumed, recorded, rev
   return { folder: clone.folder, cwd: clone.work, git: clone.git, grants: [clone.git, clone.drop, clone.cache, ...folders.folders], feedbackFolders: feedback.folders, drop: clone.drop, cache: clone.cache, vars, main: resolvedPath(main) ?? main, mainGit, issueFile: issueFile?.file ?? null, decision, pushUrl: url || null, claim, branch: clone.branch,
     head: clone.head, overlay: clone.overlay?.sha ?? null, baseCopies: baseCopies?.file ?? null, indexFiles, policyFiles, startLoaded,
     // The earlier run's work goes on only on its branch as the forge has it: a branch deleted since starts afresh.
-    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept };
+    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept, unfinished: clone.unfinished };
 }
 
 // The file in an attempt's folder that names the host files its clone holds the base branch's copies of.
@@ -1127,7 +1133,7 @@ function decisionLines(decision) {
 function launchStart(context, place) {
   const { run, key, env, home, session, store, cap, spawn, wait, state, held, noted } = context;
   // `policy`: the one the start read once the base was pinned (startPlace), which the launch takes every value from.
-  const { feedbackFolders, folder, attempt, branch, cwd, git, grants, drop, cache, vars, log, main, mainGit, afterLimit, issueFile, decision, pushUrl, claim, head, overlay, baseCopies, indexFiles, policyFiles, startLoaded, resumed, policy, kept } = place;
+  const { feedbackFolders, folder, attempt, branch, cwd, git, grants, drop, cache, vars, log, main, mainGit, afterLimit, issueFile, decision, pushUrl, claim, head, overlay, baseCopies, indexFiles, policyFiles, startLoaded, resumed, policy, kept, unfinished } = place;
   const localBinding = policy.localBinding === true;
   // `machine`: this machine's switches the issue's session reads, as the main checkout reads them now (mainMachine), which
   // a confined session, denied that checkout, reads in their place (attempt-clone.mjs confinedMachine): auto-merge, the
@@ -1187,7 +1193,7 @@ function launchStart(context, place) {
     return filed ? true : { problem: 'the start could not file the passed proof in the session\'s mark' };
   } : undefined;
   const name = sessionName(run, key, attempt);
-  const prompt = projectPrompt({ run, key, attempt, branch, clone: cwd, afterLimit, issueFile, decisionFile: decision?.file ?? null, baseCopies, indexEdits: indexFiles?.length > 0, resumed, includePolicyFiles: policy.includePolicyFiles === true, kept, confine: proving, note: safely(() => cap.sessionNote?.({ work: cwd, branch })) });
+  const prompt = projectPrompt({ run, key, attempt, branch, clone: cwd, afterLimit, issueFile, decisionFile: decision?.file ?? null, baseCopies, indexEdits: indexFiles?.length > 0, resumed, includePolicyFiles: policy.includePolicyFiles === true, kept, unfinished, confine: proving, note: safely(() => cap.sessionNote?.({ work: cwd, branch })) });
   // The hours the team confirmed for this start, which a wait the forge cannot answer holds the session to (settlePolicy).
   // `head`: the commit the branch was at, which the next attempt's branch must hold (recordedHead). `overlay`: the branch
   // head the attempt started from on the base branch's copies of its host files, with the policy files the pinned base
@@ -1256,7 +1262,7 @@ function launchStart(context, place) {
     return noted(ahead.retry ? retryAnswer('start', ahead.why, place.orphans) : { exitCode: 1, out: place.orphans, err: [`aidrian project start: ${ahead.why}`] });
   }
   const lines = noted(startLines({ result, state, run, key, attempt, session, base, proof, proofKind: sandboxFailed ? 'sandbox' : 'proof', cap, orphans: place.orphans, now: context.now }));
-  return lines.exitCode === 0 ? { ...lines, out: [...lines.out, ...decisionLines(decision), ...keptLines(key, kept)] } : lines;
+  return lines.exitCode === 0 ? { ...lines, out: [...lines.out, ...decisionLines(decision), ...keptLines(key, kept), ...fileOfferLines(key, unfinished)] } : lines;
 }
 
 // Writes the start of `base` ahead, before the host starts anything: a start row with `outcome: 'uncertain'` and
@@ -1543,9 +1549,11 @@ export function mergeRelease(held, { lines, unread }) {
 //     of the hours its start row recorded as the team confirmed them, the CEILINGS value, and the base branch's own, or
 //     the default for a start row that recorded none, so one failed read stops no session the team gave longer.
 // Nothing here lets a session start: start reads teamPolicy itself.
-function settlePolicy(project, team) {
+function settlePolicy(project, team, { requireReadable = false } = {}) {
   if (!team.problem) return { policy: team, note: [] };
-  const read = safely(() => baseBranchConfig(project, 'projectRun').config?.projectRun?.issueHours);
+  const local = safely(() => baseBranchConfig(project, 'projectRun'));
+  const read = local?.config?.projectRun?.issueHours;
+  if (requireReadable && (team.unread || local?.why || !Number.isFinite(read) || read <= 0)) throw new Error('attempt timing policy unavailable');
   const lowest = (...hours) => Math.min(...hours.filter((each) => Number.isFinite(each) && each > 0));
   if (team.transient) {
     const cap = lowest(CEILINGS.issueHours, read);
@@ -1559,6 +1567,95 @@ function settlePolicy(project, team) {
 
 // The hours `policy` (settlePolicy) holds the session of the start row `start` to.
 const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
+
+// Shared by enforcement and the advisory: paused time never spends an attempt's effective limit.
+export function attemptTiming(policy, start, found, now) {
+  const limit = hoursOf(policy, start) * HOUR;
+  const active = now - timeOf(start) - pausedTime(found, timeOf(start), now);
+  return { limit, remaining: limit - active, overdue: active > limit };
+}
+
+// Root identity comes from the driver-owned mark, configured state and latest start, never the hook's cwd alone.
+// The current policy uses exactly wait's refusal/outage semantics; a read failure delivers no advisory.
+export function checkpointAttempt(input, { env = process.env, home, forge = null, clock = Date.now, cutoff, monotonic = () => performance.now() } = {}) {
+  const time = () => {
+    if (!Number.isFinite(cutoff) || !Number.isFinite(monotonic()) || Math.floor(cutoff - monotonic()) <= 0) throw new Error('checkpoint deadline exhausted');
+  };
+  try {
+    time();
+    return withinDeadline(cutoff, () => withGitReadOptions(boundedReads(cutoff, monotonic), () =>
+      prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, time })));
+  } catch {
+    return null;
+  }
+}
+
+function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, time }) {
+  try {
+    if (input.agent_id || typeof input.session_id !== 'string' || !SESSION_ID.test(input.session_id)) return null;
+    const mark = readUnattendedMark(input.session_id, { env, home, cwd: input.cwd });
+    if (!mark?.root || !mark.issue || !mark.project || mark.pending) return null;
+    const project = projectAt(mark.root);
+    if (!project) return null;
+    const { config, errors } = loadConfig(project);
+    if (errors?.length) return null;
+    const place = runPlace(project, config, { env, home });
+    if (place.problem) return null;
+    const at = attemptOf(input.cwd);
+    if (!at || at.state !== systemReal(place.state) || at.run !== mark.project || at.key !== mark.issue) return null;
+    const pins = pinnedFolders();
+    const chain = [];
+    for (let dir = at.folder; ; dir = path.dirname(dir)) {
+      chain.push(dir);
+      if (dir === at.state) break;
+    }
+    if (!pins.pin(chain)) return null;
+    const read = () => {
+      time();
+      if (!pins.whole()) return null;
+      const currentMark = readUnattendedMark(input.session_id, { env, home, cwd: input.cwd });
+      if (JSON.stringify(currentMark) !== JSON.stringify(mark)) return null;
+      const found = readRun(place.state, mark.project);
+      if (found.problem || found.states.get(mark.issue)?.state !== 'running' || systemReal(found.init.main) !== systemReal(mark.root)) return null;
+      const start = latestStart(found, mark.issue);
+      if (!start || start.attempt !== at.attempt || start.child !== input.session_id || systemReal(start.cwd) !== at.work) return null;
+      return { found, start };
+    };
+    const held = read();
+    if (!held) return null;
+    const marker = path.join(at.folder, 'checkpoint-warning.sent');
+    if (existsSync(marker)) return null;
+    let timedOut = false;
+    const bounded = budgetedForge((options) => {
+      const source = forge ? forge(options) : forgeFor(project.root, options);
+      return Object.fromEntries(['repository', 'contents'].map((name) => [name, (...args) => {
+        const began = monotonic();
+        try {
+          return source[name](...args);
+        } catch (error) {
+          if (error?.code === 'ETIMEDOUT' || error?.cause?.code === 'ETIMEDOUT') timedOut = true;
+          throw error;
+        } finally {
+          if (monotonic() - began >= options.timeoutMs) timedOut = true;
+        }
+      }]));
+    }, cutoff, monotonic);
+    const { policy } = settlePolicy(project, teamPolicy(project, held.found.init.repository, bounded, { requireReadable: true }), { requireReadable: true });
+    time();
+    if (timedOut) return null;
+    const identity = JSON.stringify([held.found.init, held.start]);
+    const current = () => {
+      const next = read();
+      if (!next || JSON.stringify([next.found.init, next.start]) !== identity) return false;
+      const { limit, remaining } = attemptTiming(policy, next.start, next.found, clock());
+      time();
+      return Number.isFinite(limit) && limit > 0 && remaining > 0 && remaining <= Math.min(15 * 60 * 1000, limit / 10);
+    };
+    return current() ? { folder: at.folder, current } : null;
+  } catch {
+    return null;
+  }
+}
 
 // One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
 // results, ended sessions, a pause that lifts, then
@@ -1596,7 +1693,7 @@ function endedLines({ state, run, store, cap, env, home, spawn, policy, now }) {
     const dropped = typeof start.drop === 'string' && existsSync(path.join(start.drop, DROP_FILE));
     // Time the run spent paused on a limit counts toward no issue's hours.
     const hours = hoursOf(policy, start);
-    const overdue = now - timeOf(start) - pausedTime(found, timeOf(start), now) > hours * HOUR;
+    const { overdue } = attemptTiming(policy, start, found, now);
     if (dropped && !overdue) continue;
     const limited = dropped ? null : limitLine({ state, run, store, cap, env, home, spawn, key, start, found, now });
     if (limited?.line) lines.push(limited.line);

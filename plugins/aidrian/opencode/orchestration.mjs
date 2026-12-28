@@ -76,6 +76,12 @@ export function emptyRoles(agents, catalog) {
     !agent.disabled && !agent.builtin && emptyPrompt(agent)).map(agent => agent.id);
 }
 
+// The name a rendered rule gives a permission action: the action itself where it is one this plugin can name, and
+// `other` for every action it cannot, such as an MCP tool's `<server>_<tool>`, which a reader of a rendered rule must
+// weigh by its own name rather than take as read. Exported so a caller that can say which action a source itself
+// granted, such as the checkout comparison, need not repeat this list to find the ones it cannot name.
+export const permissionAction = (action) => (/^(?:\*|read|edit|write|shell|subagent|glob|grep|webfetch|websearch|external_directory|skill|question|bash)$/u.test(action) ? action : 'other');
+
 // Hash the entire server-side Agent.Info, including request options and ordered rules.
 // Resource patterns can contain private paths or command arguments.
 export function nativeRoles(agents, catalog) {
@@ -90,8 +96,7 @@ export function nativeRoles(agents, catalog) {
         (model.variant !== undefined && !/^[\w-]{1,48}$/u.test(model.variant)))) continue;
     const rules = [];
     for (const { action, resource, effect } of permissions) {
-      const tool = /^(?:\*|read|edit|write|shell|subagent|glob|grep|webfetch|websearch|external_directory|skill|question|bash)$/u.test(action) ? action : 'other';
-      rules.push(`${effect} ${tool}${resource === '*' ? '' : ' (scoped)'}`);
+      rules.push(`${effect} ${permissionAction(action)}${resource === '*' ? '' : ' (scoped)'}`);
     }
     roles.push({ id, ...inspectedModel(model), permissions: rules.join(' → ') || 'host defaults',
       fingerprint: digest(agent) });

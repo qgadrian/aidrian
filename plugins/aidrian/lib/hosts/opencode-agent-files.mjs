@@ -18,6 +18,7 @@
 
 import { projectSpecialistId, reservedSpecialist } from '../../opencode/orchestration.mjs';
 import { quoteName } from '../fs.mjs';
+import { mcpToolName, standardToolName } from './opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from './opencode.mjs';
 
 // A name or path a project's own file gave, plain: a frontmatter key, a tool, a file stem, or a path below the project
@@ -64,18 +65,306 @@ export const ACTIONS = new Map([
   ['Edit', 'edit'], ['Write', 'edit'], ['Bash', 'shell'], ['Agent', 'subagent'],
 ]);
 
+// The standard prefix of an MCP tool's name ([the standard format](../../../../docs/working-agreement.md)).
+const MCP = 'mcp__';
+
+// Every permission action one of OpenCode's own tools asks for, so a server's tool whose OpenCode action name would be
+// one of them is refused rather than carried. Only an action holding `_` can collide with `<server>_<tool>` at all, and
+// several do: `external_directory`, which takes a role outside the workspace, `artifact_publish`, `doom_loop`, the
+// media tools, and every resource tool of OpenCode's own namespaces. Read on 2026-12-27 from the installed OpenCode
+// 2.6.7 binary -- each built-in tool's own `permission` key, the action set its permission renderer switches on, and
+// the set `nativeRoles` reads (plugins/aidrian/opencode/orchestration.mjs).
+//
+// **Actions, not tools.** A host's tools cannot be enumerated and kept current; its permission **actions** can, because
+// the action is what the permission system matches on and every one of them is a literal in the binary.
+//
+// **Provenance, once.** Every entry was read on 2026-12-28 from the installed OpenCode 2.6.7 binary, from four places in
+// it: each built-in tool's own `permission` key; the actions its asserts and `{action, resource, effect}` rule literals
+// carry; the set its permission renderer switches on; and the tool-name-to-action normalizer `Sn`, whose branches fold
+// `write`, `patch` and `apply_patch` into `edit`, `task` into `subagent` and `bash` into `shell`, and whose last branch
+// `WRe` maps `experimental_image_generate` to `generate_image` and `experimental_video_generate` to `generate_video` --
+// which is what makes those two actions and not tool names, there being no `image` or `video` assert literal. The
+// namespaced resource tools assert under their own effective names, which is why `opencode_list_mcp_resources` and its
+// three neighbours are here. No claim in this block rests on a different read or a different date.
+//
+// An **exact** match on the derived action is all this needs, and all it may do. The action is the whole of what a rule
+// says, so every split that reaches one of these names reaches it as the same string: `mcp__opencode__list_mcp_events`
+// and `mcp__opencode_list__mcp_events` both derive `opencode_list_mcp_events`, and one comparison catches both. A rule
+// that refused by **prefix** instead -- every action starting with a namespace of OpenCode's own -- refused
+// `browser_tools_render_report`, a real MCP identity with no built-in of that name, and took the whole role with it.
+//
+// Only a name holding `_` can collide at all, since a derived action always carries one; the single words are here so a
+// reader sees the set whole, and some of them -- `write`, `patch`, `bash` -- are the pre-normalization spellings named
+// above rather than actions in their own right. They are inert either way.
+//
+// **The gap, which no test closes.** Nothing here holds this list against the host: the probe reads a rule back, not
+// the host's action set, and a built-in added in a later release with an underscore in its action is carried until
+// someone reads the binary again. Both guides say so too, so a reader meets it outside this file.
+export const HOST_ACTIONS = Object.freeze(['read', 'edit', 'write', 'patch', 'glob', 'grep', 'shell', 'subagent',
+  'skill', 'question', 'webfetch', 'websearch', 'todowrite', 'browser', 'bash', 'codemode', 'image', 'video', 'list',
+  'lsp', 'execute', 'fetch', 'external_directory', 'artifact_publish', 'doom_loop', 'machine_forward',
+  'opencode_list_mcp_events', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource', 'opencode_watch_mcp_event',
+  'generate_image', 'generate_video']);
+
+// Whether the action a rule would carry is one of OpenCode's own, with the reason: checked where a rule is **emitted**,
+// never while a list is parsed. A source that **excludes** `mcp__generate__image` is stating the safe intent, and
+// refusing its whole role for naming the tool it does not want is the opposite of what it asked for -- so the identity
+// is parsed for the collision checks either way (mcpAction), and only a grant that would emit an `ask` is held here.
+const reservedAction = (action) => (HOST_ACTIONS.includes(action)
+  ? `OpenCode would read its rule as the action "${action}", which is one of OpenCode's own`
+  : null);
+
+// The OpenCode permission rule a standard MCP tool name becomes: { action, server }, or null for a name that is no MCP
+// tool's. A name this mapping cannot carry over exactly throws, naming the rule and what is wrong with it, rather than
+// narrowing it to one tool or widening it to a server.
+//
+// What the host checks, read on 2026-12-27 from the installed OpenCode 2.6.7 binary and not from a live dispatch: an
+// MCP tool's own `execute` asks its permission as `{ action: "<namespace>_<name>", resources: ["*"] }`, where the
+// namespace is the server's name and each character outside `[A-Za-z0-9_-]` is `_` (its tool registry's effective name,
+// which `mcpToolName` already carries for the hooks), and a rule matches when its `action` glob matches that action and
+// its `resource` glob matches the resource, the last matching rule winning. So the action position carries the tool and
+// the resource stays `*`, and the rule's name is the host's own `<server>_<tool>`, never the standard `mcp__` spelling:
+// a rule written as `mcp__<server>__<tool>` matches no call the host ever makes, which would leave the role denied by
+// the `*`/`*` rule while reading as a grant. The `mcp__` rule grammar the same binary validates, with its parenthesis
+// and allow-glob refusals, belongs to the Claude Code harness it bundles (`pathToClaudeCodeExecutable`,
+// `allowedTools: ["mcp__opencode__*"]`), which reads Claude Code's own string rules and not this `{action, resource,
+// effect}` ruleset; both are refused here anyway, since neither spelling may widen a rule beyond the one tool a source
+// named.
+// A rule this mapping will not write, with the reason: its own class, so a caller that generalizes every other failure
+// can still say this one (scripts/opencode-specialist-comparison.mjs). Every message it carries is built here from
+// `shownValue`, so it is safe to print wherever this feature's own output is.
+export class RuleRefusal extends Error {}
+
+// A tool name as a refusal may print it: the name up to the first character the host could not have in one, with
+// `(...)` for everything after it. A refusal has to name the rule it refuses, and a refused rule is exactly where a
+// name can hold anything -- `mcp__files__read(/private/customer/*)` carries a path, and `aidrian agents`, the exporter
+// and the comparison all print such a line. The scope is what the rest of this feature redacts, so it is redacted here,
+// at the one place every one of those outputs reads from, rather than at each of them. A host-visible name, whose
+// server and tool are `[A-Za-z0-9_-]`, passes through unchanged, and so does a glob, which carries no value.
+// It is also **bounded**. A name made only of characters the host could have in one passes the redaction untouched, so
+// a 64 KiB run of `a` -- a malformed rule inside the source cap -- was printed back whole, onto one line of `aidrian
+// agents`, `aidrian check`, the exporter and the comparison. No host-visible name comes near this bound; a name that
+// does is a name no rule could have carried anyway.
+const RULE_SHOWN = 120;
+export const shownRule = (tool) => {
+  const text = String(tool);
+  const at = text.search(/[^A-Za-z0-9_*?-]/u);
+  const kept = at === -1 ? text : text.slice(0, at);
+  const cut = at !== -1 || kept.length > RULE_SHOWN;
+  return shownValue(`${kept.slice(0, RULE_SHOWN)}${cut ? '(...)' : ''}`);
+};
+
+// Where a standard MCP name splits: at the **first** `__` after the prefix, found once with `indexOf` rather than by a
+// regex that retries each delimiter. One function, so a grant and an exclusion cannot split differently -- two regexes
+// that merely look alike are two places to drift, which is how they drifted once -- and linear, which a non-greedy
+// group with a trailing anchor is not: on a malformed rule the engine rescans to the end at every candidate delimiter,
+// and a 60 KiB name inside the source cap cost seconds that way.
+// Returns { server, name }, each possibly empty, or null for a name that is no MCP name at all. Emptiness is the
+// caller's to judge: a rule needs both parts, an exclusion's prefix may be empty.
+const mcpParts = (tool) => {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  const body = tool.slice(MCP.length);
+  const at = body.indexOf('__');
+  return at === -1 ? null : { server: body.slice(0, at), name: body.slice(at + 2) };
+};
+
+export function mcpAction(tool) {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
+  if (tool.includes('(') || tool.includes(')')) refuse('an MCP rule carries no pattern in parentheses; name the tool as mcp__<server>__<tool>');
+  if (tool.includes('*') || tool.includes('?')) refuse('an MCP rule names one tool; a glob would carry every tool its server offers, now and later');
+  const parts = mcpParts(tool);
+  if (!parts || parts.server === '' || parts.name === '') refuse('an MCP rule names a server and a tool; write mcp__<server>__<tool>');
+  const { server, name } = parts;
+  const action = mcpToolName(tool);
+  // The name must come back as the one the source wrote: a server of one of OpenCode's own namespaces, a server whose
+  // name holds `__` or ends in `_`, and a tool whose name the registry would respell all give an action that another
+  // server's tool could claim too, and a rule that cannot be told apart is a rule this mapping will not write.
+  if (standardToolName(action, { name, namespace: server }) !== tool) {
+    refuse('OpenCode gives its tools no name this rule could be told apart by; its server shares a namespace of OpenCode\'s own tools, holds `__`, or ends in `_`, or its tool name would be respelled');
+  }
+  // Whether the action is one of OpenCode's own is **not** asked here: this reads a name, and a name appears in
+  // `disallowedTools` as readily as in `tools`. `permissionsFor` asks it of each grant it is about to emit a rule for
+  // (reservedAction), so an exclusion keeps its identity for the collision checks and refuses nothing.
+  // `server` and `name` are the identity the host registers the tool under, kept apart: the action is what joining them
+  // loses, so nothing downstream may rebuild one from the other (ambiguousAction). `tool` is only ever printed.
+  return { action, server, name, tool };
+}
+
+// One MCP tool's identity, as the host keeps it: the server and the tool's own name, joined by a character neither can
+// hold, since each is `[A-Za-z0-9_-]` by the time a rule is written. Comparing identities this way is the whole point:
+// `_read` on `team` and `read` on `team_` are two tools, and every string built by joining them with `_` is the same
+// string for both.
+const identity = ({ server, name }) => `${server}\u0000${name}`;
+
+// What an entry of `disallowedTools` means, which is not what the same text means in `tools`: nothing is carried from
+// an exclusion, so the refusals that exist to keep a rule from widening have nothing to act on there.
+//   - a plain name is that one tool's identity, as in `tools` (mcpAction);
+//   - a glob in the **tool** position -- `mcp__supabase__*`, `mcp__supabase__execute_*` -- is a project locking a role
+//     out of a server or a family of its tools, the safest declaration there is, and the one this reader refused. It
+//     now bars every tool of that server whose own name starts with the literal part, which is the pattern's own
+//     meaning and narrows nothing further: a grant it covers is dropped, and a grant whose flattened action reaches
+//     into the barred space is refused by the collision check, as an exact exclusion's is.
+//   - a glob in the **server** position, a `?`, or a pattern in parentheses still throws, with a reason true of an
+//     exclusion: which tools it bars cannot be named, so no grant can be checked against it.
+// Returns { kind: 'exact', ...identity } or { kind: 'pattern', server, prefix }, or null for no MCP name at all.
+export function mcpExclusion(tool) {
+  if (typeof tool !== 'string' || !tool.startsWith(MCP)) return null;
+  if (!/[*?()]/u.test(tool)) {
+    const parsed = mcpAction(tool);
+    return parsed && { kind: 'exact', ...parsed };
+  }
+  const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
+  if (tool.includes('(') || tool.includes(')')) refuse('an MCP exclusion carries no pattern in parentheses; this reader cannot say which tools it bars, so it can check no grant against it');
+  // The **same** split as a name in `tools`, through the same function (mcpParts): the server ends at the first `__`,
+  // so `mcp__team___read*` bars `_read` on `team` exactly as `mcp__team___read` grants it. The prefix may be empty
+  // (`mcp__team__*`) and may itself hold `__`, since a tool's own name may. Each part is validated after the split
+  // rather than inside it: a pattern built into the match is what made this quadratic on a malformed rule, and a
+  // refused exclusion retires the role, so the cost of rejecting one is a cost a project pays.
+  const parts = mcpParts(tool);
+  const prefix = parts?.name.endsWith('*') ? parts.name.slice(0, -1) : null;
+  if (!parts || prefix === null || parts.server === '') {
+    refuse('an MCP exclusion bars a server\'s tools as mcp__<server>__<prefix>*; with a glob or a `?` anywhere else, this reader cannot say which tools it bars, so it can check no grant against it');
+  }
+  const { server } = parts;
+  if (!/^[A-Za-z0-9_-]+$/u.test(server) || !/^[A-Za-z0-9_-]*$/u.test(prefix)) {
+    refuse('an MCP exclusion names a server and a tool prefix in the characters OpenCode keeps, [A-Za-z0-9_-]; anything else bars a set this reader cannot say');
+  }
+  // The server must be a server this mapping could name, by the same identity rule a grant is held to: an exclusion
+  // whose server cannot be told from another's bars an unknown set.
+  if (standardToolName(`${server}_x`, { name: 'x', namespace: server }) !== `${MCP}${server}__x`) {
+    refuse('OpenCode gives this server no namespace this exclusion could be told apart by, so which tools it bars is unknown');
+  }
+  return { kind: 'pattern', server, prefix, tool };
+}
+
+// Whether an exclusion pattern bars this tool, by the pattern's own meaning: the same server, and a tool name starting
+// with the literal part before the `*`. Compared as an identity, never as a flattened name.
+const barsTool = ({ server, prefix }, mcp) => mcp.server === server && mcp.name.startsWith(prefix);
+
+// Whether an exclusion pattern bars an action, which is wider than the tools it names and deliberately so: a grant of
+// another server whose flattened action reaches into `<server>_<prefix>...` answers for tools this source excluded, so
+// it is refused for the same reason an exact excluded twin refuses it.
+//
+// The tool name under that split must be **nonempty**, the same rule the declared-claimant loop keeps
+// (ambiguousAction, `action.length > name.length + 1`): an action of `team_docs_` read under the server `team_docs`
+// leaves no tool at all, so `mcp__team_docs__*` bars nothing of it and the valid grant `mcp__team__docs_` carries. A
+// string-prefix test alone called that a collision and retired the role.
+const barsAction = ({ server, prefix }, action) => {
+  if (!action.startsWith(`${server}_`)) return false;
+  const name = action.slice(server.length + 1);
+  return name !== '' && name.startsWith(prefix);
+};
+
+// The MCP servers a caller knows the project declares: namespace to the config keys that declare it, read from a Map,
+// from a plain set of namespaces, or from a function returning either, which is called only where a carried MCP rule
+// needs the answer. A role granting no MCP tool therefore depends on no config beyond the one its own reader already
+// needs (scripts/opencode-specialist-source.mjs).
+const declaredServers = (value) => {
+  const read = typeof value === 'function' ? value() : value;
+  if (read instanceof Map) return read;
+  return new Map([...(read ?? [])].map((name) => [name, [name]]));
+};
+
+// Why a carried MCP tool's rule cannot stand, or null. OpenCode asks an MCP tool's permission under one flattened
+// action, `<server>_<tool>`, and the flattening loses the boundary: `mcp__team__docs_read` and `mcp__team_docs__read`
+// are two tools of two servers and one action, `team_docs_read`. A rule for either therefore answers for both, and the
+// one condition below decides, rather than a list of cases. It is the condition both guides state in these words
+// (docs/project-folder.md, docs/providers/opencode.md#export-project-roles):
+//
+//   A grant whose action a second tool could claim is refused where the source **excludes** an identity sharing that
+//   action, where a **claimant** of the action -- the rule's own server, or a declared namespace the action could be a
+//   tool of -- is declared under **two config keys**, or where a declared claimant's own identity is **not granted**.
+//   Where the source grants every identity sharing the action and neither of the other two holds, the one rule they
+//   share carries, since it then reaches nothing the source did not name.
+//
+// Every action holding a `_` can be split more than one way in the abstract, so a blanket refusal would refuse nearly
+// every MCP tool there is and leave the feature useless. What is refused is the ambiguity that is **reachable**: a
+// second identity the source itself named, or a second server the project itself declares. A server declared after a
+// sync is covered by the sync, not by this: the next run refuses the role and retires the definition it wrote, which is
+// what that mechanism is for (lib/agent-registration.mjs).
+//
+// The second tool is weighed as an **identity**, `{ server, tool }`, never as a name rebuilt from the action: joining
+// them is the step that loses the boundary, so a rebuilt name collides exactly where the action does. With `team` and
+// `team_` both declared, a source granting `mcp__team___read` -- the tool `_read` on `team` -- rebuilds to the very
+// string a grant of `read` on `team_` would, and a rebuilt-name check reads the second tool as granted and writes the
+// rule. Compared as identities, `{team, _read}` and `{team_, read}` are two tools and the rule is refused.
+// Every claimant is weighed, before any record is deduplicated. One rule is written per action, so two grants that
+// share an action share a record -- and a check reading that one record reads only one of their servers, which is why
+// the answer used to depend on the order the source listed them in. The claimants of an action are therefore taken from
+// the action itself: every grant that produced it, and every declared namespace the action could be a tool of. Each is
+// held to both questions, and `grants` carries every grant of that action, in source order, so nothing a dedup dropped
+// decides anything.
+//
+// A claimant's namespace is **any** prefix of the action that ends at a `_`, whether that is longer or shorter than the
+// one the grant meant: with `mcp__team_docs__read` granted, the action `team_docs_read` is also `read` on `team_docs`
+// and `docs_read` on `team`, and `team` is the shorter of the two. The prefix test below takes both directions, and
+// nothing here may describe the second server as the longer name.
+//
+// **What it cannot weigh at all**, stated here because the refusals above can read as completeness: a second tool of
+// the **same** configured server. OpenCode normalizes a raw tool name before it builds the action, so one server
+// publishing both `execute_sql` and `execute.sql` offers two tools under the one action `<server>_execute_sql`. This
+// function sees the source's entries and the project's configured namespaces, never a server's published tool list, and
+// nothing in this plugin reads one: that list comes from the running server, which only the host connects to. So the
+// case needs no second server and no unread config layer, and no check here can detect it
+// (docs/providers/opencode.md#export-project-roles records it with the rest of the residual).
+// `namedRule` is the caller's own naming of the grants behind this action -- every one of them, sorted -- passed in
+// rather than rebuilt here, so the two cannot drift. Nothing in this function derives a value it then reads.
+function ambiguousAction(action, grants, namedRule, { barred, patterns, declared, granted }) {
+  const excluded = barred.get(action);
+  if (excluded !== undefined) {
+    return `${namedRule}: OpenCode would read its rule as the action "${action}", which names ${shownRule(excluded)} as well, a tool this source excludes`;
+  }
+  // A pattern exclusion bars an action space, so a grant of another server reaching into it answers for tools this
+  // source excluded, exactly as an exact twin does.
+  const pattern = patterns.find((each) => barsAction(each, action));
+  if (pattern !== undefined) {
+    return `${namedRule}: OpenCode would read its rule as the action "${action}", which reaches the tools ${shownRule(pattern.tool)} bars on ${shownValue(pattern.server)}`;
+  }
+  const claimants = new Set(grants.map((grant) => grant.server));
+  for (const name of declared.keys()) {
+    if (action.startsWith(`${name}_`) && action.length > name.length + 1) claimants.add(name);
+  }
+  // Sorted, so which refusal a project reads does not depend on the order its config files declared its servers in.
+  for (const name of [...claimants].sort()) {
+    const keys = declared.get(name) ?? [];
+    if (keys.length > 1) {
+      return `${namedRule}: this project declares the MCP server ${shownValue(name)} under ${keys.length} config keys (${keys.map(shownValue).join(', ')}), so which server's tool its rule reaches is unknown`;
+    }
+    // A claimant whose own tool the action would name, unless the source granted that very tool: one rule for two tools
+    // the source itself granted reaches nothing it did not name, and is no widening. A claimant the project does not
+    // declare at all is reached by nothing here, so only a grant's own server arrives undeclared, and that is granted.
+    if (!granted.has(identity({ server: name, name: action.slice(name.length + 1) }))) {
+      return `${namedRule}: OpenCode would read its rule as the action "${action}", which names a tool of ${shownValue(name)} as well, an MCP server this project declares`;
+    }
+  }
+  return null;
+}
+
 // The plain tool names of a `tools` or `disallowedTools` field, written as a list or as one comma-separated string.
-// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An explicit empty
-// value throws with its own reason, which names what the file holds rather than a wildcard it does not: the built-in
-// reader hands such a field over as `''` and YAML as `null`, and `[]` is how a definition says "no tools at all".
+// A scoped or wildcard rule throws: nothing here can say what OpenCode resource it would become. An MCP tool's name is
+// read by its own rule (mcpAction), in both lists alike, so a source that excludes one excludes exactly the rule a
+// source that grants one receives. An explicit empty value throws with its own reason, which names what the file holds
+// rather than a wildcard it does not: the built-in reader hands such a field over as `''` and YAML as `null`, and `[]`
+// is how a definition says "no tools at all".
 // An absent `tools` is the caller's own question, not this one's.
-export function toolList(value) {
+// `parse` reads an MCP name by the meaning its list gives it: `mcpAction` for `tools`, where a name is a rule to be
+// written, and `mcpExclusion` for `disallowedTools`, where it is a bar on what may be written and a glob in the tool
+// position is a project's safest declaration rather than a rule that would widen.
+export function toolList(value, parse = mcpAction) {
   if (value === null || (typeof value === 'string' && value.trim() === '')) {
     throw new Error('Expected a list of tools; write a value, or leave the key out ([] is the empty list).');
   }
   const list = typeof value === 'string' ? value.split(',').map(item => item.trim()) : value;
-  if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && /^[\w-]+$/.test(item))) {
+  if (!Array.isArray(list) || !list.every(item => typeof item === 'string')) {
     throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
+  }
+  for (const item of list) {
+    if (item.startsWith(MCP)) {
+      parse(item);
+      continue;
+    }
+    if (!/^[\w-]+$/.test(item)) throw new Error('Expected plain tool names; scoped or wildcard rules require manual review.');
   }
   return list;
 }
@@ -105,19 +394,67 @@ export function declaredSkills(skills, id, resolve) {
 // over, which the role's own prompt then names to it.
 //
 // **Deny first, and never `allow`.** `deniedFirstAsks` holds it, and a test asserts it of every table this function
-// returns, because the residual that lets a sync run unattended at all rests on it: a generated role can read, edit or
-// run nothing without a permission answer, and a session no Human attends is precisely the one that cannot give one.
-// An `allow` effect here, or a `*`/`*` deny no longer first, would remove that leg in silence, so it fails a test instead.
-export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
-  const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools);
+// returns. That is this mapping's whole guarantee and the only thing stated about it here: the table denies everything
+// first, asks for each grant it could map, and carries no `allow`. A grant it could not map gets no rule and its own
+// `not mapped:` warning, so neither this comment nor a caveat may say "every tool the source grants". An `allow` effect, or a `*`/`*` deny no longer first,
+// would remove that in silence, so it fails a test instead.
+//
+// What OpenCode then does with an `ask` is its own permission resolution -- session rules, config and managed policy,
+// saved approvals, the plugin hook, the auto-approval rulesets -- and this file no longer describes it. Six reviews
+// found three different wrong statements of that model here, each written to correct the last, which is reason enough
+// to stop writing it: see https://opencode.ai/docs/permissions for the host's own account. Nothing in this file depends
+// on how an `ask` resolves; what it depends on is the shape of the table above, which it controls, and the one host
+// behaviour a rule's name has to match (mcpAction), which is stated there with the version it was read on.
+// So the table is a floor on what a role's own definition grants, never a bound on the session that dispatches it.
+//
+// `mcpServers` is the MCP servers the project declares -- a Map of namespace to the config keys that declare it, a plain
+// set of namespaces, or a function returning either (declaredServers). It decides the warning about a server this
+// project has not declared, and whether a rule whose flattened action a second tool could claim stands at all, which is
+// one condition and is stated in full at `ambiguousAction`. It is read once, and only where a carried MCP rule needs it.
+export function permissionsFor({ tools, disallowedTools, skills = new Set(), mcpServers = new Set() }) {
+  const excluded = toolList(disallowedTools === undefined ? [] : disallowedTools, mcpExclusion);
   const warnings = [];
   if (tools === undefined) warnings.push('inherited tools narrowed to local discovery');
   const requested = toolList(tools === undefined ? ['Read', 'Glob', 'Grep'] : tools);
-  const selected = new Set(requested.filter(tool => !excluded.includes(tool)));
+  // Every MCP tool the source excludes, by the action OpenCode would ask it under for an exact name, and as a bar on a
+  // server's tools for a pattern: what a grant of another tool must not answer for (ambiguousAction).
+  const barred = new Map();
+  const patterns = [];
+  for (const tool of excluded) {
+    const mcp = mcpExclusion(tool);
+    if (mcp?.kind === 'exact') barred.set(mcp.action, tool);
+    if (mcp?.kind === 'pattern') patterns.push(mcp);
+  }
+  // A grant an exclusion names is dropped, by its exact text as before and by a pattern's own meaning: a project that
+  // locks a role out of a server keeps the role and loses those tools, which is what it asked for.
+  const selected = new Set(requested.filter((tool) => {
+    if (excluded.includes(tool)) return false;
+    const mcp = mcpAction(tool);
+    return !(mcp && patterns.some((pattern) => barsTool(pattern, mcp)));
+  }));
   const writable = selected.has('Write') && selected.has('Edit');
   const permitted = new Set();
   const unmapped = [];
+  // Every MCP tool the source grants, by the action OpenCode would ask it under -- two tools can share one action, and
+  // then they share one rule -- beside the identities and the servers themselves, which that collapsing must not lose:
+  // the servers decide the warnings, so taking them from the deduplicated map would drop the warning of whichever tool
+  // the other overwrote, and reversing the source's own list would change which server got checked.
+  const carried = new Map();
+  const granted = new Set();
+  const named = new Set();
   for (const tool of selected) {
+    // An MCP tool carries as the rule for that one tool, which is why it is no longer named as lost: its action is the
+    // host's own name for it and its resource stays `*`, so it joins the actions below rather than forming a rule of
+    // its own shape. What does not carry is the **server**: an agent definition declares no `mcpServers`, so the rule
+    // only reaches a tool where that server is configured for OpenCode. What warns below is that **this project** does
+    // not declare it, which is all this reader can see (MISSING_SERVER), never that no config reaches it.
+    const mcp = mcpAction(tool);
+    if (mcp) {
+      carried.set(mcp.action, [...(carried.get(mcp.action) ?? []), mcp]);
+      granted.add(identity(mcp));
+      named.add(mcp.server);
+      continue;
+    }
     const action = ACTIONS.get(tool);
     if (!action || (!writable && ['edit', 'shell', 'subagent'].includes(action))) {
       unmapped.push(tool);
@@ -125,6 +462,23 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
       continue;
     }
     permitted.add(action);
+  }
+  // The project's declared servers are read once, and only where a carried rule needs them: for the ambiguity above,
+  // and for the warning about the one thing a definition cannot declare.
+  const declared = carried.size ? declaredServers(mcpServers) : new Map();
+  for (const [action, grants] of carried) {
+    // Every grant of this action names a refusal about it, sorted: one rule is refused, the source may have asked for
+    // it under more than one name, and naming the first by source order would make the wording of a refused role depend
+    // on the order its source listed the pair in -- the same order dependence the verdict itself must not have.
+    const namedRule = grants.map((grant) => shownRule(grant.tool)).sort().join(', ');
+    const reserved = reservedAction(action);
+    if (reserved) throw new RuleRefusal(`${namedRule}: ${reserved}`);
+    const ambiguous = ambiguousAction(action, grants, namedRule, { barred, patterns, declared, granted });
+    if (ambiguous) throw new RuleRefusal(ambiguous);
+    permitted.add(action);
+  }
+  for (const server of named) {
+    if (!declared.has(server)) warnings.push(`${MISSING_SERVER}${shownValue(server)}${MISSING_SERVER_FIX}`);
   }
   const permissions = [{ action: '*', resource: '*', effect: 'deny' }];
   for (const action of permitted) permissions.push({ action, resource: '*', effect: 'ask' });
@@ -135,7 +489,9 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
     // `ask` rule for that exact ID, even when the source's own `tools` list leaves `Skill` off. On Claude Code such a
     // list is the whole allowlist, so the source could not load that skill and the generated role can, which is a
     // widening, and a loaded skill brings its own instruction text into the role's context. It stands because the
-    // declaration is the source's own, the rule is scoped to that one ID, and it is `ask` behind the deny-first table;
+    // declaration is the source's own and the rule is scoped to that one ID. Being `ask` rather than `allow` is not
+    // part of why it stands, since this mapping does not decide how an `ask` resolves: what carries it is the
+    // declaration and the scope, not the effect;
     // it warns because `preview` must say it rather than leave a reader of the generated file to notice.
     for (const resource of skills) permissions.push({ action: 'skill', resource, effect: 'ask' });
     if (skills.size && tools !== undefined && !requested.includes('Skill')) {
@@ -145,23 +501,62 @@ export function permissionsFor({ tools, disallowedTools, skills = new Set() }) {
   return { permissions, warnings, unmapped };
 }
 
-// What a generated role's rules do to a denial the project configured, in the one wording every surface that reports
-// them uses: `aidrian agents` in each of its four modes, the gap `aidrian check` names, and the checkout exporter's own
-// line before an installation. Every rule is `ask`, so one can turn a configured global denial into a prompt rather
-// than a refusal, which is the one thing a reader must weigh before installing a generated definition
-// (docs/providers/opencode.md#export-project-roles). It never widens a denial into an allowance: no rule this mapping
-// writes carries the `allow` effect (deniedFirstAsks).
-export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: an agent\'s ask rules can override global denials.';
+// What a generated definition's rules are, in the one wording every surface that reports them uses: `aidrian agents` in
+// each of its four modes, the gap `aidrian check` names, and the checkout exporter's own line before an installation.
+// The first states the shape of the table, which is what this mapping guarantees (deniedFirstAsks); the second the one
+// concrete risk installing such a definition carries; the third where the rest of the resolution lives.
+//
+// A note on how these three came to be, because the shape is easy to undo by accident. These lines asserted the host's
+// semantics three times over -- that an `ask` gates an unattended run, that the leading deny is terminal, that an `ask`
+// is answered by a saved approval or a flag -- and each assertion was found wrong by the review after the one that wrote
+// it, so the model went out. **The precedence warning below is not part of that model and was wrongly swept out with
+// it**: it names one effect of installing these rules, a security reviewer held it correct, and it is back, with the
+// distinction it always lacked -- an ordinary config `permission` deny is overridable here, a managed `policies`
+// `tool.use` deny is not. Nothing broader belongs in a one-line warning; for the rest, these point at the host's docs.
+export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.';
 
-// What else a reader of those rules must know, each said only where it applies: every rule is `ask`, so a run no person
-// attends cannot answer one and the dispatch fails there (`permission.rejected`, `non-interactive run cannot ask`), and
-// OpenCode does not sandbox the shell a `shell` rule opens.
-export const ATTENDED_CAVEAT = 'Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there.';
+// The one risk that follows from installing such a definition, stated narrowly enough to be true: OpenCode appends an
+// agent's rules after the ordinary config rules and takes the last match, so an `ask` here **replaces** a global
+// `permission` deny for the same action and resource. What stands in that denial's place is the host's resolution and
+// not a promise of a prompt -- a saved project approval satisfies the `ask` without one -- so neither this comment nor
+// the line itself may say the operator is asked. It stops at a managed hard denial: a `policies` `tool.use` deny is
+// terminal, and no agent rule overrides it, which is the half that keeps this from reading as "agent rules beat
+// everything".
+// The second clause belongs to the person running the sync because that is the person who dispatches the role and
+// answers its prompts: read from the host's own dialog builder, an MCP tool's prompt shows the normalized name in both
+// of its displayed identifiers, so the prompt names the action rather than the tool.
+// It said the call's arguments are what distinguishes the tools, which reads as though they do. Two tools sharing an
+// action can accept identical arguments -- one reading where the other writes -- so a prompt can look the same either
+// way, and an operator told to look at the arguments would be relying on a discriminator that may not exist. What the
+// line promises now is the absence of one.
+export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule\'s action could be borne by more than one of a server\'s published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.';
+
+// Where the resolution of an `ask` actually lives, and the one thing about this host that is a property of the shell
+// rather than of a permission layer.
+export const ATTENDED_CAVEAT = 'What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.';
 export const SHELL_CAVEAT = 'A shell rule is not sandboxed on OpenCode.';
 
 // What that widening reads as, by a prefix every reader of these warnings can match: the comparison treats it as it
 // treats `not mapped:`, a fact about the mapping rather than a reason to stop (scripts/opencode-specialist-comparison.mjs).
 export const WIDENED_SKILLS = 'declared skills widen its tools list, which does not hold Skill: ';
+
+// What a carried MCP tool still leaves to the project, by a prefix every reader of these warnings can match: the rule
+// for the tool carries, the server does not. An agent definition declares no MCP server of its own, so the rule reaches
+// a tool only where that server is configured for OpenCode, and a project whose own config declares it gets no warning
+// at all. The comparison treats this as it treats `not mapped:`, a fact about the mapping rather than a reason to stop
+// (scripts/opencode-specialist-comparison.mjs).
+//
+// **What this can see, said in the warning itself.** The inventory reads the project's own four OpenCode config files
+// (lib/agent-registration.mjs CONFIG_FILES). A server declared in a user or global config, or in the file `OPENCODE_CONFIG`
+// names, is invisible to it, so this warning says the **project** does not declare the server, never that no config
+// does. Reading those files instead is refused rather than left undone: a project's committed definitions would then
+// depend on one person's machine, where a role generated because one developer's global config declares a server is a
+// role that is wrong for everyone else, and a personal configuration folder deciding a project's generated output is
+// the very thing the linked-folder refusal exists to prevent. The residual is stated where the rules are documented:
+// such a server reads here as undeclared, and `ambiguousAction` cannot see it as a second claimant of an action either
+// (docs/providers/opencode.md#export-project-roles).
+export const MISSING_SERVER = 'MCP server not declared by this project for OpenCode: ';
+export const MISSING_SERVER_FIX = '; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`';
 
 // Whether `permissions` is a table this mapping may return: the `*`/`*` deny first, and no `allow` anywhere.
 export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && permissions.length > 0
@@ -230,11 +625,20 @@ export function acceptDefinition({ fields = {}, ignored = [], body, id }) {
 // { requested, excluded, granted }. `granted` is read back out of `permissionsFor`, never computed again: the gate that
 // catches a native entry wider than its source (scripts/opencode-specialist-comparison.mjs) must hold the source to the
 // very rule the generated role is written from. Reading it again is how the two drifted, with `shell` and `subagent`
-// granted here for a source whose own tools never carried them.
-export function capabilitiesOf(meta) {
+// granted here for a source whose own tools never carried them. An MCP tool's rule is granted under the host's own
+// action name for it, like any other, so the gate sees those too.
+//
+// `mcpServers` is the project's declared inventory, and it is **not** optional in spirit: the table does depend on it,
+// since `ambiguousAction` refuses a second declared claimant rather than returning a table at all. A caller that read
+// an inventory for the export and then called this without it would compute the gate's input under a different
+// inventory than the export used -- the one-path-fixed-and-not-the-others shape this feature has hit repeatedly -- so
+// the comparison passes the same Map it read once for the run (scripts/opencode-specialist-comparison.mjs). Omitting it
+// is strictly more permissive and refuses nothing extra, which is why nothing breaks today where the exporter's own
+// refusal runs first.
+export function capabilitiesOf(meta, mcpServers = new Set()) {
   const requested = toolList(meta.tools);
-  const excluded = toolList(meta.disallowedTools ?? []);
-  const { permissions } = permissionsFor({ tools: requested, disallowedTools: excluded });
+  const excluded = toolList(meta.disallowedTools ?? [], mcpExclusion);
+  const { permissions } = permissionsFor({ tools: requested, disallowedTools: excluded, mcpServers });
   const granted = new Set(permissions.filter((rule) => rule.effect === 'ask' && rule.resource === '*').map((rule) => rule.action));
   return { requested, excluded, granted };
 }

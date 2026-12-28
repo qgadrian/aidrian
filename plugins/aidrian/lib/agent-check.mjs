@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { registration } from './agent-registration.mjs';
 import { runGit } from './git.mjs';
 import { HOSTS, probedSetUp } from './hosts/index.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
 
 // The lines `aidrian check` prints where a host this project is set up for cannot dispatch the agents it keeps: one
 // per such host, naming the sources it has no definition for, each refused source with its reason, each generated
@@ -47,7 +47,7 @@ export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root, r
     ...conflicts.map((role) => ` Defined twice: ${role.id} (${role.reason}).`),
     ...(gone.length ? [` Generated with no source left: ${atMostTen(gone)}.`] : []),
     ...(retired.length ? [` Still generated for a refused source: ${atMostTen(retired)}.`] : []),
-    ` ${PERMISSION_CAVEAT} ${ATTENDED_CAVEAT}`,
+    ` ${PERMISSION_CAVEAT} ${PRECEDENCE_CAVEAT} ${ATTENDED_CAVEAT}`,
     ` ${advice(root)}`,
   ].join('')));
 }

@@ -24,6 +24,12 @@ const SERVER = /^[A-Za-z0-9_-]+$/u;
 
 const normalized = (name) => name.replace(/[^a-zA-Z0-9_-]/gu, '_');
 
+// The namespace OpenCode's tool registry gives the MCP server a project configured under `name`: its name with each
+// character outside [a-zA-Z0-9_-] as `_`. A config key and the server in a standard tool name are comparable only in
+// this form, so a server configured as `team.docs` is the `team_docs` a rule names
+// (lib/agent-registration.mjs reads the project's config keys through here).
+export const mcpNamespace = (name) => (typeof name === 'string' ? normalized(name) : null);
+
 // The standard name of OpenCode's tool `tool`, whose `info` is what infoRead read of the event's info, or null when the
 // name says nothing this table can read. A built-in tool is read by its name. Any other is an MCP tool only when `info`
 // names its namespace and its own name, and `tool` is the effective name those give: mcp__<server>__<tool>, from the

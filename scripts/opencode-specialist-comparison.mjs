@@ -2,14 +2,17 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
-import { nativeRoles, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
-import { WIDENED_SKILLS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
-import { capabilities, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
+import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { MISSING_SERVER, RuleRefusal, WIDENED_SKILLS, shownLine } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { capabilities, declaredServers, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 // Presentation and model choice only. Any other dropped setting, such as hooks, can restrict the role.
 const cosmetic = ['model', 'effort', 'color'];
+// A native entry's action beside the one the generated policy writes. Only Claude Code's own spellings need one: an MCP
+// tool's rule is written under OpenCode's own action name for it, `<server>_<tool>`, which is the very name a native
+// entry has to carry too, so `granted` and `permissions` already meet there and no alias maps an `mcp__` name.
 const aliases = { bash: 'shell', write: 'edit' };
 const fields = ['description', 'mode', 'system', 'permissions', 'hidden', 'disabled'];
 
@@ -32,9 +35,11 @@ function rule(value) {
 
 // The first tool a rule opens that the source does not grant. external_directory bounds paths and is left to review.
 // The effect decides as much as the action does, for every action and not for skills alone: the generated policy asks
-// for everything it grants and allows nothing, so a native `allow` acts with no approval where the generated role
-// stops for one, whatever the action and however narrow the resource. A declared skill is the one widening that policy
-// permits, and it permits it as `ask` too.
+// for everything it grants and allows nothing, so a native `allow` carries more than that policy ever writes, whatever
+// the host resolves either effect to. This compares the two definitions and nothing else: how a call resolves is the
+// host's (https://opencode.ai/docs/permissions), and neither this gate nor its report claims anything about it. It
+// holds whatever the action and however narrow the resource. A declared skill is the one widening that policy permits,
+// and it permits it as `ask` too.
 function wider(permissions, granted, excluded, mapped) {
   for (const { action, effect, resource } of permissions) {
     const name = aliases[action] ?? action;
@@ -51,18 +56,29 @@ function ownSource(system, project, file) {
   return Boolean(match) && resolve(project, match[1]) === file;
 }
 
-function compare(folder, agents, catalog, id) {
-  const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id);
+function compare(folder, agents, catalog, id, servers) {
+  const { definition, warnings, ignored, file, text, meta, skills, mapped } = specialist(folder, id, servers);
   const notCarried = ignored.filter(key => cosmetic.includes(key));
   const notExported = warnings.flatMap(message => /^not mapped: ([\w-]+)/.exec(message)?.[1] ?? []);
   // The skills a declared list widens the source's own tools by: a fact about the mapping, as `not mapped:` is, and so
   // no reason to stop the comparison — but it is carried into the report rather than dropped, since a reader of that
   // report is deciding whether to install rules the source's own tool list did not ask for.
   const widened = warnings.filter(message => message.startsWith(WIDENED_SKILLS)).map(message => message.slice(WIDENED_SKILLS.length));
+  // The MCP servers this project does not declare for OpenCode: a fact about what the rules can reach here, as
+  // `not mapped:` is a fact about what carried, and so no reason to stop the comparison — but carried into the report,
+  // since a reader of it is deciding whether a role's MCP rules reach any tool at all in this project.
+  const unconfigured = warnings.filter(message => message.startsWith(MISSING_SERVER))
+    .map(message => message.slice(MISSING_SERVER.length).split(';')[0]);
   const problems = warnings.filter(message => message !== 'no skill preload' && !message.startsWith('not mapped: ') &&
-    !message.startsWith(WIDENED_SKILLS) && !notCarried.some(key => message === `ignored: ${key}`));
+    !message.startsWith(WIDENED_SKILLS) && !message.startsWith(MISSING_SERVER) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
-  const { requested, excluded, granted } = capabilities(meta);
+  // The same inventory the export was judged under: the table depends on it (capabilitiesOf), so reading it twice --
+  // or here not at all -- would compute this gate's input under one inventory and the export under another. The
+  // memoised **callback** is passed, never its value: `permissionsFor` asks for it only where a surviving MCP grant
+  // needs the answer, so a role granting `Read` alone still compares without reading a config file beyond root
+  // `opencode.json`, as the exporter does and as this page promises. Resolving it here made an unreadable extra config
+  // fail a role that never touched it.
+  const { requested, excluded, granted } = capabilities(meta, servers);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
       new Set([...requested, ...excluded]).size !== requested.length + excluded.length) return 'invalid source or conflicting declarations';
   if ([...folder.files].filter(name => name.toLowerCase() === `${id}.md`).length !== 1) return 'ambiguous source';
@@ -83,11 +99,22 @@ function compare(folder, agents, catalog, id) {
   // Use the profile's ID and catalog checks and its redacted rendering, not its consent fingerprint.
   const [role] = nativeRoles([{ id, hidden, mode, permissions }], catalog);
   if (!role) return 'ineligible or packaged ID';
-  if (role.permissions.includes('other')) return 'unsupported permission action';
+  // An action this plugin cannot name is unsupported, except where the source itself grants a tool of that very name:
+  // an MCP tool's rule carries under OpenCode's own `<server>_<tool>` action, which no list here names, so a native
+  // entry copied from the export would otherwise read as unsupported. Its effect still decides below (wider).
+  if (permissions.some(({ action }) => permissionAction(action) === 'other' && !granted.has(action))) {
+    return 'unsupported permission action';
+  }
   const extra = wider(permissions, granted, excluded, mapped);
   if (extra) return `permission wider than the source: ${extra}`;
+  // Which MCP rules the native entry actually kept. `nativeRoles` renders every action it cannot name as `other`, so
+  // two MCP tools granted and one rule retained read the same there, and neither `requested` (the source's tools) nor
+  // `notExported` (what the export left out) says which. Named here by action alone, with the resource redacted as the
+  // rendered rules redact it, since a resource can hold a private path.
+  const mcp = permissions.filter(({ action }) => permissionAction(action) === 'other')
+    .map(({ effect, action, resource }) => `${effect} ${action}${resource === '*' ? '' : ' (scoped)'}`);
   return { id, source: digest(text), native: digest(serialized), prompt: referenced ? 'source file' : 'exported text',
-    notCarried, notExported, widened, requested, excluded, skills, mapped, permissions: role.permissions };
+    notCarried, notExported, widened, unconfigured, mcp, requested, excluded, skills, mapped, permissions: role.permissions };
 }
 
 function main(project, ...ids) {
@@ -102,13 +129,23 @@ function main(project, ...ids) {
   } catch {
     return `${ids.join(', ')}: check source directory, catalog and unlinked strict opencode.json (no duplicate keys)`;
   }
+  // Read once for the run, like the exporter's own: every role is judged against one inventory, and the four config
+  // files are statted and parsed once rather than once per role.
+  let read;
+  const servers = () => (read ??= declaredServers(folder.project));
   const reports = [];
   for (const id of ids) {
     try {
-      const report = compare(folder, agents, catalog, id);
+      const report = compare(folder, agents, catalog, id, servers);
       if (typeof report === 'string') return `${id}: ${report}`;
       reports.push(report);
-    } catch {
+    } catch (error) {
+      // A rule this mapping refuses, and a config file it could not read, say which: both carry their reason as a
+      // `RuleRefusal`, built from `shownValue` and escaped to one line here, so an operator with a valid source is not
+      // left reading "invalid, reserved or missing source" when a second declared server or an unreadable
+      // `opencode.jsonc` is what stopped it. Sync and export already name both. Every other failure stays generalized:
+      // its message is not one this boundary can vouch for.
+      if (error instanceof RuleRefusal) return `${id}: ${shownLine(error.message)}`;
       return `${id}: invalid, reserved or missing source; check name, tools, skills and permissionMode`;
     }
   }

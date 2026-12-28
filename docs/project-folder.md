@@ -282,7 +282,7 @@ folder itself. OpenCode reads `.opencode/agents/`, so `aidrian agents` generates
 $ aidrian agents preview
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
   local-reviewer: ignored: model
-  local-reviewer: not mapped: mcp__supabase__execute_sql (dependent checks unresolved)
+  local-reviewer: MCP server not declared by this project for OpenCode: supabase; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`
 $ aidrian agents sync --opencode
 local-reviewer: wrote .opencode/agents/local-reviewer.md
 ```
@@ -308,18 +308,36 @@ mean — a writing run before it touches the first file, the other three after t
 ```console
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
-Review the permissions these definitions carry: an agent's ask rules can override global denials.
-Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there.
+Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.
+An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.
+What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
 A shell rule is not sandboxed on OpenCode.
 ```
 
-**Every granted action is written as `ask`, never `allow`.** A generated role can read, edit or run nothing without a
-permission answer, so a session no person attends cannot dispatch one: the load or the call fails there with
-`permission.rejected` and `non-interactive run cannot ask`, which is measured in
-[Project specialists](providers/opencode.md#project-specialists). Dispatch a registered role from an attended session.
-Those `ask` rules can also turn a global denial the project configured into a prompt rather than a refusal, which is
-why every mode says so; they never turn one into an allowance, since no rule the translation writes is an `allow`.
-The last line is printed only where a role was actually granted a shell, which OpenCode does not sandbox.
+**The table is a floor, not a sandbox.** What the translation guarantees is its shape: everything denied first, an
+`ask` for each grant it could map, and no `allow` anywhere, which a test holds. A grant it could not map gets no rule
+and a `not mapped:` warning of its own, so read the summary as covering the mapped grants and the warnings for the
+rest. It does not guarantee what a call resolves to. OpenCode decides that across its own permission layers — the dispatching session's rules, config and
+managed policy, saved approvals, its plugin hook and its auto-approval flags — and this page deliberately does not
+restate them: read [OpenCode's permission documentation](https://opencode.ai/docs/permissions), which is current for the
+host you run. Three attempts to state that model here were each found wrong by the review after the one that wrote it,
+so what is left is the part this plugin owns.
+
+**One effect of installing such a definition is worth weighing before you do.** OpenCode appends an agent's rules after
+the ordinary config rules and takes the last match, so an `ask` here lands after a global `permission` deny for the same
+action and resource and **replaces** it: an operator who relied on that global rule no longer has a refusal there, and
+what stands in its place is the host's own resolution — a prompt, or a saved approval satisfying the `ask` without one.
+It stops at a managed hard denial — a `policies` `tool.use` deny is terminal, and no agent rule overrides it — which is
+the line between this warning and the over-broad reading of it.
+
+Two further things follow for a reader of generated roles. The table bounds what a role's own definition grants, never
+what the session dispatching it grants; and a call can resolve to an allowance even though no rule in the file carries
+`allow`.
+An unattended dispatch with nothing else in play does fail with `permission.rejected` and
+`non-interactive run cannot ask`, measured in [Project specialists](providers/opencode.md#project-specialists) — read
+that as one measurement, not as the rule. Dispatch a registered role from a session whose own permissions you know.
+Three lines are always printed; the fourth, above, only where a role was actually granted a shell, which OpenCode does
+not sandbox.
 
 Run it anywhere in the Git checkout or worktree; it writes only inside that checkout, under a lock in its git folder.
 Commit the sources and the generated definitions together.
@@ -362,8 +380,67 @@ project has since narrowed, such as a `Bash` tightened to a scoped rule, does no
 be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
 wrote from it is left exactly as it stands, because a read that failed says nothing about what that source grants.
 A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
-so a session that dispatches it is told by the role itself. MCP tools never carry over: the calling session makes the
-MCP call and passes the result on ([Export project roles](providers/opencode.md#export-project-roles)).
+so a session that dispatches it is told by the role itself. An MCP tool a source grants **does** carry: it becomes the
+`ask` rule for that one tool, under the action OpenCode asks that tool by, `<server>_<tool>` with the resource `*`, so
+it is not among the tools the role is told it lost. What does not carry is the **server**: an agent definition declares
+no `mcpServers` of its own, so the rule reaches a tool only where that server is configured for OpenCode,
+and a role whose source names a server this project does not declare says so, naming the server and
+`aidrian mcp sync --opencode`. A server is matched by the namespace OpenCode gives it, so one configured as `team.docs`
+is the `team_docs` a rule names. A project that declares the server gets no warning for that tool at all. A rule this
+mapping cannot carry exactly refuses that role by name — **in `tools`**: a pattern in parentheses, a glob in any
+position, a name with no server or no tool, a name whose OpenCode action would be one of OpenCode's own tools, such as
+`mcp__external__directory`,
+and a name whose action could answer for a second tool, since the action flattens the boundary between server and tool:
+`mcp__team__docs_read` and `mcp__team_docs__read` are both `team_docs_read`. That last one is one condition rather than a
+list of cases, and it is the same condition the provider guide states:
+
+> A grant whose action a second tool could claim is refused where the source **excludes** an identity sharing that
+> action, where a **claimant** of the action — the rule's own server, or a declared namespace the action could be a tool
+> of — is declared under **two config keys**, such as `team.docs` beside `team docs`, or where a declared claimant's own
+> identity is **not granted**. Where the source grants every identity sharing the action and neither of the other two
+> holds, the one rule they share carries, since it then reaches nothing the source did not name.
+
+In `disallowedTools` those refusals do not apply, because nothing is carried from that list and an author writing one is
+narrowing by intent. A plain name there bars that tool, a built-in action among them, and refuses nothing. A glob in the
+tool position — `mcp__supabase__*`, or `mcp__supabase__execute_*` — bars that server's tools whose own name starts with
+the literal part: a grant it covers is dropped and the rest of the role stands, and a grant of another server whose
+flattened action reaches into the barred space is refused as an exact excluded twin is. Only a shape whose barred set
+cannot be named is refused there — a glob in the server position, a `?`, a pattern in parentheses, or a server this
+mapping cannot tell from another's — and the reason says that rather than speaking of carrying
+([Export project roles](providers/opencode.md#export-project-roles) tabulates both lists).
+
+The reserved actions are the ones OpenCode 2.6.7 asks under, read from its binary, and nothing holds that list against a
+running host: a built-in added in a later release, with an underscore in its action, is carried until someone reads the
+binary again.
+
+A server only a user or global OpenCode config declares is
+invisible to this, and reads here as one the project does not declare, so that a project's committed definitions never
+depend on one person's machine. One inventory serves every path that reads a definition — `aidrian agents` in sync and
+preview, the checkout export, and the structural comparison — so the blind spot is the same in all three, and so is the
+warning. The residual that leaves is bounded on both sides: such a server can claim a rule's
+action, and an approval saved for that action then covers the colliding tool as well as the granted one — but the
+host's own registry collapses those two tools as well, under one effective name, so reading further configs could only
+refuse the role and never write a correct rule. **A second tool of the same configured server collides the same way and
+takes nothing else at all**: OpenCode normalizes a raw tool name before it builds the action, so one server publishing
+both `execute_sql` and `execute.sql` offers two tools under one action, with no second server and no unread config layer
+involved. Nothing here can detect that — it would need the server's published tool list, which only the running host
+has — so it stands as a residual too. The unit this table grants is the **tool**, never the server, which is why a
+server-wide glob in `tools` is refused; so where two published names collide, the extra reach is not confined to what
+the role was trusted with — a role granted a read tool can reach a tool of the same server that writes, if that is the
+one the host retained, and a server's own restraint may live outside the permission table entirely. What keeps this low
+is narrower: the two colliding names have to be two operations of **different authority** rather than two spellings of
+one, which is a strange thing for a server to publish. That is an assumption about servers and not a measurement, since
+the published list belongs to the running server, so it is the first part of this residual to revisit
+([Export project roles](providers/opencode.md#export-project-roles) carries the full statement, and the two mitigations
+refused on the record).
+It does not pass through the declaration at all: the rule carries
+whether or not this project declares its own server, and the evaluator matches an action string without mapping it back
+to a server. It is an accident class and not an attack path — whoever can write a personal config can declare any server
+with any tools outright, and needs no collision to do it. The four conditions reaching it, and why the second is the
+limiting one, are in [Export project roles](providers/opencode.md#export-project-roles).
+Those rule shapes were read from the installed OpenCode 2.6.7 binary, where an MCP tool asks its permission as
+`{ action: "<server>_<tool>", resources: ["*"] }`; no live dispatch proved them
+([Export project roles](providers/opencode.md#export-project-roles)).
 
 Nothing is read through a link, wherever one stands: a `.claude`, `.opencode`, or either folder below them that is a
 link or a file refuses the run by name, since a `.claude` pointing at a personal configuration folder would otherwise

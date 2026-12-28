@@ -9,6 +9,7 @@ import test from 'node:test';
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { projectAgentWarnings } from '../plugins/aidrian/lib/agent-check.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -314,7 +315,7 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   assert.match(line ?? '', /^warning: OpenCode is set up here, and 1 of its own agents is registered for no host but the one whose folder it lives in, and 1 is refused by the translation\./u);
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
-  assert.match(line ?? '', / Review the permissions these definitions carry: an agent's ask rules can override global denials\. Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./u);
+  assert.ok((line ?? '').includes(` ${PERMISSION_CAVEAT} ${PRECEDENCE_CAVEAT} ${ATTENDED_CAVEAT}`), line);
   assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
 
   const synced = await run(['agents', 'sync', '--opencode'], dir);
@@ -328,6 +329,14 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   rmSync(path.join(dir, '.claude/agents/local-editor.md'));
   const clean = await run(['check'], dir);
   assert.deepEqual([clean.status, clean.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+
+  // A source granting an MCP tool is carried like any other: the check reports no gap for a role that is registered,
+  // whether or not the project declares the server, since the server is the project's own to configure.
+  agent('local-tracker', 'tools: Read, mcp__supabase__execute_sql\n');
+  assert.equal((await run(['agents', 'sync', '--opencode'], dir)).status, 0);
+  const carried = await run(['check'], dir);
+  assert.deepEqual([carried.status, carried.stderr.split('\n').filter((each) => each.includes('aidrian agents sync'))], [0, []]);
+  assert.doesNotMatch(carried.stderr, /MCP server not configured/u);
 });
 
 // `aidrian check` inventories the project it was pointed at; `aidrian agents` reads the whole checkout from its top

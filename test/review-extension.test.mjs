@@ -1290,6 +1290,67 @@ test('await-review at the cap never decides on another repository`s record of th
   assert.equal(JSON.parse(readFileSync(recordFile(project, 42), 'utf8')).repo, 'other/x', 'other/x`s record is left as it was');
 });
 
+for (const mode of ['human', 'verdict']) test(`ordinary extension ${mode} keeps opening local obligations under a newer posted copy and refuses concurrent changes`, async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-extend-posted-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: null }, review: { record: 'comment' } }));
+  // process-proof: the actual extension command holds publication to a committed base policy.
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  // process-proof: the fixture needs a real base commit for the command's held-policy read.
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.aidrian'], ['commit', '-qm', 'base']]) git(...args);
+  // process-proof: use the actual committed head in both local and posted extension records.
+  const head = git('rev-parse', 'HEAD');
+  const project = projectAt(dir);
+  const config = loadConfig(project).config;
+  t.mock.method(console, 'log', () => {});
+  for (const concurrent of [false, true]) {
+    const pr = concurrent ? 44 : 43;
+    const pending = [{ id: 'opening-local', kind: 'review', repo: 'o/r', head }];
+    const seed = { ...emptyState(pr, 'o/r'), rounds: [{ head, at: 'same' }], pending,
+      extensions: [{ source: 'plan', round: 2, head, status: mode === 'human' ? 'asking' : 'judging',
+        judge: { verdict: 'extend', reason: 'r', at: '2026-01-01T00:00:00Z' } }] };
+    writeLocalState(project, seed);
+    const remote = { ...structuredClone(seed), revision: 50, pending: [] };
+    const comments = [{ id: 1, user: { login: 'someone' }, author_association: 'MEMBER', body: summaryBody(remote, null, 'extension_ask', OPEN) }];
+    const published = [];
+    const forge = {
+      ...PRIVATE_PR, pull: () => INSIDE,
+      change: () => ({ headRefOid: head, baseRefName: 'main', isCrossRepository: false }),
+      conversationComments: () => comments, viewer: () => 'someone',
+      postComment: (_repo, _pr, body) => (published.push(body), { id: 2 }),
+      editComment: (_repo, _id, body) => (published.push(body), {}),
+    };
+    const file = recordFile(project, pr, 'o/r');
+    let before;
+    let injected = false;
+    const deps = { repo: 'o/r', forge, get env() {
+      if (concurrent && !injected) {
+        injected = true;
+        const latest = readLocalState(project, pr, 'o/r');
+        latest.pending.push({ ...pending[0], id: 'concurrent' });
+        writeLocalState(project, latest);
+        before = readFileSync(file, 'utf8');
+      }
+      return {};
+    } };
+    const args = [String(pr), ...(mode === 'human' ? ['--human', 'deny'] : ['--verdict', 'stop', '--reason', 'cap stands'])];
+    if (concurrent) {
+      await assert.rejects(runExtend(args, project, config, deps), /changed while/u);
+      assert.equal(injected, true);
+      assert.equal(readFileSync(file, 'utf8'), before, 'concurrent source remains unchanged by the refused command');
+      assert.deepEqual(published, []);
+    } else {
+      assert.equal(await runExtend(args, project, config, deps), 0);
+      const saved = readLocalState(project, pr, 'o/r');
+      assert.ok(saved.revision > 50, 'the newer posted copy was selected');
+      assert.equal(saved.extensions[0].status, mode === 'human' ? 'denied' : 'stopped');
+      assert.deepEqual(saved.pending, pending);
+      assert.equal(published.length, 1, 'the actual command publishes its successful decision');
+    }
+  }
+});
+
 test('a Human`s deny that lands after a review step retired the check is refused, and neither the record nor the log holds it', async (t) => {
   const { logPath } = await import('../plugins/aidrian/lib/dispatch-log.mjs');
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-extend-conflict-')));

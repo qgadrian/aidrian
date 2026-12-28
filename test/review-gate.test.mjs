@@ -131,6 +131,112 @@ test('a request is a body asking @codex review outside code and quotes', () => {
   assert.equal(asksForReview('@codex reviewer'), false);
 });
 
+test('plain attest scopes an unnamed origin legacy record before previewing foreign obligations', async (t) => {
+  // process-proof: the legacy record belongs to the real origin and attestation validates its commit.
+  const { project, head } = repo(t);
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(project);
+  writeLocalState(project, emptyState(130, null));
+  const source = recordFile(project, 130, 'other/repo');
+  writeFileSync(source, JSON.stringify({ ...emptyState(130, 'other/repo'),
+    pending: [{ id: 'foreign', kind: 'review', repo: 'acme/notes', head }] }));
+  assert.equal(readLocalState(project, 130, 'acme/notes').repo, null);
+  await runAttest(['130', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  const saved = readLocalState(project, 130, 'acme/notes');
+  assert.equal(saved.repo, 'acme/notes');
+  assert.ok(saved.pending.find(entry => entry.id === 'foreign')?.answered);
+  assert.equal(readLocalState(project, 130, 'other/repo').pending[0].moved, 'acme/notes');
+  assert.equal(readRecord(project, 130, 'acme/notes').head, head);
+});
+
+test('known requests distinguish failed gate or detailed reads from absent records without overwriting or fallback', async (t) => {
+  // process-proof: actual hooks resolve the real origin and independent-review policy before judging the request.
+  const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
+  const pr = 131;
+  const detailed = { ...emptyState(pr, 'acme/notes'), passes: {
+    'agent:critic': { head, reviewer: 'critic', files: null, findings: 0, open: 0 },
+  } };
+  writeLocalState(project, detailed);
+  const detailFile = recordFile(project, pr, 'acme/notes');
+  const gate = path.join(path.dirname(detailFile), `pr-${pr}-acme--notes.json`);
+  const legacy = path.join(path.dirname(detailFile), `pr-${pr}-review.json`);
+  const original = { file: fs.readFileSync, open: fs.openSync, read: fs.readSync, close: fs.closeSync };
+  let failedFile = null;
+  let descriptor;
+  let failures = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === failedFile && file === gate) {
+      failures += 1;
+      throw Object.assign(new Error('gate EIO'), { code: 'EIO' });
+    }
+    return original.file(file, ...args);
+  });
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    const fd = original.open(file, ...args);
+    if (file === failedFile && file === detailFile) descriptor = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'readSync', (fd, ...args) => {
+    if (fd === descriptor) {
+      failures += 1;
+      throw Object.assign(new Error('detail EIO'), { code: 'EIO' });
+    }
+    return original.read(fd, ...args);
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    if (fd === descriptor) descriptor = undefined;
+    return original.close(fd);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const calls = [
+    [bash, { tool_name: 'Bash', tool_input: { command: `gh pr comment ${pr} --body '@codex review'` } }],
+    [mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: pr, body: '@codex review' } }],
+  ];
+  for (const target of [gate, detailFile]) {
+    failedFile = null;
+    if (target === gate) reviewed(project, pr);
+    else {
+      rmSync(gate, { force: true });
+      writeFileSync(legacy, JSON.stringify(detailed));
+    }
+    const files = [gate, detailFile, legacy];
+    const snapshot = () => {
+      const active = failedFile;
+      failedFile = null;
+      try {
+        return files.map(file => existsSync(file) ? original.file(file, 'utf8') : null);
+      } finally {
+        failedFile = active;
+      }
+    };
+    const before = snapshot();
+    failedFile = target;
+    for (const override of ['0', '1']) {
+      for (const [handle, payload] of calls) {
+        failures = 0;
+        const result = await callHook(handle, { ...payload, cwd }, { cwd, env: { ...process.env, [OVERRIDE]: override } });
+        assert.ok(failures > 0, 'the read error was injected');
+        assert.equal(result.status, 2, result.stderr);
+        assert.match(result.stderr, /retry/iu);
+        assert.deepEqual(snapshot(), before);
+      }
+    }
+    assert.ok(gateReview(project, pr, 'acme/notes'), 'strict request scope does not leak into ordinary fallback readers');
+    for (const [handle, payload] of calls) {
+      const tool_input = { ...payload.tool_input, body: 'LGTM', command: `gh pr comment ${pr} --body 'LGTM'` };
+      const result = await callHook(handle, { ...payload, tool_input, cwd }, { cwd });
+      assert.equal(result.status, 0, 'unrelated comments retain their ordinary hook decision');
+    }
+  }
+  failedFile = null;
+  const { config } = loadConfig(project);
+  const request = [{ pr: 132, repo: 'acme/notes' }];
+  assert.match(judgeRequests(request, { project, config, env: {} }), /no review of its diff/u, 'absence retains the normal prerequisite denial');
+  assert.equal(judgeRequests(request, { project, config, env: { [OVERRIDE]: '1' } }), null, 'a real absence can be overridden');
+  assert.equal(readRecord(project, 132, 'acme/notes').reviewer, 'override');
+});
+
 test('gh comment requests are refused until a review is on record, in every way gh takes a body', (t) => {
   const { run, project, write } = repo(t);
   write('req.md', '@codex review\n');

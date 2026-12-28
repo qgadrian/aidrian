@@ -760,6 +760,8 @@ export async function runExtend(args, project, config, deps = {}) {
   const { state } = record;
   const env = deps.env ?? process.env;
   if (opts.judge !== null) return runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local: record.local, env, gate: deps.gate ?? {}, close });
+  // Ordinary Human answers and verdicts keep the same opening obligations as the landing route and its baseline.
+  state.pending = mergePending(record.local?.pending, state.pending);
   let entry;
   if (opts.verdict) {
     entry = recordVerdict(state, { verdict: opts.verdict, reason: opts.reason, head: opts.head, current, check: opts.check, unattended: () => unattendedRule(project, forge, view) });

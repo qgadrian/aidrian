@@ -342,6 +342,8 @@ export function withRecordMemo(fn) {
 
 // Runs `fn`; returns [its value, (target) => the raw text of the record file `target` as `fn` first read it, or null].
 let texts = null;
+// Only known review-request decisions opt in; other readers keep their existing fallback contract.
+let strictReads = false;
 function withTexts(fn) {
   const previous = texts;
   const seen = texts = new Map();
@@ -353,17 +355,22 @@ function withTexts(fn) {
 }
 
 function readFile(target, pr, observed = undefined) {
-  const read = observed === undefined ? recordText(target) : { text: observed };
+  const cached = memo?.get(target);
+  const snapshot = cached?.text === observed ? cached : { text: observed };
+  const read = observed === undefined ? recordText(target) : snapshot;
+  if (strictReads && read.problem) throw new Error(read.problem);
   if (texts && !texts.has(target)) texts.set(target, read.text ?? (read.parsed === undefined ? null : JSON.stringify(read.parsed)));
   let parsed = read.parsed;
   if (parsed === undefined) {
     if (read.text === undefined) return null;
     try {
       parsed = JSON.parse(read.text);
-    } catch {
+    } catch (error) {
+      if (strictReads) throw error;
       parsed = null;
     }
-    memo?.set(target, { key: read.key, parsed, text: read.text });
+    // An observed snapshot has no filesystem version: it must never replace a versioned memo entry.
+    if (read.key !== undefined) memo?.set(target, { key: read.key, parsed, text: read.text });
   }
   // Each reader gets its own copy: readers change the record they read.
   const state = parsed === null ? null : structuredClone(parsed);
@@ -458,7 +465,9 @@ export function recordNames(dir, pr, { pastDeadline = () => false, opendir = ope
 // Every record file of number `pr` in `dir`: { file, state }. Past RECORD_LIST_CAP entries, only those among the
 // entries read: the merge guard refuses an unattended merge on such a folder before it reads any (recordProblem).
 function filesIn(dir, pr, sources = undefined) {
-  return recordNames(dir, pr).names.map((name) => {
+  const listed = recordNames(dir, pr);
+  if (strictReads && listed.problem) throw new Error(listed.problem);
+  return listed.names.map((name) => {
     const file = path.join(dir, name);
     return { file, state: readFile(file, pr, sources?.get(file)) };
   }).filter((each) => each.state);
@@ -510,8 +519,14 @@ export function owedElsewhere(project, pr, repo) {
 // When the repository's own file and an old-name record for it both sit in one folder, as when a session on an older
 // plugin kept writing the old name, the record is their merge (mergeRecords), so neither's Human entries are lost.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
-export function readLocalState(project, pr, repo) {
-  return withGitFacts(() => localSnapshot(project, pr, repo).state);
+export function readLocalState(project, pr, repo, { strict = false } = {}) {
+  const previous = strictReads;
+  strictReads ||= strict;
+  try {
+    return withGitFacts(() => localSnapshot(project, pr, repo).state);
+  } finally {
+    strictReads = previous;
+  }
 }
 
 // Snapshots come from the reads that selected the state, including absent sources and memo hits.
@@ -530,7 +545,8 @@ function noteRead(project, state, record, sources = new Map()) {
   readFrom.set(state, record ? structuredClone(record) : null);
   // The opening eligibility view includes the same owed-source adoption as the locked writer.
   // Keep the exact local baseline separate: it still detects a concurrent change to that record.
-  const [selected, , adoptedSources] = withTexts(() => adoptedCopy(project, state, sources));
+  const opening = { ...state, pending: mergePending(record?.pending, state.pending) };
+  const [selected, , adoptedSources] = withTexts(() => adoptedCopy(project, opening, sources));
   for (const [file, text] of adoptedSources) if (!sources.has(file)) sources.set(file, text);
   selectedFrom.set(state, structuredClone(selected));
   sourcesFrom.set(state, sources);

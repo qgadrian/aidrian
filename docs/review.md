@@ -2514,8 +2514,13 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   Authority decisions such as signoffs and waivers also refuse when the local evidence they judged changed.
   A signoff checks its flow's pass evidence and the review's eligibility; waivers, extensions and filings check
   their review's eligibility without treating persistence stamps or unrelated signoff audit entries as changed evidence.
-  Their opening owed-entry snapshot includes preexisting entries held in other repository records, just as the locked
-  write does. Adoption of those same entries asks for no retry; a changed owed source still does.
+  Their opening owed-entry snapshot merges the exact opening local pending list, even when a newer posted copy wins,
+  then includes preexisting entries held in other repository records, just as the caller and locked write do.
+  Adoption of those same entries asks for no retry; a changed local or foreign owed source still does.
+  Ordinary extension Human answers and non-judge verdicts retain that opening local pending list too, not only
+  judge landing, delegation and waiver commands.
+  Reusing observed source text never replaces the filesystem-version memo: an unchanged version is read and parsed
+  once during a memoized check, and a new version is read again.
   The protected companion is written first, then the review record, adopted-source marks and legacy cleanup.
   Semantic refusal writes neither record nor companion. An I/O failure after a write is not rolled back: these
   multi-file writes are not crash-atomic. Locks coordinate local cooperating writers, not another machine or an older
@@ -2525,6 +2530,7 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
 
 A plain `aidrian pr attest` that neither answers nor adopts an obligation writes its gate attestation alone. It does
 not advance the detailed record's revision or time, so it cannot make stale local findings outrank a newer posted copy.
+Its adoption preview is scoped to the requested repository as the writer is, including an unnamed origin legacy record.
 
 The summary comment never carries the record itself: it carries a copy for the pull request, and the state folder
 keeps everything. The visible lines are rendered from that copy, so a line shows nothing the copy lacks, and every

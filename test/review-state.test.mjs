@@ -17,7 +17,7 @@ import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } 
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { answerOwed, markRequestsSent, recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import {
-  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, noteLocalOutcome, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, unchangedReview, withRecordMemo, withReviewLocks, writeLocalState,
+  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, mergePending, noteLocalOutcome, owedElsewhere, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, unchangedReview, withRecordMemo, withReviewLocks, writeLocalState,
 } from '../plugins/aidrian/lib/review/state.mjs';
 
 import { FACT_READS, factReads, READING_MARK, tally } from './git-call-log.mjs';
@@ -408,6 +408,81 @@ test('authority eligibility compares equally adopted owed sources and still refu
     assert.deepEqual(readLocalState(project, pr, 'o/r').pending.map(entry => entry.id), ['owed', 'new']);
     assert.ok(readLocalState(project, pr, 'other/r').pending.every(entry => entry.moved === 'o/r'));
   }
+});
+
+test('newer posted eligibility includes unchanged opening local and foreign obligations', (t) => {
+  const project = lockingProject(t);
+  const head = 'a'.repeat(40);
+  const pending = [{ id: 'local', kind: 'review', repo: 'o/r', head }];
+  const seed = { ...emptyState(134, 'o/r'), rounds: [{ head, at: 'same' }], pending };
+  writeLocalState(project, seed);
+  const source = recordFile(project, 134, 'other/r');
+  writeFileSync(source, JSON.stringify({ ...emptyState(134, 'other/r'), pending: [{ ...pending[0], id: 'foreign' }] }));
+  const remote = { ...structuredClone(seed), revision: 50, pending: [] };
+  const opening = () => {
+    const comments = [{ id: 1, author_association: 'MEMBER', body: summaryBody(remote, null, 'x', OPEN) }];
+    const { state, local } = readRecord(project, 134, comments, 'o/r');
+    state.pending = mergePending(local?.pending, state.pending);
+    return state;
+  };
+  const fresh = opening();
+  writeLocalState(project, fresh, { decide: unchangedReview(134) });
+  assert.deepEqual(readLocalState(project, 134, 'o/r').pending.map(entry => entry.id), ['local', 'foreign']);
+  remote.revision = 100;
+  const stale = opening();
+  assert.equal(stale.revision, 100, 'the concurrent-change case also starts from the newer posted copy');
+  const concurrent = readLocalState(project, 134, 'o/r');
+  concurrent.pending.push({ ...pending[0], id: 'concurrent' });
+  writeLocalState(project, concurrent);
+  const target = recordFile(project, 134, 'o/r');
+  const before = fs.readFileSync(target, 'utf8');
+  let companion = false;
+  assert.throws(() => writeLocalState(project, stale, {
+    decide: unchangedReview(134), beforeWrite: () => { companion = true; },
+  }), /changed while/u);
+  assert.equal(companion, false);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+});
+
+test('observed snapshots preserve one filesystem read and parse per memoized record version', (t) => {
+  const project = lockingProject(t);
+  writeLocalState(project, emptyState(135, 'o/r'));
+  const target = recordFile(project, 135, 'o/r');
+  const original = { open: fs.openSync, read: fs.readSync, close: fs.closeSync, parse: JSON.parse };
+  let descriptor;
+  let reads = 0;
+  let parses = 0;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    const fd = original.open(file, ...args);
+    if (file === target) descriptor = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'readSync', (fd, ...args) => {
+    if (fd === descriptor) reads += 1;
+    return original.read(fd, ...args);
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    if (fd === descriptor) descriptor = undefined;
+    return original.close(fd);
+  });
+  t.mock.method(JSON, 'parse', (text, ...args) => {
+    const value = original.parse(text, ...args);
+    if (value?.pr === 135) parses += 1;
+    return value;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  withRecordMemo(() => {
+    readLocalState(project, 135, 'o/r');
+    owedElsewhere(project, 135, 'o/r');
+    readLocalState(project, 135, 'o/r');
+    assert.deepEqual({ reads, parses }, { reads: 1, parses: 1 });
+    const replacement = { ...emptyState(135, 'o/r'), revision: 9876, pending: [{ id: 'new', kind: 'review' }] };
+    writeFileSync(target, JSON.stringify(replacement));
+    assert.equal(readLocalState(project, 135, 'o/r').revision, 9876);
+    owedElsewhere(project, 135, 'o/r');
+    assert.deepEqual({ reads, parses }, { reads: 2, parses: 2 }, 'a new file version is read and parsed once too');
+  });
 });
 
 test('flow signoff holds its companion and review locks, and contention changes neither store', (t) => {

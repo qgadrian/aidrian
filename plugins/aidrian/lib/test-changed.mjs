@@ -162,6 +162,8 @@ export function needlesOf(file) {
 // A file whose tests import it by path: the ones of any other language name it as a word, such as Python's `app.models`.
 const PATH_IMPORTS = /\.(?:[cm]?[jt]sx?|json)$/u;
 const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+// Unicode word constituents, including combining marks and join controls, plus filename punctuation.
+const PATH_WORD = '\\p{L}\\p{N}\\p{M}\\p{Pc}\\p{Cf}.\\-';
 
 // The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
 // another word, such as `hookCall` or `hook-call.mjs`:
@@ -176,10 +178,12 @@ export function patternsOf(file) {
   return needlesOf(file).map((needle) => {
     const text = literal(needle);
     if (!CODE_FILE.test(file) && /^plugins\/[^/]+\//u.test(file)) {
-      // A package-relative spelling is bare, not the suffix of another qualified package.
-      // Full repository paths may follow ../, but neither spelling starts inside a component.
-      const prefix = needle === file ? '(?<![\\w.-])' : '(?<![\\w./-])';
-      return `${prefix}${text}(?![\\w.-])`;
+      // Full paths and explicit fixture basenames may follow a slash. A package-relative spelling
+      // is bare or ./ at a lexical boundary, never the suffix of another qualified package.
+      const fixtureName = TEST_FILE.test(file) && needle === path.posix.basename(file);
+      const prefix = needle === file || fixtureName
+        ? `(?<![${PATH_WORD}])` : `(?<![${PATH_WORD}/])(?:\\./)?`;
+      return `${prefix}${text}(?![${PATH_WORD}])`;
     }
     if (needle === file && file.includes('/')) return text;
     if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;

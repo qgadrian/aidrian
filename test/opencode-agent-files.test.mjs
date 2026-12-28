@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { configAgents, translate } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
   ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER,
@@ -719,19 +719,23 @@ const FIXTURES = [
   { title: 'an ignored key whose value is a comment, with its block below', accepted: true, lines: ['servers: # the list', '  one: two'] },
   { title: 'an ignored plain value folded over the line below it', accepted: true, lines: ['model: sonnet', '  and more'] },
   { title: 'an ignored key carrying an anchor inside a flow collection', accepted: true, lines: ['model: [a, &x b]'] },
+  // The four rows that still read here and not there are the whole of the remaining difference: an **ignored** key's
+  // value is never resolved, so a tag, an alias and a duplicate flow key are text under a name rather than something
+  // this reader judges. The rows marked `accepted: false` below used to be this direction too and are not any more:
+  // the document is parsed as a whole now, so a source that is not YAML is refused here as it is there.
   { title: 'an ignored key carrying a tag', accepted: true, exporterRefuses: true, lines: ['extra: !private value'] },
-  { title: 'an ignored flow sequence of adjacent quoted scalars', accepted: true, exporterRefuses: true, lines: ['model: ["a" "b"]'] },
+  { title: 'an ignored flow sequence of adjacent quoted scalars', accepted: false, lines: ['model: ["a" "b"]'] },
   { title: 'an ignored flow collection holding an unresolved alias', accepted: true, exporterRefuses: true, lines: ['model: [*a]'] },
   { title: 'an ignored flow map with an implicitly keyed duplicate', accepted: true, exporterRefuses: true, lines: ['model: {a, a: 2}'] },
   { title: 'an ignored flow map keyed by two numbers of one value', accepted: true, exporterRefuses: true, lines: ['model: {1: a, 1.0: b}'] },
-  { title: 'an ignored plain value whose colon is followed by a tab', accepted: true, exporterRefuses: true, lines: ['model: a:\tb'] },
-  { title: 'an ignored flow collection with a line below it', accepted: true, exporterRefuses: true, lines: ['model: []', '  a: 1'] },
-  { title: 'an ignored quoted value with a line below it', accepted: true, exporterRefuses: true, lines: ['model: "a"', '  b'] },
-  { title: 'an ignored block scalar whose body is under its header`s indentation', accepted: true, exporterRefuses: true, lines: ['notes: |2', ' hi'] },
-  { title: 'an ignored plain value that opens a nested mapping', accepted: true, exporterRefuses: true, lines: ['model: a: b'] },
-  { title: 'an ignored flow collection closed by the other kind of bracket', accepted: true, exporterRefuses: true, lines: ['model: [{]}'] },
-  { title: 'an ignored key whose block scalar header holds an extra character', accepted: true, exporterRefuses: true, lines: ['model: |2x', '  hi'] },
-  { title: 'an ignored key carrying a quoted value with an escape no loader reads', accepted: true, exporterRefuses: true, lines: ['model: ["\\q"]'] },
+  { title: 'an ignored plain value whose colon is followed by a tab', accepted: false, lines: ['model: a:\tb'] },
+  { title: 'an ignored flow collection with a line below it', accepted: false, lines: ['model: []', '  a: 1'] },
+  { title: 'an ignored quoted value with a line below it', accepted: false, lines: ['model: "a"', '  b'] },
+  { title: 'an ignored block scalar whose body is under its header`s indentation', accepted: false, lines: ['notes: |2', ' hi'] },
+  { title: 'an ignored plain value that opens a nested mapping', accepted: false, lines: ['model: a: b'] },
+  { title: 'an ignored flow collection closed by the other kind of bracket', accepted: false, lines: ['model: [{]}'] },
+  { title: 'an ignored key whose block scalar header holds an extra character', accepted: false, lines: ['model: |2x', '  hi'] },
+  { title: 'an ignored key carrying a quoted value with an escape no loader reads', accepted: false, lines: ['model: ["\\q"]'] },
   { title: 'an ignored key carrying an indented block list', accepted: true, lines: ['servers:', '  - one', '  - two'] },
   { title: 'an ignored key whose block list items sit at different indentations', accepted: true, lines: ['servers:', '  - one', '    - two'] },
 
@@ -757,11 +761,14 @@ const FIXTURES = [
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
   { title: 'an explicit empty permissionMode', lines: ['permissionMode:'] },
+  // YAML folds a `- b` indented deeper than the `- a` above it into that item's own plain scalar, so these four are
+  // one item named "Edit - Bash". Both readers fold it the same way now and the mapping refuses the folded name, so
+  // the verdict is still a refusal -- of the tool name, where it used to be of the document.
   { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
   { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
   { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },
   { title: 'skills indented deeper on the second item', lines: ['skills:', '  - knowledge', '    - lesson'] },
-  { title: 'tools as an anchor', lines: ['tools: &shared [Read]'] },
+  { title: 'tools as an anchor', accepted: true, lines: ['tools: &shared [Read]'] },
   { title: 'a scoped tool rule', lines: ['tools: [Bash(git diff:*)]'] },
   { title: 'a nondefault permission mode', lines: ['permissionMode: acceptEdits'] },
   { title: 'a frontmatter key no reader can name plainly', lines: ['"a key": value'] },
@@ -822,7 +829,13 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
   // Floors against degeneracy, not measures of coverage: the first catches a table that stopped holding forms both
   // readers accept, the second one that stopped holding the forms only the plugin reads.
   assert.ok(accepted >= 6, 'the table holds forms both readers accept');
-  assert.ok(refusedThere >= 6, 'the table holds forms the plugin reads and the exporter does not');
+  // **This floor fell from 6 to 4 when the plugin took the parser up**, and the drop is the point. The bucket it
+  // guards is no longer "forms the plugin's own reader happens to accept": it is the one difference that remains by
+  // design, an **ignored** key's value never being resolved, which is a tag not applied, an alias not followed and a
+  // flow key not compared. Nine other rows that used to sit here are refused by both readers now, because the
+  // document is parsed as a whole. If this bucket ever empties, the two readers agree completely and the row kind can
+  // go; while it holds, it is what the comparison is for.
+  assert.ok(refusedThere >= 4, 'the table holds the forms whose ignored values the plugin leaves unresolved');
 
   // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
   // verdict covers the warning too: with the server declared neither warns, and with it gone both do.

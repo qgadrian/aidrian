@@ -377,79 +377,66 @@ with neither, where it is the only thing the run has to say. Everything else the
 without reading its fields: the ownership marker on its first line, a byte comparison against the render for drift, and
 its measured size.
 
-**What a file name does not settle, and what holds it back.** OpenCode takes a role's ID from a frontmatter `name`
-where it holds a string, so a definition whose `name` differs from its file name is one the host gives another ID than
-this does, and a second definition written for that role collides on the **role**, not on a path: no write refuses it
-and the host chooses between them, with different instructions and different permissions. Keep a definition's file name
-and its `name` equal. Where the frontmatter can be read, that mismatch stops the run (above). Where it cannot, the
-claim is what is unresolved: a folded `name: >-` is valid YAML the host resolves to whatever it holds, so the file may
-claim any role rather than its stem. While a definition in those folders carries a top-level `name` or `id` key whose
-value this reader could not read, **no definition is written for a role that is not installed yet**, which is the only
-way one run could add a second claimant; the roles already installed keep being maintained, since a rewrite replaces
-one file and adds no claimant and a retirement takes one away, so a revocation in a source still reaches the host. The
-run names the file and says to give that `name` a plain value or remove it.
+**What a file name does not settle.** OpenCode takes a role's ID from a frontmatter `name` where it holds a string, so
+a definition whose `name` differs from its file name is one the host gives another ID than this does, and a second
+definition written for that role collides on the **role**, not on a path: no write refuses it and the host chooses
+between them, with different instructions and different permissions. Keep a definition's file name and its `name`
+equal. That mismatch stops the run, in every spelling of the key and of its value: the parser resolves `"na\x6de":`
+and an explicit `? name` to the same key, and reads a folded, quoted, aliased or flow-mapped value to the same string
+the host reads.
+Where the frontmatter cannot be parsed at all, nothing stops and nothing is held back. Every folder a host loads a role
+from is read with a real YAML parser, so a document this one refuses is one no host reads a role from, and a file that
+claims no role there can collide with none here.
 
-**The residual that leaves.** The key is recognised by its own spelling at column zero, so an escaped or explicit one —
-`"na\x6de":`, an explicit `? name` — is invisible to it, and a real parser resolves both to a `name` key. That residual
-is what the guard which used to stand here was written for and never covered either, while it did stop a project's
-entire sync for every other file this reader could not read; holding back unwritten roles costs the roles that are not
-installed yet, and nothing that is.
+**The residual that leaves.** A file whose **bytes** this run never read — over the 64 KiB cap, or unreadable — may
+carry a `name` the host reads and this reader never saw. It is bounded by what such a file can do: it claims no role
+here, so nothing is written for it, and nothing it says reaches a generated definition.
 
-A source is asked a narrower question, and refused by itself for it, because the sync reads the source's own keys and
-those keys decide what the role may do: a `tools:` below an unclosed `model: [` is a field no host reads as one, so
-granting from it would grant from a source no host can load. **That is what the span rule does, and all it does** — it
-is no claim that this reader and YAML agree about what a field is, and it keeps nothing else safe. The question is
-asked of the key's whole span, its own line and the lines below it, since a collection can open on either. **A source
-refused for it loses the definition an earlier sync generated**, by the rule below: the bytes were read and this reader
-is what could not read them, so the installed grant goes rather than standing on the reader's say-so. That is the cost
-of this rule, and it falls on an edit a real loader was happy with.
-Where a value ends is all that is asked. Whether it is YAML the host loads is the host's own answer, a value this
-reader does not resolve — an anchor, a tag — ends where its line does, and punctuation inside a plain scalar is no
-syntax at all: `description: Reviewer's notes [draft]` and `prompts: {"prompt":"Try #help"}` end on their line like any
-other value.
-**Only two things carry a value past the line it is written on**: a flow collection and a quoted scalar, each until it
-closes. A block scalar's body is literal text whatever brackets it holds, and a plain scalar folds the lines below it
-into itself, so a `[` or a `"` in them is one of its own characters — `notes: First line` above an indented `[draft` is
-one scalar, and the fields below it are fields. The question is asked at each place a value can start, the key's own
-line, a list item and a nested key alike, because a block sequence marker is structure and not a scalar: reading it as
-one hid an unterminated quote in the item after it, and a source whose span check should have refused it granted from
-the fields below. **A comment is not a value**, so a key whose only inline text is one has the block below it as its
-value, a list at column zero included: `tools: # only read` above a `- Read` grants read, as the host reads it.
+**The reader is the parser, and the parser is the host's.** `plugins/aidrian/lib/` carries the `yaml` package
+(`lib/vendor/`), because two of the three hosts install the plugin as a Git checkout with no `node_modules`
+([the working agreement](working-agreement.md)). What it reads is therefore what any host reads, and the two readers of
+a definition — this one and the checkout exporter — agree by construction rather than by comparison. What stood here
+before was a reader written by hand against Node's built-ins, and nine rounds of review found the same three defects in
+it: a shape a real loader reads refused, which deletes an installed role, and a value left open read as closed, which
+let a source grant permissions from lines that are no fields. **A source must now be YAML**: a document a parser
+refuses is refused here, where it used to be read for the keys the mapping needs. Only the values of keys the mapping
+does not read are still left alone, unresolved and unjudged, since no host reads a role from them.
+What this reader decides is **mapping policy**, which is a different question from syntax: a key it reads may carry
+text or a list of text, so a nested map under `tools`, a scalar that reads as a number or a boolean, and a list item
+that is a collection are each refused by name and line. Every spelling of nothing is one verdict -- `tools:`,
+`tools: # cleared`, `tools: null`, `tools: ~` and `tools: ""` all leave the key without a value, and clearing a tool
+list revokes a grant whichever way it is written, so none of them may preserve what another takes away. Write
+`tools: []` for an empty list, and leave a key out to inherit.
+**A source refused loses the definition an earlier sync generated**, by the rule below: the bytes were read and this
+reader is what could not read them, so the installed grant goes rather than standing on the reader's say-so.
 A frontmatter block opened by `---` and never closed is a file this reader could not frame; a block opened and closed
 with nothing between the fences is a definition with no fields, which is read and judged like any other. The closing
 fence is the **next** `---`, never a later one, so a `---` thematic break in the Markdown below is body and not a fence:
 taking one for the fence read a role's own instructions as its fields.
 
-**A source need not be YAML at all**, which follows from the same rule: no host loads a source, so a definition whose
-frontmatter a loader would reject — a flow collection closed by the other kind of bracket, say — can still be read here
-for the keys the mapping needs and registered from them. The role it generates is valid; the source it came from is
-the project's to keep well formed, and the checkout exporter below, which does read YAML, is where that shows.
-
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
-non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
-not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
-most 64 KiB, a generated definition that would be larger than that, since the render adds to what the source holds, or
-an ID OpenCode reserves. A key the mapping reads with nothing after it is refused too, in one verdict for both readers:
-write `tools: []` for an empty list, and leave a key out to inherit. Every spelling of nothing is one refusal and one
-retirement: `tools:`, `tools: # cleared`, `tools: null`, `tools: ~` and `tools: ""` all leave the key without a value,
-and clearing a tool list revokes a grant whichever way it is written, so none of them may preserve what another takes
-away. A comment is no part of a value in any of them.
-**A key the mapping does not read is recorded by name, and its value is never read or judged**, whatever it holds: no
-host loads a source, since every folder a host reads a role from is under `.opencode/` and the sources are in
-`.claude/agents`, and the definition the sync generates carries the names of the dropped keys and none of their text.
-So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers or a YAML tag costs a source nothing.
-What the two readers owe each other is the same **mapping**, not the same acceptance: for a definition both accept,
-the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and `skills`, and the set of
-key names each records as ignored, are equal, held over a corpus generated from YAML's own constructs. The exporter
-below, which reads YAML, therefore refuses sources the sync registers, and its comparison says so for that role
-instead of leaving a missing comparison to read as a missing role.
+non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter no parser reads, a value the mapping cannot
+carry, no `name` or one that is not the file name, no description, nothing below the frontmatter, a source that is not
+a readable regular file of at most 64 KiB, a generated definition that would be larger than that, since the render adds
+to what the source holds, or an ID OpenCode reserves.
+**A key the mapping does not read is recorded by name, and its value is never resolved or judged**, whatever it holds:
+the definition the sync generates carries the names of the dropped keys and none of their text, so nothing of such a
+value reaches a document any host parses, and resolving one could only refuse a role for a value no host reads from
+this file. So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers, a YAML tag or an alias costs a source
+nothing. It is the one place the two readers of a definition still differ, and the only one: the exporter below
+resolves every value, so it refuses a few sources the sync registers, and its comparison says so for that role instead
+of leaving a missing comparison to read as a missing role. What they owe each other is the same **mapping** -- for a
+definition both accept, the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and
+`skills`, and the set of key names each records as ignored, are equal, held over a corpus generated from YAML's own
+constructs. Of the 3,803 documents of that corpus a real loader reads, this reader now refuses **none**; the reader
+that shipped before this change refused 941 of them, and the one nine rounds of hand-fixing produced refused 378.
 
 Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands:
 
 | The refusal | The generated definition |
 | --- | --- |
-| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a line that is no `key: value`, a key twice, a tab in the indentation, a `---` inside the block, a block never closed, a value that does not end on its span, a needed key whose value this reader does not resolve | Retired, unless its own table demonstrably grants nothing past the deny-all |
+| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, a value the mapping cannot carry, an unsupported `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
+| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a file past the 64 KiB cap | Retired, unless its own table demonstrably grants nothing past the deny-all |
 | The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
 | The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
 

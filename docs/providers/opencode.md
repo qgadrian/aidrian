@@ -202,8 +202,10 @@ and affect ignored files. Keep this path out of unattended workflows.
 with no JSON pasted in by hand. `aidrian agents preview` reports each source's state and everything it loses on
 the way, `--dry-run` writes nothing, and `--check` exits nonzero on drift. The command, its refusals, and what it
 never overwrites are in [A project's own agents](../project-folder.md#a-projects-own-agents). It runs from an
-installed plugin, with no `npm ci`: it reads the frontmatter with Node built-ins alone
-([Agents](../agent-sources.md)). The exporter below stays the review and comparison tool.
+installed plugin, with no `npm ci`: the `yaml` parser it reads the frontmatter with is carried in the plugin itself
+(`lib/vendor/`, [the working agreement](../working-agreement.md)), because two of the three hosts install the plugin as
+a Git checkout with no `node_modules` beside it ([Agents](../agent-sources.md)). The exporter below stays the review and
+comparison tool.
 
 What the host does with such a file was read on 2026-12-26 from the scan patterns of the config-agent plugin
 (`opencode.config.agent`) of the installed OpenCode 2.6.7 binary, not from a live dispatch, and nothing in that
@@ -221,20 +223,20 @@ a role from this folder, on 2.6.6 and 2.6.7:
 Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
 nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
-A hand-written definition in those folders carrying a top-level `name` or `id` whose value this reader could not read
-claims a role this reader cannot name — the host resolves a folded `name: >-` to whatever it holds — so while it
-stands, no definition is written for a role that is not installed here yet, and the run names that file. The roles
-already installed keep being synced, so a revocation in a source still reaches the host.
+A hand-written definition in those folders whose frontmatter `name` claims another role stops the run and names the
+file, in every spelling of that key and of its value: the plugin carries the `yaml` parser and reads the name the host
+reads. A document no parser reads claims no role on either side, so it stops nothing.
 
 **Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
 are only installed while the file is: what could not be read decides it, and the full table with every refusal in each
 class is in [A project's own agents](../project-folder.md#a-projects-own-agents).
 
 - A source that was **read and refused** — no `name` or one that is not the file name, no description, no
-  instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule,
-  an MCP rule whose action is one of OpenCode's own, a render past the per-file cap — loses the definition an earlier
-  sync generated for it. That file holds rules this mapping would not write now.
-- A source whose frontmatter this reader **could not establish** loses it too, unless the installed table
+  instructions, a mapped key with nothing after it, a value the mapping cannot carry into a role, an unsupported
+  `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past
+  the per-file cap — loses the definition an earlier sync generated for it. That file holds rules this mapping would
+  not write now.
+- A source whose frontmatter **no parser reads** loses it too, unless the installed table
   demonstrably grants nothing past the `*`/`*` deny. The bytes were read and this reader is what failed, so the
   installed grant would otherwise stand on an untrusted reader's say-so: a source narrowing a shell to a read-only
   role must not keep the shell because the reader could not parse the file around it. The run says so in its own
@@ -309,16 +311,14 @@ Duplicate IDs or any failed selection leave stdout empty.
 
 The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
 plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
-things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
-registration reads frontmatter with Node built-ins — and the verdict on a source is shared too, so what they can differ
-in is what each reader can read at all. Their equivalence test runs a table of fixtures through both, the refused forms
-as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
-whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
-anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
-newly accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader
-accepts is a grammar, so what the table holds is checked and what it omits cannot be. A key the mapping does not read is still a key the host parses, so a
-value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
-host all reject.
+things to a registration and to this review. Both now read with the same parser, so they no longer differ in what they can read: what is
+left between them is that the registration never **resolves** the value of a key the mapping does not read, while this
+exporter resolves every value, so a tag, an alias or a duplicate flow key in an ignored value refuses a source here
+that the sync registers. Their equivalence test runs a table of fixtures through both, the refused forms as well as the
+accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and whatever this
+reader refuses the built-in one refuses too, except for that one class, which the table marks and counts. A form newly
+accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader accepts is
+a grammar, so what the table holds is checked and what it omits cannot be.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.

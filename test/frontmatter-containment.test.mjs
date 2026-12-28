@@ -1,18 +1,22 @@
 // What the two readers of a project's agent definition owe each other, over a corpus **generated** from YAML's own
 // constructs rather than from shapes anyone thought of.
 //
-// The plugin reads frontmatter with Node built-ins alone (lib/frontmatter.mjs), because it runs from the installed
-// plugin with no `npm ci`; the checkout exporter reads it with a YAML library (scripts/opencode-specialist-source.mjs
-// projectMeta, imported here rather than copied, so this holds that reader and not a replica of it).
+// The plugin reads a definition's fields with the `yaml` parser it carries (lib/definition-fields.mjs), because it runs
+// from the installed plugin with no `npm ci` and two of the three hosts give it no `node_modules`; the checkout
+// exporter reads it with the installed `yaml` (scripts/opencode-specialist-source.mjs projectMeta, imported here rather
+// than copied, so this holds that reader and not a replica of it). The two were different readers when this suite was
+// written, and the shapes they framed differently are what five review rounds found; they are one reader now, and what
+// this suite measures is stated at each test.
 //
 // **The contract is the mapping, not the acceptance.** For every document both readers accept:
 //
 //   1. the value each yields for a key the mapping reads is the same value, and
 //   2. the set of key names each records as ignored is the same set.
 //
-// **It is silent, by construction, about refusals**, which is the whole of the failure class five review rounds found:
-// every document one reader refuses is skipped, so no count from here is evidence that this reader refuses the right
-// documents, or few of them. It measures agreement where both readers agree to speak, and nothing else.
+// **The mapping test is silent, by construction, about refusals**: every document one reader refuses is skipped, so no
+// count from it is evidence that this reader refuses the right documents, or few of them. That silence was the whole
+// of the failure class five review rounds found, and it is why the refusal boundary below is measured separately --
+// and now asserted empty, which is the strongest form that measurement can take.
 //
 // Nothing here says the two accept the same documents, and they do not. The plugin accepts frontmatter this YAML
 // reader rejects, by design: a source lives in `.claude/agents`, every folder a host loads a role from is under
@@ -37,7 +41,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { definitionFields, unterminatedValue } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { MAPPED_KEYS } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectMeta } from '../scripts/opencode-specialist-source.mjs';
 
@@ -213,129 +217,25 @@ test('the refusal boundary is measured: what a real loader reads and this reader
   }
   console.error(lines.join('\n'));
   assert.ok(loaded > 500, `only ${loaded} documents were read by a real loader, so the boundary went unmeasured`);
+  // **A measurement became a contract when the plugin took the parser up.** This number was 941 of 3,803 (24.7%) on
+  // the reader that shipped, and 378 (9.9%) after nine rounds of fixing it by hand; every one of those was a document
+  // a real loader reads and this command refused, which deletes an installed role. The parser makes the class empty,
+  // so it is asserted empty: a refusal here is a mapping policy applied to a document that parses, never a document
+  // this reader could not read. The report above names any row that reappears.
+  assert.equal(refused, 0, 'this reader refused a document a real loader reads, which is the class the parser exists to empty');
 });
 
-// The direction the contract above deliberately leaves open, held so that it is a fact of this suite rather than a
-// claim in a comment: the plugin reads sources this YAML reader refuses, and it is the values of keys the mapping does
-// not read that it reads them in spite of.
-// The one question this reader still asks of a value it does not read: **where does it end?** It decides whether the
-// line below a value is a field of its own, and a field read that way is what a role's permissions come from. The
-// property is measured against YAML rather than argued case by case, which is how four rounds of findings in this
-// scanner were found by someone else. For every value a document is built with a `name: taken` field under it, and
-// each row falls into one of three buckets, each with its own rule:
+// The two tests that stood here measured a **scanner**: whether a hand-rolled reader framed a value where YAML frames
+// it, in both directions, over every value this corpus builds. There is no scanner to measure now -- the plugin reads
+// these documents with the parser itself -- so the property they held is not merely passing, it is the parser's own
+// definition of where a value ends, and a test of it would be a test of `yaml` rather than of this repository. They
+// are gone, and what replaced them is the boundary measurement above reading zero, which is the same fact stated as a
+// number: of 3,803 documents a real loader reads, this reader now refuses none.
 //
-//   1. YAML reads the document and gives it that `name` field -> the scanner must say the value ends. The
-//      contrapositive is the destructive half: a scanner that calls such a value unterminated refuses a definition
-//      every other reader accepts, which on a source costs a role and on a file the host loads once stopped a
-//      project's whole sync.
-//   2. YAML reads the value on its own but refuses the document once the field is under it -> the field does not
-//      stand, so the scanner must say the value carries on.
-//   3. YAML refuses the value on its own -> no host loads that file, and YAML says nothing about where the value
-//      ends. Nothing is required of the scanner there, and nothing should be: whether a framed value is YAML is the
-//      validation this reader stopped doing, so `model: [a}` -- balanced by count, no document by YAML -- may read as
-//      a value that ends. The bucket is counted so that a row landing in it is never mistaken for a tested one.
-//
-// **A column-zero field is never quietly absorbed.** YAML rejects a document whose flow collection is still open over
-// such a line -- `model: [` above `name: taken` is an error, not a collection holding a `name` entry -- so bucket 2 is
-// empty in practice and the scanner's "carries on" is, in every measured case, a refusal to read a file no host loads.
-// That is worth stating, because it bounds what the span rule can protect: it keeps the sync from granting out of an
-// unloadable source, and it is not a disagreement with YAML about what a field is.
-test('the scanner says a value ends exactly where YAML stops carrying it past the line below', () => {
-  const wrong = [];
-  let ended = 0;
-  let carried = 0;
-  let unloadable = 0;
-  for (const value of spanValues()) {
-    const lines = Array.isArray(value) ? value : [value];
-    const [rest, ...own] = lines;
-    const said = unterminatedValue(rest.replace(/^[^:]*:[ \t]*/u, ''), own.map((text, index) => ({ text, index })));
-    const base = `description: Reviews a change.\n${lines.join('\n')}\n`;
-    const field = read(`${base}name: taken\n`);
-    if (field?.name === 'taken') {
-      ended += 1;
-      if (said) wrong.push(`${JSON.stringify(lines)}: the scanner carries it on, YAML ends it before \`name\``);
-    } else if (read(base) !== null) {
-      carried += 1;
-      if (!said) wrong.push(`${JSON.stringify(lines)}: the scanner ends it, YAML keeps the field from standing`);
-    } else unloadable += 1;
-  }
-  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} values the scanner and YAML frame differently`);
-  assert.ok(ended > 40, `only ${ended} values were framed as ending, so that direction went untested`);
-  assert.ok(unloadable > 10, `only ${unloadable} values made the file one no host reads, so that bucket went untested`);
-  assert.equal(carried, 0, 'a column-zero field was absorbed rather than refused: the header`s bucket 2 is no longer empty');
-});
-
-// Bucket 3 above counts the documents no loader reads and requires nothing of the scanner on them, which left the
-// **fail-open** direction unasserted: a value that leaves a collection or a quote open and is read as ending lets the
-// sync install rules from the fields below it, on a source the span check exists to refuse. A block sequence marker
-// hid exactly that, because reading the marker as a scalar closed the open position before its item was scanned.
-// So each opener is placed at every position a value can start -- the key's own line, a list item, a nested key, one
-// of each nested a level deeper -- and the scanner must say every one of them carries on. The oracle is the table,
-// not a count over the text: a bracket inside a plain scalar is balanced by nothing and opens nothing, so counting
-// would demand a refusal where YAML reads a scalar.
-test('the scanner says a value that leaves a collection or a quote open carries on, wherever it opens', () => {
-  const openers = ['[', '{', '[a,', '{a:', '"', "'", '[a, {', '["a",', '&x [', '!!str [', '[ ', '{ '];
-  const places = [
-    (open) => [`notes: ${open}`],
-    (open) => ['notes:', `  ${open}`],
-    (open) => ['notes:', `- ${open}`],
-    (open) => ['notes:', `  - ${open}`],
-    (open) => ['notes:', `  item: ${open}`],
-    (open) => ['notes:', '  - first', `  - ${open}`],
-    (open) => ['notes:', '  item: one', `  other: ${open}`],
-    (open) => [`notes: ${open}`, '  more'],
-    (open) => ['notes:', `  - ${open}`, 'tools: Read'],
-  ];
-  const missed = [];
-  for (const open of openers) {
-    for (const place of places) {
-      const [rest, ...own] = place(open);
-      const inline = rest.replace(/^notes:[ \t]*/u, '');
-      if (!unterminatedValue(inline, own.map((text, index) => ({ text, index })))) missed.push(place(open).join(' / '));
-    }
-  }
-  assert.deepEqual(missed, [], 'the scanner read an open value as one that ends, so a source could install rules from the fields below it');
-  // And the same openers closed on a later line of the span end there, so the rule is not simply "refuse everything".
-  for (const [open, close] of [['[', '  a]'], ['{', '  a}'], ['"', '  a"'], ["'", "  a'"], ['[a,', '  b]']]) {
-    const own = [{ text: close, index: 0 }];
-    assert.equal(unterminatedValue(open, own), false, `${open} closed by ${close}`);
-  }
-});
-
-// What the YAML reader makes of a block: its fields, or null where it refuses the document.
-function read(block) {
-  try {
-    return projectMeta(block) ?? {};
-  } catch {
-    return null;
-  }
-}
-
-
-// Values whose framing is in question: what opens on the key's own line, and what opens on a line below it.
-function* spanValues() {
-  const openers = ['[', '{', '"', "'", '[a,', '{a:', '&x [', '!!str [', '[a, {', '["a",'];
-  const closers = ['', ']', '}', '"', "'", 'a]', 'a}', '"]', '}]', ']}'];
-  for (const open of openers) {
-    for (const close of closers) {
-      yield `model: ${open}${close}`;
-      yield [`model: ${open}`, `  ${close}`];
-      yield ['model:', `  ${open}${close}`];
-      yield ['model:', `  one: ${open}${close}`];
-    }
-  }
-  for (const value of ['sonnet', "Reviewer's notes", 'Review tasks [draft', 'a } b', '[a, a"b]', '{"p":"Try #help"}',
-    '{"p":"a"}', 'a # [c', '[a] # c', '"a" # c', '|', '>', '|2', 'null', '[]', '{}', '[a, "b"]', '{a: [b]}']) {
-    yield `model: ${value}`;
-    yield [`model: ${value}`, '  more'];
-  }
-  for (const body of ['  [a', '  {a', '  "a', '  - [b', '  a: [b', '  text']) {
-    yield ['notes: |', body];
-    yield ['notes: >-', body];
-    yield ['notes:', body];
-  }
-}
-
+// The direction the contract deliberately leaves open, held so that it is a fact of this suite rather than a claim in
+// a comment: the plugin reads sources this YAML reader refuses. What it reads them in spite of is now exactly one
+// thing -- the values of keys the mapping does not read, which it never resolves -- where it used to be that and
+// every shape a scanner mis-framed.
 test('the plugin reads documents the exporter`s YAML reader refuses, and they differ only in ignored values', () => {
   const onlyHere = [];
   for (const [block, shown] of corpus()) {

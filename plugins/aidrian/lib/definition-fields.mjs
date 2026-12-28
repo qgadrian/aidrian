@@ -1,0 +1,114 @@
+// The fields of an agent definition's frontmatter, read by the YAML parser the plugin carries (lib/yaml.mjs).
+//
+// **Why this is a parser and no longer a scanner.** What stood here read YAML by hand, because the plugin runs from an
+// installed checkout with no `node_modules`. Nine review rounds found the same three defects in it: a shape a real
+// loader reads was refused, which on this command deletes an installed role, or a value left open was read as closed,
+// which let a source grant permissions from lines that are no fields at all. Each fix was correct and each exposed the
+// next adjacent case, because a hand-rolled reader is only ever as right as the shapes someone thought to try. The
+// parser answers the question the scanner was approximating -- where does this value end, and what is it -- by being
+// the thing that defines the answer, and it is the same parser the checkout exporter reads with, so the two agree by
+// construction rather than by a corpus comparison.
+//
+// What this module decides is therefore **mapping policy alone**, never syntax: which keys the sync reads, and which
+// shapes of a read value it will carry into a role's permissions. Every refusal below is one of those policies.
+import { frontmatterBlock, unclosedFence } from './frontmatter.mjs';
+import { LineCounter, isMap, isScalar, parseDocument } from './yaml.mjs';
+
+// The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
+// reads; every other key is recorded in `ignored` by **name alone** and its value is never read or judged, which is
+// what lets a definition carrying a nested block such as `mcpServers:` still be read for the keys that matter.
+// A needed key's value is a string scalar, however it is written, or a list of them; `tools: Read, Write` is the one
+// string it reads as, and the caller splits it. `problem`, one line naming the key and the line where that is known,
+// is the whole file's refusal: no caller receives a field from a file that has one.
+// A text with no frontmatter block has no fields and no problem; one that opens a block and never closes it is a file
+// this reader could not frame, which is a different answer and says so.
+export function definitionFields(text, { needed = [] } = {}) {
+  const whole = String(text);
+  const block = frontmatterBlock(whole);
+  if (block === null) return { fields: {}, ignored: [], problem: unclosedFence(whole) };
+  const counter = new LineCounter();
+  // `uniqueKeys` is off because this reader has its own words for a doubled key, and `merge` because a `<<` key is a
+  // key like any other here: the mapping never reads one, so it is recorded by name and its value left alone.
+  const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
+  // Where a line of the block falls in the file: line 1 of the file is the opening `---`.
+  const lineOf = (offset) => counter.linePos(offset).line + 1;
+  if (document.errors.length) {
+    const [error] = document.errors;
+    return { fields: {}, ignored: [], problem: `line ${lineOf(error.pos[0])}: ${sentence(error.message)}` };
+  }
+  // A block holding nothing but comments is a block with no fields, which is read and judged like any other. A second
+  // document inside the block, opened by a `...` or a `---`, is a parser error above and never reaches here.
+  if (document.contents === null) return { fields: {}, ignored: [], problem: null };
+  if (!isMap(document.contents)) {
+    return { fields: {}, ignored: [], problem: `line ${lineOf(document.contents.range?.[0] ?? 0)}: this reader cannot read a frontmatter line that is no "key: value"` };
+  }
+
+  const fields = {};
+  const ignored = [];
+  const seen = new Set();
+  for (const pair of document.contents.items) {
+    const at = lineOf(pair.key?.range?.[0] ?? 0);
+    if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {
+      return { fields, ignored, problem: `line ${at}: this reader cannot read a frontmatter line that is no "key: value"` };
+    }
+    const key = pair.key.value;
+    if (seen.has(key)) return { fields, ignored, problem: `\`${key}\` (line ${at}): the key appears twice` };
+    seen.add(key);
+    if (!needed.includes(key)) {
+      ignored.push(key);
+      continue;
+    }
+    const read = valueOf(pair.value, document);
+    if (read.problem) return { fields, ignored, problem: `\`${key}\` (line ${lineOf(pair.value?.range?.[0] ?? pair.key.range[0])}): ${read.problem}` };
+    fields[key] = read.value;
+  }
+  return { fields, ignored, problem: null };
+}
+
+// What a needed key's value is, or why the mapping will not carry it. The shapes it carries are a string and a list of
+// strings, which is every shape a role's fields take: a description, a name, a mode, and the tool and skill lists.
+//
+// **The value is resolved the way a loader resolves it**, by the parser's own `toJS`, so an anchor, an alias, a tag, a
+// folded or literal block and a quoted scalar are each the value the host reads from them and none of them is a form
+// this reader "does not read". What a loader refuses while resolving -- an alias to an anchor that is not there, a tag
+// it cannot apply -- it refuses here too, in the parser's own words, because this is the same call it makes.
+function valueOf(node, document) {
+  let value;
+  try {
+    value = node === null || node === undefined ? null : node.toJS(document, { maxAliasCount: 100 });
+  } catch (error) {
+    return { problem: sentence(String(error.message)) };
+  }
+  // **Every spelling of nothing is one value**, handed on as `''` for the mapping to refuse by name exactly as it
+  // refuses the `null` the exporter's reader hands it: `tools:`, `tools: # cleared`, `tools: null`, `tools: ~` and
+  // `tools: ""` all leave the key without a value, and clearing a tool list revokes a grant whichever way it is
+  // written, so none of them may preserve what another takes away. `[]` says "no tools at all" in both readers, and
+  // leaving the key out says "whatever the host gives me".
+  if (value === null || value === undefined || value === '') return { value: '' };
+  if (typeof value === 'string') return { value };
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (item === null || item === undefined || item === '') return { problem: 'an empty item in a list of scalars' };
+      if (typeof item !== 'string') return { problem: `a list item that reads as ${named(item)} rather than text; quote it` };
+    }
+    return { value };
+  }
+  // A scalar YAML reads as something other than text is a source saying something it did not mean: a description that
+  // is a date, or a tool list that is a number, carries no field this mapping can put in a role.
+  if (typeof value === 'object') return { problem: 'a needed key cannot carry a nested map; it takes a scalar or a list of scalars' };
+  return { problem: `it reads as ${named(value)} rather than text; quote it` };
+}
+
+// What a value that is not text reads as, in the words the refusal uses.
+const named = (value) => {
+  if (typeof value === 'boolean') return 'a boolean';
+  if (typeof value === 'number') return 'a number';
+  if (value instanceof Date) return 'a date';
+  if (value && typeof value === 'object') return 'a collection';
+  return 'null, a boolean, a number, or a date';
+};
+
+// The parser's own message, as a line of this reader's report: its first letter lowered, since it follows a colon here,
+// and its trailing full stop dropped. The text is the parser's, because it names the construct it refused better than
+// a translation of it would, and because a reader that rewrites a parser's errors drifts from what the parser does.
+const sentence = (message) => message.replace(/^[A-Z](?=[a-z])/u, (first) => first.toLowerCase()).replace(/\.$/u, '');

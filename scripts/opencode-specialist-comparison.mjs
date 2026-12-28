@@ -146,11 +146,12 @@ function main(project, ...ids) {
       // `opencode.jsonc` is what stopped it. Sync and export already name both. Every other failure stays generalized:
       // its message is not one this boundary can vouch for.
       if (error instanceof RuleRefusal) return `${id}: ${shownLine(error.message)}`;
-      // This reader is YAML's, and `aidrian agents sync` reads the frontmatter with Node built-ins alone. The sync is
-      // the looser of the two over the values of keys the mapping does not read, which it records by name and never
-      // reads: no host loads a source, so nothing there has to parse as YAML (lib/frontmatter.mjs). A registered role
-      // can therefore have no exported counterpart here, and the line says so rather than leaving a reader of this
-      // report to take a missing comparison for a missing role.
+      // Both readers are the same parser now (lib/definition-fields.mjs carries it), so a document stands or falls the
+      // same way on each side. What is left is resolution: this reader resolves every value, while the sync never
+      // resolves the value of a key the mapping does not read, so a tag, an alias or a duplicate flow key in an
+      // ignored value refuses a source here that the sync registers. A registered role can therefore have no exported
+      // counterpart, and the line says so rather than leaving a reader of this report to take a missing comparison for
+      // a missing role.
       if (error.message === 'Invalid project agent frontmatter') {
         return `${id}: this reader cannot read its frontmatter, and aidrian agents sync may have registered it all the same; compare that role by hand`;
       }

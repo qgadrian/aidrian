@@ -360,10 +360,10 @@ as unregistered, so a project that already registered a role by hand gets no dup
 An ID that an `agent` or `agents` entry in `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json` or
 `.opencode/opencode.jsonc` also defines stops that ID alone, naming the file. Both spellings of the key are read, in
 each of those four files. Which layer wins for one ID is proven by
-nothing here, so the command neither writes nor retires that ID and never guesses. With no generated definition there,
-that is the project's own answer for the ID and every mode exits 0 on it; where a Markdown definition for the same ID
-still stands, generated here or written by hand, two layers claim the role, which is a conflict: the file is left
-exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two.
+nothing here, so the command neither writes nor retires that ID and never guesses. With no Markdown definition there,
+generated or hand-written, that is the project's own answer for the ID and every mode exits 0 on it; where one for the
+same ID still stands, whichever wrote it, two layers claim the role, which is a conflict: the file is left
+exactly as it is, `sync`, `--check` and `--dry-run` exit 1, and the fix is to remove one of the two.
 That holds whether or not the ID still has a source, and whatever wrote the Markdown definition.
 A project that removed the source in the same change that added the ID to config gets the conflict and keeps
 the file, not the retirement a generated definition with no source left would otherwise get, and a hand-written
@@ -470,10 +470,10 @@ Which refusals retire the definition an earlier sync generated, and which leave 
 
 | The refusal | The generated definition |
 | --- | --- |
-| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, a value the mapping cannot carry, an unsupported `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a warning on a value the mapping reads | Retired, unless its own table demonstrably grants nothing past the deny-all |
+| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, a value the mapping cannot carry, an unsupported `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past the per-file cap | Selected for retirement, because it holds rules this mapping would not write now |
+| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a warning on a value the mapping reads | Selected for retirement, unless its own table demonstrably grants nothing past the deny-all |
 | The source's bytes could not be read at all: unreadable, past the 64 KiB cap, a link, a folder or no regular file | Left exactly as it stands, byte for byte |
-| The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
+| The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Selected for retirement, since the run cannot replace the wider rules it carries |
 
 **What cannot be read decides which way a refusal fails, and the two unreadables are not one rule.** Where the
 source's **bytes** are unavailable, the source is what cannot be read: nothing says its content changed, the installed
@@ -583,8 +583,8 @@ folders counts at the bytes the scan measured, and a file a run replaces or reti
 charged, so no operation credits a byte the folder never held.
 Each write is also held against what the run has already **completed**, not against the plan: a removal or a shrink
 that fails frees nothing, so the write that counted on it is refused by name and the rest of the run still stands.
-A write that is refused that way, or that fails outright, still retires the definition it was to replace where that
-file grants something its source no longer yields, by the rule a run refused whole already follows: a role narrowed
+A write that is refused that way, or that fails outright, still selects for retirement the definition it was to
+replace where that file grants something its source no longer yields, by the rule a run refused whole already follows: a role narrowed
 from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
 Before a definition is removed it is read again and matched against the file the scan read, byte for byte, so a
 definition changed before this run reached it is never the one a run takes away, and the lock in the git folder keeps
@@ -613,16 +613,19 @@ That rewrite is what happens where all of these hold:
 2. the file claims no role but its own file stem;
 3. no `agent` or `agents` entry in one of the project's four OpenCode config files claims its ID;
 4. the source is there, readable, and carries over into a definition;
-5. the write lands: the folders take it, and the filesystem accepts it.
+5. the folders take the rewrite in the run's own projection;
+6. the write lands: the folders still take it against what the run has completed, and the filesystem accepts it.
 
 Where one of them does not hold there is no rewrite, and the run names the reason. **Which reason, and what it leaves
 installed, is the run's to say and not this page's.** `preview`, `--check` and `--dry-run` read the plan, so they
-answer the first four and report what a sync would do; only a writing sync reaches the fifth and learns whether the
-write landed, so a dry run that says it would rewrite is a statement about the plan.
+answer the first five and report what a sync would do, an over-budget rewrite refused among them; only a writing sync
+reaches the sixth, where capacity is weighed again against the removals and shrinks that actually succeeded, so a
+dry run that says it would rewrite is a statement about the plan.
 
-Where a run may not leave the installed file carrying rules its source no longer yields, it removes it — the table
-above is which refusals retire a definition and which leave it where it stands. A removal re-reads the file first and
-takes it away only where it is still the one the scan read. **What a path holds after a removal that did not happen is
+Where a run may not leave the installed file carrying rules its source no longer yields, a writing sync **attempts**
+to remove it — the table above is which refusals select a definition for retirement and which leave it where it
+stands. The attempt re-reads the file and unlinks it only where the re-read matched the digest the scan read; either
+step can fail, and then the old grants are still installed. **What a path holds after a removal that did not happen is
 settled by looking at it, not by the message**: the run reports that it did not take the file away, never what stands
 there now.
 

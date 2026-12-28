@@ -92,6 +92,36 @@ export function profileLabel(sessions, id) {
   return name ? `profile ${name}` : 'no named profile';
 }
 
+// When the work a row is showing began: the message that asked for it, the last of the session's own user messages, since
+// a session asked again is working on the newer ask. A prompt still queued is not an ask yet — the host keeps queued
+// prompts in the same cache as user messages, and counting from one would restart the clock on work that never paused —
+// so `queued` names those to leave out.
+//
+// An ask is the only thing this dates work from. The cache a row reads is whatever the host has: filled from history,
+// or a page of it, or from live events alone, and nothing in it says which. So a cache holding no ask of the session's
+// own dates nothing, and the row shows no duration rather than one counted from the oldest reply the host happened to
+// keep, which would read as the age of the work without being it.
+export function runStart(messages, queued = new Set()) {
+  if (!Array.isArray(messages)) return null;
+  const asked = messages.filter(message => (message?.type === 'user' || message?.role === 'user')
+    && Number.isFinite(message?.time?.created) && !queued.has(message?.id));
+  return asked.length ? asked.at(-1).time.created : null;
+}
+
+// How long that work has been going, in the units a reader of a sidebar needs: seconds under a minute, minutes and
+// seconds under an hour, hours and minutes above it. A start in the future, which a clock change can leave behind, and
+// a start that is not there, have no duration.
+export function elapsedLabel(startedAt, now) {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(now)) return null;
+  const ms = now - startedAt;
+  if (ms < 0) return null;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m${String(seconds % 60).padStart(2, '0')}s`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
+}
+
 export function agentEntries(data, root, detail = false) {
   const owners = new Set();
   try {

@@ -5,7 +5,7 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentEntries, profileLabel, snapshotLines } from "./rows.mjs"
+import { agentEntries, elapsedLabel, profileLabel, runStart, snapshotLines } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -241,8 +241,24 @@ export default Plugin.define({
       const shade = () => state().tone === "muted"
         ? context.theme.text.muted
         : accent(context.theme.text.feedback[state().tone].base)
+      // How long this row has been working, from the ask it is working on. An idle row is not working, and a row whose
+      // messages carry no start shows none: a duration counted from when this sidebar first looked would read as the
+      // work's age and not be it. The clock ticks every five seconds, as the rest of the sidebar's ages do.
+      // A prompt waiting to be delivered sits in the same cache as the messages, so the ids of the queued ones are read
+      // and left out. A host that cannot answer for them leaves the duration to the messages alone, as before.
+      const queued = () => {
+        try {
+          return new Set((sessions.pending?.list?.(props.id) ?? []).map((entry: { id?: string }) => entry?.id).filter(Boolean))
+        } catch {
+          return new Set<string>()
+        }
+      }
+      const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages(), queued()), now()))
       return <box flexDirection="column">
-        <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
+        <box flexDirection="row" flexWrap="wrap">
+          <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
+          <Show when={elapsed()}>{label => <text fg={context.theme.text.muted}>{` · ${label()}`}</text>}</Show>
+        </box>
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>

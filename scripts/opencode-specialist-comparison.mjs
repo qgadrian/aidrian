@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { MISSING_SERVER, RuleRefusal, WIDENED_SKILLS, shownLine } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
 import { capabilities, declaredServers, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -21,7 +22,13 @@ function config(project) {
   if (text.includes('\uFFFD')) throw new Error();
   const { agents } = JSON.parse(text);
   // JSON.parse checks syntax but drops duplicate keys. Check decoded keys before using the result.
-  parse(text, { schema: 'json', logLevel: 'error' });
+  // **Through the same guard the readers of a definition use** (lib/yaml.mjs withoutParserLogging): an inherited
+  // `LOG_TOKENS` or `LOG_STREAM`, either of which counts `0` as on, makes this parser print every token of what it is
+  // handed to stdout, and what it is handed here is the **whole** of a project's root `opencode.json` -- an MCP
+  // server's environment among it, which can hold a credential. `logLevel` holds the parser's warnings; it says
+  // nothing about those switches, and they print whatever it is set to. That text lands in this command's own stdout,
+  // which a caller parses as the JSON report, on a run that refuses the selected role as much as on one that passes it.
+  withoutParserLogging(() => parse(text, { schema: 'json', logLevel: 'error' }));
   if (!record(agents)) throw new Error();
   return agents;
 }

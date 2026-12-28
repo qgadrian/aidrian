@@ -37,7 +37,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   on OpenCode alone and throws on the others. A package the plugin cannot do without is therefore **carried** in
   `lib/vendor/`, written and checked byte for byte against the pinned version by `scripts/vendor-yaml.mjs`, with its
   licence beside it and its attribution in `NOTICE`. One is carried today: the `yaml` parser that reads a project
-  agent's frontmatter. Carry nothing else without the same proof that a dependency cannot serve all three hosts.
+  agent's frontmatter ([adr/0001](adr/0001-carry-the-pinned-yaml-parser.md), which also holds what the copy may print
+  about what it was handed, and how the pin is raised). Carry nothing else without the same proof that a dependency
+  cannot serve all three hosts.
 - A fix ships with a `node --test` case in `test/` that fails without it. Never weaken a test, check, or hook to pass.
 - What a script can check becomes a test or a check, not a sentence in a skill or agent.
 - Treat recurring token cost as a design constraint. Before adding a prompt, model call or retry, check

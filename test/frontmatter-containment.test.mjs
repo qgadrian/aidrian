@@ -132,7 +132,7 @@ function builtInReads(block) {
 
 // Why the built-in reader refused a document, or null where it read it.
 function builtInRefusal(block) {
-  return definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS, spans: true }).problem ?? null;
+  return definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS }).problem ?? null;
 }
 
 // What a refused document looks like, by the construct that makes it ordinary or exotic. A project writing YAML by

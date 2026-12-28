@@ -48,6 +48,18 @@ export function definitionFields(text, { needed = [] } = {}) {
   const ignored = [];
   const seen = new Set();
   const warnings = document.warnings;
+  // **A warning above every pair is a warning on the root mapping, and refuses the whole document.** The per-pair
+  // check below asks whether a warning sits inside one pair's span, and a tag on the root mapping sits **above the
+  // first key**: measured, `!typo` on its own line before `name:` warns at offset 0 while the first key starts at 6,
+  // so no pair's span held it, nothing was refused, and `tools: [Read]` was carried into a role out of a document the
+  // checkout exporter rejects outright. A root tag decorates every value under it, the needed ones included, so there
+  // is no narrower answer to give: the fault is the document's and the line named is the fault's own. This stays
+  // narrower than refusing every warning -- one inside an **ignored** key's value is still left alone, since nothing
+  // of that value reaches a role, which is this reader's one documented difference from the exporter.
+  const inAPair = ({ pos }) => document.contents.items.some((pair) => pair.key?.range
+    && pos[0] >= pair.key.range[0] && pos[0] < (pair.value?.range?.[2] ?? pair.key.range[2]));
+  const above = warnings.find((warning) => !inAPair(warning));
+  if (above) return { fields: {}, ignored: [], problem: `line ${lineOf(above.pos[0])}: ${sentence(above.message)}` };
   for (const pair of document.contents.items) {
     const at = lineOf(pair.key?.range?.[0] ?? 0);
     if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {

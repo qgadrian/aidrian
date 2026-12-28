@@ -194,6 +194,37 @@ test('definitionFields hands a parse failure on in the parser`s own words, at it
   }
 });
 
+// **A warning above every pair is a warning on the root mapping.** The per-key check asks whether a warning sits
+// inside one pair's span, and a tag on the root mapping sits above the first key: measured against the carried parser,
+// `!typo` on its own line warns at offset 0 while the first key's range starts at 6, so no pair held it, nothing was
+// refused, and `tools: [Read]` was carried into a role out of a document the checkout exporter rejects outright. The
+// asymmetry this reader does keep is the other one, and these rows hold both: a warning inside an **ignored** key's
+// value is still left alone, since nothing of that value reaches a role.
+test('a warning on the root mapping refuses the document, and one inside an ignored value still does not', () => {
+  for (const [what, body, expected] of [
+    ['a tag on the root mapping', '!typo\nname: reviewer\ndescription: Reviews.\ntools: [Read]', /^line 2: unresolved tag: !typo$/u],
+    ['a resolvable tag on it', '!!map\nname: reviewer\ndescription: Reviews.\ntools: [Read]', null],
+    ['a tag on a needed key`s value', 'name: reviewer\ndescription: Reviews.\ntools: !typo [Read]', /^`tools` \(line 4\): unresolved tag: !typo$/u],
+    ['a tag inside an ignored key`s value', 'name: reviewer\ndescription: Reviews.\nnotes: !typo [a]', null],
+  ]) {
+    const result = read(body);
+    if (expected === null) {
+      assert.equal(result.problem, null, `${what}: ${result.problem}`);
+      assert.equal(result.fields.name, 'reviewer', what);
+    } else {
+      assert.match(result.problem ?? '', expected, what);
+    }
+  }
+  // A fault on the root is a verdict on the **document**, so it hands back no field at all, where a refusal naming one
+  // key hands back what it had read before it with the problem beside it, as every per-key refusal here does: a caller
+  // receives a field from neither, since a problem is the whole file's refusal, and the difference is only in what the
+  // refusal is about.
+  assert.deepEqual(read('!typo\nname: reviewer\ndescription: Reviews.\ntools: [Read]'),
+    { fields: {}, ignored: [], problem: 'line 2: unresolved tag: !typo' });
+  assert.deepEqual(read('name: reviewer\ndescription: Reviews.\ntools: !typo [Read]').fields,
+    { name: 'reviewer', description: 'Reviews.' });
+});
+
 test('definitionFields frames a file before it reads one, and says which framing failed', () => {
   assert.deepEqual(definitionFields('# Just a heading\n', { needed: NEEDED }), { fields: {}, ignored: [], problem: null });
   assert.deepEqual(definitionFields('', { needed: NEEDED }), { fields: {}, ignored: [], problem: null });
@@ -233,37 +264,30 @@ test('claimedRole fails closed on a fence only a wider reader frames, so the rol
   assert.deepEqual(claimedRole('---\nname: reviewer\n---\n\nReview.\n'), { claimed: 'reviewer', framed: true, problem: null });
 });
 
-// The parser is carried in the plugin, so **which** copy is carried is part of its contract, and the contract is held
-// here rather than by a reviewer's eye: every file of the vendored tree is compared byte for byte with the installed
-// package at the version `package.json` pins, so a hand edit to the copy, a file added to it, a file dropped from it,
-// and a raised pin that was never re-vendored each fail. `node scripts/vendor-yaml.mjs` writes the copy again.
-test('the parser the plugin carries is the pinned package, byte for byte', async () => {
+// **Which copy is carried is held in test/vendored-yaml.test.mjs**, which compares every file of the tree with the
+// installed package by its own reading, asks git which of them are in the index and under which mode, and runs the
+// real `scripts/vendor-yaml.mjs` against known-bad fixtures. What belongs here is the one thing about the carry this
+// reader depends on: that the version it reads with is the version `package.json` pins.
+test('the parser this reader reads with is the pinned version', async () => {
   const { readFileSync } = await import('node:fs');
-  const { drift } = await import('../scripts/vendor-yaml.mjs');
   const pinned = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).devDependencies.yaml;
-  assert.equal(YAML_VERSION, pinned);
-  assert.deepEqual(drift(), [], 'run node scripts/vendor-yaml.mjs and commit what changes');
+  assert.equal(YAML_VERSION, pinned, 'lib/yaml.mjs names another version than package.json pins');
+});
 
-  // **And every file of it is tracked**, which a `dist/` line in .gitignore silently undid once: the copy was on disk
-  // here and absent from the commit, so the plugin every host installs could not read a frontmatter at all. Asked of
-  // git rather than of the filesystem, since that is the difference the mistake turns on.
-  const { execFileSync } = await import('node:child_process');
-  const { VENDOR } = await import('../scripts/vendor-yaml.mjs');
-  // process-proof: whether the carried files are in git's index is git's own state, which no filesystem read shows
-  const tracked = execFileSync('git', ['ls-files', VENDOR], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  assert.ok(tracked.length > 50, `only ${tracked.length} files of the carried parser are tracked`);
-  // The ignore rules are asked directly, not whether these files happen to be staged already: `dist/` matches this
-  // tree at any depth, so without the negation beside it a regenerated copy goes untracked again and the next commit
-  // of it is empty. The exit is read rather than thrown on, since `git check-ignore` exits 1 when it matches nothing,
-  // which is the state this asserts; its stdout is the list of files an ignore rule would keep out of a commit.
-  let matched = '';
-  try {
-    // process-proof: git's ignore rules decide this, and matching them here would be the hand-rolled reader this change removes
-    matched = execFileSync('git', ['check-ignore', '--no-index', ...tracked], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch (error) {
-    if (error.status !== 1) throw error;
-    matched = String(error.stdout ?? '');
+// **Which pair of keys is one key written twice is the parser's own question, and `sameKey` is its own comparator.**
+// The checkout exporter passes it to `uniqueKeys` by name (scripts/opencode-specialist-source.mjs) rather than
+// inheriting the default, because a doubled key at any depth refuses a source there and that refusal retires the role
+// an earlier sync generated. So it is held against the parser's own answer rather than against a second statement of
+// what that answer ought to be -- including `.inf`, which `===` does equate, so no row can pass by a comparator that
+// equates nothing at all, and `.nan`, which it does not.
+test('sameKey is the comparator the parser`s own uniqueKeys uses, for every spelling of a key', async () => {
+  const { parseDocument, sameKey } = await import('../plugins/aidrian/lib/yaml.mjs');
+  const errorsOf = (source, uniqueKeys) => parseDocument(source, { uniqueKeys }).errors.map((error) => error.code);
+  for (const key of ['.nan', '.inf', '-.inf', '1', '1.0', 'true', 'null', '~', 'a', '"a"', '2001-01-01', '[a]', '{a: b}']) {
+    const source = `notes:\n  ? ${key}\n  : one\n  ? ${key}\n  : two\n`;
+    assert.deepEqual(errorsOf(source, sameKey), errorsOf(source, true),
+      `${key}: the shared comparator and the parser's own default disagree on whether this is one key twice`);
   }
-  const ignored = matched.trim().split('\n').filter(Boolean);
-  assert.deepEqual(ignored.slice(0, 5), [], 'the ignore rules match files of the carried parser, so a regenerated copy would not be committed');
+  assert.deepEqual(errorsOf('notes:\n  .inf: a\n  .inf: b\n', sameKey), ['DUPLICATE_KEY']);
+  assert.deepEqual(errorsOf('notes:\n  .nan: a\n  .nan: b\n', sameKey), []);
 });

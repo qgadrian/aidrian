@@ -338,8 +338,32 @@ reader refuses the built-in one refuses too, except for that one class, which th
 accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader accepts is
 a grammar, so what the table holds is checked and what it omits cannot be.
 
+**One known difference sits outside that corpus**, and it is about which keys a *root* mapping may have: a root key
+YAML resolves to something other than text — `5: note`, `true: note` — is a key the exporter names and ignores, and a
+refusal at the registration's read. Export a source carrying one and the comparison below will show a role the sync
+will not keep. Quote such a key (`"5": note`) and both read it. Whether the registration should read a key by the
+exporter's own stringification is an open mapping-policy question
+([adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), not a defect of either reader.
+
+**And for nine of those spellings the refusal is new, so a sync retires a role it generated before.** The reader the
+plugin used before it carried this parser read a bare root key spelled `true`, `True`, `TRUE`, `false`, `False`,
+`FALSE`, `null`, `Null` or `NULL` as an ordinary ignored key, and registered the definition around it. Those nine
+resolve to a boolean or to null, so the same bytes are refused now, and the next `aidrian agents sync`
+**retires the role the earlier one generated** — no edit by anyone, and the source still exports. Quote the key,
+`"true": note`, and the role registers again. Measured on this branch against the reader on `main`, with one source
+carrying `true: note`: `main` wrote `.opencode/agents/local-reviewer.md`, this reader removed it with
+`this reader could not establish its source`, and the quoted key registered it again.
+`aidrian agents sync --opencode --dry-run` names such a removal before a sync performs it, as `would remove`, and
+`aidrian agents preview` reports it without writing, so run one of the two first after the upgrade. A root key that is
+a number, a timestamp or `~` is not in that set: the earlier reader refused those too, so for them nothing was
+generated and nothing is retired.
+
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
-without printing parser excerpts. Only exporter stdout contains definitions.
+without printing parser excerpts. Only exporter stdout contains definitions — including under an inherited `LOG_TOKENS`
+or `LOG_STREAM`, which make the parser print what it is handed to stdout and which both count `0` as on: every read of
+a definition and the parse of the project's own root `opencode.json` run with those switches held off
+(`lib/yaml.mjs` `withoutParserLogging`), and its warnings, which carry a decoded key to stderr, run at `logLevel`
+`error`.
 Review stderr for omitted tools, model settings, MCP servers a project does not declare
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
 registers nothing and writes no files. For the comparison below, manually add reviewed entries

@@ -4,6 +4,7 @@ import { isScalar, parseDocument, visit } from 'yaml';
 import { configAgents } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { MAPPED_KEYS, RuleRefusal, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { sameKey, withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -50,10 +51,16 @@ export function unlinkedText(file, id) {
 
 // Exported for the containment test (test/frontmatter-containment.test.mjs), which holds the plugin's built-in reader
 // against this one over a generated corpus: a test that rebuilt these steps itself would hold a copy, not this reader.
+// `withoutParserLogging` wraps the parse for the reason it wraps the plugin's own (lib/yaml.mjs): an inherited
+// `LOG_TOKENS` or `LOG_STREAM`, either of which counts `0` as on, makes this parser print the frontmatter it is given
+// to stdout, and this reader is handed a project's own agent definitions.
 export function projectMeta(input) {
   // Conversion can warn independently of parsing and quote collection keys from the source.
   try {
-    const doc = parseDocument(input, { logLevel: 'error' });
+    // `uniqueKeys` is passed the comparator the parser uses by default (lib/yaml.mjs sameKey), by name rather than by
+    // inheritance: a doubled key at any depth refuses the source here, and that refusal retires the role an earlier
+    // sync generated, so which pair of keys is one key twice may not be left to a default a raised pin could change.
+    const doc = withoutParserLogging(() => parseDocument(input, { logLevel: 'error', uniqueKeys: sameKey }));
     if (doc.errors.length || doc.warnings.length) throw new Error();
     visit(doc, {
       Pair(_, pair) {

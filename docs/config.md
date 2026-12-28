@@ -3106,7 +3106,8 @@ is produced. Neither the retained source nor the fresh checkout is changed.
 An absent issue branch is not proof it was never published. When the exact source start recorded a present
 branch and the branch is now confirmed absent, unfinished files are suppressed as a reset, with source retained.
 Otherwise a qualifying absent retry waits for an attended **recover** or **start-over** choice. Remote read
-failure never counts as absence. The request names this repository/run, issue/branch, exact source start/end/kept
+failure never counts as absence. Failed pre-request inspection blocks that retry; it is not start-over consent.
+The request names this repository/run, issue/branch, exact source start/end/kept
 rows and next attempt; another source or a consumed start cannot reuse it, even if that start later becomes void.
 Observed remote changes invalidate the request persistently; unseen forge creation/deletion history is not proved.
 One accepted lifecycle limit remains: a fetch can learn a different head than the earlier remote listing, then a
@@ -3143,6 +3144,8 @@ A request pauses all new starts in the run, not running sessions. Generic resume
 recheck, subagents and unattended drivers cannot answer it. A request row is its own halt transition and an
 authenticated answer its matching resume; malformed/incomplete relevant state grants nothing. An unrelated halt
 must still be resolved separately. The consuming write-ahead start records the request before child launch.
+After an answer, the exact retry gets the first available planner slot only if already ready; dependencies,
+state, parallel limits and start caps still apply. Both `next` and the locked start checks use this ordering.
 Legacy retained attempts can receive a new recovery-time choice/policy without rewriting historical starts.
 Use the updated driver/CLI for this workflow: older installed drivers may ignore these records; downgrade
 enforcement is not claimed.
@@ -3157,7 +3160,9 @@ can select it. Required policy and all source identities are verified before ato
 
 One shared budget bounds discovery, metadata, classification and publication: 2,000 inspected entries (including
 directories, refusals, repeated parent checks and scratch entries), 8 MiB per file/object encoded and expanded,
-64 MiB total material read/generated/written, and a 20-second overall deadline. Metadata and subprocess input/output
+64 MiB total material read/generated/written, and a 20-second recovery deadline, beginning after ordinary attempt
+preparation and before any recovery inspection or policy snapshot read. Observation-only ledger reconciliation
+uses its ordinary bounded lock wait, not that classifier clock. Metadata and subprocess input/output
 spend that budget too. Paths support at most 4,096 encoded bytes and 128 components; composed paths have the same
 limits. Decoding and normalized prefix representation are conservatively charged before allocation against the
 same byte budget. Filename decoding preserves exact UTF-8 bytes, including a leading BOM.
@@ -3448,12 +3453,22 @@ over, `start` of any issue exits 1 with `paused until <time>`, `next` prints tha
 `pause`, and an idle `wait` waits with it, up to `--max-wait`. Time paused counts toward no issue's `issueHours`.
 
 An authenticated issue-root session receives one checkpoint warning at the next existing context-capable hook
-when its remaining active time reaches the smaller of 15 minutes and 10% of its effective attempt limit.
+when its remaining active time reaches the smaller of 15 minutes and 10% of its effective attempt limit,
+subject to the bounded negative refresh interval below.
 The calculation is the same as enforcement, including pauses and policy withdrawal/outage settlement, not the
 driver's age or an unconditional use of the start's recorded hours. Expired attempts and unavailable timing receive
 no warning. Successful Stop never becomes a send-back just to deliver it. The advisory changes no commit/push
 guard and starts no timer. Its exclusive `checkpoint-warning.sent` marker is scoped to the validated attempt;
 a crash between claim and delivery can lose the advisory.
+
+A fresh readable not-yet-due observation may suppress repeated advisory policy reads for at most 30 seconds,
+expiring earlier at the observed warning boundary. The protected attempt's disposable
+`checkpoint-warning.refresh.json` holds only a version, identity/evidence digest and observation/next-probe times,
+never policy, permissions or a positive warning decision. Changed identity, ledger or pause phase invalidates it;
+invalid/unreadable state, failed reads, outages and withdrawal cannot establish or extend suppression.
+Each actual warning still reads fresh policy. A remote limit reduction during suppression can delay the advisory
+until the next capable hook after expiry, or omit it if the attempt has already expired. No timer wakes a session.
+Enforcement is unchanged and never reads this file. Concurrent misses may both refresh; this is not a global rate cap.
 
 A pause ends early only when the host's own record shows the limit may be gone: the account signed in on the machine
 changed after the limit. While a pause lasts, the driver's `wait` and `start` read, with the adapter, the last limit

@@ -951,7 +951,7 @@ const TRACKER_STATE = { completed: 'done', canceled: 'canceled' };
 //   verdict   `next` when next holds an issue, `wait` when none may start and some run, else `done`.
 // A completed issue, or one the ledger records done, is done. A blocker counts as done only then: a canceled one is not.
 // Throws when maxParallel is not a whole number above 0.
-export function planRun(snapshot, states = new Map(), { maxParallel = SERIAL } = {}) {
+export function planRun(snapshot, states = new Map(), { maxParallel = SERIAL, first = null } = {}) {
   if (!Number.isInteger(maxParallel) || maxParallel < 1) throw new Error(`maxParallel ${quote(maxParallel)} is not a whole number above 0`);
   const byId = new Map(snapshot.issues.map((issue) => [issue.key, issue]));
   const status = new Map(snapshot.issues.map((issue) => [issue.key, states.get(issue.key)?.state ?? TRACKER_STATE[issue.status] ?? 'open']));
@@ -960,6 +960,9 @@ export function planRun(snapshot, states = new Map(), { maxParallel = SERIAL } =
   const order = topological(snapshot.issues, byId, cycles, isDone);
   const resumed = new Map((snapshot.resumed ?? []).map((each) => [each.key, each.branch]));
   const { ready, blocked, skipped } = sortOpen({ snapshot, byId, status, isDone, cycles, order, resumed });
+  // A preference grants no readiness or capacity: it only orders already-ready work.
+  const preferred = ready.indexOf(first);
+  if (preferred > 0) ready.unshift(...ready.splice(preferred, 1));
   const keysIn = (wanted) => snapshot.issues.map((issue) => issue.key).filter((key) => status.get(key) === wanted).sort(byKey);
   const running = keysIn('running');
   const slots = Math.max(0, maxParallel - running.length);
@@ -980,6 +983,14 @@ export function planRun(snapshot, states = new Map(), { maxParallel = SERIAL } =
     blocked,
     verdict,
   };
+}
+
+// Both next and every start/order recheck reserve the answered retry's first available slot.
+// The canonical reducer drops stale, malformed or consumed requests; start still checks all caps and custody.
+export function planNext(found, options) {
+  const recovery = recoveryState(found);
+  const first = recovery.choice ? recovery.request.binding.key : null;
+  return planRun(found.snapshot, found.states, { ...options, first });
 }
 
 // The open issues, those neither done, running, parked, nor canceled, sorted into { ready, blocked, skipped }, each in

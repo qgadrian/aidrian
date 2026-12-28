@@ -55,7 +55,7 @@ import { landedPull, openPullHead } from './project-result.mjs';
 import { owedKeys, recordedCommand, reportCommand } from './project-report.mjs';
 import { runConfine } from './project-confine.mjs';
 import { belowTopProblem } from './project-start.mjs';
-import { haltOf, initRun, nextLines, pinnedRepository, planRun, readRun, runPlace, writeSummary } from './project-run.mjs';
+import { haltOf, initRun, nextLines, pinnedRepository, planNext, readRun, runPlace, writeSummary } from './project-run.mjs';
 import { RESUME_OPTIONS, resumeWords, runStore } from './project-run-guard.mjs';
 import { stopAction } from './project-stops.mjs';
 import { unattendedStartProblem } from './project-unattended-start.mjs';
@@ -209,7 +209,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
     const maxParallel = runParallel(project, found.init.repository, forge ?? forgeFor(project.root));
     // A session that runs on after its issue settled, as the host lists it, holds every start back: `wait` (lib/project-linger.mjs).
     const { lingering } = lingeringStarts({ found, store: runStore(project, config, place.state), cap: detectHost({ env }).capabilities.projectStart, env, spawn, now: now ?? Date.now() });
-    const planned = planRun(found.snapshot, found.states, { maxParallel });
+    const planned = planNext(found, { maxParallel });
     const plan = lingering.length ? { ...planned, next: [], verdict: 'wait' } : planned;
     const halt = haltOf(found);
     const pause = pauseOf(found, now ?? Date.now());

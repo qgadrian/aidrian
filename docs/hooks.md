@@ -1903,6 +1903,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   limit, plus positive finite legacy/default fallback limits. It uses shared active/pause accounting and only the
   remaining invocation deadline as look-ahead. Early hooks and gaps between windows make no advisory forge calls;
   final eligibility still uses the current settled policy and exact remaining time. Possible windows are not authority.
+  Within a possible window, a fresh readable not-yet-due result may suppress further preparation for at most
+  30 seconds, or until its observed warning boundary if sooner. Only a protected attempt-scoped digest and two
+  timestamps persist in `checkpoint-warning.refresh.json`, never policy or positive authority. Authentication,
+  current start/run/ledger evidence and natural pause phases are rechecked under the same cutoff before a hit.
+  Invalid, linked, oversized, future or stale metadata is a miss; outages, withdrawal, read/write failures and
+  deadline exhaustion establish no suppression. Hits never extend expiry. Atomic writes use no lock or retry,
+  so concurrent misses may both read the forge. Finalization remains local-only and never reads refresh metadata.
+  Every actual warning obtains fresh policy. A changed remote limit may delay the advisory until the next capable
+  hook after the interval, or remove its opportunity if the attempt expires first; enforcement is unchanged.
   An affirmative host-adapter capability is required before discovery or policy reads. OpenCode successful
   PreToolUse cannot claim a warning: a peer denial or failed tool can discard its context. Its existing SessionStart,
   completed PostToolUse and already-refusing PreToolUse/Stop paths remain eligible. Codex PreCompact never claims,

@@ -525,17 +525,22 @@ function ignoreReader({ work, oldGit, reader, files, run, gitDir, ignore, spell,
       if (read) files.write(path.join(gitDir, 'info', 'exclude'), read.body);
       excluded = true;
     }
-    budget.bytes(paths.reduce((size, file) => size + Buffer.byteLength(file) + 1, 0));
-    const input = Buffer.from(`${paths.join('\0')}\0`);
+    // check-ignore interprets leading colons even on stdin. Query literal relative spellings,
+    // retaining an exact echo map for directories as well as files; canonical names never change.
+    budget.bytes(paths.reduce((size, file) => size + Buffer.byteLength(file) + 2, 0));
+    const queries = new Map(paths.map(file => [`./${file}`, file]));
+    budget.bytes(paths.reduce((size, file) => size + Buffer.byteLength(file) + 3, 0));
+    const input = Buffer.from(`${[...queries.keys()].join('\0')}\0`);
     const answer = run(['check-ignore', '--no-index', '-z', '--stdin'], { gitDir, work: ignore, input });
     if (answer.stdout.length && answer.stdout.at(-1) !== 0) throw new Error('incomplete recovery ignore output');
     let at = 0;
     while (at < answer.stdout.length) {
       const end = answer.stdout.indexOf(0, at);
       const bytes = answer.stdout.subarray(at, end);
+      if (bytes[0] !== 46 || bytes[1] !== 47) throw new Error('invalid recovery ignore output');
       const directory = bytes.at(-1) === 47;
-      const file = recoveryPath(directory ? bytes.subarray(0, -1) : bytes, budget) + (directory ? '/' : '');
-      if (!paths.includes(file) || ignored.has(file)) throw new Error('invalid recovery ignore output');
+      const file = recoveryPath(directory ? bytes.subarray(2, -1) : bytes.subarray(2), budget) + (directory ? '/' : '');
+      if (queries.get(`./${file}`) !== file || ignored.has(file)) throw new Error('invalid recovery ignore output');
       ignored.add(file);
       at = end + 1;
     }

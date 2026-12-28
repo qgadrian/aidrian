@@ -1,21 +1,70 @@
-// Read-only checkpoint preparation; hooks never load the driver's result ingestion or run gate.
-import { existsSync } from 'node:fs';
+// Checkpoint preparation; hooks never load the driver's result ingestion or run gate.
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { loadConfig } from './config.mjs';
 import { withinDeadline } from './deadline.mjs';
 import { forgeFor } from './forges/index.mjs';
+import { readOwnFile } from './fs.mjs';
 import { withGitReadOptions } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { projectAt } from './project.mjs';
 import { pinnedFolders } from './project-kept.mjs';
+import { pauses } from './project-pause.mjs';
 import { readRun, runPlace } from './project-run.mjs';
 import { latestStart } from './project-run-guard.mjs';
 import { attemptTiming, possibleCheckpoint, settlePolicy, teamPolicy, warningWindow } from './project-run-policy.mjs';
 import { boundedReads } from './review/in-force.mjs';
 import { budgetedForge } from './review/waiver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
+
+const REFRESH_MS = 30_000;
+const REFRESH_CAP = 4096;
+
+// Only negative timing evidence survives an invocation. No stored limit or decision can authorize a warning.
+function refreshKey(identity, held, now) {
+  const phases = pauses(held.found).map(span => {
+    if (now < span.begin) return 'before';
+    return now < span.end ? 'during' : 'after';
+  });
+  return createHash('sha256').update(JSON.stringify([identity, held.found.init, held.start, held.found.rows, phases])).digest('hex');
+}
+
+function refreshHit(file, key, now, time) {
+  try {
+    time();
+    const read = readOwnFile(file, { cap: REFRESH_CAP });
+    time();
+    if (!read || read.stat.nlink !== 1) return false;
+    const value = JSON.parse(read.text);
+    if (!value || Object.keys(value).sort().join(',') !== 'key,nextProbeAt,observedAt,version') return false;
+    return value.version === 1 && value.key === key && Number.isSafeInteger(now)
+      && Number.isSafeInteger(value.observedAt) && Number.isSafeInteger(value.nextProbeAt)
+      && value.observedAt >= 0 && value.observedAt <= now && now < value.nextProbeAt
+      && value.nextProbeAt <= value.observedAt + REFRESH_MS;
+  } catch { return false; }
+}
+
+function saveRefresh(file, value, valid, time) {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  let made = false;
+  try {
+    time();
+    if (!valid(false)) return;
+    writeFileSync(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    made = true;
+    time();
+    if (!valid(true)) return;
+    renameSync(temporary, file);
+    made = false;
+  } catch {
+    // Disposable advisory state never changes the original hook's result.
+  } finally {
+    if (made) { try { unlinkSync(temporary); } catch { /* No retry or lock wait. */ } }
+  }
+}
 
 // Root identity comes from the driver-owned mark, configured state and latest start, never the hook's cwd alone.
 // The current policy uses exactly wait's refusal/outage semantics; a read failure delivers no advisory.
@@ -52,9 +101,16 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
       if (dir === at.state) break;
     }
     if (!pins.pin(chain)) return null;
-    const read = () => {
+    const folderIdentity = lstatSync(at.folder, { bigint: true });
+    const read = (ownWrite = false) => {
       time();
-      if (!pins.whole()) return null;
+      // Creating our private temporary file changes only this directory's ctime. During that
+      // publication alone, retain its device/inode and every ancestor's original full pin.
+      if (ownWrite) {
+        const folder = lstatSync(at.folder, { bigint: true });
+        if (!folder.isDirectory() || folder.dev !== folderIdentity.dev || folder.ino !== folderIdentity.ino
+          || !pins.whole(chain.filter(dir => dir !== at.folder))) return null;
+      } else if (!pins.whole()) return null;
       const currentMark = readUnattendedMark(input.session_id, { env, home, cwd: input.cwd });
       if (JSON.stringify(currentMark) !== JSON.stringify(mark)) return null;
       const found = readRun(place.state, mark.project);
@@ -69,6 +125,18 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
     if (existsSync(marker)) return null;
     time();
     if (!possibleCheckpoint(held.start, held.found, clock(), Math.max(0, cutoff - monotonic()))) return null;
+    const refreshFile = path.join(at.folder, 'checkpoint-warning.refresh.json');
+    const refreshIdentity = [mark, systemReal(place.state), systemReal(mark.root), at, input.session_id];
+    const keyOf = (value, now) => refreshKey(refreshIdentity, value, now);
+    const observed = clock();
+    const key = keyOf(held, observed);
+    time();
+    if (refreshHit(refreshFile, key, observed, time)) {
+      const current = read();
+      const now = clock();
+      time();
+      if (current && keyOf(current, now) === key && refreshHit(refreshFile, key, now, time)) return null;
+    }
     let timedOut = false;
     const bounded = budgetedForge((options) => {
       const source = forge ? forge(options) : forgeFor(project.root, options);
@@ -84,7 +152,8 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
         }
       }]));
     }, cutoff, monotonic);
-    const { policy } = settlePolicy(project, teamPolicy(project, held.found.init.repository, bounded, { requireReadable: true }), { requireReadable: true });
+    const team = teamPolicy(project, held.found.init.repository, bounded, { requireReadable: true });
+    const { policy } = settlePolicy(project, team, { requireReadable: true });
     time();
     if (timedOut) return null;
     const identity = JSON.stringify([held.found.init, held.start]);
@@ -95,7 +164,28 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
       time();
       return Number.isFinite(limit) && limit > 0 && remaining > 0 && remaining <= warningWindow(limit);
     };
-    return current() ? { folder: at.folder, current } : null;
+    if (current()) return { folder: at.folder, current };
+    if (!team.problem) {
+      const next = read();
+      const observedAt = clock();
+      if (!next || JSON.stringify([next.found.init, next.start]) !== identity) return null;
+      const { limit, remaining } = attemptTiming(policy, next.start, next.found, observedAt);
+      const interval = Math.min(REFRESH_MS, remaining - warningWindow(limit));
+      const nextProbeAt = Math.floor(observedAt + interval);
+      time();
+      if (Number.isFinite(limit) && limit > 0 && Number.isFinite(remaining) && interval > 0
+        && Number.isSafeInteger(observedAt) && observedAt >= 0 && Number.isSafeInteger(nextProbeAt) && nextProbeAt > observedAt) {
+        const key = keyOf(next, observedAt);
+        saveRefresh(refreshFile, { version: 1, key, observedAt, nextProbeAt }, ownWrite => {
+          const latest = read(ownWrite);
+          const now = clock();
+          const valid = latest && now >= observedAt && now < nextProbeAt && keyOf(latest, now) === key;
+          time();
+          return valid;
+        }, time);
+      }
+    }
+    return null;
   } catch {
     return null;
   }

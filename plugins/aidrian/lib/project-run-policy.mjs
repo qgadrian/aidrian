@@ -116,7 +116,7 @@ export function attemptTiming(policy, start, found, now) {
 export const warningWindow = (limit) => Math.min(15 * 60 * 1000, limit / 10);
 
 // Only a necessary condition, never policy authority. Every current whole-hour limit and every
-// legacy/default outage candidate is considered; no policy or result persists between invocations.
+// legacy/default outage candidate is considered. This calculation retains no policy or result.
 export function possibleCheckpoint(start, found, now, remainingPreparationMs) {
   const { active } = attemptTiming({ issueHours: ISSUE_HOURS_MIN }, start, found, now);
   if (!Number.isFinite(active) || !Number.isFinite(remainingPreparationMs) || remainingPreparationMs < 0) return false;

@@ -405,6 +405,31 @@ function offerFixture(t, format = 'sha1') {
   };
 }
 
+test('literal ignore queries preserve magic-looking names and reject nonexact echoes', t => {
+  const fx = offerFixture(t);
+  writeFileSync(path.join(fx.work, ':(glob)private'), 'excluded');
+  writeFileSync(path.join(fx.work, ':(literal)allowed'), 'allowed');
+  const policy = { body: Buffer.from('/:(glob)private\n'), verify() {} };
+  const offer = takeKeptFiles({ ...fx.options, policy });
+  assert.ok(offer.manifest, JSON.stringify(offer));
+  const manifest = JSON.parse(readFileSync(offer.manifest));
+  assert.ok(manifest.files.some(file => file.path === ':(literal)allowed'));
+  assert.ok(!manifest.files.some(file => file.path === ':(glob)private'));
+  assert.ok(manifest.refused.some(file => file.path === ':(glob)private'));
+  rmSync(path.dirname(offer.manifest), { recursive: true });
+  for (const output of ['untracked.ignored\0', './unknown\0', './untracked.ignored\0./untracked.ignored\0', './untracked.ignored']) {
+    stubGitSpawn((program, args, options) => {
+      if (args.includes('check-ignore')) return { status: 0, stdout: Buffer.from(output), stderr: Buffer.alloc(0) };
+      // process-proof: real classifier setup precedes each malformed ignore echo; refusal must leave no publication.
+      return childProcess.spawnSync(program, args, options);
+    });
+    try {
+      assert.match(takeKeptFiles({ ...fx.options, policy }).why, /ignore output/u);
+      assert.deepEqual(fs.readdirSync(fx.cache), []);
+    } finally { stubGitSpawn(); }
+  }
+});
+
 test('missing policy is unknown, while explicit recovery policy uses real repository precedence and final verification', t => {
   const fx = offerFixture(t);
   fs.writeFileSync(path.join(fx.work, 'credential.secret'), 'sensitive');

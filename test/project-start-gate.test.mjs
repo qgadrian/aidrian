@@ -29,7 +29,7 @@ import { commitFiles } from '../plugins/aidrian/lib/project-trust.mjs';
 import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { DROP_FILE } from '../plugins/aidrian/lib/project-result.mjs';
 import { mergeClosingContext } from '../plugins/aidrian/lib/closing-words.mjs';
-import { appendToRun, issueBranch, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
+import { appendToRun, issueBranch, planNext, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { MACHINE_FILE, machineRevoked, nextMachineSeq } from '../plugins/aidrian/lib/attempt-clone.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import { decisionStoreFolder } from '../plugins/aidrian/lib/project-decision-store.mjs';
@@ -46,6 +46,174 @@ function runFixture(t, options) {
   const fx = withGitFacts(() => makeRun(t, options));
   return { ...fx, cmd: (...args) => withGitFacts(() => fx.cmd(...args)) };
 }
+
+test('absent unknown-history inspection failure never implicitly starts over', t => {
+  // process-proof: the driver must refuse launch after real retained metadata fails classification.
+  const fx = runFixture(t, { files: { 'source.js': 'base\n' } });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const old = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  writeFileSync(path.join(old, 'work', 'source.js'), 'unfinished\n');
+  fx.claude.states[STARTED[0].session] = 'done';
+  const at = new Date().toISOString();
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'ended', key: 'ENG-1', attempt: 1, reason: 'timeout', at },
+    { event: 'issue', key: 'ENG-1', state: 'open', at },
+  ] }));
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  const index = path.join(old, 'git', 'index');
+  const bytes = readFileSync(index);
+  bytes.writeUInt32BE(4, 4); // Deliberately unsupported/malformed metadata, not a valid v4 compatibility case.
+  writeFileSync(index, bytes);
+  const answer = fx.cmd(['start', 'launch', 'ENG-1']);
+  assert.notEqual(answer.exitCode, 0);
+  assert.match(answer.err + answer.out, /unsupported or malformed recovery index/u);
+  assert.equal(fx.claude.starts().length, 1);
+  assert.equal(fx.rows().filter(row => row.event === 'start').length, 2); // Original write-ahead and settlement only.
+  assert.equal(fx.rows().some(row => ['recovery-request', 'recovery-choice'].includes(row.event)), false);
+  assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 2)), false);
+  assert.equal(readFileSync(path.join(old, 'work', 'source.js'), 'utf8'), 'unfinished\n');
+  assert.deepEqual(readFileSync(index), bytes);
+});
+
+test('present retry publishes one edit among fifty tracked files within the shared cap', t => {
+  const files = Object.fromEntries(Array.from({ length: 50 }, (_, n) => [`file-${n}.js`, `value ${n}\n`]));
+  // process-proof: a genuine present-branch retry exercises both observation and publication accounting.
+  const fx = runFixture(t, { files });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const old = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  const branch = 'feat/eng-1-export';
+  // process-proof: publish the exact source tip so the retry follows the present-branch production path.
+  fx.git('-C', fx.bare, 'fetch', '-q', path.join(old, 'git'), `${branch}:refs/heads/${branch}`);
+  writeFileSync(path.join(old, 'work', 'file-0.js'), 'unfinished\n');
+  fx.claude.states[STARTED[0].session] = 'done';
+  const at = new Date().toISOString();
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'ended', key: 'ENG-1', attempt: 1, reason: 'timeout', at },
+    { event: 'issue', key: 'ENG-1', state: 'open', at },
+  ] }));
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const fresh = attemptFolder(fx.state, 'launch', 'ENG-1', 2);
+  const offered = path.join(fresh, 'cache', 'unfinished-files');
+  assert.equal(existsSync(path.join(offered, 'manifest.json')), true);
+  const manifest = JSON.parse(readFileSync(path.join(offered, 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.files.map(file => file.path), ['file-0.js']);
+  assert.equal(readFileSync(path.join(offered, manifest.files[0].payload), 'utf8'), 'unfinished\n');
+  assert.equal(readFileSync(path.join(fresh, 'work', 'file-0.js'), 'utf8'), files['file-0.js']);
+  assert.equal(readFileSync(path.join(old, 'work', 'file-0.js'), 'utf8'), 'unfinished\n');
+  assert.equal(fx.claude.starts().length, 2);
+  assert.equal(recoveryState(fx.run()).request, null);
+});
+
+test('ordinary first-start checkout time does not spend the recovery deadline', t => {
+  // process-proof: advance only the clock at the actual successful checkout, with no retained source.
+  const fx = runFixture(t, { files: { 'source.js': 'base\n' } });
+  let now = 0, shifted = false;
+  t.mock.method(performance, 'now', () => now);
+  stubGitSpawn((program, args, options) => {
+    // process-proof: real checkout and trust reads must complete before the deterministic 21-second advance.
+    const result = spawnSync(program, args, options);
+    if (!shifted && result.status === 0 && args.includes('checkout') && args.includes('-b')
+      && options.cwd === path.join(attemptFolder(fx.state, 'launch', 'ENG-1', 1), 'work')) {
+      now += 21_000;
+      shifted = true;
+    }
+    return result;
+  });
+  t.after(() => stubGitSpawn());
+  const answer = fx.cmd(['start', 'launch', 'ENG-1']);
+  assert.equal(shifted, true);
+  assert.equal(answer.exitCode, 0, answer.err);
+  assert.equal(fx.claude.starts().length, 1);
+  assert.equal(fx.rows().some(row => row.event === 'recovery-request'), false);
+  const fresh = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  assert.equal(existsSync(path.join(fresh, 'cache', 'unfinished-files')), false);
+});
+
+for (const action of ['recover', 'start-over']) test(`answered ${action} retry keeps a planner slot when higher-priority issues unblock`, t => {
+  const issues = [
+    { key: 'ENG-1', branch: 'feat/eng-1-export', status: 'unstarted', priority: 4 },
+    { key: 'ENG-2', branch: 'feat/eng-2-import', status: 'unstarted', priority: 1, blockedBy: ['ENG-4'] },
+    { key: 'ENG-3', branch: 'feat/eng-3-other', status: 'unstarted', priority: 1, blockedBy: ['ENG-4'] },
+    { key: 'ENG-4', branch: 'fix/eng-4-typo', status: 'unstarted', priority: 1 },
+  ];
+  // process-proof: each attended action must progress through next and the locked start gate after a real blocker ends.
+  const fx = runFixture(t, { files: { 'source.js': 'base\n' }, issues, projectRun: { allow: true, unverifiedHosts: true, maxParallel: 2 } });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-4']).exitCode, 0);
+  const old = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  writeFileSync(path.join(old, 'work', 'source.js'), 'unfinished\n');
+  fx.claude.states[STARTED[0].session] = 'done';
+  const at = new Date().toISOString();
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'ended', key: 'ENG-1', attempt: 1, reason: 'timeout', at },
+    { event: 'issue', key: 'ENG-1', state: 'open', at },
+  ] }));
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  assert.notEqual(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const request = recoveryState(fx.run()).request;
+  assert.ok(request);
+  assert.notEqual(fx.cmd(['start', 'launch', 'ENG-2']).exitCode, 0);
+  assert.equal(fx.claude.starts().length, 2, 'unanswered request launches nothing');
+  assert.equal(fx.cmd(['resume', 'launch', '--recovery-request', request.requestId, '--recovery-action', action], { session: OTHER }).exitCode, 0);
+  fx.claude.states[STARTED[1].session] = 'done';
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'ended', key: 'ENG-4', attempt: 1, reason: 'done', at },
+    { event: 'issue', key: 'ENG-4', state: 'done', at },
+  ] }));
+  const next = JSON.parse(fx.cmd(['next', 'launch', '--json']).out.join('\n'));
+  assert.equal(next.next[0].key, 'ENG-1');
+  assert.equal(next.next.length, 2);
+  const found = fx.run();
+  for (const state of ['running', 'done', 'parked', 'canceled']) {
+    const states = new Map(found.states).set('ENG-1', { state });
+    assert.ok(!planNext({ ...found, states }, { maxParallel: 2 }).next.some(issue => issue.key === 'ENG-1'));
+  }
+  const full = new Map(found.states).set('ENG-2', { state: 'running' }).set('ENG-3', { state: 'running' });
+  assert.deepEqual(planNext({ ...found, states: full }, { maxParallel: 2 }).next, []);
+  const blocked = { ...found.snapshot, issues: found.snapshot.issues.map(issue => issue.key === 'ENG-1' ? { ...issue, blockedBy: ['ENG-2'] } : issue) };
+  assert.ok(!planNext({ ...found, snapshot: blocked }, { maxParallel: 2 }).next.some(issue => issue.key === 'ENG-1'));
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'halt', kind: 'proof', cause: 'unrelated proof failure', at }] }));
+  assert.notEqual(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  assert.equal(fx.claude.starts().length, 2);
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'resume', session: OTHER, at }] }));
+  assert.notEqual(fx.cmd(['start', 'launch', 'ENG-2']).exitCode, 0, 'unrelated work cannot consume the answer');
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  assert.equal(fx.claude.starts().length, 3);
+  assert.equal(recoveryState(fx.run()).request, null);
+  assert.ok(recoveryConsumption(fx.run(), 'ENG-1', request.binding.branch, 2, request.requestId));
+  const fresh = attemptFolder(fx.state, 'launch', 'ENG-1', 2);
+  assert.equal(existsSync(path.join(fresh, 'cache', 'unfinished-files', 'manifest.json')), action === 'recover');
+});
+
+test('authenticated exclusions keep colon paths literal in files and pruned directories', t => {
+  // process-proof: explicit policy travels through attended resume and launch before any excluded bytes can be offered.
+  const fx = runFixture(t, { files: { 'source.js': 'base\n' } });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const old = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  const work = path.join(old, 'work');
+  for (const dir of [':private-dir', 'nested']) mkdirSync(path.join(work, dir));
+  for (const file of [':private', ':private-dir/secret', 'nested/:private', ':allowed']) {
+    writeFileSync(path.join(work, file), 'fixture confidential bytes');
+  }
+  fx.claude.states[STARTED[0].session] = 'done';
+  const at = new Date().toISOString();
+  appendToRun(fx.state, 'launch', () => ({ rows: [
+    { event: 'ended', key: 'ENG-1', attempt: 1, reason: 'timeout', at },
+    { event: 'issue', key: 'ENG-1', state: 'open', at },
+  ] }));
+  assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  chooseRecovery(fx, { patterns: '/:private\n/:private-dir/\nnested/:private\n/:(glob)private\n' });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const fresh = attemptFolder(fx.state, 'launch', 'ENG-1', 2);
+  const cache = path.join(fresh, 'cache', 'unfinished-files');
+  const manifest = JSON.parse(readFileSync(path.join(cache, 'manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.files.map(file => file.path), [':allowed']);
+  assert.equal(readFileSync(path.join(cache, manifest.files[0].payload), 'utf8'), 'fixture confidential bytes');
+  assert.ok(manifest.refused.some(file => file.path === ':private-dir' && file.why === 'untracked ignored directory'));
+  assert.equal(readFileSync(path.join(work, ':private'), 'utf8'), 'fixture confidential bytes');
+  assert.equal(existsSync(path.join(fresh, 'work', ':private')), false);
+});
 
 const SKILL = path.resolve(import.meta.dirname, '../plugins/aidrian/skills/autopilot/SKILL.md');
 const at = (ms) => new Date(ms).toISOString();

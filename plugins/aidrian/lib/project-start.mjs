@@ -394,12 +394,11 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
   const binding = recoveryBinding(found, key, branch, attempt);
   const remote = listed.status === 2 ? { kind: 'absent' } : { kind: 'present', head: listed.stdout.trim().split(/\s/u)[0] };
   if (remote.kind === 'present' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(remote.head)) return gone('the remote branch answer is malformed');
-  const budget = recoveryBudget();
   // Persist a changed observation before a later fetch, review or overlay can refuse preparation.
   // Otherwise a branch that disappears again could revive an answer already seen to be stale.
   if (recovery) {
     try {
-      const observed = recovery({ remote, binding, budget, observeOnly: true });
+      const observed = recovery({ remote, binding, observeOnly: true });
       if (observed.problem) return gone(observed.problem);
     } catch (error) { return gone(`recovery observation refused: ${error.code ?? error.message}`); }
   }
@@ -486,18 +485,22 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
   const candidate = fileCandidate({ found, key, branch, state, folderOf: (each) => attemptFolder(state, run, key, each) });
   if (candidate?.problem) return gone(candidate.problem);
   if (candidate?.folder && !binding) return gone('the latest retained source has no valid recovery binding; no older source is used');
+  // Ordinary preparation is not classifier work. Begin once, before policy or candidate inspection,
+  // and do not give a no-source start a recovery deadline just to reconcile the ledger.
+  const budget = binding || candidate?.folder ? recoveryBudget() : undefined;
   let disposition = {}, unfinished;
   try {
     disposition = recovery ? recovery({ remote, binding, budget }) : binding && remote.kind === 'absent' ? { problem: 'attended recovery requires the driver request boundary' } : {};
     if (disposition.inspect) {
       const inspected = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, inspectOnly: true });
       if (inspected?.problem) return gone(inspected.problem);
-      if (inspected?.why) unfinished = inspected;
+      if (inspected?.why) return gone(inspected.why);
       else disposition = recovery({ remote, binding, budget, needsPolicy: inspected?.needsPolicy === true });
     }
     if (disposition.problem) return { halt: gone(`${disposition.problem}${candidate?.folder ? `; preserved source ${JSON.stringify(path.join(candidate.folder, 'work'))}` : ''}`).problem };
-    if (!unfinished) unfinished = disposition.suppress ? { attempt: candidate?.attempt, why: disposition.suppress }
-      : takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, policy: disposition.policy });
+    if (disposition.suppress) unfinished = { attempt: candidate?.attempt, why: disposition.suppress };
+    else if (candidate?.folder) unfinished = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, policy: disposition.policy });
+    else unfinished = candidate;
     if (unfinished?.needsPolicy) {
       disposition = recovery ? recovery({ remote, binding, budget, needsPolicy: true }) : { problem: 'recovery exclusion policy is required' };
       return { halt: gone(disposition.problem ?? 'recovery policy is required before launch').problem };

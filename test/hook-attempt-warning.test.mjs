@@ -40,6 +40,160 @@ test('checkpoint preflight covers every current and legacy window without pollin
   }
 });
 
+test('negative checkpoint refresh bounds false-window reads without caching warning authority', t => {
+  // process-proof: persistent suppression must bind to real marks, ledger, protected attempt and fresh forge policy.
+  const fx = runFixture(t, { projectRun: { allow: true, unverifiedHosts: true, issueHours: 6 } });
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  const folder = attemptFolder(fx.state, 'launch', 'ENG-1', 1);
+  const input = { cwd: path.join(folder, 'work'), session_id: STARTED[0].session };
+  const start = fx.rows().findLast(row => row.event === 'start');
+  const at = Date.parse(start.at);
+  let now = at + 55 * 60_000, reads = 0, outage = null, mono = 0, peer = null;
+  let policy = fx.committed;
+  t.mock.method(performance, 'now', () => 0);
+  const forge = () => Object.fromEntries(['repository', 'contents'].map(name => [name, (...args) => {
+    reads += 1;
+    if (peer) { const call = peer; peer = null; call(); }
+    if (outage) throw outage;
+    if (name === 'contents' && args[1] === '.aidrian/config.json') {
+      return { type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(policy)).toString('base64') };
+    }
+    return fx.forge[name](...args);
+  }]));
+  const prepare = () => checkpointAttempt(input, { env: fx.as(input.session_id), home: fx.home, forge, clock: () => now, monotonic: () => mono, cutoff: 4000 });
+  for (let n = 0; n < 3; n += 1) assert.equal(prepare(), null);
+  assert.equal(reads, 3, 'three sequential calls share only one negative refresh, not policy authority');
+  const file = path.join(folder, 'checkpoint-warning.refresh.json');
+  const held = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(held).sort(), ['key', 'nextProbeAt', 'observedAt', 'version']);
+  assert.equal(held.observedAt, now);
+  assert.equal(held.nextProbeAt, now + 30_000);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(existsSync(path.join(folder, 'checkpoint-warning.sent')), false);
+  now += 29_999;
+  assert.equal(prepare(), null);
+  assert.equal(reads, 3);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), held, 'hits never slide the expiry');
+  now += 1;
+  assert.equal(prepare(), null);
+  assert.equal(reads, 6, 'equality refreshes');
+  const invalid = [
+    '{', ' '.repeat(4097), JSON.stringify({ ...held, version: 2 }),
+    JSON.stringify({ ...held, key: '0'.repeat(64), observedAt: now, nextProbeAt: now + 30_000 }),
+    JSON.stringify({ ...held, observedAt: now + 1, nextProbeAt: now + 30_000 }),
+    JSON.stringify({ ...held, observedAt: now, nextProbeAt: now + 30_001 }),
+    JSON.stringify({ ...held, observedAt: now, nextProbeAt: now - 1 }),
+    JSON.stringify({ ...held, observedAt: now, nextProbeAt: now + 30_000, policy: {} }),
+  ];
+  for (const text of invalid) {
+    writeFileSync(file, text);
+    const before = reads;
+    assert.equal(prepare(), null);
+    assert.equal(reads, before + 3, 'untrusted refresh metadata is only a miss');
+  }
+  const outside = path.join(fx.root, 'outside-refresh');
+  writeFileSync(outside, readFileSync(file));
+  for (const linked of [fs.symlinkSync, fs.linkSync]) {
+    rmSync(file);
+    linked(outside, file);
+    const before = reads, saved = readFileSync(outside);
+    assert.equal(prepare(), null);
+    assert.equal(reads, before + 3);
+    assert.deepEqual(readFileSync(outside), saved);
+    assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
+  }
+  rmSync(file);
+  mkdirSync(file);
+  for (let n = 0; n < 2; n += 1) {
+    const before = reads;
+    assert.equal(prepare(), null);
+    assert.equal(reads, before + 3, 'failed atomic replacement never grants suppression');
+  }
+  assert.ok(!fs.readdirSync(folder).some(name => name.endsWith('.tmp')));
+  rmSync(file, { recursive: true });
+
+  const ledger = path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl');
+  const savedLedger = readFileSync(ledger);
+  assert.equal(prepare(), null);
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'limit', wait: 1, key: 'ENG-1', kind: 'usage',
+    at: new Date(now + 1).toISOString(), until: new Date(now + 2).toISOString() }] }));
+  for (let n = 0; n < 3; n += 1) {
+    const before = reads;
+    assert.equal(prepare(), null);
+    assert.equal(reads, before + 3, 'new ledger and natural before/during/after pause phases invalidate');
+    now += 1;
+  }
+  appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'lifted', wait: 1, at: new Date(now).toISOString() }] }));
+  let before = reads;
+  assert.equal(prepare(), null);
+  assert.equal(reads, before + 3, 'lift invalidates');
+  writeFileSync(ledger, savedLedger);
+  assert.equal(prepare(), null);
+  const rows = savedLedger.toString().trim().split('\n').map(line => JSON.parse(line));
+  for (const row of rows) if (row.event === 'start') row.issueHours = 5;
+  writeFileSync(ledger, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+  before = reads;
+  assert.equal(prepare(), null);
+  assert.equal(reads, before + 3, 'changed start evidence invalidates');
+  writeFileSync(ledger, savedLedger);
+  rmSync(file);
+  now = at + 55 * 60_000;
+  assert.equal(prepare(), null);
+  policy = { ...fx.committed, projectRun: { ...fx.committed.projectRun, issueHours: 1 } };
+  before = reads;
+  now += 10_000;
+  assert.equal(prepare(), null, 'approved delay after an unseen remote policy change');
+  assert.equal(reads, before);
+  now += 20_000;
+  const ready = prepare();
+  assert.ok(ready);
+  assert.equal(reads, before + 3, 'actual warning obtains fresh policy');
+  before = reads;
+  assert.equal(ready.current(), true);
+  assert.equal(reads, before, 'finalizer stays local');
+  now = at + 60 * 60_000;
+  assert.equal(prepare(), null, 'no late advisory after expiry');
+  rmSync(file);
+  now = at + 54 * 60_000 - 1;
+  assert.equal(prepare(), null);
+  const threshold = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(threshold.nextProbeAt, now + 1, 'unchanged policy boundary expires earlier than thirty seconds');
+  now += 1;
+  assert.ok(prepare());
+  rmSync(file);
+  policy = fx.committed;
+  now = at + 55 * 60_000;
+  before = reads;
+  peer = () => assert.equal(prepare(), null);
+  assert.equal(prepare(), null);
+  assert.equal(reads, before + 6, 'overlapping initial misses may both refresh without locks or sent claims');
+  assert.equal(existsSync(path.join(folder, 'checkpoint-warning.sent')), false);
+  rmSync(file);
+  for (const failure of [new Error('prompt outage'), Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' })]) {
+    outage = failure;
+    for (let n = 0; n < 2; n += 1) {
+      before = reads;
+      assert.equal(prepare(), null);
+      assert.ok(reads > before);
+      assert.equal(existsSync(file), false, 'no throttle on failure or outage fallback');
+    }
+  }
+  outage = null;
+  policy = { ...fx.committed, projectRun: { ...fx.committed.projectRun, allow: false } };
+  prepare();
+  assert.equal(existsSync(file), false, 'withdrawal is not a cacheable negative');
+  policy = 'invalid';
+  assert.equal(prepare(), null);
+  assert.equal(existsSync(file), false);
+  policy = fx.committed;
+  mono = 4000;
+  before = reads;
+  assert.equal(prepare(), null);
+  assert.equal(reads, before);
+  assert.equal(existsSync(file), false);
+  assert.equal(existsSync(path.join(folder, 'checkpoint-warning.sent')), false);
+});
+
 test('warning delivery is affirmative and payload-selected with unknown hosts excluded', () => {
   const open = { opencode: {} };
   for (const [event, code, expected] of [['PreToolUse', 0, false], ['PreToolUse', 2, true],

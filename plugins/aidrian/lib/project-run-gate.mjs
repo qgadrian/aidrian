@@ -90,7 +90,7 @@ import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-d
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
 import { fileOfferLines, fileOfferPrompt } from './project-kept-files.mjs';
-import { appendToRun, attendedProblem, haltOf, latestHalt, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
+import { appendToRun, attendedProblem, haltOf, latestHalt, issueBranch, planNext, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { RECOVERY_REQUEST, recoveryAction as validRecoveryAction, recoveryBinding, recoveryConsumption, recoveryInstructions, recoveryRequest, recoverySource, recoveryState, sameRecovery, sameObservation } from './project-recovery-choice.mjs';
 import { readRecoveryInput, storeRecoveryPolicy, loadRecoveryPolicy } from './project-recovery-policy.mjs';
 import { recoveryBudget } from './project-kept-budget.mjs';
@@ -486,7 +486,7 @@ export function runParallel(project, repository, forge) {
 // Why issue `key` may not start now in the run `found`, with `parallel` issues at most running at once, or null: `next`
 // must list it, which it does only when its blockers are done (a merge the forge confirmed) and a slot is free.
 function orderProblem(found, key, parallel) {
-  const plan = planRun(found.snapshot, found.states, { maxParallel: parallel });
+  const plan = planNext(found, { maxParallel: parallel });
   if (plan.next.some((issue) => issue.key === key)) return null;
   if (plan.ready.includes(key) && plan.running.length >= parallel) return `${plan.running.length} issues run already, and a run runs at most ${parallel} at once`;
   const listed = plan.next.map((issue) => issue.key).join(', ');
@@ -990,7 +990,7 @@ const BASE_COPIES_CAP = 200;
 function observeRecovery({ state, run, key, branch, attempt, observation, custodian }) {
   const { budget } = observation;
   const written = appendToRun(state, run, fresh => {
-    budget.time();
+    budget?.time();
     if (driverOf(fresh).session !== custodian) return { problem: 'run custody moved during recovery preparation' };
     const current = recoveryState(fresh);
     if (current.problem) return current;
@@ -1018,11 +1018,11 @@ function observeRecovery({ state, run, key, branch, attempt, observation, custod
       ...(current.choice.action === 'start-over' ? { suppress: 'the attended choice starts over; retained files are preserved' } : {}),
     } };
     if (request) return { rows, disposition: { problem: recoveryInstructions(request) } };
-    if (observation.needsPolicy === undefined) return { rows, disposition: { inspect: true } };
+    if (observation.needsPolicy === undefined && observation.remote.kind === 'absent') return { rows, disposition: { inspect: true } };
     if (observation.remote.kind === 'present' && !observation.needsPolicy) return { rows, disposition: {} };
     const pending = recoveryRequest(binding, Date.now(), observation.remote, observation.needsPolicy);
     return { rows: [...rows, pending], disposition: { problem: recoveryInstructions(pending) } };
-  }, { waitMs: Math.min(1000, budget.time()) });
+  }, { waitMs: budget ? Math.min(1000, budget.time()) : 1000 });
   if (written.problem) return { problem: written.problem };
   const disposition = written.disposition;
   if (disposition.policyDescriptor) {

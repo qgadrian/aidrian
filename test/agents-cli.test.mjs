@@ -490,11 +490,11 @@ test('an over-budget run retires an installed table it cannot read back, whateve
 // unconditional retirement, the docs told an operator their edited role would be removed on the first sync, while the
 // sync rewrote it.
 //
-// This is the rewrite alone. The other states are held elsewhere, and the docs now name all of them: a write the
-// budget refuses (`an over-budget run retires an installed table it cannot read back`), a write that **fails** under a
-// plan that fitted, whose retirement is attempted and may itself fail (`a rewrite that fails attempts the same
-// retirement, and says so when it cannot`), and an edit that changes which role the file claims, below
-// (docs/project-folder.md#a-projects-own-agents, docs/providers/opencode.md#register-project-roles).
+// **This case is the rewrite, and claims nothing about the runs that do not reach it.** Those are a precondition list
+// the guide owns, not a catalogue here
+// (docs/project-folder.md#what-replaces-a-hand-edited-generated-definition); sibling cases hold the ones that have
+// been reached, each named for its own condition, and a reader after the next one finds it by that list rather than by
+// a comment here that would have to be updated to stay true.
 test('a hand edit the sync can rewrite is out of sync, and is rewritten in place rather than retired', async (t) => {
   const { get, run, put, source } = fixture(t);
   source('edited-reviewer', { extra: ['tools: Read'] });

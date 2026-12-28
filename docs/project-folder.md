@@ -600,34 +600,56 @@ definition it has and is reported as refused. Where **such a run** cannot read b
 file goes with the ones whose grants narrowed: an installed file that cannot be read says nothing about what it
 already grants, which is the same answer reached for a source this reader could not establish.
 
-**A hand edit to a generated definition is no refusal of its source, and the rewrite is the path that keeps it.** With
-a source that still carries over, a plan the folders take, and an edit that leaves the role's identity alone, the
-edited file is simply not what its source makes: `--check` and `preview` report it as out of sync, `--dry-run` says it
-would rewrite it, and the sync writes this command's own table over the edit in place, as it does for any generated
-file a changed source left behind. Nothing is retired and nothing of the edit survives, whether or not its table could
-be read back — removing the ownership marker is what keeps an edit, since the file then reads as the project's own.
+### What replaces a hand-edited generated definition
 
-**A successful rewrite is that path, not the only path.** The unreadable-table rule reaches a file wherever the
-rewrite does not happen, and that is three states, not one: the folder budget refused the write, the write itself
-**failed** — a full disk, a folder gone, a permission — even under a plan that fitted, or the source's own frontmatter
-could not be established. In each, a table this reader cannot read back counts as wider than the source now yields and
-the run **attempts** to retire the file.
+A hand edit to a generated definition is no refusal of its source: the file is simply not what its source makes, so it
+is out of sync like any other. **The sync writes this command's own table over such an edit when, and only when, every
+one of these holds.**
 
-**An attempted retirement is not a removal.** The removal re-reads the file and compares it with the one the scan read,
-so a definition changed since is left alone, and the `unlink` itself can fail. Then the run reports both failures, the
-file stands where it was, and the rules it carries — the edited ones — are still installed. That state is reported, never
-silent: sync exits 1 naming the write that failed and the removal that failed after it, and the fix is to resolve what
-the messages name and run again.
+1. The scan reads every definition in the folders OpenCode reads, so the run gets as far as judging roles at all.
+2. The file still claims its own role: its frontmatter names no role other than its file stem.
+3. No second layer claims that ID — no `agents` entry in one of the project's four OpenCode config files.
+4. The source is there, readable, and carries over, so a definition can be rendered from it at all.
+5. The rewrite lands: the folders take it, and the write itself succeeds.
 
-Only a source whose **bytes** are unavailable leaves the installed role exactly as it stands **as the answer the rule
-reaches**, whatever its own table says. A file left standing because its removal failed is the other thing entirely: not
-an answer but a run that could not finish, and it says so.
+Where all five hold, `--check` and `preview` report the file as out of sync, `--dry-run` says it would rewrite it, and
+the sync rewrites it **in place**. Nothing is retired and nothing of the edit survives, whether or not its table could
+be read back. Removing the ownership marker is what keeps an edit, since the file then reads as the project's own.
 
-**A third answer, where the edit changes which role the file claims.** A generated file keeps the marker while a hand
-edit adds a frontmatter `name` other than its file stem. Discovery is then ambiguous for every role and the run stops
-before any role is judged: `preview`, `--check`, `--dry-run` and `sync` all refuse with that one line, nothing is
-written, nothing is retired, and the edit stays exactly where it is until the file is renamed or moved. So the
-rewrite-in-place answer above is the answer for an edit that leaves the role's identity alone and lets discovery pass.
+**Where any one of them fails, no rewrite happens and the run names what failed.** This page does not say which refusal
+a given edit earns, because the rule is the five conditions above and not a catalogue of the ways an edit can miss
+them: an edit that leaves the role's identity alone can still stop the run by growing the file past the 64 KiB cap,
+which is condition 1 and not a rule of its own. Every mode reads the same conditions and only `sync` writes, but what
+each **exits** with belongs to the refusal's own class, not to this list, and the table above is where that is settled.
+So act on the refusal the run prints, not on a prediction from this page.
+
+Two of those refusals are worth naming because an operator acts differently on them. A frontmatter `name` other than
+the file stem makes discovery ambiguous **for every role**, so the run stops before any role is judged and no other
+role is written either; rename or move the file. An ID a config file also defines is a conflict the project resolves,
+and the file is left exactly as it is in every mode.
+
+### What becomes of the file the rewrite did not replace
+
+One question, asked wherever a rewrite did not happen: **does the run still credit that file with rules its source no
+longer yields?** A table this reader cannot read back counts as such rules, since what it grants is unknown and
+unknown is never none. Where the answer is yes, the run **attempts** to retire the file; where it is no, the file
+stays. Nothing about which condition failed changes that question, which is why it is one rule rather than a clause per
+trigger.
+
+What the run reports does differ, in one way worth knowing: a source whose frontmatter the reader could not establish
+is refused before anything is rendered, so **no write is attempted for it at all** — the run reports the source's own
+refusal, and the removal's failure if the removal fails. A write the folders refused, or one that threw, reports that
+write failure and then the removal's.
+
+**An attempt is not a removal, and the run does not claim to know how the path ended up.** The removal re-reads the
+file and compares it with the one the scan read. A mismatch is reported as `file changed during sync`, and what that
+establishes is only this: the bytes at that path are not the ones this run scanned, so **this run changed nothing
+there**. It does not establish that the old definition is still installed — the path may hold another file, or none at
+all. Where the `unlink` itself fails, the file was there and is there still. Either way the run exits 1 naming the
+failure, and what that path holds afterwards is settled by looking at it.
+
+A source whose **bytes** are unavailable is the one case where leaving the installed role exactly as it stands is the
+answer the rule reaches, rather than a run that could not finish.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

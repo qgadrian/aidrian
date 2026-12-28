@@ -583,13 +583,15 @@ export function askedPairs(permissions) {
 // instructions as readily as the field, so a definition whose real table this reader cannot read -- a hand edit to a
 // YAML block list, say -- could have a deny-only example in its body answer for what it grants, and a run that then
 // asked `grantsMoreThan` would leave the wider installed policy in place. A table whose shape is anything but the one
-// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider, and a run that does not
-// rewrite the file **attempts** to retire it: because the folder budget refused the write (lib/agent-registration.mjs
-// budgetAnswer), because the write itself threw (lib/agents-cli.mjs publish, staleGrant), or because the source's
-// frontmatter could not be established (retirement). A successful rewrite is the path that keeps the file, not the
-// only path there is, and an attempted retirement is not a removal: `remove` re-reads the file and refuses a changed
-// one, and `unlink` can fail, and then both failures are reported and the old rules stay installed
-// (docs/project-folder.md#a-projects-own-agents).
+// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider.
+//
+// **That is the whole of what this function says, and it deliberately says no more.** Which runs reach this
+// comparison, what each reports, and what becomes of a file a rewrite did not replace are one statement, in
+// docs/project-folder.md#what-replaces-a-hand-edited-generated-definition, and it is **not restated here**. Three
+// copies of it stood in this file and the two guides; review found all three wrong, in the same way twice -- each
+// named the triggers it knew and read as a promise about the ones it did not. The callers own that question
+// (lib/agent-registration.mjs budgetAnswer and retirement, lib/agents-cli.mjs publish and staleGrant); this answers
+// only what the file carries, and that an unreadable table is unknown rather than empty.
 //
 // **Why a line reader and not the parser, settled rather than left open.** A file of lib/hosts/ imports Node's
 // built-ins and leaf modules of Node's built-ins alone (test/host-coupling.test.mjs), so the carried `yaml` parser

@@ -29,9 +29,22 @@ export function agentSnippet(ids) {
   return { agents };
 }
 
+// The arguments, with the one mistake this command cannot answer for told apart from an ID it does not know: the
+// setup command that installs roles sits beside this one in the docs and takes selections such as `--review-team`,
+// and a reader who took the wrong line is looking for a command, not for a role of that name.
+export function cliIds(argv) {
+  const flag = argv.find((id) => id.startsWith('-'));
+  if (flag) {
+    throw new Error(`${flag} is a flag, not an agent ID. This command only prints JSON for full agent IDs, `
+      + 'such as aidrian-explorer. Role selections such as --review-team belong to opencode-agent-setup.mjs, '
+      + 'which installs them.');
+  }
+  return argv;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    console.log(JSON.stringify(agentSnippet(process.argv.slice(2)), null, 2));
+    console.log(JSON.stringify(agentSnippet(cliIds(process.argv.slice(2))), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

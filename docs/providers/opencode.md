@@ -95,7 +95,10 @@ node plugins/aidrian/opencode/agent-export.mjs aidrian-explorer aidrian-architec
 
 Copy only missing entries under `agents` into the global `opencode.json` or `opencode.jsonc`.
 Keep existing entries, including disabled ones. The command reads the packaged catalog and writes
-only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
+only to standard output: it installs nothing, and it takes agent IDs alone. A role selection such as
+`--review-team` belongs to [Managed global setup](#managed-global-setup), which installs the roles;
+given one here, this command says so and exits 1.
+Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
 On OpenCode 2.6.6 and 2.6.7, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents
@@ -686,8 +689,12 @@ project rules. Keep existing denials when selecting approved inputs.
 
 ### Managed global setup
 
-**Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`
-and the default product quorum subagents. Check each action, then repeat with `--apply`:
+This is the ordinary route for installing any selection of the packaged roles; the
+[manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines.
+A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
+`--review-team`, the selection the
+[README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary
+`aidrian-coordinator` and the default product quorum subagents. Check each action, then repeat with `--apply`:
 
 ```sh
 setup=plugins/aidrian/scripts/opencode-agent-setup.mjs
@@ -696,6 +703,12 @@ node "$setup" --apply install --review-team
 node "$setup" sync --review-team
 node "$setup" remove --review-team
 ```
+
+On OpenCode 2.6.7, a `--review-team` install wrote six files, `aidrian-coordinator.md` with `mode: primary` and the
+other five with `mode: subagent`, which is the one role that joins Build and Plan as a primary agent; a subagent is
+reached by name and is not in that switcher. Whether a running host picks a new role up is not established here: the
+trial below checks fresh discovery, not refresh in a running host, so restart the service and open a session after
+it rather than expecting one already running to list a role the install has just written.
 
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.

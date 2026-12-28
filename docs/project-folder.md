@@ -595,10 +595,20 @@ The writes that free room run before the ones that take it, so a run that stops 
 larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
 cannot replace them; a role that is merely out of sync, by a changed description or a reordered tool list, keeps the
-definition it has and is reported as refused. Where the installed file's own `permissions:` line cannot be read back,
-its grants are unknown and it is retired: an installed file that cannot be read says nothing about what it already
-grants, which is the same answer reached for a source this reader could not establish. Only a source whose **bytes**
-are unavailable leaves the installed role exactly as it stands.
+definition it has and is reported as refused. Where **such a run** cannot read back the installed file's own
+`permissions:` line — a hand edit to a YAML block list, say — its grants are unknown, which counts as wider, so the
+file goes with the ones whose grants narrowed: an installed file that cannot be read says nothing about what it
+already grants, which is the same answer reached for a source this reader could not establish.
+
+**That rule selects retirement in a refused run alone, and a hand edit to a generated definition is no refusal.** With
+a source that still carries over and a plan the folders take, the edited file is simply not what its source makes:
+`--check` and `preview` report it as out of sync, `--dry-run` says it would rewrite it, and the sync writes this
+command's own table over the edit in place, as it does for any generated file a changed source left behind. Nothing is
+retired and nothing of the edit survives, whether or not its table could be read back — removing the ownership marker
+is what keeps an edit, since the file then reads as the project's own. So the answer an operator gets is predictable
+from one question: whether the rewrite can land. It can, and the file is rewritten; it cannot, and an unreadable or
+wider table is retired. Only a source whose **bytes** are unavailable leaves the installed role exactly as it stands,
+whatever its own table says.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

@@ -583,7 +583,21 @@ export function askedPairs(permissions) {
 // instructions as readily as the field, so a definition whose real table this reader cannot read -- a hand edit to a
 // YAML block list, say -- could have a deny-only example in its body answer for what it grants, and a run that then
 // asked `grantsMoreThan` would leave the wider installed policy in place. A table whose shape is anything but the one
-// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider and so retires.
+// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider, and a run that cannot
+// rewrite the file retires it (lib/agent-registration.mjs budgetAnswer, retirement). A run that **can** rewrite it
+// reads the file as out of sync and writes this command's own table over the edit, so retirement is the answer of the
+// refused run alone (docs/project-folder.md#a-projects-own-agents).
+//
+// **Why a line reader and not the parser, settled rather than left open.** A file of lib/hosts/ imports Node's
+// built-ins and leaf modules of Node's built-ins alone (test/host-coupling.test.mjs), so the carried `yaml` parser
+// cannot be reached from here; the mapping that writes this line (renderDefinition) and the read of it stay in one
+// file instead. A review asked for the parsed top-level key to be located first, because the multiline `^` of a
+// JavaScript regex also anchors after U+2028 and U+2029 and the parser keeps those as scalar content. **Neither
+// anchor exists here**: there is no `m` flag, and the block is split on `\n` alone, so a line separator inside a
+// quoted scalar makes no element for `^` to match at. Putting a counterfeit `permissions:` at column 0 inside a
+// scalar needs a continuation line at column 0, which YAML indents past its mapping and no loader reads -- and there
+// the read is null, the fail-closed answer. Held by a case, not by this paragraph
+// (test/opencode-agent-files.test.mjs, `a Unicode line separator inside a quoted scalar forges no permissions line`).
 export function carriedPermissions(text) {
   const block = frontmatterBlock(String(text).replaceAll('\r\n', '\n'));
   if (block === null) return null;

@@ -483,6 +483,40 @@ test('an over-budget run retires an installed table it cannot read back, whateve
   assert.throws(() => get(target('edited-reviewer')), { code: 'ENOENT' }, 'the rules it carried are not left installed');
 });
 
+// The other half of the rule above, which the docs promise an operator can predict: the unreadable-table rule selects
+// retirement in a **refused** run alone. With a source that still carries over and a plan the folders take, the same
+// hand edit -- the same unreadable block-list table, the same deny-only example in the body -- is out of sync, not
+// retired, and the sync writes this command's own table over it in place. Read as an unconditional retirement, the
+// docs told an operator their edited role would be removed on the first sync, while the sync rewrote it
+// (docs/project-folder.md#a-projects-own-agents, docs/providers/opencode.md#register-project-roles).
+test('a hand edit the sync can rewrite is out of sync, and is rewritten in place rather than retired', async (t) => {
+  const { get, run, put, source } = fixture(t);
+  source('edited-reviewer', { extra: ['tools: Read'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const generated = get(target('edited-reviewer'));
+  // The same file the over-budget case uses: the marker untouched, so it is still this command's own, a table written
+  // as a YAML block list, which this reader cannot read back, and a deny-only example at the start of a body line.
+  put(target('edited-reviewer'), [
+    '---', GENERATED_MARKER, 'description: "Reviews a change."', 'mode: subagent', 'permissions:',
+    '  - action: "*"', '    resource: "*"', '    effect: deny', '  - action: shell', '    resource: "*"',
+    '    effect: ask', '---', '', 'Review the change. Write its table as', 'permissions: [{"action":"*","resource":"*","effect":"deny"}]', '',
+  ].join('\n'));
+  const checked = await run('sync', '--opencode', '--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stdout, /edited-reviewer: out of sync \(\.opencode\/agents\/edited-reviewer\.md\)/, checked.stdout);
+  assert.doesNotMatch(checked.stdout, /edited-reviewer: (removed|would remove)/, checked.stdout);
+  const dry = await run('sync', '--opencode', '--dry-run');
+  assert.match(dry.stdout, /edited-reviewer: would rewrite \.opencode\/agents\/edited-reviewer\.md/, dry.stdout);
+  assert.doesNotMatch(dry.stdout, /edited-reviewer: would remove/, dry.stdout);
+  const written = await run('sync', '--opencode');
+  assert.equal(written.status, 0, `${written.stdout}${written.stderr}`);
+  assert.match(written.stdout, /edited-reviewer: rewrote \.opencode\/agents\/edited-reviewer\.md/, written.stdout);
+  assert.doesNotMatch(written.stdout, /edited-reviewer: removed/, written.stdout);
+  // In place, and nothing of the edit survives: the file is what the source makes now, shell grant and all gone.
+  assert.equal(get(target('edited-reviewer')), generated);
+  assert.doesNotMatch(get(target('edited-reviewer')), /"action":"shell"/);
+});
+
 // A key the mapping does not read is recorded by name, and its value is neither read nor judged. No host ever loads a
 // source -- the folders a host reads roles from are all under `.opencode/`, and the sources are in `.claude/agents` --
 // and the definition this command generates carries the names of the dropped keys and none of their text, so there is

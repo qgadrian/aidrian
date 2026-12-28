@@ -675,6 +675,38 @@ test('an installed definition`s grants are read back from its frontmatter, never
   assert.equal(carriedPermissions(`${written('read')}\n`), null);
 });
 
+// Whether a Unicode line separator reaches that read at all, which a review asked and this answers with a case. The
+// multiline `^` of a JavaScript regex anchors after U+2028 and U+2029, and the carried parser keeps both as scalar
+// content, so a counterfeit `permissions:` after one inside a quoted `description` would be read as the table. The
+// read here has no `m` flag and splits the block on `\n` alone, so no separator makes an element for `^` to match at:
+// the parser holds the whole counterfeit as the description's own text, and the table read back is the real one.
+// Asserted against the parser the host reads with, not against a second account of YAML.
+test('a Unicode line separator inside a quoted scalar forges no permissions line', () => {
+  const deny = { action: '*', resource: '*', effect: 'deny' };
+  const counterfeit = `permissions: ${JSON.stringify([deny])}`;
+  const real = [deny, { action: 'shell', resource: '*', effect: 'ask' }];
+  const file = (description) => `---\n${GENERATED_MARKER}\ndescription: ${JSON.stringify(description)}\nmode: subagent\n`
+    + `permissions: ${JSON.stringify(real)}\n---\n\nReview it.\n`;
+  for (const [name, separator] of [['U+2028', '\u2028'], ['U+2029', '\u2029'], ['U+0085', '\u0085']]) {
+    const held = `A role.${separator}${counterfeit}`;
+    const text = file(held);
+    const read = definitionFields(text, { needed: ['description'] });
+    assert.equal(read.problem, null, `${name}: the parser reads this document`);
+    assert.equal(read.fields.description, held, `${name}: the separator and the counterfeit are the description's own content`);
+    assert.deepEqual(carriedPermissions(text), real, `${name}: the table read back is the field, not the counterfeit`);
+    assert.equal(grantsMoreThan(text, real), false, `${name}: a role whose grants did not narrow is not retired`);
+    // And the counterfeit is what it claims to be: read as the field, it would be a table narrower than the real one.
+    assert.deepEqual(carriedPermissions(file('A role.').replace(`permissions: ${JSON.stringify(real)}`, counterfeit)), [deny]);
+  }
+  // The one way to stand such a line at column 0 inside a scalar is a continuation line there, which YAML indents past
+  // its mapping and no loader reads. The read is then null, which counts as wider: the fail-closed answer.
+  const folded = `---\n${GENERATED_MARKER}\ndescription: "A role.\n${counterfeit.replaceAll('"', '\\"')}"\nmode: subagent\n`
+    + `permissions: ${JSON.stringify(real)}\n---\n\nReview it.\n`;
+  assert.match(definitionFields(folded, { needed: ['description'] }).problem ?? '', /^line 3: missing closing/u);
+  assert.equal(carriedPermissions(folded), null);
+  assert.equal(grantsMoreThan(folded, real), true);
+});
+
 // The one risk the two readers carry: the checkout exporter reads YAML and the plugin reads frontmatter with Node
 // built-ins alone. Each fixture below is run through both, because the **mapping** has to be the same one: a block list
 // whose second item is indented deeper reads as one folded scalar in YAML and as two tools in a reader that trims each

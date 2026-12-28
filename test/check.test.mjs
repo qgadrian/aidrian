@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -411,6 +411,37 @@ test('a thrown inventory read is reported as one escaped line', () => {
   assert.deepEqual(rest, []);
   assert.equal(line.includes('\n'), false, JSON.stringify(line));
   assert.match(line, /^OpenCode is set up here, and the agents this project keeps could not be read: broke at \/tmp\/we\\u000aird\/\.claude\/agents\\u001b\[31m$/u);
+});
+
+// The inventory's `stop` leaves through the same escape as every other line this check returns, which is what the
+// file's own comment claims of the whole boundary. It is the one line built from a path a project controls -- a POSIX
+// file name may hold a newline outright -- so returned raw it ended the warning and wrote a line of its own, under the
+// check's own `warning:` prefix, saying whatever that project named its file. The stop here is a real project's: a
+// definition in a folder the host reads that cannot be read, so which role it defines is unknown.
+//
+// This runs the whole command, where `a discovery refusal with a newline in its path is reported as one escaped line`
+// above asserts `projectAgentWarnings` alone. Neither covers the other: a function returning an escaped line says
+// nothing about the printer that prefixes and writes it, and the CLI case that does read the printer carries a stop
+// with no control character in it. What is held here is the composition -- that the escape survives the `warning:`
+// prefix and reaches stderr with no raw control character and no second line forged beside the warning.
+test('the inventory`s stop is escaped like every other line the check returns', async (t) => {
+  const dir = exampleRepo(t);
+  mkdirSync(path.join(dir, '.claude/agents'), { recursive: true });
+  writeFileSync(path.join(dir, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
+  writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  mkdirSync(path.join(dir, TARGET_FOLDER), { recursive: true });
+  const named = path.join(dir, TARGET_FOLDER, 'we\nird\u001b[31m.md');
+  writeFileSync(named, '---\nname: weird\ndescription: Theirs.\n---\n\nTheirs.\n');
+  // Unreadable as the filesystem makes it, not as a stub does: the scan then cannot say which role it defines.
+  chmodSync(named, 0o000);
+  const result = await run(['check'], dir);
+  chmodSync(named, 0o644);
+  assert.equal(result.status, 0, result.stderr);
+  const line = result.stderr.split('\n').find((each) => each.includes('no agent of this project can be registered'));
+  assert.match(line ?? '', /^warning: OpenCode is set up here, and no agent of this project can be registered for it: \.opencode\/agents\/we\\u000aird\\u001b\[31m\.md: cannot be read, so which role it defines is unknown$/u);
+  // No raw control character anywhere in the output, and no line of the project's own forged beside the warning.
+  assert.doesNotMatch(result.stderr, /[\u0000-\u0008\u000b-\u001f]/u);
+  assert.equal(result.stderr.split('\n').filter((each) => each.includes('ird')).length, 1, result.stderr);
 });
 
 // The project-agent inventory is a warning, so a read of it that fails is reported and never raised: with `.opencode`

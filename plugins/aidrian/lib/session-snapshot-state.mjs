@@ -99,13 +99,15 @@ export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 102
 // names (ownCheckout) wherever that one lies deeper.
 // Innermost, not first: a task worktree under `.worktrees/` lies inside the main checkout, so both hold `cwd`, and
 // checkoutHolding (lib/fs.mjs) answers with the first of the list, which listWorktrees makes the main checkout. The
-// entry is the longest resolved path among the holders, and two distinct paths cannot both hold `cwd` and both be the
-// longest, so there is no tie. Deeper still than every holder is the checkout git itself reported for `cwd`: a list
-// read in another repository can hold an entry that *encloses* this folder while naming no checkout of it, as a linked
-// worktree whose git metadata is its own, under the folder that supplied the list, and taking the enclosing entry
-// would resolve another checkout's plan in place of this session's. Both folders hold `cwd`, so one lies inside the
-// other, and the longer path is the inner one. Where git named that holder's own folder, or one above it, the entry
-// decides. The path is given as git lists it, since a plan's `worktree_path` is compared with it (samePlace).
+// entry is the longest resolved path among the holders, and two distinct paths are both holders and both longest only
+// where the case fold below makes them, as sibling worktrees named `Task` and `task` on a case-sensitive volume are,
+// where the reduce keeps the first of the list. Deeper still than every holder is the checkout git itself reported for
+// `cwd`: a list read in another repository can hold an entry that *encloses* this folder while naming no checkout of
+// it, as a linked worktree whose git metadata is its own, under the folder that supplied the list, and taking the
+// enclosing entry would resolve another checkout's plan in place of this session's. Both folders hold `cwd`, so one
+// lies inside the other, that same fold aside, and the longer path is the inner one. Where git named that holder's own
+// folder, one above it, or a folded spelling of either, the entry decides. The path is given as git lists it, since a
+// plan's `worktree_path` is compared with it (samePlace).
 // `top` is the top folder git reported for `cwd` itself, which the project was opened with (project.top), so asking it
 // adds no git call. `branch` is the branch the list carries for the entry that decided, which costs nothing to read;
 // null where that entry is on none, as a detached HEAD, and where git's own folder decided, which names a folder and no

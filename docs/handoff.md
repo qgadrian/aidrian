@@ -1555,8 +1555,10 @@ reported for it when the project was opened, and the worktree list the `worktree
 
 The session's checkout is the **innermost** entry of that list whose resolved path holds the resolved current folder,
 entries git marks prunable skipped: a task worktree under `.worktrees/` lies inside the main checkout, so both hold the
-folder, and the entry is the one with the longest resolved path. Two distinct paths cannot both hold it and both be the
-longest, so there is no tie. That entry gives the checkout's path, as git spells it.
+folder, and the entry is the one with the longest resolved path. Two distinct paths both hold it and are both the
+longest only where this containment check's case fold makes them, as sibling worktrees named `Task` and `task` on a
+case-sensitive volume are, and there the first entry the list names wins. That entry gives the checkout's path, as git
+spells it.
 
 Where no entry holds the folder, where every entry that holds it lies **above** the folder git itself reported for
 this one, and where that list could not be read at all, the checkout is that top folder git reported, read once when
@@ -1568,9 +1570,9 @@ of such a repository the list is read from that directory's parent, which descri
 worktree without naming it, or is no repository at all; and for a project run's attempt clone it is read from the
 run's source repository, which names no folder of the clone. In every one of them the folder git named for this one
 still names this checkout, and that path is the whole identifier, so a list that could not be read costs the section
-nothing but the spelling git would have listed. Both that folder and an entry that holds this one lie on one line, so
-the longer path is the inner, and the inner is the checkout; where git named the entry's own folder, or one above it,
-the entry decides and its path is the spelling git lists.
+nothing but the spelling git would have listed. Both that folder and an entry that holds this one lie on one line, that
+same fold aside, so the longer path is the inner, and the inner is the checkout; where git named the entry's own folder,
+one above it, or a folded spelling of either, the entry decides and its path is the spelling git lists.
 
 A plan **matches** the session when its frontmatter `workspace_decision` holds an absolute `worktree_path` that is a
 spelling of that path, and its `branch_name`, where it holds one, is not another branch than the one git listed for

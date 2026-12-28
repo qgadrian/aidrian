@@ -116,9 +116,12 @@ function soundness(document, lineOf) {
       // the `===` inside `sameKey` for `NaN` alone, so every key in one bucket has a `===`-equal value to every other
       // and `sameKey` gives them all the same verdict: asking the first of them is asking all of them. The fix that
       // stood here asked `seen.some(sameKey)` instead, which is a scan of every preceding key of the mapping for every
-      // distinct key in it, at every depth and under keys the mapping ignores. A valid 102,859-byte definition
-      // carrying 5,000 distinct nested keys took 351-1,240 ms a read, against 0.8-2.1 ms before this branch, and a
-      // sync reads up to 1 MiB of definitions and reads the installed ones again for identity.
+      // distinct key in it, at every depth and under keys the mapping ignores. One read of a valid 102,859-byte
+      // definition carrying 5,000 distinct nested keys cost 12,497,506 scanned elements and 105-130 ms, against
+      // 0.8-1.1 ms for the reader before this branch and 31-43 ms for the lookup here, on an 11-core machine at a
+      // 1-minute load average of 14; the same three readers at load 30-47 took 351-1,240, 0.8-2.1 and 62-316 ms, so
+      // read each figure against the others of its own run and not as a machine's absolute speed. A sync reads up to
+      // 1 MiB of definitions and reads the installed ones again for identity.
       //
       // A `NaN` key therefore keeps its first bucket entry, costs one `sameKey` call that says "not the same", and is
       // never refused -- the R2-9 behaviour, now at one comparison a key rather than one a predecessor.

@@ -190,9 +190,12 @@ test('a doubled key is the parser`s own judgement, for every spelling of a key',
 // **R3-12: the doubled-key check looks a key up; it does not scan for one.** The fix that shared the comparator
 // (R2-9 above) compared with `seen.some((key) => sameKey(key, pair.key))`, which reads every preceding key of a
 // mapping for every distinct key in it, at every depth and under keys this reader ignores -- so a valid definition
-// carrying one large nested metadata block cost work in the square of its size. At 5,000 nested keys one read took
-// 351-1,240 ms against 0.8-2.1 ms before this branch, and doubling the keys quadrupled it (153 -> 318 -> 1,309 ->
-// 4,278 ms at 2,500, 5,000, 10,000 and 20,000), where the indexed check stays flat (34 -> 39 -> 162 -> 146 ms).
+// carrying one large nested metadata block cost work in the square of its size. **Each doubling of the keys multiplied
+// the time by about three**, where the indexed check doubles it: at 2,500, 5,000, 10,000 and 20,000 nested keys one
+// read took 34-38, 105-130, 347-408 and 1,169-1,813 ms with the scan and 17-20, 31-43, 61-97 and 131-136 ms with the
+// lookup, against 0.4-0.8, 0.8-1.1, 1.4-1.7 and 3.1-3.6 ms for the reader before this branch, on an 11-core machine at
+// a 1-minute load average of 14. Read the ratios and not the milliseconds: at load 30-47 the same three readers gave
+// 153-215, 318-457, 1,309-1,967 and 4,278-7,862 ms; 34-96, 39-58, 162-315 and 146-309 ms; and 0.7-2.5 ms throughout.
 // `aidrian agents sync` reads up to 1 MiB of definitions and reads the installed ones again to check identity.
 //
 // The work is counted as the elements a scan may look at rather than timed, so this fails on the scan itself and not

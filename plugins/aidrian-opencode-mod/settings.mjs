@@ -6,7 +6,7 @@ import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
 import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
-import { profileName } from './rows.mjs';
+import { rootProfile } from './rows.mjs';
 import { planTable, previewTable } from './assignment-table.mjs';
 import { applyToSession, openRoot, profileNotice, sameChoices, selectNative } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -255,6 +255,15 @@ function sourceSession(context) {
   if (route?.type === 'session' && sessionId(route.sessionID)) return route.sessionID;
 }
 
+// The picker title's half for the open session: the bare name the status row shows, with the same note
+// (`profileLabel` in rows.mjs), so the menu that offers the apply never names a profile that row denies.
+// Home has no session to read, so this runs only where `sourceSession` found one.
+function sessionProfileText(sessions, id) {
+  const { name, scope } = rootProfile(sessions, id);
+  if (name === undefined) return 'no named profile';
+  return `${name}${scope}`;
+}
+
 export async function confirmSession(context, plan, location, profile, checkPins) {
   const { directory } = location;
   const initial = context.location ?? context.data?.location.default();
@@ -366,7 +375,7 @@ export function settings(context) {
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
     const session = sourceSession(context);
-    const current = session === null ? '' : ` · This session: ${profileName(context.data?.session, session) ?? 'no named profile'}`;
+    const current = session === null ? '' : ` · This session: ${sessionProfileText(context.data?.session, session)}`;
     const name = await dialog.select({
       title: `Model profiles · Default: ${label ?? 'unknown'}${current}`,
       options: [

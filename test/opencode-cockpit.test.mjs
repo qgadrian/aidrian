@@ -5,6 +5,8 @@ import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profi
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
+import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
+import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -274,7 +276,8 @@ test('both views distinguish PR state from check results', () => {
 
 test('the profile label reads what the root session launched with, from the root or a child', () => {
   const all = {
-    ses_named: { metadata: { coordinatorProfile: 'claude' } }, ses_child: { parentID: 'ses_named' }, ses_native: {},
+    ses_named: { agent: coordinator, metadata: { coordinatorProfile: 'claude' } },
+    ses_child: { parentID: 'ses_named' }, ses_native: {},
   };
   const sessions = { get: id => all[id], root: id => all[id]?.parentID ?? id };
   assert.equal(profileLabel(sessions, 'ses_named'), 'profile claude');
@@ -286,6 +289,55 @@ test('the profile label reads what the root session launched with, from the root
   delete all.ses_named;
   assert.equal(profileLabel(sessions, 'ses_child'), 'profile (unavailable)');
   assert.equal(profileLabel(sessions, undefined), undefined);
+});
+
+// A profile's two halves are recorded apart, and the root's own agent decides which of them governs it: a dispatch from
+// another primary is routed from the root's routing record, and only a coordinator root is restricted by
+// `coordinatorProfile` (`applyChoices` in orchestration.mjs). A name recorded under the key the other half reads
+// governs no dispatch there, so the row answers "what am I using" with no profile rather than naming one.
+test('the profile label says whether the profile governs the root or only the agents it spawns', () => {
+  const record = { profile: 'openai', models: { 'aidrian-explorer': { model: 'openai/gpt-6.3-astra' } } };
+  const applied = { coordinatorProfile: 'openai', aidrianModels: {}, coordinatorProfileApplied: true };
+  const label = (agent, metadata) => {
+    const root = { id: 'ses_root', agent, metadata };
+    return profileLabel({ get: id => id === root.id ? root : undefined, root: id => id }, root.id);
+  };
+  assert.equal(label('build', { aidrianRouting: record }), 'profile openai · subagents');
+  assert.equal(label(coordinator, { coordinatorProfile: 'openai' }), 'profile openai');
+  // The root a coordinator apply followed by an agent switch leaves behind: its restriction governs no dispatch now.
+  assert.equal(label('build', applied), 'no named profile');
+  // The inert mirror: on a coordinator root the record routes nothing, so it names nothing either.
+  assert.equal(label(coordinator, { aidrianRouting: record }), 'no named profile');
+  assert.equal(label('build', {}), 'no named profile');
+  assert.equal(label(coordinator, undefined), 'no named profile');
+  assert.equal(profileLabel({ get: () => undefined, root: id => id }, 'ses_root'), 'profile (unavailable)');
+  // A root carrying both keys reports the one that routes there, and never the other's name.
+  assert.equal(label('build', { ...applied, aidrianRouting: { ...record, profile: 'openai-low' } }),
+    'profile openai-low · subagents');
+  assert.equal(label(coordinator, { ...applied, aidrianRouting: { ...record, profile: 'openai-low' } }), 'profile openai');
+  // A name the gate rejects, and a record no writer of this plugin left, reach the label no more than a routed name does.
+  assert.equal(label('build', { aidrianRouting: { ...record, profile: 'private\ntext' } }), 'profile (unavailable)');
+  assert.equal(label('build', { aidrianRouting: 'private text' }), 'no named profile');
+});
+
+// The slot truncates rather than wraps, and at 100 columns this label is the only cockpit text left on screen
+// (docs/providers/opencode.md), so the note is held to a budget rather than to whatever a profile name costs.
+test('a routed label stays inside the status row and reads the root once', () => {
+  let roots = 0;
+  const root = { id: 'ses_root', agent: 'build', metadata: { aidrianRouting: { profile: 'openai' } } };
+  const sessions = {
+    get: id => id === root.id ? root : undefined,
+    root: id => { roots += 1; return id; },
+  };
+  const widths = Object.keys(templates).map(profile => {
+    root.metadata.aidrianRouting = { profile };
+    return [...profileLabel(sessions, root.id)].length;
+  });
+  assert.ok(Math.max(...widths) <= 35, `shipped profile labels run to ${Math.max(...widths)} columns`);
+  assert.equal(roots, widths.length);
+  // Solid runs in the host: the setting that hides the row is the slot's own gate, so nothing is read while it is off.
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  assert.match(source, /prefs\(\)\.profile \? profileLabel\(sessions, props\.sessionID\) : undefined/u);
 });
 
 function mountedLimits(t, { discovery, publication } = {}) {

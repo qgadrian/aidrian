@@ -412,8 +412,26 @@ test('a conflicting terminal pin stops the picker before consent or a session wr
   assert.deepEqual(saved, before);
 });
 
+// The menu that offers the apply and the status row above it read the same two halves, so neither can name a profile
+// the other denies. Its own shape stays the bare name, with the routed root's note after it.
+test('the picker names the profile that governs the open root and says when it governs only its agents', async () => {
+  const record = { aidrianRouting: { profile: 'openai-low', models: {} } };
+  for (const [extra, label] of [
+    [{ agent: 'build', metadata: record }, 'openai-low · subagents'],
+    [{ agent: coordinator, metadata: { coordinatorProfile: 'openai-low' } }, 'openai-low'],
+    [{ agent: 'build', metadata: { ...plan.metadata, coordinatorProfileApplied: true } }, 'no named profile'],
+    [{ agent: coordinator, metadata: record }, 'no named profile'],
+  ]) {
+    const state = fixture(extra);
+    const { menus, run } = menu(state, { projects: {}, cockpit: {} }, ['profiles']);
+    await run();
+    assert.ok(menus[1].title.endsWith(` · This session: ${label}`), menus[1].title);
+    assert.deepEqual(state.calls, []);
+  }
+});
+
 test('the picker shows unavailable routes and child root profiles without offering assignment', async () => {
-  const state = fixture({ metadata: { coordinatorProfile: 'none' } });
+  const state = fixture({ agent: coordinator, metadata: { coordinatorProfile: 'none' } });
   const sessions = state.context.data.session;
   const child = { id: 'ses_child', parentID: state.stored.id, location: { directory } };
   sessions.root = id => id === child.id ? child.parentID : id;

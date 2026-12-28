@@ -1154,11 +1154,25 @@ personal default, and to native inheritance only when there is none. Its confirm
 those projects land, and only an explicit confirmation deletes. Existing sessions keep their
 original assignments.
 
-With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
-session launched with a named profile or had one applied, in that session and its children. The
-label names the profile last applied, so it stays after a manual model switch or a later profile edit.
-`no named profile` means the root has no named profile. `profile (unavailable)` means the
-cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
+With the cockpit loaded, the status row under the prompt shows the profile that governs the root
+session, in that session and its children. `profile <name>` is a root on `aidrian-coordinator`
+carrying the restriction a profile applied. `profile <name> · subagents` is a root on another primary
+carrying a routing record: there the profile sets the model of the packaged catalog specialists that
+record lists, on a fresh direct call that names no model of its own, rather than the session's own
+model, and it refuses no dispatch at all. The routing record's own paragraph above says exactly what
+it reaches. The label names the profile last applied, so it stays after a manual model switch
+or a later profile edit. `no named profile` means no profile governs that root: it carries neither
+half, or it carries only the half its own agent does not read, which routes and refuses nothing there
+— a restriction left behind on a root switched away from `aidrian-coordinator`, or a routing record on
+a root switched to it. A dormant half is kept, never discarded: each applies again as soon as the
+root's agent reads it again, the restriction with the assignments and the session consent it was
+confirmed with once the agent is `aidrian-coordinator` again, and the record as soon as the root is
+another primary again. `profile (unavailable)` means the cockpit cannot read the root, or cannot read
+the name of the profile that governs it. The profile menu's own `· This session:` line reads the same
+two halves and adds the same note, so the menu that offers the apply never names a profile the row
+above it denies. The row sheds its tail first, and the tail is ` · subagents`, so a narrow terminal
+can cut the note and leave a routed root reading exactly like a restricted one; read that menu line
+instead wherever the row is cut. The picker also marks unavailable sessions.
 OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no

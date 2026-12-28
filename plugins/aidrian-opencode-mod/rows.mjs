@@ -1,3 +1,5 @@
+import { coordinator } from '../aidrian/opencode/orchestration.mjs';
+
 // Keep theme lookup in the view so an open cockpit follows theme changes.
 function span(text, tone = 'base', bold = false) {
   return { text, tone, bold };
@@ -97,20 +99,39 @@ export function validProfileName(name) {
   return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
 }
 
-// The profile the root session launched with or had applied. A saved default does not reach sessions already open.
-export function profileName(sessions, id) {
+// Which half of a profile governs a root is the root's own agent: a dispatch from another primary is routed from the
+// root's routing record, and only a coordinator root is restricted by `coordinatorProfile` (`applyChoices` in
+// orchestration.mjs). A name recorded under the key the other half reads governs no dispatch there, so it is no answer
+// to what this session is using. ` · subagents` says a routed profile governs the agents the session spawns, not its
+// own model, and names the tool that dispatch gates on rather than a count of running agents.
+//
+// This label reads the record's `profile`, while `routeFromRecord` routes from its `models` and never reads `profile`,
+// so the two halves of one record have to be written together: a record whose models route but whose name is missing
+// or rejected would route dispatches while this row named no profile, or named it unavailable. Nothing writes a record
+// yet, so the writer is what holds it — write `profile` and `models` in one go, or neither.
+function governing(session) {
+  if (session.agent === coordinator) return { recorded: session.metadata?.coordinatorProfile, scope: '' };
+  return { recorded: session.metadata?.aidrianRouting?.profile, scope: ' · subagents' };
+}
+
+// The profile the root session launched with or had applied, and the note its label adds. A saved default does not
+// reach sessions already open. No `name` means no profile governs that root; `(unavailable)` means the cockpit cannot
+// read the root, or cannot read the name of the profile that governs it.
+export function rootProfile(sessions, id) {
   const root = id && sessions?.root(id);
   const session = root && sessions.get(root);
-  if (!session || session.parentID) return '(unavailable)';
-  const name = session.metadata?.coordinatorProfile;
-  if (name === undefined) return;
-  return validProfileName(name) ? name : '(unavailable)';
+  if (!session || session.parentID) return { name: '(unavailable)', scope: '' };
+  const { recorded, scope } = governing(session);
+  if (recorded === undefined) return { scope: '' };
+  if (!validProfileName(recorded)) return { name: '(unavailable)', scope: '' };
+  return { name: recorded, scope };
 }
 
 export function profileLabel(sessions, id) {
   if (!id) return;
-  const name = profileName(sessions, id);
-  return name ? `profile ${name}` : 'no named profile';
+  const { name, scope } = rootProfile(sessions, id);
+  if (!name) return 'no named profile';
+  return `profile ${name}${scope}`;
 }
 
 // When the work a row is showing began: the message that asked for it, the last of the session's own user messages, since

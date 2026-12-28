@@ -14,8 +14,9 @@ import { fileBytes } from './fs.mjs';
 import { detectHost, sessionIdentity, TASK_ID, wakesOnEnd, wakesOnReport } from './hosts/index.mjs';
 import { loadKnowledge } from './knowledge.mjs';
 import { priceFor } from './model-prices.mjs';
+import { sessionActions } from './transcript-actions.mjs';
 import {
-  aggregateUsage, estimateCostUsd, filesRead, partOf, readText, sessionActions, subagentTranscripts, sumTokens, launchedTaskIds,
+  aggregateUsage, estimateCostUsd, filesRead, partOf, readText, subagentTranscripts, sumTokens, launchedTaskIds,
 } from './transcript.mjs';
 
 const DESCRIPTION_CHARS = 80;

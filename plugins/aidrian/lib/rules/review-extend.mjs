@@ -24,6 +24,7 @@
 import { readFileSync } from 'node:fs';
 
 import { humanAnswer } from '../hosts/index.mjs';
+import { promptEntry } from '../transcript-prompts.mjs';
 import { findProject } from '../project.mjs';
 import { checkId, readLocalState } from '../review/state.mjs';
 import { aidrianArgs, walkCommands } from '../shell-lex.mjs';
@@ -174,8 +175,7 @@ const PASTED = /<pasted_content\b(?:[\s\S]*<\/pasted_content\b[^>]*>|[\s\S]*$)/u
 
 // The text of one entry of the Human's side, or null when the entry is not one (transcriptTyped).
 function humanText(entry) {
-  if (entry?.type !== 'user' || entry.origin?.kind !== 'human' || Object.hasOwn(entry, 'toolUseResult')) return null;
-  if (entry.isMeta === true || entry.isSidechain === true || entry.isCompactSummary === true) return null;
+  if (!promptEntry(entry, 'strict')) return null;
   const content = entry.message?.content;
   const blocks = Array.isArray(content) && content.every((block) => block?.type === 'text' || block?.type === 'image') ? content : null;
   if (typeof content !== 'string' && !blocks) return null;

@@ -10,7 +10,7 @@ import { HAND_BACK_LEAD, handBackLists, handBackReason, INBOX, mergeHandBack, ME
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { REVIEW_LOOP_LEAD } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
-import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
+import { turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import { markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { handle, noHumanReads } from '../plugins/aidrian/scripts/hook-stop.mjs';
 
@@ -98,7 +98,7 @@ test('a continuation line and a nested entry belong to their item, and the list 
   assert.match(handBackReason({ message, human: HUMAN }), /lists an item under "For Adrian" without saying how critical it is \("The label rename\."\)/u);
 });
 
-test('the Stop hook sends the report back once, by the names config.json gives, and lets the second stop end', (t) => {
+test('the Stop hook sends the report back once, by the names config.json gives, and lets the second stop end', async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-handback-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const dir = path.join(base, 'project');
@@ -115,6 +115,33 @@ test('the Stop hook sends the report back once, by the names config.json gives, 
   assert.match(sent.stderr, /^The last message lists 3 items under "For Adrian"/u);
   assert.equal(stop({ last_assistant_message: HANDED_BACK, stop_hook_active: true }).status, 0, 'the stop this hook caused ends');
   assert.equal(stop({ last_assistant_message: 'Done. All 812 tests pass.' }).status, 0);
+  const transcript = path.join(base, 'reply.jsonl');
+  for (const [check, message, lead] of [
+    ['hand-back', HANDED_BACK, HAND_BACK_LEAD],
+    ['announce', 'Starting now unless Adrian says otherwise.', ANNOUNCE_LEAD],
+  ]) {
+    writeFileSync(transcript, [
+      { type: 'user', message: { content: 'report' } },
+      { type: 'assistant', message: { content: [{ type: 'text', text: message }] } },
+    ].map(JSON.stringify).join('\n'));
+    for (const [form, fields, status] of [
+      ['omitted', {}, 2],
+      ['empty', { last_assistant_message: '' }, 2],
+      ['whitespace', { last_assistant_message: ' \n\t ' }, 2],
+      ['nonblank', { last_assistant_message: 'Done.' }, 0],
+    ]) {
+      await t.test(`blank reply fallback: ${check}, ${form}`, async () => {
+        const reply = await callHook(handle, {
+          hook_event_name: 'Stop', session_id: `reply-${check}-${form}`, cwd: dir,
+          stop_hook_active: false, transcript_path: transcript, ...fields,
+        }, { cwd: dir, env: { ...process.env, TMPDIR: temp, CLAUDECODE: '1' } });
+        assert.equal(reply.status, status);
+        assert.equal(reply.stdout, '');
+        if (status === 2) assert.ok(reply.stderr.startsWith(lead), reply.stderr);
+        else assert.equal(reply.stderr, '');
+      });
+    }
+  }
 });
 
 test('the Stop hook checks the report that ends a continuation another check started, and sends each check back once', (t) => {

@@ -293,7 +293,9 @@ What each rule matches:
   This rule reads `sh -c` bodies and heredocs or here-strings fed to a shell, as well as command substitutions.
 - Kill by name: `pkill`, `killall`, `pgrep --signal`, `kill` fed by `pgrep` or `ps`, and `kill -- -1`. `kill <pid>` stays allowed.
   The deny of a plain `pkill` or `killall` names the `pgrep` that lists what it would stop, such as `pgrep -f 'next dev'`.
-- Command-line listing: `pgrep -fl`, `pgrep -a`, and `ps` without a format free of `args`, `command`, `cmd`, and `comm`.
+- Command-line listing: `pgrep -fl`, Linux `pgrep -a`, and `ps` without a format free of `args`, `command`, `cmd`, and `comm`.
+  macOS `pgrep -a` includes ancestors rather than arguments, so it runs unless paired with `-fl`.
+  Standalone macOS `ps -L` lists format keywords and runs; Linux `-L` lists threads, and mixed `-L` forms receive no keyword exception.
   On macOS `comm` is the full executable path, and for a process that sets its own title that title, arguments and all;
   `ucomm`, the accounting name, is neither. On Linux `ucomm` and `pgrep -l` show the task name,
   which a process can set itself, at most 15 bytes.
@@ -305,6 +307,11 @@ What each rule matches:
   The deny starts with the command to run instead, the whole line with each listing replaced:
   `pgrep -fl x` and `ps aux | grep x` become `pgrep -d, -f x | xargs -r ps -o pid=,ppid=,etime=,ucomm= -p`,
   and a `ps` format trades `args`, `command`, `cmd`, and `comm` for `ucomm`.
+  Suggestions omit `r` and `m`, whose sorting and thread meanings differ across macOS and Linux.
+  Linux `-C <name>` is consumed and omitted as a pair, never read as BSD flag letters; macOS's operandless `-C` CPU option is omitted too.
+  Current macOS and Linux `g`/`G` selectors consume their group operand in both the guard and its suggestion.
+  Linux `-t -` selects processes without a terminal and stays in safe-format suggestions; the literal dash is not another option.
+  A selector is not proof of process ownership: the kill-by-name rule remains unchanged.
 - Counting grep in `&&`: such as `grep -c x log && npm test`. The deny starts with the line to run instead,
   each such count wrapped as `{ grep -c x log || true; }`, which keeps the count and the chain.
 - Neither rule rewrites a segment that starts with a shell word (`if`, `while`, `!`), opens or closes a group or a `case`
@@ -2775,9 +2782,24 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
 On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying
+prompt, then folds that complete turn forwards without an arbitrary tail limit. With no prompt it starts at byte zero;
+early evidence in a long final turn remains eligible. UTF-8, CRLF and valid final rows without a newline are preserved.
+The reply fallback keeps its own boundary and can include the previous turn. Payload-only hosts keep their supplied reply
+and review evidence. Whole-session reminder and resume calculations stream independently of the turn boundary and never
+use a display usage cache as authority. A read failure after opening, including a shortened captured extent, discards
+that stage's partial evidence and keeps the supplied reply or `usage_lines` fallback; check denials still stand, and
+the descriptor closes on either path. With handoff reminders off, Stop builds no usage-request map: it reads only for
+an eligible resume sample, stopping that forward pass at the first settled work result, or skips it with no consumer.
+Final-turn checks still run.
+
+`npm test -- test/stop-transcript-cost.test.mjs` measures the actual settled hook, including reminder and resume work,
+on an incrementally built 300 MB fixture: user plus system CPU at most 5 seconds and isolated peak RSS growth below
+300 MB. Wall time is diagnostic, not a deadline.
 
 An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
 the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
@@ -2980,7 +3002,7 @@ earlier in the turn, is read there as well.
   refusal as the gate prints it.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 
@@ -3033,7 +3055,7 @@ stop that ends its continuation, unless this check sent the turn back already.
 The announce, review-loop, and hand-back checks each send a turn back at most once, and the merge hand-back check once a refusal.
 Claude Code marks every stop after a turn's first send-back with `stop_hook_active: true`, and writes each send-back's
 reason into the transcript as a `user` entry marked `isMeta` whose text starts `Stop hook feedback:`
-(`lib/transcript.mjs` `turnActions`). On such a stop the hook runs the checks that have not sent the turn back yet,
+(`lib/transcript-actions.mjs` `turnActions`). On such a stop the hook runs the checks that have not sent the turn back yet,
 when the turn's last send-back is one of theirs.
 The merge hand-back check runs on it even after its own send-back, and asks only for a refusal no send-back of its own named.
 A send-back is a check's when a line of it starts with that check's

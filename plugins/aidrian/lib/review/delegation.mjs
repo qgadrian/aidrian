@@ -34,7 +34,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 import { givenRepo, hostOf, mergeHint, namesChange, repoName } from '../remotes.mjs';
 import { prNumber } from '../review-gate.mjs';
 import { isFindingId, isSecured, noHigher, RESIDUAL_CAP, severityOf } from './findings.mjs';
-import { CAPPED, heldMessage, mergePending, openCount, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
+import { CAPPED, heldMessage, mergePending, openCount, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, unchangedReview, writeLocalState } from './state.mjs';
 
 export const KIND = 'round_cap';
 export const ANSWER = 'delegate';
@@ -312,10 +312,10 @@ export async function runDelegate(args, project, config, deps = {}) {
   const by = runGit(['config', 'user.name'], project.root).stdout.trim() || 'unknown';
   const entry = { head: current, kind: KIND, answer: ANSWER, issue: issue.ref, url: issue.url, by, session: sessionIdentity(env).session ?? null, at: new Date().toISOString() };
   state.delegations = [...(Array.isArray(state.delegations) ? state.delegations : []), entry];
-  // A request or a review step written since the read would be lost under this write: refused, and nothing written.
-  const again = readLocalState(project, pr, repo);
-  if ((again?.revision ?? null) !== (local?.revision ?? null)) throw new Error(`the review record of #${pr} changed while the answer was recorded: run again`);
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: (taken, moved, latest) => {
+    unchangedReview(pr, undefined, `the review record of #${pr} changed while the answer was recorded: run again`)(taken, moved, latest);
+    shippable({ state, local: latest.disk, current, pr });
+  } });
   let summaryError = null;
   if (onPr) {
     const { postContext } = await import('./dispatch.mjs');

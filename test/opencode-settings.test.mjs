@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { configure, preferences, resolveProviderOptions, parseField, openSession, confirmSession } from '../plugins/aidrian-opencode-mod/settings.mjs';
-import { providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { claudeEnabled, providerUsage, sessionUsage, subscriptions } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { nativeName } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 test('only navigate after confirming stored child assignments', async () => {
@@ -130,6 +130,11 @@ test('cockpit persists only saved changes and reset restores CLI options', async
     options, saved, draft => { saved = draft; });
   assert.equal(preferences(options).seconds, 60);
   assert.equal(preferences(options).maximum, 3);
+  // Off unless the configuration asks for it, and a saved choice still decides either way.
+  assert.equal(preferences(options).agentSpend, false);
+  assert.equal(preferences({ ...options, agentSpend: true }).agentSpend, true);
+  assert.equal(preferences({ ...options, agentSpend: true }, { agentSpend: false }).agentSpend, false);
+  assert.equal(preferences(options, { agentSpend: true }).agentSpend, true);
   await run('prs', 'seconds', '20', 'save');
   await run('prs', 'cancel');
   assert.deepEqual(saved, { prs: false, seconds: 20 });
@@ -168,6 +173,17 @@ test('OpenCode default readback matches an omitted variant', () => {
   const ref = { providerID: 'local', id: 'probe' };
   assert.equal(nativeName(ref), nativeName({ ...ref, variant: 'default' }));
   assert.notEqual(nativeName(ref), nativeName({ ...ref, variant: 'low' }));
+});
+
+// Taking a Claude reading runs the installed command, which is configured at the options root while the limit settings
+// live under `providerUsage`: without carrying it over, the setting would be on and nothing would ever take a reading.
+test('the provider options carry the command a Claude reading is taken with', () => {
+  const cli = { binary: '/bin/aidrian', providerUsage: { claudeLimits: true } };
+  const resolved = resolveProviderOptions(cli, true, null);
+  assert.equal(resolved.binary, '/bin/aidrian');
+  assert.equal(claudeEnabled(resolved), true);
+  assert.equal(claudeEnabled(resolveProviderOptions({ providerUsage: { claudeLimits: true } }, true, null)), false, 'no command, nothing taken');
+  assert.equal(claudeEnabled(resolveProviderOptions({ binary: '/bin/aidrian' }, true, null)), false, 'off unless asked for');
 });
 
 test('saved provider visibility overrides CLI defaults for totals, pins and limit reads', async () => {

@@ -56,10 +56,12 @@ Each is a row of Claude Code's config menu:
 - `cacheTtlSeconds`: used until the transcript shows the real cache length.
 - `shareLimits` (off by default): share measured five-hour and weekly Claude
   limits with the [OpenCode cockpit](../../docs/providers/opencode.md#optional-terminal-cockpit).
-  Every session shares what it measures, whatever its surface: a terminal session on its pane
-  refresh, and one with no pane, such as the SDK, a `-p` run or the desktop app, on its own
-  measurement, at most once every two minutes. A client driving Claude Code through the SDK
-  therefore keeps the cockpit's reading current while it spends that account.
+  Every session that runs this mod shares what it measures, whatever its surface: a terminal session
+  on its pane refresh, and one with no pane, such as a `-p` run or the desktop app, on its own
+  measurement, at most once every two minutes. A session that does not run it shares nothing, which is
+  the case for a host that starts Claude Code with its hooks off or without the user settings that
+  enable this mod: OpenCode's `claude-agent` provider does both, so `aidrian limits refresh` takes the
+  reading those sessions cannot ([The shared Claude reading](../../docs/providers/opencode.md#the-shared-claude-reading)).
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
   reset times and measurement times go into private `~/.cache/aidrian/{anthropic,openai}-limits.json`
   files. These are per OS user; avoid sharing across multiple accounts. Readings expire on reset

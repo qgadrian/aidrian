@@ -8,6 +8,29 @@ import { after, test } from 'node:test';
 
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { handle } from '../plugins/aidrian/scripts/names-reminder.mjs';
+import { handle as promptHandle } from '../plugins/aidrian/scripts/hook-prompt.mjs';
+import { lastReply, lastReplyFile } from '../plugins/aidrian/lib/names.mjs';
+import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
+
+test('reply boundaries keep the previous-turn fallback independently of Stop boundaries', async () => {
+  const file = path.join(cwd, 'reply.jsonl');
+  const human = (content, extra = {}) => ({ type: 'user', message: { content }, ...extra });
+  const said = text => ({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+  for (const boundary of [
+    human('next'), human('summary', { isCompactSummary: true }), human('peer', { origin: { kind: 'agent' } }),
+    { type: 'attachment', attachment: { type: 'queued_command' } }, human('[Request interrupted]'),
+  ]) {
+    const text = [human('old'), said('I finished.'), boundary].map(JSON.stringify).join('\r\n');
+    writeFileSync(file, text);
+    const reader = openTranscript(file);
+    try { assert.equal(lastReplyFile(reader), lastReply(text)); } finally { reader.close(); }
+    assert.equal(lastReply(text), 'I finished.');
+    const result = await callHook(promptHandle, { cwd, session_id: 'reply-boundary', transcript_path: file },
+      { env: { ...process.env, CLAUDECODE: '1' } });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Names: the last reply said "I"/u);
+  }
+});
 
 const cwd = mkdtempSync(path.join(tmpdir(), 'aidrian-names-'));
 after(() => rmSync(cwd, { recursive: true, force: true }));

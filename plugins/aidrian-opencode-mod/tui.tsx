@@ -5,7 +5,7 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentEntries, profileLabel, snapshotLines } from "./rows.mjs"
+import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -225,7 +225,7 @@ export default Plugin.define({
         </Show>
       )
     }
-    function AgentRow(props: { id: string, state: string, frame: number }) {
+    function AgentRow(props: { id: string, state: string, frame: number, spend?: number }) {
       const session = () => sessions.get(props.id)
       const messages = () => sessions.message.list(props.id)
       const model = createMemo(() => agentModel(messages(), session()))
@@ -241,8 +241,30 @@ export default Plugin.define({
       const shade = () => state().tone === "muted"
         ? context.theme.text.muted
         : accent(context.theme.text.feedback[state().tone].base)
+      // How long this row has been working, from the ask it is working on. An idle row is not working, and a row whose
+      // messages carry no start shows none: a duration counted from when this sidebar first looked would read as the
+      // work's age and not be it. The clock ticks every five seconds, as the rest of the sidebar's ages do.
+      // A prompt waiting to be delivered sits in the same cache as the messages, so the ids of the queued ones are read
+      // and left out. A host that cannot answer for them leaves the duration to the messages alone, as before.
+      const queued = () => {
+        try {
+          return new Set((sessions.pending?.list?.(props.id) ?? []).map((entry: { id?: string }) => entry?.id).filter(Boolean))
+        } catch {
+          return new Set<string>()
+        }
+      }
+      const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages(), queued()), now()))
+      // What this agent has spent with everything it dispatched, as the list worked it out. Absent rather than zero when
+      // the host prices nothing that ran, and absent entirely while the setting is off.
+      const spend = createMemo(() => spendLabel(props.spend))
+      // The glyph and what the agent is on the first line, what it is doing on the second, with the duration it has been
+      // doing it for. The title is what a reader looks for, so it takes the width the state word used to.
       return <box flexDirection="column">
-        <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
+        <text fg={shade()}>{`${state().glyph} ${state().reason ? `${state().reason} · ` : ""}${session()?.title || "Agent"}`}</text>
+        <box flexDirection="row" flexWrap="wrap">
+          <text fg={shade()}>{state().word}</text>
+          <Show when={elapsed()}>{label => <text fg={context.theme.text.muted}>{` · ${label()}`}</text>}</Show>
+        </box>
         <Show when={model()}>{ref => (
           <text fg={context.theme.text.muted}>{`${ref().providerID}/${ref().id} · ${ref().variant ?? "effort unknown"}`}</text>
         )}</Show>
@@ -251,6 +273,7 @@ export default Plugin.define({
             <Gauge percent={percent()!} />
           </Show>
           <CacheClock id={props.id} prefix=" · " />
+          <Show when={spend()}>{label => <text fg={context.theme.text.muted}>{` · ${label()}`}</text>}</Show>
         </box>
       </box>
     }
@@ -267,12 +290,17 @@ export default Plugin.define({
       const animation = agentAnimation(setFrame)
       createEffect(() => animation.update(shown().some(row => row.state === "running")))
       onCleanup(animation.dispose)
+      // One walk of the family for the whole list: a row reads its own total out of it, so a cost that changes does not
+      // rebuild the family once for every row on screen.
+      const spends = createMemo(() => prefs().agentSpend && shown().length
+        ? familySpends(familyEntries(sessions, sessions.root(props.id)))
+        : undefined)
       const heading = () => active().some(row => row.state !== "running") ? "Agents" : "Running agents"
       return (
         <Show when={shown().length}>
           <box flexDirection="column" gap={1} marginBottom={1}>
             <text fg={context.theme.text.base}><b>{`${heading()} · ${active().length}`}</b></text>
-            <For each={ids()}>{id => <AgentRow id={id} state={states().get(id)!} frame={frame()} />}</For>
+            <For each={ids()}>{id => <AgentRow id={id} state={states().get(id)!} frame={frame()} spend={spends()?.get(id)} />}</For>
             <Show when={shown().length < active().length}>
               <text fg={context.theme.text.muted}>{`+${active().length - shown().length} more · /cockpit`}</text>
             </Show>

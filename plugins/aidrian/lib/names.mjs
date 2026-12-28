@@ -5,6 +5,10 @@
 // Word edges are Unicode letters and marks, so "problème" or "Uděláme" does not read as "me". "mine" is left out on
 // purpose: it is also a verb.
 
+import { isPrompt, promptEntry } from './transcript-prompts.mjs';
+import { parseLine as parse, textLines } from './transcript-lines.mjs';
+export { isPrompt };
+
 const APOSTROPHE = "['’]";
 const START = '(?<![\\p{L}\\p{M}\\p{N}_])';
 const END = '(?![\\p{L}\\p{M}\\p{N}_])';
@@ -38,15 +42,22 @@ export function replyWords(markdown) {
 // Subagent entries, tool output, and the host's own error entries are skipped. '' when there is none, and for a Codex
 // rollout, whose entries never match.
 export function lastReply(transcript) {
-  const lines = transcript.split('\n');
-  if (parse(lines[0])?.type === 'session_meta') return '';
+  return replyLines(textLines(transcript, { reverse: true }), textLines(transcript).next().value.line);
+}
+
+export function lastReplyFile(reader) {
+  return replyLines(reader.reverse(), reader.forward().next().value.line);
+}
+
+function replyLines(lines, first) {
+  if (parse(first)?.type === 'session_meta') return '';
   const parts = [];
   let turn = false;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const entry = parse(lines[i]);
+  for (const { line } of lines) {
+    const entry = parse(line);
     if (!entry || entry.isSidechain) continue;
     const content = entry.message?.content;
-    if (entry.type === 'user' && !entry.isMeta && isPrompt(content)) {
+    if (promptEntry(entry, 'reply')) {
       if (turn) break;
       continue;
     }
@@ -56,22 +67,4 @@ export function lastReply(transcript) {
     parts.unshift(...content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text));
   }
   return parts.join('\n\n');
-}
-
-// A prompt the human sent: text, or text with images, but no tool output and no interruption marker. The stop hook's
-// review-loop check reads the turn from the last one (transcript.mjs turnActions).
-export function isPrompt(content) {
-  if (typeof content === 'string') return true;
-  if (!Array.isArray(content) || !content.length) return false;
-  return content.every((block) => block?.type !== 'tool_result') &&
-    !content.some((block) => block?.type === 'text' && String(block.text).startsWith('[Request interrupted'));
-}
-
-function parse(line) {
-  if (!line.trim()) return null;
-  try {
-    return JSON.parse(line);
-  } catch {
-    return null;
-  }
 }

@@ -181,29 +181,30 @@ test('a write with no other writer since its read takes nothing: a pass it dropp
   assert.equal(step.passes[PASS], undefined, 'and a copy no write followed holds what it held');
 });
 
-test('a pass both writers hold: the one recorded last counts, and an open finding stays in the index', () => {
+test('a pass both writers changed refuses regardless of recording time and leaves evidence untouched', () => {
   // The step records its own result after the attest: the step's counts.
   const first = stepping();
   const attested = first.wrote(attest([finding('One')]));
   recordFindings(first.step, PASS, { head: HEAD, reviewer: 'code-reviewer', findings: 0, open: 0, list: [] });
   first.step.passes[PASS].at = '2026-11-25T10:09:00.000Z';
   attested.passes[PASS].at = LATER;
-  takeRecorded(first.step, attested, first.saving);
-  assert.equal(first.step.passes[PASS].open, 0);
-  assert.equal(first.step.index?.['R1-1']?.state, 'open', 'the attest`s open finding is never dropped by the merge');
+  const firstBefore = structuredClone(attested);
+  assert.throws(() => takeRecorded(first.step, attested, first.saving), /changed pass/u);
+  assert.deepEqual(attested, firstBefore);
   // The attest records after the step's result: the attest's counts.
   const second = stepping();
   recordFindings(second.step, PASS, { head: HEAD, reviewer: 'code-reviewer', findings: 0, open: 0, list: [] });
   second.step.passes[PASS].at = '2026-11-25T10:01:00.000Z';
   const later = second.wrote(attest([finding('One')]));
   later.passes[PASS].at = LATER;
-  takeRecorded(second.step, later, second.saving);
-  assert.equal(second.step.passes[PASS].open, 1);
+  const secondBefore = structuredClone(later);
+  assert.throws(() => takeRecorded(second.step, later, second.saving), /changed pass/u);
+  assert.deepEqual(later, secondBefore);
 });
 
 // The local record a write's state was read from, as the readers note it (state.mjs noteRead): its revision, write time,
 // first round, and extension checks.
-const snapshot = (record) => ({ revision: record.revision, updatedAt: record.updatedAt, rounds: record.rounds.slice(0, 1), extensions: structuredClone(record.extensions ?? []) });
+const snapshot = (record) => structuredClone(record);
 
 test('a write during the first round: a record read with no round yet takes in what another command recorded', () => {
   const { step, wrote } = stepping();
@@ -240,7 +241,7 @@ test('a write is another command`s by the local record read, not by the revision
   assert.equal(own.passes[PASS], undefined);
 });
 
-test('a finding this write moved to a fresh id while another command recorded it under the old id holds both ids, open: it fails closed', () => {
+test('a fresh-id rewrite conflicts with a concurrent replacement, without changing either finding index', () => {
   const { step } = stepping();
   attest([finding('One')])(step);
   const read = Object.assign(structuredClone(step), { updatedAt: '2026-11-25T10:01:00.000Z' });
@@ -253,10 +254,9 @@ test('a finding this write moved to a fresh id while another command recorded it
   const disk = structuredClone(read);
   attest([finding('One')])(disk);
   Object.assign(disk, { revision: read.revision + 1, updatedAt: new Date().toISOString() });
-  assert.deepEqual(takeRecorded(ours, disk, { read: snapshot(read) }), [PASS]);
-  recordFindings(ours, null, null);
-  assert.deepEqual(ours.passes[PASS].list.map((each) => each.id), ['R1-1']);
-  assert.deepEqual([ours.index['R1-1']?.state, ours.index[fresh]?.state], ['open', 'open'], 'one finding under two ids, both open: never fewer');
+  const before = structuredClone([ours, disk]);
+  assert.throws(() => takeRecorded(ours, disk, { read: snapshot(read) }), /changed pass/u);
+  assert.deepEqual([ours, disk], before);
 });
 
 test('a step outcome decided without a pass recorded meanwhile is the retry, which answers no owed review', () => {

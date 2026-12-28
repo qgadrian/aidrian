@@ -18,7 +18,7 @@
 import { fencedIn } from './markdown-sections.mjs';
 import { lastReply } from './names.mjs';
 import { backgroundRunning } from './stop-announce.mjs';
-import { sentBackLines } from './transcript.mjs';
+import { sentBackLines } from './transcript-actions.mjs';
 
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 const alternatives = (names) => [...new Set(names.filter((name) => typeof name === 'string' && name.trim()).map((name) => escape(name.trim())))].join('|');
@@ -176,7 +176,7 @@ export const MERGE_HAND_BACK_LEAD = "This turn's `aidrian pr auto-merge` run ref
 export const HAND_BACK_LEAD = 'The last message lists ';
 
 // Why the agent is sent back, or null, for a turn whose `aidrian pr auto-merge` run refused a pull request on a path.
-// `actions` is lib/transcript.mjs turnActions' result, or null with no transcript to read: { kind: 'gate', pr, path },
+// `actions` is lib/transcript-actions.mjs turnActions' result, or null with no transcript to read: { kind: 'gate', pr, path },
 // path null for a pass or another refusal; { kind: 'merge', pr }, a merge that ran, pr null for one of no known pull
 // request; and { kind: 'reply', text }, a reply of the main session. The last gate or merge of each pull request counts,
 // so a later run that passed, refused for another reason, or a merge of it clears an earlier refusal. A merge of no known

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -610,6 +610,119 @@ test('stalled discovery cannot hold the next poll or launch Codex after its dead
   assert.deepEqual(view.counts(), [2, 1, 2], 'late discovery cannot schedule another poll');
 });
 
+// A row says how long it has been working, and the work it is doing is the ask it was last given: a session asked again
+// is working on the newer ask, not on the one it finished with.
+test('runStart takes the last ask of a session, and the first message when it has none of its own', () => {
+  const at = time => ({ type: 'user', time: { created: time } });
+  const reply = time => ({ type: 'assistant', time: { created: time } });
+  assert.equal(runStart([at(100), reply(200)]), 100);
+  assert.equal(runStart([at(100), reply(200), at(300), reply(400)]), 300, 'the newer ask');
+  assert.equal(runStart([{ role: 'user', time: { created: 50 } }]), 50, 'either way a message names its role');
+  assert.equal(runStart([reply(200), reply(300)]), null, 'replies alone date nothing: the cache may hold no ask of a long run');
+  assert.equal(runStart([]), null, 'messages not loaded yet are no start');
+  assert.equal(runStart(undefined), null);
+  assert.equal(runStart([{ type: 'user' }, { type: 'user', time: {} }]), null, 'a message with no time is no start');
+});
+
+// The host keeps a prompt waiting to be delivered in the same cache as the messages. Counting from one would restart the
+// clock on work that never paused: an agent forty minutes into an ask would read as seconds old the moment a follow-up
+// was typed.
+test('runStart leaves out a prompt that is only queued', () => {
+  const messages = [
+    { id: 'm1', type: 'user', time: { created: 100 } },
+    { id: 'm2', type: 'assistant', time: { created: 200 } },
+    { id: 'm3', type: 'user', time: { created: 900 } },
+  ];
+  assert.equal(runStart(messages), 900, 'with nothing queued, the newest ask is the ask');
+  assert.equal(runStart(messages, new Set(['m3'])), 100, 'queued, so the ask it is working on is the older one');
+  assert.equal(runStart(messages, new Set(['m1', 'm3'])), null, 'with every ask queued, nothing dates the work');
+});
+
+// A duration that counted from when the sidebar first looked would read as the work's age without being it, so a row
+// with no start shows none. A clock that moved backwards has no duration either.
+test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it cannot date', () => {
+  assert.equal(elapsedLabel(0, 0), '0s');
+  assert.equal(elapsedLabel(0, 59_000), '59s');
+  assert.equal(elapsedLabel(0, 60_000), '1m00s');
+  assert.equal(elapsedLabel(0, 192_000), '3m12s');
+  assert.equal(elapsedLabel(0, 3_599_000), '59m59s');
+  assert.equal(elapsedLabel(0, 3_600_000), '1h00m');
+  assert.equal(elapsedLabel(0, 3_900_000), '1h05m');
+  assert.equal(elapsedLabel(0, 90_000_000), '25h00m', 'a long run is still hours, not days');
+  assert.equal(elapsedLabel(null, 1000), null);
+  assert.equal(elapsedLabel(1000, null), null);
+  assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
+});
+
+// The host sums a family's cost for a root session alone, and every agent row is a descendant, so asking it for a row's
+// cost gives that row's own and nothing of the agents it dispatched: an agent that spent a little and delegated a lot
+// would read as the little.
+test('familySpend adds what an agent dispatched to what it spent itself', () => {
+  const entries = [
+    { id: 'root', parentID: undefined, cost: 1 },
+    { id: 'a', parentID: 'root', cost: 2 },
+    { id: 'a1', parentID: 'a', cost: 3 },
+    { id: 'a1x', parentID: 'a1', cost: 4 },
+    { id: 'b', parentID: 'root', cost: 10 },
+  ];
+  assert.equal(familySpend(entries, 'a'), 9, 'its own, its child`s and its grandchild`s');
+  assert.equal(familySpend(entries, 'a1'), 7);
+  assert.equal(familySpend(entries, 'a1x'), 4, 'a leaf is its own cost');
+  assert.equal(familySpend(entries, 'b'), 10);
+  assert.equal(familySpend(entries, 'root'), 20, 'the whole family, when the root is asked for');
+  assert.equal(familySpend(entries, 'gone'), null, 'a session the family does not hold is no sum');
+  assert.equal(familySpend([], 'a'), null);
+  assert.equal(familySpend(undefined, 'a'), null);
+});
+
+// Every row of a view reads its total out of one walk: a family of a hundred children is walked once a render, not once
+// a row, and no sibling's cost rebuilds the index for the rest.
+test('familySpends answers for the whole family in one walk', () => {
+  const entries = [{ id: 'root', cost: 1 }, { id: 'a', parentID: 'root', cost: 2 }, { id: 'a1', parentID: 'a', cost: 3 }];
+  assert.deepEqual([...familySpends(entries).entries()].sort(), [['a', 5], ['a1', 3], ['root', 6]]);
+  assert.deepEqual([...familySpends([]).entries()], []);
+  assert.deepEqual([...familySpends(undefined).entries()], []);
+  const wide = [{ id: 'root', cost: 0 }, ...Array.from({ length: 500 }, (_, index) => ({ id: `c${index}`, parentID: 'root', cost: 1 }))];
+  assert.equal(familySpends(wide).get('root'), 500, 'a wide family is one walk, not one a row');
+});
+
+// A session the host prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads
+// back into the family is followed once rather than for ever.
+test('familySpend counts an unpriced session as nothing and survives a cycle', () => {
+  assert.equal(familySpend([{ id: 'a', parentID: 'root' }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: Number.NaN }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  // A parent link that leads back into the family is followed once. Which total a cycle leaves depends on where the walk
+  // began, which a session family cannot produce: the host gives a session one parent when it makes it.
+  assert.equal(familySpend([{ id: 'a', parentID: 'a1', cost: 1 }, { id: 'a1', parentID: 'a', cost: 2 }], 'a'), 3);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: 1 }, null, 'text', { parentID: 'a', cost: 9 }], 'a'), 1);
+});
+
+// The host reports zero both for a model it has no price for and for a run that cost nothing, so a zero says nothing a
+// reader can act on and is left out, as the cockpit's provider rows leave it out. A figure too small to write says so
+// rather than rounding to nothing, since `$0.0000` would read as free.
+test('spendLabel shows money, says when it is too small to write, and shows nothing for a zero', () => {
+  // At least this much: the sum covers the sessions the host has loaded, so it can rise and never fall.
+  assert.equal(spendLabel(0.1234), '$0.1234+');
+  assert.equal(spendLabel(12), '$12.0000+');
+  assert.equal(spendLabel(0.00005), '$0.0001+');
+  assert.equal(spendLabel(0.00004), '<$0.0001', 'already a bound, so it takes no second mark');
+  assert.equal(spendLabel(0), null, 'a reported zero is a price the host does not have, not a free run');
+  assert.equal(spendLabel(-1), null);
+  assert.equal(spendLabel(null), null);
+  assert.equal(spendLabel(undefined), null);
+  assert.equal(spendLabel(Number.NaN), null);
+});
+
+// The cache a row reads is whatever the host has: history, a page of it, or live events alone, and nothing in it says
+// which. Dating from the oldest reply it happens to hold would read as the age of the work without being it, whether
+// that cache was paged in during a long run or built from one live step.
+test('runStart dates nothing from a cache that holds replies alone', () => {
+  const reply = index => ({ id: `m${index}`, type: 'assistant', time: { created: 1000 + index } });
+  assert.equal(runStart([reply(0)]), null, 'one live step is no start');
+  assert.equal(runStart(Array.from({ length: 20 }, (_, index) => reply(index))), null, 'nor is a page of them');
+  assert.equal(runStart([...Array.from({ length: 20 }, (_, index) => reply(index)), { id: 'ask', type: 'user', time: { created: 5000 } }]), 5000);
+});
+
 test('an idle child stays visible until its last background shell ends', () => {
   const shell = sessionID => ({ sessionID, kind: 'shell', status: 'running', command: 'private' });
   const jobs = ['root', 'other', 'busy', 'child', 'child'].map(shell);
@@ -668,7 +781,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   const start = t.mock.method(globalThis, 'setInterval');
   const clear = t.mock.method(globalThis, 'clearInterval');
   const frames = [];
-  const animation = agentAnimation(frame => frames.push(agentStatus('running', frame).text));
+  const animation = agentAnimation(frame => frames.push(agentStatus('running', frame).glyph));
   animation.update(false);
   assert.equal(start.mock.callCount(), 0);
   animation.update(true);
@@ -678,7 +791,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   t.mock.timers.tick(160);
   t.mock.timers.tick(160);
   t.mock.timers.tick(160);
-  assert.deepEqual(frames, ['◐ Running ·', '◓ Running ·', '◑ Running ·', '◒ Running ·', '◐ Running ·']);
+  assert.deepEqual(frames, ['◐', '◓', '◑', '◒', '◐']);
   animation.update(false);
   assert.equal(clear.mock.callCount(), 1);
   const stopped = [...frames];
@@ -687,7 +800,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   animation.update(true);
   assert.equal(start.mock.callCount(), 2);
   t.mock.timers.tick(160);
-  assert.equal(frames.at(-1), '◓ Running ·', 'resuming starts from the first frame');
+  assert.equal(frames.at(-1), '◓', 'resuming starts from the first frame');
   animation.dispose();
   animation.dispose();
   animation.update(true);
@@ -701,9 +814,9 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
 
 test('waiting and idle are distinct nonanimated states, never success', () => {
   for (const frame of [0, 1, 2, 3]) {
-    assert.deepEqual(agentStatus('waiting', frame), { text: '◷ Waiting · shell ·', tone: 'warning' });
-    assert.deepEqual(agentStatus('idle', frame), { text: '○ Idle ·', tone: 'muted' });
-    assert.deepEqual(agentStatus(undefined, frame), { text: '? Status unknown ·', tone: 'muted' });
+    assert.deepEqual(agentStatus('waiting', frame), { glyph: '◷', word: 'waiting', reason: 'shell', tone: 'warning' });
+    assert.deepEqual(agentStatus('idle', frame), { glyph: '○', word: 'idle', tone: 'muted' });
+    assert.deepEqual(agentStatus(undefined, frame), { glyph: '?', word: 'status unknown', tone: 'muted' });
     assert.equal(agentStatus('running', frame).tone, 'info');
   }
 });
@@ -718,11 +831,27 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   assert.match(list, /const animation = agentAnimation\(setFrame\)/u);
   assert.match(list, /createEffect\(\(\) => animation\.update\(shown\(\)\.some\(row => row\.state === "running"\)\)\)/u);
   assert.match(list, /onCleanup\(animation\.dispose\)/u);
-  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} \/>/u);
+  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} spend=\{spends\(\)\?\.get\(id\)\} \/>/u);
+  // One walk of the family for the list, and none at all while the setting is off or nothing is on screen.
+  assert.match(list, /const spends = createMemo\(\(\) => prefs\(\)\.agentSpend && shown\(\)\.length/u);
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
+  // The row's own column, then the glyph and the title, then the state word and the duration together in a wrapping row.
+  // Pinned as one shape, so each way the lines could come apart is a change to this case: the duration dropped, stacked
+  // under the word, or always absent; the state moved above the title; and the two lines nested side by side, which the
+  // column anchor refuses, since a row box there would sit where the title's own text must be. What this cannot read is
+  // the rendering, which this repository checks live for no row.
   assert.match(row, /fg=\{shade\(\)\}/u);
   assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
+  assert.match(row, new RegExp([
+    '<box flexDirection="column">',
+    '<text fg=\\{shade\\(\\)\\}>\\{`\\$\\{state\\(\\)\\.glyph\\} \\$\\{state\\(\\)\\.reason \\? `\\$\\{state\\(\\)\\.reason\\} · ` : ""\\}\\$\\{session\\(\\)\\?\\.title \\|\\| "Agent"\\}`\\}</text>',
+    '<box flexDirection="row" flexWrap="wrap">',
+    '<text fg=\\{shade\\(\\)\\}>\\{state\\(\\)\\.word\\}</text>',
+    '<Show when=\\{elapsed\\(\\)\\}>\\{label => <text fg=\\{context\\.theme\\.text\\.muted\\}>\\{` · \\$\\{label\\(\\)\\}`\\}</text>\\}</Show>',
+    '</box>',
+  ].join('\\s*'), 'u'));
+  assert.match(row, /const elapsed = createMemo\(\(\) => props\.state === "idle" \? null : elapsedLabel\(runStart\(messages\(\), queued\(\)\), now\(\)\)\)/u);
   assert.match(source, /<RunningAgents id=\{props\.sessionID\} \/>/u);
   assert.match(source, /<RunningAgents id=\{panel\.sessionID\} detail \/>/u);
 });

@@ -1861,6 +1861,17 @@ and repository also passes, so a new session or machine need not review again.
 - `AIDRIAN_ALLOW_UNREVIEWED_REQUEST=1`, set by a person in their own shell, lets the request run and records an override
   for the pull request.
 
+A known gated request is refused with a retry message when its record cannot be locked, read, or saved, including
+an override whose audit could not be recorded. This applies in the command, Bash rule and MCP hook; unrelated hook
+errors keep their ordinary fail-open behavior.
+Those locked decisions distinguish missing records from failed reads in both the gate attestation and detailed
+review sources: a failed read is not permission to use another source or overwrite the unread record with an override.
+With a resolved repository, the full-diff pass check reads only the target's evidence sources, not sibling repositories
+used for a future write's obligation-adoption snapshot. An unreadable unrelated sibling therefore does not block a qualifying target pass;
+target evidence failures still deny normal and override requests. Write-capable reads retain their full snapshots.
+Without a resolved repository (including no origin), the by-number lookup still scans repository records and can
+deny a request when a sibling record cannot be read.
+
 `checklist` names a file the reviewer reads the diff against; the gate's message names it.
 
 Whether the gate is on or off, a review the Human asked for is recorded with `aidrian pr request <PR>` the moment they
@@ -3923,7 +3934,14 @@ An older plugin rejects the `testing` keys as unknown, so set [`requires.aidrian
 { "testing": { "fullSuite": ["npm run check"], "changedCommand": "node --test --import ./scripts/test-state.mjs", "pushFirstMinutes": 5 } }
 ```
 
-`aidrian test changed` finds a test by the changed file's name in it, so it misses a test that names no file it reads,
+`aidrian test changed` finds a test by the changed file's name in it. For non-code files under `plugins/<package>/`,
+it recognizes both the full repository path and a bare or `./` package-relative path, not just the basename. The `./`
+starts at a lexical boundary, never inside another qualified path. Neither spelling starts inside a longer path
+component or matches a longer filename, including Unicode letters, marks and numbers. Another package's qualified
+path is not a relative reference. A fixture in a test folder separately keeps basename matching after a slash,
+such as `fixtures/state.txt` for `plugins/sample/test/fixtures/state.txt`.
+It matches literal text, without evaluating JavaScript path construction,
+so it misses a test that names no file it reads,
 such as one that walks a whole folder or an import graph. `testing.changedAlso` names those tests by path:
 
 ```json

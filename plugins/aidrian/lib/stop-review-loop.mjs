@@ -4,7 +4,7 @@
 // auto-merge never ran. The hook sends the agent back once, to run the loop as the session's own step.
 // docs/hooks.md#review-loop-check describes it.
 //
-// The turn is what lib/transcript.mjs turnActions reads: since the Human's last prompt, so a draft opened before the
+// The turn is what lib/transcript-actions.mjs turnActions reads: since the Human's last prompt, so a draft opened before the
 // Human wrote, such as before a request to stop, never counts. Pure: the hook passes in the payload and the actions.
 
 import { backgroundRunning } from './stop-announce.mjs';

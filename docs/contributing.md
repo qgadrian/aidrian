@@ -71,6 +71,13 @@ With no `--base`, the change is the checkout's net difference from where the bra
 already pushed counts, while a file one commit edited and a later one restored does not, with `--all` either.
 Each run names the commit it compared against: pass `--base` only for a change against something else.
 
+For a non-code file under `plugins/<package>/`, changed-test selection recognizes both the full repository path
+and its bare or `./` package-relative spelling, such as `./agents-src/coordination/orchestrator.md`, at a lexical boundary.
+A longer path component or filename, including Unicode continuations, or another package's qualified path does not
+match. An agent's basename alone does not select a consumer; a fixture in a test folder keeps its separate basename
+matching, including after a slash. This is literal path matching, not evaluation of JavaScript path construction;
+tests that name no input path still need `testing.changedAlso`.
+
 `npm test` and `npm run check` run the suite through `scripts/run-tests.mjs`, which runs `node --test` with its arguments
 and passes the runner's output through. After the run it prints on stderr the ten test files that took the most time,
 each with its seconds, its `git` calls, and its other child processes, and a line of totals summed over every file that ran, one shard's in CI:

@@ -17,7 +17,7 @@ import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { gateVerdicts } from '../plugins/aidrian/lib/transcript.mjs';
+import { gateVerdicts, isGateRefusal } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
@@ -2398,6 +2398,13 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   assert.deepEqual(asJson.others.map(({ reason }) => reason), ['paths', 'paths', 'local', 'review', 'review', 'review']);
   // Both forms are one verdict, of one path, to the Stop hook's reader.
   for (const output of [plain.out.join('\n'), JSON.stringify(asJson)]) assert.deepEqual(gateVerdicts(output), [{ pr: 7, path: 'AGENTS.md' }]);
+  for (const output of [plain.out.join('\n'), JSON.stringify(asJson)]) {
+    assert.equal(isGateRefusal(output), true, 'actual gate output is a candidate');
+    assert.equal(isGateRefusal(JSON.stringify({ content: output })), true, 'the transcript-escaped output is a candidate');
+  }
+  for (const output of ['merged pull request acme/notes#7', '{"status":"received","pr":7}', '{"effective":true,"reason":null,"pr":7}']) {
+    assert.equal(isGateRefusal(output), false);
+  }
 
   // With the team off nothing after it was judged, and no list read: what the view and this checkout say is still known, a
   // rename by its new path alone, and a view that holds more files than it counts, which no read would settle.

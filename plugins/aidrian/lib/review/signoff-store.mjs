@@ -9,6 +9,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 
 import { isObject } from '../fs.mjs';
+import { withLocks } from '../jsonl.mjs';
 import { stateRoot } from '../project.mjs';
 
 // The sign-off store's folder under the state root; lib/handoff-guard.mjs guards it by this name.
@@ -157,11 +158,20 @@ export function recordHumanSignoff({ repo, pr, flow, head, by, host = null, env 
   const file = signoffFile(repo, pr, { env });
   if (!file) throw new Error(`${repo}#${pr} names no repository and pull request the sign-off store keeps`);
   makeStoreFolder(file, stateRoot(env), 'the sign-off store');
-  const current = readHumanSignoffs({ repo, pr, env });
-  if (current.problem) throw new Error(current.problem);
-  const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString(), ...(host ? { host } : {}) };
-  writeStoreFile(file, `${JSON.stringify({ version: 1, repo: String(repo).toLowerCase(), pr, flows: { ...current.flows, [flow]: entry } }, null, 2)}\n`);
-  return entry;
+  return withLocks([file], () => {
+    makeStoreFolder(file, stateRoot(env), 'the sign-off store');
+    const current = readHumanSignoffs({ repo, pr, env });
+    if (current.problem) throw new Error(current.problem);
+    const entry = { head: head.toLowerCase(), by: String(by), at: new Date(now).toISOString(), ...(host ? { host } : {}) };
+    writeStoreFile(file, `${JSON.stringify({ version: 1, repo: String(repo).toLowerCase(), pr, flows: { ...current.flows, [flow]: entry } }, null, 2)}\n`);
+    return entry;
+  });
+}
+
+export function signoffCompanion(repo, pr, env = process.env) {
+  const file = signoffFile(repo, pr, { env });
+  if (!file) throw new Error(`${repo}#${pr} names no repository and pull request the sign-off store keeps`);
+  return { file, prepare: () => makeStoreFolder(file, stateRoot(env), 'the sign-off store') };
 }
 
 // Makes the folders of a store from the state root `root` down to `file`'s, each this user's alone, mode 0700, only

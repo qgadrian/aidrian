@@ -4446,16 +4446,19 @@ deliberate, and smaller than a command printed without the checks that would jus
   It cannot merge, because the gate refuses here; it waits for nothing, because it runs no loop and no command,
   the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
   and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
-  and reads nothing, though the command it names can now answer `ready` while required checks were skipped on a
-  draft and never ran. Since #1201 and #1202 the wait and the head tie are the command's: `aidrian pr checks
-  --wait` waits for the checks, and its verdict names the pull request and the head it was read for, refusing
-  rather than answering for a head it could not read. So the body leads with the
+  and reads nothing. Since #1201, #1202 and #1336 the wait, the head tie and the draft reading are the command's:
+  `aidrian pr checks --wait` waits for the checks, its verdict names the pull request and the head it was read
+  for, refusing rather than answering for a head it could not read, and on a draft it answers `unproven`, exit 4,
+  never `ready`, when no row passed on a required entry or a row one names was held back there. What no command
+  closes is that this body reads nothing, so it hands over no verdict of its own. So the body leads with the
   person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
   in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
   a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
   opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
-  matters. Where the body names a command a person may run, the caveats travel with it: `aidrian pr checks` can
-  answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
+  matters. Where the body names a command a person may run, the caveats travel with it: a draft whose proving
+  checks a workflow holds back answers `unproven`, exit 4, which is no pass and may not be reported as one, while
+  a `ready` verdict says every row the forge reported passed, which in a project whose `requiredChecks` names no
+  check is no evidence that any test, lint, type check or build ran at all; and what a skip means is the project's
   own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
   unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
   assert. Run bare the command also performs its own selection through `gh`'s default repository, so its verdict

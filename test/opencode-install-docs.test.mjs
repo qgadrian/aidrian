@@ -9,6 +9,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
+import { quorumRoles } from '../plugins/aidrian/lib/quorum.mjs';
+import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const DOC = path.join(import.meta.dirname, '..', 'docs', 'providers', 'opencode.md');
 const text = readFileSync(DOC, 'utf8');
@@ -150,6 +153,33 @@ test('the README OpenCode section installs the agents, not the plugin alone', ()
   assert.ok(preview !== -1, 'the README never installs the agents, so a reader gets the plugin and no agents');
   assert.ok(apply !== -1, 'the README previews the agent install and never applies it');
   assert.ok(preview < apply, 'the README applies the agent install before previewing it');
+});
+
+test('the README agent install says where the checkout it runs from comes from', () => {
+  // `opencode plugin add` makes no checkout, and the installed plugin puts `aidrian` on the PATH only inside an
+  // OpenCode shell, so a bare relative path here leaves a reader in their own terminal with nothing to run.
+  const lines = commands(readmeOpenCode);
+  const setup = lines.findIndex((line) => /opencode-agent-setup\.mjs/u.test(line));
+  const clone = lines.findIndex((line) => /^git clone /u.test(line));
+  assert.ok(clone !== -1 && clone < setup,
+    'the agent install runs a path out of a checkout the README never tells the reader to make');
+  assert.ok(lines.slice(setup).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service, so the roles reach no session the reader then opens');
+  assert.match(readmeOpenCode, /started after/u,
+    'the README does not say that a session already open keeps the roles it started with');
+});
+
+test('the README says which roles the selection it gives installs, and that it is one selection', () => {
+  // The selection itself, so a role added to or dropped from the product quorum fails this rather than the README
+  // naming six roles the command no longer installs.
+  const { roles, judge } = quorumRoles('product', DEFAULTS.quorum);
+  const team = new Set([coordinator, ...[...Object.values(roles), judge].map(({ agent }) => `aidrian-${agent}`)]);
+  assert.ok(team.size > 1, 'the product quorum resolved to no roles, so this check proves nothing');
+  for (const id of team) {
+    assert.ok(readmeOpenCode.includes(id), `--review-team installs ${id}, and the README does not name it`);
+  }
+  assert.match(readmeOpenCode, /install aidrian-coordinator aidrian-explorer/u,
+    'the README gives no custom selection, so a reader needing another role has no form to copy');
 });
 
 test('the README OpenCode section names the option a coordinated launch needs', () => {

@@ -689,8 +689,12 @@ project rules. Keep existing denials when selecting approved inputs.
 
 ### Managed global setup
 
-**Recommended for product reviews:** from a checkout, preview the primary `aidrian-coordinator`
-and the default product quorum subagents. Check each action, then repeat with `--apply`:
+This is the ordinary route for installing any selection of the packaged roles; the
+[manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines.
+A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
+`--review-team`, the selection the
+[README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary
+`aidrian-coordinator` and the default product quorum subagents. Check each action, then repeat with `--apply`:
 
 ```sh
 setup=plugins/aidrian/scripts/opencode-agent-setup.mjs

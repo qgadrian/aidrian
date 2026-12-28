@@ -110,26 +110,42 @@ Run this in a terminal:
 opencode plugin add 'github:qgadrian/aidrian#main::path:plugins/aidrian'
 ```
 
-The skills arrive with the plugin: mention `@knowledge` to load the project's rules. The agents do not. They install
-as managed Markdown in the global agents folder, from a checkout of this repository. Check each action, then repeat
-with `--apply` ([managed global setup](docs/providers/opencode.md#managed-global-setup)):
+The skills arrive with the plugin: mention `@knowledge` to load the project's rules. The agents do not. Each user
+installs them once per machine, as managed Markdown in the global agents folder, and the install needs a checkout
+of this repository at the ref the plugin runs, because the role prompts come from the checkout and not from the
+installed plugin. Check each action, then repeat with `--apply`, then restart the service
+([managed global setup](docs/providers/opencode.md#managed-global-setup)):
 
 ```sh
+git clone --depth 1 --branch main https://github.com/qgadrian/aidrian.git && cd aidrian
 node plugins/aidrian/scripts/opencode-agent-setup.mjs install --review-team
 node plugins/aidrian/scripts/opencode-agent-setup.mjs --apply install --review-team
+opencode service restart
 ```
 
-That installs the primary `aidrian-coordinator` and the default product quorum subagents, and sets no model.
-For coordinated launch, give the plugin entry `"orchestration": true` in its `options`, which turns the string
-`plugin add` wrote into an object, and restart the service
-([coordinated sessions](docs/providers/opencode.md#coordinated-sessions-and-personal-settings)):
+The roles reach the sessions started after that restart, not the ones already open. An action other than `install`
+is a role the setup leaves alone, with the reason beside it, and [managed global setup](docs/providers/opencode.md#managed-global-setup)
+says what each reason asks of the reader. That section also resolves the installed package's own root, which every
+verb runs from with no checkout and no ref to match, inside an OpenCode shell where the plugin puts `aidrian` on the
+`PATH`.
+
+`--review-team` installs six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
+`aidrian-product-manager`, `aidrian-ux-researcher`, `aidrian-ux-specialist` and `aidrian-architect`. It sets no model.
+It is one selection of the [31 packaged roles](docs/agents-and-skills.md), not all of them, and a skill reaches only
+for roles that are installed, so name the ones a project needs instead, as `install aidrian-coordinator aidrian-explorer`.
+
+For coordinated launch, add `"orchestration": true` to the plugin's `options` in the global
+`$XDG_CONFIG_HOME/opencode/opencode.json` (by default `~/.config/opencode/opencode.json`), which turns the entry
+`plugin add` wrote there from a string into an object. Change that entry in place, keeping its ref: a second entry
+of this plugin fails as `Duplicate plugin ID: aidrian`
+([coordinated sessions](docs/providers/opencode.md#coordinated-sessions-and-personal-settings)).
 
 ```jsonc
-{ "plugins": [{ "package": "github:qgadrian/aidrian#main::path:plugins/aidrian", "options": { "orchestration": true } }] }
+{ "package": "github:qgadrian/aidrian#main::path:plugins/aidrian", "options": { "orchestration": true } }
 ```
 
-Of the installed roles only `aidrian-coordinator` is a primary agent, beside Build and Plan; every other role is a
-subagent, which the agent switcher never lists and a session reaches by name.
+On OpenCode 2.6.7, of the installed roles only `aidrian-coordinator` is a primary agent, beside Build and Plan; every
+other role is a subagent, which the agent switcher never lists and a session reaches by name.
 The hooks need Node 22 on the PATH of OpenCode's background service. Pinning a release, a project entry, and what
 runs there: [OpenCode](docs/providers/opencode.md).
 

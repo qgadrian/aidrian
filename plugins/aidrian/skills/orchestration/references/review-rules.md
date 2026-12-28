@@ -14,6 +14,28 @@ Before triage or any fix on a pull request's branch:
 3. Whoever makes a fix starts with `git pull --ff-only`. Until then the checkout can be behind,
    so triage and search read the fetched head `@{u}`, never the working tree: `git show @{u}:<path>`, `git grep <pattern> @{u}`.
 
+## A head's checks as evidence
+
+`aidrian pr checks <n>` gives one verdict for the head it names, and only exit 0 says that head was proven:
+
+| Exit | Verdict | What it says |
+| --- | --- | --- |
+| 0 | `ready` | Every check config.json `github.requiredChecks` names passed on this head. |
+| 1 | `failing` | A check failed, or skipped where no rule allows it. |
+| 2 | `pending` | A check has not finished, or a required one has not reported yet. |
+| 4 | `unproven` | A draft no check that must pass has passed on. Nothing failed, and nothing was proven either. |
+| 3 | error | No verdict at all: the head, the pull request, or the check rows could not be read. |
+
+The absence of a failure is never evidence. A workflow gated on the draft state reports no row for the jobs it holds
+back, so a draft's checks can be a label sweep and a change detector while no test, lint, type check, build, or E2E has
+run: that head is `unproven`, and a step that stops there says so in its report, by that word. No report, sign-off,
+body line, or reply calls an `unproven` head checked, green, or verified, and no merge runs on that verdict.
+
+`unproven` is the ready step's cue, since marking the draft ready is what makes the gated jobs run: where that step's own
+conditions hold it marks it ready, then judges the checks again on the pull request that is no longer a draft, and any
+merge waits for exit 0 there. A repository whose config.json names no `github.requiredChecks` declares no check that
+proves a head, so every draft there is `unproven` until that list names its test, lint, and build checks.
+
 ## A ready pull request
 
 A pull request that `autopilot`, the `orchestrator`, or `pr-review-loop` marked ready in this run gets no more pushes:

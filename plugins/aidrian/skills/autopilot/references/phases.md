@@ -91,7 +91,9 @@ Up to config.json `github.maxReviewRounds` rounds, or the number the Human set a
 The loop ends at the first of these:
 
 - **Sign-off**: the `orchestration` skill § 3 stop rule: a round's review of the current head finds no `fix_now`,
-  and `aidrian pr checks <n>` is not failing, so the round pushes no fix: nothing is open, or every open finding has a verdict with no fix.
+  and `aidrian pr checks <n>` does not fail, so the round pushes no fix: nothing is open, or every open finding has a verdict with no fix.
+  A verdict that is not a failure is no proof the head was checked: report it by its own name, as the `orchestration` skill's
+  `references/review-rules.md` § A head's checks as evidence says.
   A round that pushes a fix moves the head, and no review has seen the new one: run the next round on it.
   The code comment an `accepted_residual` gets is not a fix.
 - **The cap**: the last round ends with `fix_now` findings open, or with fixes pushed that no review has seen.
@@ -118,10 +120,12 @@ Then:
 
 1. Leave the pull request a draft. Mark it ready only when config.json `github.markReady` is `"auto"`,
    the default, or the Human asked for that at launch, the loop ended at sign-off, on a judge's `land`, or on a filing
-   `aidrian pr file-findings` recorded for the current head, and `aidrian pr checks <n>` says ready.
+   `aidrian pr file-findings` recorded for the current head, and `aidrian pr checks <n>` exits 0, or 4 on a draft whose
+   checks a workflow holds back for being a draft, by that file's § A head's checks as evidence.
    Then run `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by that file's
    § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`.
-   Pending, failing, or any other exit: leave it a draft and say why. The report lists each owed item with its command
+   Pending, failing, or any other exit: leave it a draft and say why. After a ready marked on a 4, judge the checks
+   again on the pull request that is no longer a draft, and report no head that verdict covers as checked. The report lists each owed item with its command
    and what its `decisions` or `outcomes` list, and each open product choice as a Decision for the Human.
    In a project run's issue session, run no re-check: on exit 2, the draft stays, and the result and the body line are
    that file's § Before `gh pr ready`.

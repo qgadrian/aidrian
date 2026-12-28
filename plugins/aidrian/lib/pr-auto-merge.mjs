@@ -9,8 +9,8 @@
 //      repository than its run's is a merge from another project (review/from-projects.mjs): `team` also needs both
 //      branches to list the run's repository in `github.autoMerge.fromProjects`, and gateVerdict holds the rest to it.
 //   2. checks: the default branch names `github.requiredChecks`, and the working copy's three check lists and its
-//      `state.dir` are the default branch's. A named check that has not registered is pending, so naming them keeps a
-//      draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
+//      `state.dir` are the default branch's. A named check that has not registered is pending, and a draft none of them
+//      passed on is unproven, so naming them keeps a draft's partial set of checks from reading as ready. `aidrian pr checks` reads the working copy, so equal lists
 //      make its verdict the default branch's policy, and a branch cannot relax the lists that judge its own merge. The
 //      review record is read from `state.dir`, so a branch cannot point it at a record of its own. A working copy config
 //      that cannot be read, or has errors, is off too.

@@ -67,15 +67,16 @@ Read `references/briefs.md` before independent session exchanges, the first brie
    The fixing agent commits and pushes; you run the `git ls-remote` check and post the replies.
 5. **The bot is out** and **a review round** are defined once, in `references/review-rules.md`, with the branch preflight,
    the fix-pass cap, proportion, and the disposition actions that `pr-review-loop`, `pr-review-fix`, and `autopilot` share.
-6. **The stop rule.** Stop rounds when review of the current head yields no `fix_now` and `aidrian pr checks <n>`
-   is not failing, or after config.json `github.maxReviewRounds` rounds
-   (default 3) and any extra round granted at the cap; `aidrian pr await-review` exit 4, `round_limit`, means that cap.
-   Exit 10, `extension_check`, or 11, `extension_ask`, is the check at the cap: handle it as `references/review-rules.md`
-   § A review round says. At the cap, report the open `fix_now` findings and ask the Human.
+6. **The stop rule.** Stop rounds when review of the current head yields no `fix_now` and `aidrian pr checks <n>` does
+   not fail, which proves nothing alone (§ A head's checks as evidence), or after config.json `github.maxReviewRounds`
+   rounds (default 3) and any extra round granted at the cap:
+   `aidrian pr await-review` exit 4 means that cap, and exit 10 or 11 is the check at it, handled as
+   `references/review-rules.md` § A review round says. At the cap, report the open `fix_now` findings and ask the Human.
 7. **Ready.** Stopped by a clean round, not the cap, when config.json `github.markReady` is `"auto"`, the default, or the
-   Human asked for that, and `aidrian pr checks <n>` says ready: run `aidrian pr product-feedback status <n>`, and the
-   re-check when only that is owed, by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`;
-   then push nothing more. Otherwise, or on any other exit, it stays a draft, and the report names what is owed.
+   Human asked for that, and `aidrian pr checks <n>` exits 0 or 4 (§ A head's checks as evidence): run
+   `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by that file's § Before
+   `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`; then push nothing more.
+   Otherwise it stays a draft, and the report names what is owed.
 8. **Merge.** Once step 7 marked it ready in this run, if the host forbids merging or lacks `pr-auto-merge`,
    report the reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill and report any stop.
    Merge only through this step.

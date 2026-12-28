@@ -376,8 +376,9 @@ const JUDGE_BRIEF =
 const LAND_TEST =
   'Read every finding still open on the head, at the head\'s code, and its verdict from `aidrian pr disposition`. ' +
   'Verdict `land` only when every open finding is `accepted_residual`, `acceptable_as_is`, or `drop_unless_cited`, no ' +
-  'flow has a `violated` or `unverified` invariant, the result has no `unreviewed_head`, and `aidrian pr checks <n>` is ' +
-  'not failing. Give the evidence for each open finding: `path:line` at the head, the round that raised it, and its ' +
+  'flow has a `violated` or `unverified` invariant, the result has no `unreviewed_head`, and `aidrian pr checks <n>` ' +
+  'exits 0, the one verdict that says this head was checked: an `unproven` draft, which nothing failed on and nothing ' +
+  'ran on, is no ground to land. Give the evidence for each open finding: `path:line` at the head, the round that raised it, and its ' +
   'disposition. The session records `land` and `stop` with `--judge`, naming your agent id.';
 
 // Added to JUDGE_BRIEF only when the step's `waiver` says a judge may rule on landing.

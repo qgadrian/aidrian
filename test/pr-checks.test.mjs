@@ -57,16 +57,21 @@ test('conditionalChecks: once it has an entry, only a listed check may skip; any
   assert.deepEqual([required.verdict, required.reason], ['failing', 'e2e=SKIPPED (required)'], 'required wins over conditional');
 });
 
-test('on a draft, a skip the rules would fail has not run yet: ready, named under draft_skips; never once ready', () => {
+test('on a draft, a skip the rules would fail has not run yet: named under draft_skips, and never failing; never once ready', () => {
   // The incident: a workflow gates its jobs on the pull request not being a draft, so on the draft they report SKIPPED,
-  // and the ready step, which waits for a ready verdict, could never mark it ready.
+  // and the ready step, which waits for a ready verdict, could never mark it ready. The verdict there is `unproven`,
+  // the ready step's cue to mark it ready so they run: not a failure, and not a pass either.
   const rows = [row('Lint', 'SKIPPED'), row('E2E', 'SKIPPED'), row('Test DB', 'SKIPPED'), row('Vercel', 'SUCCESS')];
   const policy = { requiredChecks: ['E2E'], conditionalChecks: ['Test DB'] };
   const draft = computeVerdict(rows, policy, { draft: true });
   assert.deepEqual(
     [draft.verdict, draft.reason, draft.skipped, draft.unexpected_skips, draft.draft_skips],
-    ['ready', '1 pass; skipped: Test DB; not run on the draft, judged once it is marked ready: Lint, E2E', ['Test DB'], [], ['Lint', 'E2E']],
+    ['unproven', '1 pass, and none proves this draft; skipped: Test DB; not run on the draft, judged once it is marked ready: Lint, E2E; '
+      + 'no check that must pass has passed here (E2E); mark it ready for the checks a draft holds back to run, then judge them again',
+    ['Test DB'], [], ['Lint', 'E2E']],
   );
+  // The same draft with its required check passed on it is proven, so it is ready, draft or not.
+  assert.equal(verdict([...rows, row('E2E', 'SUCCESS')], policy, { draft: true }), 'ready', 'the required check passed here');
   const ready = computeVerdict(rows, policy);
   assert.deepEqual([ready.verdict, ready.reason, ready.draft_skips], ['failing', 'E2E=SKIPPED (required); unexpected skip: Lint', []]);
   // A draft relaxes only the skip: a failure, a pending check, a neutral result, and an unregistered required check still hold.
@@ -74,6 +79,29 @@ test('on a draft, a skip the rules would fail has not run yet: ready, named unde
   assert.equal(verdict([row('E2E', 'SKIPPED'), row('unit', 'IN_PROGRESS')], policy, { draft: true }), 'pending');
   assert.equal(computeVerdict([row('E2E', 'SUCCESS'), row('docs', 'NEUTRAL')], policy, { draft: true }).reason, 'unexpected skip: docs');
   assert.equal(verdict([row('Lint', 'SKIPPED')], policy, { draft: true }), 'pending', 'a required check that never reported');
+});
+
+test('a draft whose substantive jobs never register is unproven, never ready: nothing failing is no evidence anything ran', () => {
+  // The incident, found on a live pull request: 11 of its repository's 14 jobs gate on `!github.event.pull_request.draft`,
+  // so the only checks the draft ever gets are a label sweep and a change detector, which run no test, lint, type check,
+  // or build, and skip nothing to be listed under draft_skips: they are simply the whole set. Both pass, nothing fails,
+  // and the stop rule and the ready gate, which asked only that the checks were `not failing`, were met on a head whose
+  // tests, lint, type check, build, and E2E never ran at all.
+  const rows = [row('🏷️ Sweep open PR status', 'SUCCESS'), row('🔎 Detect Changes', 'SUCCESS')];
+  const unproven = computeVerdict(rows, {}, { draft: true });
+  assert.equal(unproven.verdict, 'unproven', 'a draft with no check that proves the head is not ready');
+  assert.deepEqual(unproven.reason, '2 pass, and none proves this draft; config.json github.requiredChecks names no check that must pass, '
+    + 'so no check here proves anything ran; mark it ready for the checks a draft holds back to run, then judge them again');
+  assert.deepEqual([unproven.failing, unproven.pending, unproven.unexpected_skips], [[], [], []], 'it names no problem: nothing is wrong, nothing is proven');
+  // Marking it ready is what makes those jobs run, so the same rows on a pull request that is no longer a draft are the
+  // whole set that repository gives it, and read as before.
+  assert.equal(verdict(rows, {}, { draft: false }), 'ready', 'off the draft, every check it gets has run');
+  assert.equal(verdict(rows, {}), 'ready', 'a caller that reads no draft state keeps the old verdict');
+  // A policy that names what must pass is what turns evidence on: until such a check passes, the draft is never ready.
+  const policy = { requiredChecks: ['⚫️ Unit'] };
+  assert.equal(verdict(rows, policy, { draft: true }), 'pending', 'a required check that has not reported on the draft');
+  assert.equal(verdict([...rows, row('⬣ Lint + ʦ TypeCheck + ⚫️ Unit', 'SUCCESS')], policy, { draft: true }), 'ready', 'the check that proves it passed');
+  assert.equal(verdict([...rows, row('⬣ Lint + ʦ TypeCheck + ⚫️ Unit', 'FAILURE')], policy, { draft: true }), 'failing', 'a failure still wins');
 });
 
 test('a superseded run and a skipped matrix template row are left out: a draft-then-ready pull request reads ready', () => {
@@ -123,8 +151,9 @@ test('parseCliArgs reads a number, #number, -R, and --json, and reports anything
 // A forge facade whose `checks` answers with `rows`, or runs `rows` when it is a function.
 const forgeWith = (rows) => ({
   checks: (...given) => (typeof rows === 'function' ? rows(...given) : rows),
-  // Every call reads the head before the rows: these cases are about the rows, so this read always succeeds.
-  change: (ref, fields) => (fields === 'isDraft' ? { isDraft: false } : { number: 7, headRefOid: 'a'.repeat(40) }),
+  // Every call reads the head, the number, and the draft state before the rows: these cases are about the rows, so this
+  // read always succeeds.
+  change: () => ({ number: 7, headRefOid: 'a'.repeat(40), isDraft: false }),
 });
 const identity = (value) => ({ host: 'github.com', path: value });
 
@@ -144,31 +173,35 @@ test('runChecks exits by verdict, reads the rows of a pending check, and exits 3
   assert.equal(lines.at(-1), 'error: could not read the checks with gh (gh: not found)');
 });
 
-test('runChecks reads whether the pull request is a draft only when a check skipped, and a failed read keeps the strict rules', async (t) => {
+test('the draft state comes from the head read, costs no call of its own, and a read without it is no verdict', async (t) => {
   const lines = [];
   t.mock.method(console, 'log', (line) => lines.push(line));
   t.mock.method(console, 'error', (line) => lines.push(line));
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['E2E'] } };
   const views = [];
-  // Only the draft read is collected here: the head read runs on every call, and has cases of its own below.
   const forge = (rows, isDraft) => ({
     checks: () => rows,
     change: (...given) => {
-      if (given[1] !== 'isDraft') return { number: 7, headRefOid: 'a'.repeat(40) };
       views.push(given);
       if (isDraft instanceof Error) throw isDraft;
-      return { isDraft };
+      return { number: 7, headRefOid: 'a'.repeat(40), ...(isDraft === undefined ? {} : { isDraft }) };
     },
   });
   const skipped = [row('E2E', 'SKIPPED')];
-  assert.equal(await runChecks(['7', '-R', 'acme/notes'], config, forge(skipped, true), () => [identity('acme/notes')]), 0);
-  assert.deepEqual(views, [['7', 'isDraft', { repo: 'acme/notes' }]]);
-  assert.equal(lines.at(-1), 'ready: 0 pass; not run on the draft, judged once it is marked ready: E2E (#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)');
+  // A draft whose required check is one of the jobs it holds back: unproven, the ready step's cue, not a pass.
+  assert.equal(await runChecks(['7', '-R', 'acme/notes'], config, forge(skipped, true), () => [identity('acme/notes')]), 4);
+  assert.deepEqual(views, [['7', 'number,headRefOid,isDraft', { repo: 'acme/notes' }]], 'one read gives the head, the number, and the draft state');
+  assert.equal(lines.at(-1), 'unproven: 0 pass, and none proves this draft; not run on the draft, judged once it is marked ready: E2E; '
+    + 'no check that must pass has passed here (E2E); mark it ready for the checks a draft holds back to run, then judge them again '
+    + '(#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)');
   assert.equal(await runChecks(['7'], config, forge(skipped, false)), 1, 'a ready pull request');
-  assert.equal(await runChecks(['7'], config, forge(skipped, new Error('gh: HTTP 502'))), 1, 'an unreadable view');
+  assert.equal(await runChecks(['7'], config, forge(skipped, new Error('gh: HTTP 502'))), 3, 'an unreadable view is no verdict');
+  assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 502)');
+  assert.equal(await runChecks(['7'], config, forge(skipped, undefined)), 3, 'a view with no draft state is no verdict');
+  assert.equal(lines.at(-1), 'error: the head could not be read (gh gave no draft state)');
   views.length = 0;
-  assert.equal(await runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0);
-  assert.deepEqual(views, [], 'nothing skipped: no view');
+  assert.equal(await runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0, 'a draft its required check passed on');
+  assert.deepEqual(views.map((call) => call[1]), ['number,headRefOid,isDraft', 'number,headRefOid,isDraft'], 'the ready verdict reads the head again, and nothing else');
 });
 
 test('-R works only for a remote of this checkout, whose config.json holds the policy; another repository is an error', async (t) => {
@@ -276,13 +309,9 @@ const forgeHead = (rows, { head = HEAD, isDraft = false, calls = [] } = {}) => (
   checks: (...given) => (calls.push(['checks', ...given]), typeof rows === 'function' ? rows(...given) : rows),
   change: (ref, fields, options) => {
     calls.push([fields, ref, options]);
-    if (fields === 'isDraft') {
-      if (isDraft instanceof Error) throw isDraft;
-      return { isDraft };
-    }
     const value = typeof head === 'function' ? head() : head;
     if (value instanceof Error) throw value;
-    return { number: 7, headRefOid: value };
+    return { number: 7, headRefOid: value, isDraft: typeof isDraft === 'function' ? isDraft() : isDraft };
   },
 });
 
@@ -304,7 +333,7 @@ test('the verdict names the head it is about, in the printed line and in --json'
   assert.deepEqual([json.verdict, json.head, json.number], ['ready', HEAD, 7]);
   // The head is read before the rows, so no verdict is computed for a pull request whose head could not be read, and
   // again after them for a ready verdict, which is the one a merge would act on.
-  assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid', 'checks', 'number,headRefOid']);
+  assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks', 'number,headRefOid,isDraft']);
 });
 
 test('a head read that fails refuses with the failed read, and never prints a verdict', async (t) => {
@@ -319,7 +348,7 @@ test('a head read that fails refuses with the failed read, and never prints a ve
     const forge = forgeHead(rows, { head });
     assert.equal(await runChecks(['7'], policy(), forge), 3, why);
     assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
-    assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid'], 'the checks are never read');
+    assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft'], 'the checks are never read');
   }
   // A pull request gh answers for with no number is as unestablished as one with no head.
   const noNumber = { checks: () => rows, change: () => ({ headRefOid: HEAD }) };
@@ -336,7 +365,7 @@ test('a head that moved while the checks were read is a refusal of its own, told
   // The second read runs only when the verdict would be ready: a failing or pending verdict ends no merge.
   const failing = forgeHead([row('e2e', 'FAILURE')]);
   assert.equal(await runChecks(['7'], policy(), failing), 1);
-  assert.deepEqual(failing.calls.map((call) => call[0]), ['number,headRefOid', 'checks']);
+  assert.deepEqual(failing.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks']);
   const second = forgeHead(rows, { head: () => (second.calls.length > 1 ? new Error('gh: HTTP 403: rate limit') : HEAD) });
   assert.equal(await runChecks(['7'], policy(), second), 3);
   assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 403: rate limit)', 'the failed read is named, not a moving branch');
@@ -360,13 +389,13 @@ test('no row set reports a verdict while the head read failed, whatever it would
       const code = await runChecks(['7', '--wait', '--interval-sec', '1'], policy(), forge, () => [], { sleep: async () => {}, now: () => 0 });
       assert.equal(code, 3, `${would}: ${why}`);
       assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
-      assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid'], `the ${would} rows are never read`);
+      assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft'], `the ${would} rows are never read`);
     }
   }
   // With a head that reads, the second read still runs only for a ready verdict: a pending verdict ends no merge either.
   const pending = forgeHead([row('e2e', 'PENDING')]);
   assert.equal(await runChecks(['7'], policy(), pending), 2);
-  assert.deepEqual(pending.calls.map((call) => call[0]), ['number,headRefOid', 'checks']);
+  assert.deepEqual(pending.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks']);
 });
 
 test('--head is checked for its shape at the argument, before any forge call, and pins the verdict to that head', async (t) => {

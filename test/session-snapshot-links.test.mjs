@@ -461,6 +461,42 @@ test('a branch pushed again more than a minute later is the newest for the ticke
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#1', source: 'ledger' }, { key: '#2', source: 'ledger' }]);
 });
 
+// A local plan of the worktree `worktree` on the branch `branch`, with one slice marked complete and one pending.
+const planOf = (worktree, branch) => `---\nstatus: "ready"\nworkspace_decision:\n  mode: "worktree"\n  branch_name: ${JSON.stringify(branch)}\n`
+  + `  worktree_path: ${JSON.stringify(worktree)}\n  rationale: "short"\n---\n\n# A plan\n\n`
+  + ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n\`\`\`yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n\`\`\`\n`).join('\n');
+
+test('the progress section resolves through the session`s own worktree rows without reading links.jsonl a second time', { skip: WITHOUT_POSIX }, () => {
+  const env = setup();
+  const listed = withWorktree(env, 'feat/task');
+  links(env, ID, [linkRow({ branch: 'feat/task', cwd: listed }, 1)]);
+  env.ledger(ID, []);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  // Both snapshots read the same rows: one resolves its plan through them, the other through the checkout it runs in.
+  const reads = (file, text) => {
+    writeFileSync(path.join(plans, 'task-plan.md'), text);
+    const counted = new Map();
+    const snap = inProcess(env, {
+      io: {
+        readRows: (folder, name, options) => {
+          const key = `${path.basename(folder)}/${name}`;
+          counted.set(key, (counted.get(key) ?? 0) + 1);
+          return readRows(folder, name, options);
+        },
+      },
+    });
+    return { progress: snap.progress, links: snap.links, reads: counted.get(`${ID}/${file}`) ?? 0 };
+  };
+  const slices = { total: 2, complete: 1, inProgress: 0, blocked: 0, pending: 0, other: 0 };
+  const through = reads('links.jsonl', planOf(listed, 'feat/task'));
+  assert.deepEqual(through.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'resolved through the worktree the rows name');
+  assert.deepEqual(through.links, { branch: 'feat/task', worktree: listed, source: 'own' });
+  const here = reads('links.jsonl', planOf(env.dir, 'main'));
+  assert.deepEqual(here.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'and resolved through the checkout the session runs in');
+  assert.deepEqual([through.reads, here.reads], [1, 1], 'one read of the session`s links.jsonl either way: the sections share the one memoized reader');
+});
+
 test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { origin: 'gh:acme/notes' } });
   git(env.dir, 'config', 'url.https://github.com/.insteadOf', 'gh:');

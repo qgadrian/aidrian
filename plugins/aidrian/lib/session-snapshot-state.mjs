@@ -12,7 +12,7 @@ import path from 'node:path';
 import { listAudits } from './audits.mjs';
 import { loadConfig } from './config.mjs';
 import { remoteIdentity } from './forges/index.mjs';
-import { checkoutHolding, foldCase, headText, isWithin, processUid, readOwnFile, resolvedPath, samePlace } from './fs.mjs';
+import { checkoutHolding, headText, processUid, readOwnFile, resolvedPath, samePlace } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { lessons, lessonStats, stateInbox } from './lesson-inbox.mjs';
 import { outline, planFacts, planStatus, workspaceDecision } from './plan-file.mjs';
@@ -94,103 +94,64 @@ export function auditsSection(ctx) {
 // "no plan" from a read that never finished, and the largest real plans folder holds about 130.
 export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 1024 * 1024 });
 
-// The checkout the folder `cwd` is in, as { path, branch }, or null when no checkout holds it. `path` is the worktree-list
-// entry whose resolved path holds the resolved folder `cwd` innermost, prunable entries skipped, or the checkout `top`
-// names (ownCheckout) wherever that one lies deeper.
-// Innermost, not first: a task worktree under `.worktrees/` lies inside the main checkout, so both hold `cwd`, and
-// checkoutHolding (lib/fs.mjs) answers with the first of the list, which listWorktrees makes the main checkout. The
-// entry is the longest resolved path among the holders, and two distinct paths are both holders and both longest only
-// where the case fold below makes them, as sibling worktrees named `Task` and `task` on a case-sensitive volume are,
-// where the reduce keeps the first of the list. Deeper still than every holder is the checkout git itself reported for
-// `cwd`: a list read in another repository can hold an entry that *encloses* this folder while naming no checkout of
-// it, as a linked worktree whose git metadata is its own, under the folder that supplied the list, and taking the
-// enclosing entry would resolve another checkout's plan in place of this session's. Both folders hold `cwd`, so one
-// lies inside the other, that same fold aside, and the longer path is the inner one. Where git named that holder's own
-// folder, one above it, or a folded spelling of either, the entry decides. The path is given as git lists it, since a
-// plan's `worktree_path` is compared with it (samePlace).
-// `top` is the top folder git reported for `cwd` itself, which the project was opened with (project.top), so asking it
-// adds no git call. `branch` is the branch the list carries for the entry that decided, which costs nothing to read;
-// null where that entry is on none, as a detached HEAD, and where git's own folder decided, which names a folder and no
-// branch. No plan is ever resolved by a branch: it is read only to refuse one (namesCheckout).
-export function sessionCheckout(cwd, list, top = null) {
-  const real = resolvedPath(cwd);
-  if (real === null) return null;
-  const holders = list.filter((each) => each.prunable !== true).map((each) => ({ each, root: resolvedPath(each.path) }))
-    .filter(({ root }) => root !== null && isWithin(foldCase(root), foldCase(real)));
-  const deepest = holders.reduce((deep, each) => (deep === null || each.root.length > deep.root.length ? each : deep), null);
-  const own = ownCheckout(real, top);
-  if (own !== null && (deepest === null || own.root.length > deepest.root.length)) return { path: own.path, branch: null };
-  if (deepest === null) return null;
-  return { path: deepest.each.path, branch: typeof deepest.each.branch === 'string' ? deepest.each.branch : null };
-}
-
-// The checkout a plan is resolved against, as sessionCheckout gives it. `list` is the thunk the worktrees section
-// shares, so no git call is added and a list read once is read once. A list that could not be read leaves the folder
-// git itself named for this one, which names the checkout by path, which is the whole identifier: a plan's
-// `worktree_path` names a folder, and no read of that list is needed to compare it. Such a checkout carries no branch,
-// so no plan is refused for one.
-export function planCheckout(cwd, top, list) {
-  try {
-    return sessionCheckout(cwd, list(), top);
-  } catch {
-    return sessionCheckout(cwd, [], top);
-  }
-}
-
-// The folder git itself reported as the top of `real`, as { path, root }: `path` as git spelled it, which a plan's
-// `worktree_path` can name, and `root` resolved, which its caller compares with a list entry's. Null when that folder
-// does not hold `real`. Several layouts need it, and in each the list names no checkout of `real`, or only a folder
-// above it, so a plan of this session would otherwise vanish with nothing said: with `git init --separate-git-dir`,
-// `git worktree list` gives the repository's metadata directory in place of the main checkout; from a linked worktree
-// of such a repository the list is read from that directory's parent, which describes another repository, holds the
-// worktree without naming it, or is no repository at all; and for a project run's attempt clone mainRoot sends it to
-// the run's source repository, which names no folder of the clone. In every one of them the folder git named for this
-// one still names this checkout by path.
-function ownCheckout(real, top) {
-  const root = typeof top === 'string' ? resolvedPath(top) : null;
-  return root !== null && isWithin(foldCase(root), foldCase(real)) ? { path: top, root } : null;
-}
-
-// { plan, phase, slices }: the one local plan that resolves to this session's checkout, `checkout` as planCheckout
-// gives it, by its file name, the phase word its own fields give (phaseOf), and how its slices are marked
-// (sliceCounts), which counts the slices *marked* complete, since what a slice holds is what its caller declared and no
-// gate checks it.
-// Null when no plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout, or no
-// checkout holds the folder at all. That is unsupported, not failed, so nothing is named in `errors`: most sessions
+// { plan, phase, slices }: the one local plan that resolves to one of this session's candidate checkouts, `groups` as
+// planCheckouts gives them (lib/session-plan-checkouts.mjs), by its file name, the phase word its own fields give
+// (phaseOf), and how its slices are marked (sliceCounts), which counts the slices *marked* complete, since what a slice
+// holds is what its caller declared and no gate checks it.
+// The groups are tried in order and **the first group with any match decides, a refusal included**, so the groups after
+// it are never pulled. Within a group the rules are the shipped ones: a plan matches a checkout by path with its
+// `branch_name` as a refusal alone (namesCheckout), the `complete` plans are dropped where two or more match, two still
+// live refuse, and one plan matched through two candidates of one group is one plan, since the scan holds each entry of
+// `plans/` once.
+// Null when no plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names a candidate, or no
+// group holds a candidate at all. That is unsupported, not failed, so nothing is named in `errors`: most sessions
 // have no plan, a readable plan that names another checkout has answered the question, a plan written in the
 // `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout at all, and one whose
-// `branch_name` is not the branch this checkout is on is another task's.
+// `branch_name` is not the branch that checkout is on is another task's.
 // `errors` gets the section's name where a read failed instead, and the section keeps what it could read: an entry that
 // is no regular file this user owns or whose frontmatter block the readers refuse, two or more plans still matching once
-// the `complete` ones are dropped, a selected plan whose own whole text no longer names this checkout or whose own
-// `complete` crossed between the two reads where that status selected it — both the file replaced between those reads —
-// a `plans/` that cannot be listed or that holds more entries than one scan reads, and a state folder inside a checkout
-// or not the user's own (ownState and ownPath, which throw).
-// It starts no process: `checkout` is what planCheckout resolved from the worktree list the worktrees section already
-// read and the folder git named for this one when the project was opened.
-export function progressSection(ctx, checkout, errors) {
-  if (checkout === null) return null;
-  const dir = ownPath(ctx, path.join(ownState(ctx), 'plans'));
-  const { matched, unread } = matchingPlans(dir, checkout);
-  if (unread) errors.add('progress');
-  // Of two or more matching plans the `complete` ones are finished, so a live plan of the same checkout is the
-  // session's. Two still left is the reader not knowing which plan is in force, which it says rather than counting the
-  // wrong one's slices; never a tie-break by modification time, which records when any session last marked a slice.
-  const live = matched.length > 1 ? matched.filter(({ status }) => status !== 'complete') : matched;
-  if (live.length > 1) errors.add('progress');
-  if (live.length !== 1) return null;
-  const [{ name, status }] = live;
+// the `complete` ones are dropped, a selected plan whose own whole text no longer names the group that matched it or
+// whose own `complete` crossed between the two reads where that status selected it — both the file replaced between
+// those reads — a `plans/` that cannot be listed or that holds more entries than one scan reads, a `links.jsonl` the
+// groups could not be built from (planCheckouts), and a state folder inside a checkout or not the user's own (ownState
+// and ownPath, which throw).
+// It starts no process: every candidate comes from the worktree list the worktrees section already read, the folder git
+// named for this one when the project was opened, and the rows the `links` section reads through the same reader.
+export function progressSection(ctx, groups, errors) {
+  let scan = null;
+  for (const group of groups) {
+    if (group.length === 0) continue;
+    scan ??= planScan(ownPath(ctx, path.join(ownState(ctx), 'plans')));
+    if (scan.unread) errors.add('progress');
+    const matched = scan.heads.filter(({ head }) => group.some((checkout) => namesCheckout(head, checkout)));
+    // Of two or more matching plans the `complete` ones are finished, so a live plan of the same candidates is the
+    // session's. Two still left is the reader not knowing which plan is in force, which it says rather than counting the
+    // wrong one's slices; never a tie-break by modification time, which records when any session last marked a slice,
+    // and never one by a row's own time, since the newest worktree a session created is not the task in flight.
+    const live = matched.length > 1 ? matched.filter(({ head }) => head.status !== 'complete') : matched;
+    if (live.length > 1) {
+      errors.add('progress');
+      return null;
+    }
+    if (live.length === 1) return countedPlan(scan.dir, live[0], matched.length > 1, group, errors);
+  }
+  return null;
+}
+
+// The resolved plan `name` of `dir` read whole: { plan, phase, slices }, or its name with no counts and `progress` in
+// `errors` where the whole read no longer agrees with the head the scan selected it by.
+// The phase and the counts both come from these bytes, and the match is checked against the group again: a plan the
+// scan selected from its head and a session replaced in the moment between the two reads — `aidrian plan` writes a plan
+// by replacing the file — would otherwise give a phase from the revision that matched beside counts from the one that
+// followed. A revalidation that fails is a read that could not finish, so the section keeps the name alone and says so.
+// With `selected`, two or more plans matched and this one was selected by its own `complete`, so the same holds for
+// that status: one that crossed the boundary between the reads was selected by a status it no longer carries, and
+// dropping the finished ones would now leave none live at all, so neither plan may be counted.
+function countedPlan(dir, { name, head }, selected, group, errors) {
   const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
   const facts = read === null ? null : factsOf(read.text);
-  // The phase and the counts both come from these bytes, and the match is checked against them again: a plan the scan
-  // selected from its head and a session replaced in the moment between the two reads — `aidrian plan` writes a plan by
-  // replacing the file — would otherwise give a phase from the revision that matched beside counts from the one that
-  // followed. A revalidation that fails is a read that could not finish, so the section keeps the name alone and says so.
-  // Where two or more plans matched, this one was selected by its own `complete`, so the same holds for that status: one
-  // that crossed the boundary between the reads was selected by a status it no longer carries, and dropping the finished
-  // ones would now leave none live at all, so neither plan may be counted.
-  const reselected = matched.length > 1 && facts !== null && (facts.status === 'complete') !== (status === 'complete');
-  if (facts === null || reselected || !namesCheckout(facts, checkout)) {
+  const reselected = selected && facts !== null && (facts.status === 'complete') !== (head.status === 'complete');
+  if (facts === null || reselected || !group.some((checkout) => namesCheckout(facts, checkout))) {
     errors.add('progress');
     return { plan: name, phase: null, slices: null };
   }
@@ -208,24 +169,26 @@ function factsOf(text) {
   }
 }
 
-// The plans of `dir` whose `workspace_decision` names `checkout`, as [{ name, status }] in name order, with `unread`,
-// whether an entry that could be one could not be read. A folder that is not there holds no plan and is no failure; one
-// that cannot be listed, or that holds more `.md` entries than one scan reads, throws, so the section is null with its
-// name in `errors`. Each candidate is read head-first, no-follow, non-blocking, and own-uid (headText), never whole:
-// that is what keeps a folder of 131 plans and 6.4 MB from becoming a per-minute read.
-function matchingPlans(dir, checkout) {
-  if (!existsSync(dir)) return { matched: [], unread: false };
+// The one scan of `dir`: { dir, heads, unread }. `heads` is every entry that could be a plan, as its head reads
+// (planHead), `[{ name, head }]` in name order, and `unread` whether an entry that could be one could not be read. A
+// folder that is not there holds no plan and is no failure; one that cannot be listed, or that holds more `.md` entries
+// than one scan reads, throws, so the section is null with its name in `errors`. Each candidate is read head-first,
+// no-follow, non-blocking, and own-uid (headText), never whole: that is what keeps a folder of 131 plans and 6.4 MB
+// from becoming a per-minute read. One scan serves every candidate group, so a second group costs no listing and no
+// second head read; the matching itself is done in memory, against the group's checkouts.
+function planScan(dir) {
+  if (!existsSync(dir)) return { dir, heads: [], unread: false };
   const names = readdirSync(dir).filter((name) => name.endsWith('.md')).sort();
   if (names.length > PLANS_SCAN.entries) throw new Error(`${names.length} plans is more than one scan reads`);
   const uid = processUid() ?? undefined;
-  const matched = [];
+  const heads = [];
   let unread = false;
   for (const name of names) {
     const head = planHead(path.join(dir, name), uid);
     if (head === UNREAD) unread = true;
-    else if (head !== null && namesCheckout(head, checkout)) matched.push({ name, status: head.status });
+    else if (head !== null) heads.push({ name, head });
   }
-  return { matched, unread };
+  return { dir, heads, unread };
 }
 
 // What a candidate's head says: UNREAD when the read or the frontmatter block failed, which the caller reports rather

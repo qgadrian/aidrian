@@ -24,9 +24,10 @@ import { findProject, unreadableKinds } from './project.mjs';
 import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
+import { planCheckouts } from './session-plan-checkouts.mjs';
 import { changesSummary, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
-import { auditsSection, KILL, lessonsSection, originOf, ownState, planCheckout, progressSection, snapshotContext } from './session-snapshot-state.mjs';
+import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
 import { handoffStatus, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
@@ -163,8 +164,8 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
-  // Inside the worktree thunk's scope: the section shares that one read and `project.top`, git's own answer for this folder (planCheckout), so it starts no git call and a failed list still leaves a checkout.
-  section('progress', () => shownProgress(progressSection(ctx, planCheckout(cwd, project.top, worktrees), errors)));
+  // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
+  section('progress', () => shownProgress(progressSection(ctx, planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors), errors)));
   if (changes) section('review', () => shownReview(reviewSection(ctx, changes())));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.

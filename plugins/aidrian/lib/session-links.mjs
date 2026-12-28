@@ -275,27 +275,43 @@ function newestOfKeys(rows) {
   return [...newest.values()].sort((a, b) => b.at - a.at || b.line - a.line).map(({ row }) => row);
 }
 
-// The snapshot's `links` section: { branch, worktree, source } or null. Of the session's own worktree rows, the newest of
-// each key whose `cwd` is, string for string, the path of an entry of `worktrees()`, the snapshot's one worktree list,
-// not prunable, the newest: `source: "own"`. With none, the same for each earlier session's rows as rowReader hands
-// them down, nearest first: `source: "inherited"`. The list is read only when a row needs it, with no filesystem call on
-// a row's value. Throws, so the section fails, with no reader, or when the session's own file or the list cannot be read.
-export function linksOf(rows, worktrees) {
-  if (rows === null) throw new Error('no session');
+// The worktree rows of `group` git still lists, newest first: the newest row of each key (newestOfKeys) whose `cwd` is,
+// string for string, the path of an entry of `worktrees()`, the snapshot's one worktree list, that git does not mark
+// prunable, each as { row, entry }; of two entries of one path the first the list names wins, which the reverse before
+// the Map gives. The list is read only when a row needs it, and no filesystem call is made on a row's value: a row
+// reaches a worktree by being the very path git listed. The entry carries the branch that worktree is on **now**, the
+// row the one it was created with, which is why a caller acting on a branch takes the entry's
+// (lib/session-plan-checkouts.mjs) while `links`, reporting the creation the row records, shows the row's.
+export function listedRows(group, worktrees) {
+  const candidates = newestOfKeys(group.filter(isWorktreeRow));
+  const listed = candidates.length === 0 ? new Map() : new Map(worktrees().filter((each) => !each.prunable).reverse().map((entry) => [entry.path, entry]));
+  return candidates.filter((row) => listed.has(row.cwd)).map((row) => ({ row, entry: listed.get(row.cwd) }));
+}
+
+// The groups of worktree rows the session's record holds, in the order every reader of them takes: the session's own
+// rows, `source: "own"`, then each earlier session's as rowReader hands them down, nearest first, `source: "inherited"`.
+// Lazy, so a reader that answers from one group reads no file behind it. The session's own file that cannot be read
+// throws, as a reader that cannot read says which read failed; an ancestor's ends the walk, which rowReader records by
+// giving null.
+export function* linkGroups(rows) {
   const own = rows.own(LINKS);
   if (own === null) throw new Error('own links');
-  const shown = (group) => {
-    const candidates = newestOfKeys(group.filter(isWorktreeRow));
-    if (candidates.length === 0) return null;
-    const listed = worktrees().filter((entry) => !entry.prunable).map((entry) => entry.path);
-    return candidates.find((row) => listed.includes(row.cwd)) ?? null;
-  };
-  const found = shown(own);
-  if (found) return { branch: found.branch, worktree: found.cwd, source: 'own' };
+  yield { group: own, source: 'own' };
   for (let index = 0; ; index += 1) {
     const group = rows.ancestor(index, LINKS);
-    if (group === null) return null;
-    const inherited = shown(group);
-    if (inherited) return { branch: inherited.branch, worktree: inherited.cwd, source: 'inherited' };
+    if (group === null) return;
+    yield { group, source: 'inherited' };
   }
+}
+
+// The snapshot's `links` section: { branch, worktree, source } or null. The newest worktree row git still lists
+// (listedRows) of the first group that holds one (linkGroups), with that group's own source. Throws, so the section
+// fails, with no reader, or when the session's own file or the list cannot be read.
+export function linksOf(rows, worktrees) {
+  if (rows === null) throw new Error('no session');
+  for (const { group, source } of linkGroups(rows)) {
+    const found = listedRows(group, worktrees)[0]?.row ?? null;
+    if (found) return { branch: found.branch, worktree: found.cwd, source };
+  }
+  return null;
 }

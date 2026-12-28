@@ -34,6 +34,9 @@ const USES = {
 };
 const ALLOWED = {
   'lib/session-snapshot.mjs': ['session links module'],
+  // The progress section's candidate checkouts: the reader's row groups and its listed-row filter, to find a plan by a
+  // worktree the session created. Display only, as the section is.
+  'lib/session-plan-checkouts.mjs': ['session links module'],
   'lib/session-prs.mjs': ['session rows module'],
   'lib/session-links.mjs': ['session rows module', 'links writer module', 'readHop', 'storeNames', 'lineage'],
   'lib/session-links-writer.mjs': ['session rows module'],

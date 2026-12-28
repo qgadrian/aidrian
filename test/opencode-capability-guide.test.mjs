@@ -26,9 +26,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { fencedLines, slug } from '../plugins/aidrian/lib/markdown-sections.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { backgroundList, continueRoutes, mergePermission } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { anchorSection } from './doc-sections.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GUIDE = 'docs/providers/opencode.md';
@@ -37,26 +37,9 @@ const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 const PAGE = read(GUIDE);
 const caps = opencode.capabilities;
 
-// An ATX heading of any level outside a fenced block: `sectionLines` reads `## ` alone, and the sections these
-// declarations point at are of three levels.
-const HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*$/u;
-function headings(page) {
-  const fenced = fencedLines(page);
-  return page.split(/\r?\n/u).map((line, at) => {
-    const found = fenced[at] ? null : HEADING.exec(line);
-    return found === null ? null : { at, level: found[1].length, anchor: slug(found[2]) };
-  }).filter((heading) => heading !== null);
-}
-
-// The lines of the section an anchor names, its own heading, every deeper heading under it, and its fenced code
-// included: a configuration example is where a guide shows an option's name. Null when no heading has that anchor.
-function anchorSection(page, anchor) {
-  const all = headings(page);
-  const start = all.find((heading) => heading.anchor === anchor);
-  if (start === undefined) return null;
-  const next = all.find((heading) => heading.at > start.at && heading.level <= start.level);
-  return page.split(/\r?\n/u).slice(start.at, next === undefined ? undefined : next.at);
-}
+// The lines of the section an anchor names come from `anchorSection` in ./doc-sections.mjs, which reads a heading of
+// any level outside fenced code: `sectionLines` in the plugin's own reader takes `## ` alone, and the sections these
+// declarations point at are of three levels. test/opencode-merge-bodies.test.mjs reads the same page with it.
 
 // The rows of the first table in `lines`, its header and divider left out, each as its cells.
 function tableRows(lines) {

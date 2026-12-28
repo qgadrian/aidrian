@@ -158,7 +158,9 @@ export function familyEntries(sessions, root) {
 // rounding to nothing.
 export function spendLabel(cost) {
   if (!Number.isFinite(cost) || cost <= 0) return null;
-  return cost < 0.00005 ? '<$0.0001' : `$${cost.toFixed(4)}`;
+  // At least this much. The sum covers the sessions the host has loaded, and a family it holds only part of grows as the
+  // rest arrives, so the figure can rise and never fall; an amount too small to write already reads as a bound.
+  return cost < 0.00005 ? '<$0.0001' : `$${cost.toFixed(4)}+`;
 }
 
 // How long that work has been going, in the units a reader of a sidebar needs: seconds under a minute, minutes and

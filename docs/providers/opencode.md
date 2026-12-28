@@ -1470,7 +1470,7 @@ The age follows the same five-second clock as the
 rest of the sidebar, so it moves in steps of about that, and a shell-waiting row counts from its ask too,
 which includes the wait.
 
-**Agent spending** adds what each row has spent, beside its context gauge, as `$0.0123`. It is off unless
+**Agent spending** adds what each row has spent, beside its context gauge, as `$0.0123+`. It is off unless
 asked for, by `agentSpend: true` in the plugin's options or by the toggle, and it answers for an account
 billed per request: the host reports zero both for a model it has no price for and for a run that cost
 nothing, so a zero is left out rather than shown as `$0.0000`, exactly as the provider rows leave it out,
@@ -1479,9 +1479,11 @@ The figure is each session's own cost, that row's and every session below it add
 dispatched its own agents carries their spending too. The host sums a family's cost for a root session
 alone, and every row here is a descendant, so asking it for a row would give that row's own cost and
 nothing of the agents it dispatched.
-It covers the sessions the host has loaded: a fresh terminal holds the session it opened and its direct
-children, so a finished grandchild can be missing from a reopened family until the host loads it, and the
-figure grows as it does. The whole family is walked once a render rather than once a row, so a view of many
+The `+` says at least: the figure covers the sessions the host has loaded, and a fresh terminal holds the
+session it opened and its direct children, so a finished grandchild can be missing from a reopened family
+until the host loads it. Nothing in the cache says whether it holds the whole family, so the figure is
+given as a bound that rises as the rest arrives rather than as a total it cannot vouch for. An amount too
+small to write reads `<$0.0001`, which is already a bound and takes no second mark. The whole family is walked once a render rather than once a row, so a view of many
 agents costs one walk.
 It is gone when the agent is: this is what a row has spent while it is there to show, not a record kept
 afterwards.

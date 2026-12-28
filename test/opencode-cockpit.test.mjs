@@ -691,6 +691,8 @@ test('familySpends answers for the whole family in one walk', () => {
 test('familySpend counts an unpriced session as nothing and survives a cycle', () => {
   assert.equal(familySpend([{ id: 'a', parentID: 'root' }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
   assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: Number.NaN }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  // A parent link that leads back into the family is followed once. Which total a cycle leaves depends on where the walk
+  // began, which a session family cannot produce: the host gives a session one parent when it makes it.
   assert.equal(familySpend([{ id: 'a', parentID: 'a1', cost: 1 }, { id: 'a1', parentID: 'a', cost: 2 }], 'a'), 3);
   assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: 1 }, null, 'text', { parentID: 'a', cost: 9 }], 'a'), 1);
 });
@@ -699,10 +701,11 @@ test('familySpend counts an unpriced session as nothing and survives a cycle', (
 // reader can act on and is left out, as the cockpit's provider rows leave it out. A figure too small to write says so
 // rather than rounding to nothing, since `$0.0000` would read as free.
 test('spendLabel shows money, says when it is too small to write, and shows nothing for a zero', () => {
-  assert.equal(spendLabel(0.1234), '$0.1234');
-  assert.equal(spendLabel(12), '$12.0000');
-  assert.equal(spendLabel(0.00005), '$0.0001');
-  assert.equal(spendLabel(0.00004), '<$0.0001');
+  // At least this much: the sum covers the sessions the host has loaded, so it can rise and never fall.
+  assert.equal(spendLabel(0.1234), '$0.1234+');
+  assert.equal(spendLabel(12), '$12.0000+');
+  assert.equal(spendLabel(0.00005), '$0.0001+');
+  assert.equal(spendLabel(0.00004), '<$0.0001', 'already a bound, so it takes no second mark');
   assert.equal(spendLabel(0), null, 'a reported zero is a price the host does not have, not a free run');
   assert.equal(spendLabel(-1), null);
   assert.equal(spendLabel(null), null);

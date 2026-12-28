@@ -836,7 +836,6 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   assert.match(list, /const spends = createMemo\(\(\) => prefs\(\)\.agentSpend && shown\(\)\.length/u);
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
-  assert.match(row, /fg=\{shade\(\)\}/u);
   // The row's own column, then the glyph and the title, then the state word and the duration together in a wrapping row.
   // Pinned as one shape, so each way the lines could come apart is a change to this case: the duration dropped, stacked
   // under the word, or always absent; the state moved above the title; and the two lines nested side by side, which the

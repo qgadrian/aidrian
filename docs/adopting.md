@@ -54,11 +54,13 @@ Load them with the `knowledge` skill before you plan, edit, or review.
 
 - Codex: each user installs once per machine, as in the [README](../README.md#codex).
   Or install the agents into the project with `install-agents.mjs --target .codex/agents`, and run it again after each update.
-- OpenCode: the plugin can be committed for the team, in the project's `opencode.jsonc`
-  ([install](providers/opencode.md#install)), but the agents cannot: each user installs the roles once per machine,
-  into their own global agents folder, as in the [README](../README.md#opencode). A project that expects a role
-  therefore says which roles its work needs, since a session here has only the ones its user installed.
   [Models and effort](providers/codex.md#models-and-effort) says when to keep that folder out of git.
+- OpenCode: commit the plugin for the team in the project's `opencode.jsonc`
+  ([install](providers/opencode.md#install)). The roles the [README](../README.md#opencode) installs are each user's
+  own, once per machine, in their global agents folder, so a session has only the roles its user installed. For roles
+  the project carries instead, [register the project's own](providers/opencode.md#register-project-roles) with
+  `aidrian agents sync --opencode`, or [export packaged roles](providers/opencode.md#project-specialists) into the
+  project's `agents` object.
 
 ## 4. Set the review bot
 

@@ -180,10 +180,16 @@ test('the README says which roles the selection it gives installs, and that it i
 
 test('the README OpenCode section names the option a coordinated launch needs', () => {
   // The option as a reader pastes it, not the word: prose about orchestration with no literal leaves nothing to copy.
-  assert.ok(fenced(openCode()).some((block) => block.includes('"orchestration": true')),
+  const body = openCode();
+  assert.ok(fenced(body).some((block) => block.includes('"orchestration": true')),
     'no snippet in the section carries the option literal a coordinated launch needs');
-  assert.match(openCode(), /sessionGuards/u,
+  assert.match(body, /sessionGuards/u,
     'the section edits the plugin entry without saying to keep the session guards option it may already hold');
+  // The plugin reads the option as it loads, so the restart a reader needs is the one after the edit, not the
+  // earlier one that picked the roles up.
+  const after = body.slice(body.lastIndexOf('"orchestration": true'));
+  assert.ok(commands(after).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service after the option is saved, so the reader runs a plugin that never read it');
 });
 
 test('the README OpenCode section says the roles other than the coordinator are not primary agents', () => {
@@ -207,10 +213,13 @@ test("every provider-doc anchor the README's OpenCode section links resolves to 
 });
 
 test('every script the README tells a reader to run is in this repository', () => {
-  const paths = [...readme.matchAll(/node "?\$?\{?[a-z_]*\}?\/?((?:plugins|scripts)\/[\w./-]+\.mjs)/gu)]
-    .map(([, file]) => file);
-  assert.ok(paths.length >= 2, 'the README runs no repository script, so this check reads nothing');
-  for (const file of new Set(paths)) {
-    assert.ok(existsSync(path.join(ROOT, file)), `the README tells a reader to run ${file}, which is not there`);
+  // The whole argument, not a path found inside it: a command naming `bad/plugins/.../setup.mjs` must fail this,
+  // and a basename match or a leading directory skipped by the pattern would pass it.
+  const args = [...readme.matchAll(/^node (?:"[^"]*"|\S+)/gmu)]
+    .map(([line]) => line.slice('node '.length).replaceAll('"', ''));
+  const local = args.filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
+  assert.ok(local.length >= 2, 'the README runs no repository script, so this check reads nothing');
+  for (const arg of new Set(local)) {
+    assert.ok(existsSync(path.join(ROOT, arg)), `the README tells a reader to run ${arg}, which is not there`);
   }
 });

@@ -690,7 +690,10 @@ project rules. Keep existing denials when selecting approved inputs.
 ### Managed global setup
 
 This is the ordinary route for installing any selection of the packaged roles; the
-[manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines.
+[manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines,
+for every role but the coordinator. `aidrian-coordinator` is not in the catalog that export reads: this setup makes
+it from `aidrian-orchestrator` as a primary role, so the fallback for it is the
+[profile export](#coordinated-sessions-and-personal-settings), which writes it the same way.
 A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
 `--review-team`, the selection the
 [README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary

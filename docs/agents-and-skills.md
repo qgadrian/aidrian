@@ -74,7 +74,9 @@ These are shared instructions for Claude Code, Codex and OpenCode, not host-enfo
 Claude Code names each agent `aidrian:<agent>`, and Codex `aidrian-<agent>`.
 OpenCode uses `aidrian-<agent>` for the roles a user installs, by
 [managed global setup](providers/opencode.md#managed-global-setup) as the ordinary route, or by
-[manual export](providers/opencode.md#optional-agent-definitions) for the custom configurations that setup declines.
+[manual export](providers/opencode.md#optional-agent-definitions) for the custom configurations that setup declines,
+which reads every role but `aidrian-coordinator`; that one comes from the
+[profile export](providers/opencode.md#coordinated-sessions-and-personal-settings) instead.
 A role no install put there is absent, so a skill that reaches for it on this host says so instead of running.
 A project's own agent wins over the plugin's for the work it covers: [Project agents](knowledge.md#project-agents).
 Each table is one [group folder](agent-sources.md#groups) of the plugin's agent sources.

@@ -193,13 +193,26 @@ function planHead(file, uid) {
   }
 }
 
-// Whether a plan's `workspace_decision` names the checkout: its `worktree_path` is that entry's path, string for string,
-// or its `branch_name` is that entry's branch, as `links` compares a row's `cwd` with the worktree list. No filesystem
-// call is made on a plan's own text, so a `worktree_path` holding prose rather than a path simply fails the first test,
-// and its `branch_name` can still match. Matching either key covers the `new_branch` and `current_branch` modes, which
-// carry no `worktree_path` at all; a key that is absent, empty, or one the readers refuse is null and names neither.
-const namesCheckout = ({ branchName, worktreePath }, checkout) => (worktreePath !== null && worktreePath === checkout.path)
-  || (branchName !== null && branchName === checkout.branch);
+// Whether a plan's `workspace_decision` names the checkout. Each identifier gives its own verdict: true when it names
+// this checkout, false when it names another, and null when the plan or the checkout does not carry it. A match needs
+// one true and no false, so a plan that carries both keys must have both naming this checkout. Each disagreement is a
+// plan of another task: a `worktree_path` of this checkout beside a `branch_name` of another branch is the plan of a
+// worktree that has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another
+// checkout is a worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either
+// would show another task's progress as this session's.
+// String for string, as `links` compares a row's `cwd` with the worktree list. No filesystem call is made on a plan's
+// own text: a `worktree_path` holding prose rather than a path, which real plans hold, is no path to compare and so no
+// identifier at all, and its `branch_name` alone still decides, as it does in the `new_branch` and `current_branch`
+// modes, which carry no `worktree_path`. A checkout git lists with no branch, such as one detached during a rebase,
+// carries no branch to compare either, so its path alone decides. A key that is absent, empty, or one the readers
+// refuse is null and names neither.
+function namesCheckout({ branchName, worktreePath }, checkout) {
+  const verdicts = [
+    worktreePath !== null && path.isAbsolute(worktreePath) ? worktreePath === checkout.path : null,
+    branchName !== null && checkout.branch !== null ? branchName === checkout.branch : null,
+  ];
+  return verdicts.includes(true) && !verdicts.includes(false);
+}
 
 // How far the plan stands, from its own fields alone and never from `prs`, so a null or stale `prs` cannot make it
 // wrong: the first row of the ladder that holds (docs/handoff.md#plan-progress). `in review` is the window where every

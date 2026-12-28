@@ -1558,12 +1558,19 @@ entries git marks prunable skipped: a task worktree under `.worktrees/` lies ins
 folder, and the entry is the one with the longest resolved path. Two distinct paths cannot both hold it and both be the
 longest, so there is no tie. That entry gives one path and one branch.
 
-A plan **matches** the session when its frontmatter `workspace_decision` holds either `worktree_path` equal, string for
-string, to that entry's path, or `branch_name` equal, string for string, to that entry's branch. String for string, as
-`links` compares a row's `cwd`: no filesystem call is made on a plan's own text, so a `worktree_path` holding prose
-rather than a path simply fails the first test, while its `branch_name` can still match, and matching either key covers
-the `new_branch` and `current_branch` modes, which carry no `worktree_path` at all. Either key may be absent; a value
-the frontmatter reader refuses, and an empty one, name no branch and no path, so neither can match.
+A plan **matches** the session when every identifier its frontmatter `workspace_decision` holds names this checkout,
+and at least one does: `worktree_path` equal, string for string, to that entry's path, and `branch_name` equal, string
+for string, to that entry's branch. One identifier naming another checkout is a conflict, not a match, even beside one
+that agrees: a `worktree_path` of this checkout beside a `branch_name` of another branch is the plan of a worktree that
+has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another checkout is a
+worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either would show
+another task's progress as this session's.
+String for string, as `links` compares a row's `cwd`: no filesystem call is made on a plan's own text, so a
+`worktree_path` holding prose rather than a path, which real plans hold, is no path to compare and so no identifier at
+all, and its `branch_name` alone decides, as it does in the `new_branch` and `current_branch` modes, which carry no
+`worktree_path`. A checkout git lists with no branch, such as one detached during a rebase, carries no branch to
+compare either, so the plan's path alone decides. Either key may be absent; a value the frontmatter reader refuses, and
+an empty one, name no branch and no path, so neither can match.
 The scan lists the state folder's own `plans/`, the folder `aidrian plan` edits in, and reads the first 4 KiB of each
 `.md` entry, no-follow, non-blocking, and only as a regular file this user owns: a plan's frontmatter block ends within
 its first lines, so no whole plan is read to resolve one. It reads at most 512 entries, far above the largest real
@@ -1577,7 +1584,7 @@ What a failure does. The two shapes the sections share decide it, and which one 
 
 | Case | What `progress` is |
 | --- | --- |
-| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout or its branch, every plan that names it is already `complete`, or no entry of the worktree list holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another branch has answered the question: it is not this session's. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a branch with one finished plan and no other still counts it. |
+| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout or its branch, a plan's two identifiers disagree, every plan that names it is already `complete`, or no entry of the worktree list holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another branch has answered the question: it is not this session's. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a branch with one finished plan and no other still counts it. |
 | A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, or whose slices or `status:` lines the parser refuses | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
 | Two or more plans still match once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. |
 | `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |

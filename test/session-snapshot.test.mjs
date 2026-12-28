@@ -1565,6 +1565,32 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
   assert.deepEqual(read({ 'empty.md': planText({ branch: checkout.branch }) }).progress.slices, counts({}));
 });
 
+test('a plan whose two workspace identifiers disagree names no checkout, and one naming both of this one still matches', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const read = (files) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const errors = new Set();
+    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
+  };
+  const switched = read({ 'switched.md': planText({ worktree: checkout.path, branch: 'fix/unrelated', slices: ['complete', 'pending'] }) });
+  assert.deepEqual(switched, { progress: null, errors: [] },
+    'the worktree this plan names has since switched to an unrelated branch, so the plan names no checkout: unsupported, not failed');
+  const clone = read({ 'clone.md': planText({ worktree: '/w/other-clone/.worktrees/task', branch: checkout.branch, slices: ['complete', 'pending'] }) });
+  assert.deepEqual(clone, { progress: null, errors: [] }, 'a worktree-bound plan of another clone of the same origin, which shares this state folder, on the same branch');
+  const mine = read({ 'mine.md': planText({ worktree: checkout.path, branch: checkout.branch, slices: ['complete', 'pending'] }) });
+  assert.deepEqual(mine, { progress: { plan: 'mine.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) }, errors: [] },
+    'both identifiers naming this checkout is the plan of this checkout');
+  // A detached checkout, as during a rebase, carries no branch to compare, so the plan's path alone decides.
+  const detached = new Set();
+  const onPath = progressSection(ctx, { path: checkout.path, branch: null }, detached);
+  assert.deepEqual([onPath?.plan, [...detached]], ['mine.md', []]);
+  assert.equal(progressSection(ctx, { path: '/w/notes/.worktrees/other', branch: null }, detached), null, 'and no plan names a detached checkout it does not name by path');
+});
+
 test('two plans of one branch resolve to the live one, and two live ones leave the section silent', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());

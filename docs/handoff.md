@@ -1710,7 +1710,7 @@ guarantee there is the pairing, since a measure never draws without the phase wo
 `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
 none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
 would be a guess about a word no command writes.
-<!-- aidrian:decision id=plan-row-drop-marked status=unconfirmed class=product-behaviour domain=product date=2026-12-28 pr=none -->
+<!-- aidrian:decision id=plan-row-drop-marked status=unconfirmed class=product-behaviour domain=product date=2026-12-28 pr=1361 -->
 <!-- aidrian:decision-old id=plan-row-drop-marked text="The compact surfaces say the word too, as `2/4 marked complete`: every surface says that the fraction counts the\nslices marked complete." -->
 <!-- aidrian:decision-new id=plan-row-drop-marked text="The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the\nguarantee there is the pairing, since a measure never draws without the phase word that reports the window." -->
 

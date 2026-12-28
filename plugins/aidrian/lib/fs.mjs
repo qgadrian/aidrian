@@ -135,15 +135,30 @@ export function isWithin(dir, file) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-// Whether two absolute paths name the same folder: the same spelling, by the disk's own case rule (foldCase), or two
-// spellings of one folder, each resolved once (resolvedPath). The filesystem is asked only where the spellings differ,
-// so the common case stays a string comparison, and a path that resolves elsewhere, or that cannot be resolved at all,
-// names another folder. Either value that is no string is no path and names nothing.
+// Whether two paths name the same folder: the same spelling, by the disk's own case rule (foldCase), or two spellings
+// the filesystem answers for with one existing folder (realDir). Where the spellings differ each is resolved as
+// written, and the folders they land on are compared, so a spelling that reaches another folder, one no folder answers
+// for, and one the filesystem cannot traverse each name another place. The disk is asked only where the spellings
+// differ, so the common case stays a string comparison. Either value that is no string is no path and names nothing.
 export function samePlace(one, other) {
   if (typeof one !== 'string' || typeof other !== 'string') return false;
   if (foldCase(one) === foldCase(other)) return true;
-  const [first, second] = [resolvedPath(one), resolvedPath(other)];
+  const [first, second] = [realDir(one), realDir(other)];
   return first !== null && second !== null && foldCase(first) === foldCase(second);
+}
+
+// The existing folder `file` names, as the system takes the path as written: realpathSync.native follows each link in
+// turn, so a `..` is taken after the links before it, never folded away as text first, and a component that is not
+// there is refused rather than erased. Null where no folder answers for the path, a file, a broken link, and a path
+// the filesystem cannot traverse included. Unlike resolvedPath it invents nothing for a path that is not there: a
+// comparison of two places asks where each one is, not where a write to it would land.
+function realDir(file) {
+  try {
+    const real = realpathSync.native(file);
+    return isDirectory(real) ? real : null;
+  } catch {
+    return null;
+  }
 }
 
 // `file` with every symlink resolved: the real path of its nearest existing part, then the parts that do not exist yet.

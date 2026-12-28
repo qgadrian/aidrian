@@ -1573,11 +1573,14 @@ spelling of that path. That is the one identifier, and it is compared with nothi
 the session is in a folder. `branch_name` is read nowhere, since a branch never says which checkout of it a session is
 in — a worktree-bound plan of a clone that shares this one's origin, and so its state folder, carries this branch
 beside another checkout's path, and counting it would show another task's progress as this session's.
-A **spelling** of that path is the same path, by the disk's own case rule, or one that resolves to it: git lists a
-worktree by its resolved path, while a plan carries the spelling its planner was given, and `git.worktrees.dir` may
-point through a symlink, which `aidrian worktree new --plan` prints as it is configured. So two spellings of one
-checkout are one checkout, and a path that resolves elsewhere, or that no folder answers for, is another checkout.
-The plan's text reaches the filesystem only where the spellings differ, and only to resolve it.
+A **spelling** of that path is the same path, by the disk's own case rule, or one the filesystem answers for with the
+same existing folder: git lists a worktree by its resolved path, while a plan carries the spelling its planner was
+given, and `git.worktrees.dir` may point through a symlink, which `aidrian worktree new --plan` prints as it is
+configured. Where the spellings differ, each is resolved **as written** — every symlink followed in turn, so a `..` is
+taken after the links before it and never folded away as text first — and the existing folders they land on are
+compared. So two spellings of one checkout are one checkout, while a spelling that reaches another folder, one no
+folder answers for, and one with a component that is not there, which the filesystem cannot traverse, each name
+another checkout. The plan's text reaches the filesystem only where the spellings differ, and only to resolve it.
 A relative `worktree_path`, such as the prose real plans hold, is no path to compare; a value the frontmatter reader
 refuses, and an empty one, name no path at all; and a plan of the `current_branch` or `new_branch` mode carries no
 `worktree_path`, so it names no checkout and resolves to no session, whatever branch it was written on.

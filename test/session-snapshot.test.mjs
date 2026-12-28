@@ -760,6 +760,9 @@ function planText({ status = 'ready', branch = null, worktree = null, slices = [
   return `---\n${[`status: ${JSON.stringify(status)}`, ...decision].join('\n')}\n---\n\n# A plan\n\n${body.join('\n')}`;
 }
 const counts = (fields) => ({ total: 0, complete: 0, inProgress: 0, blocked: 0, pending: 0, other: 0, ...fields });
+// A path as a plan spells it, with every `..` left where it stands: path.join folds one away, and a plan's text reaches
+// the comparator unfolded, which is the whole point of the cases that use this.
+const unfolded = (...parts) => parts.join(path.sep);
 // The plans folder of the project's own state folder, emptied.
 function plansFolder(state) {
   const dir = path.join(state, 'plans');
@@ -1578,6 +1581,10 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
   // A `worktree_path` holding prose, which real plans hold, is no path to compare, so such a plan names no checkout.
   const prose = read({ 'prose.md': planText({ branch: 'main', worktree: 'one per slice, from `aidrian worktree new <branch>` when the slice starts', slices: ['blocked', 'complete'] }) });
   assert.deepEqual(prose, { progress: null, errors: [] }, 'and the branch beside it names none either');
+  // A path the filesystem cannot traverse is no spelling of this checkout: `..` after a component that is not there is
+  // not folded away as text, which would accept a path no folder answers for.
+  const erased = read({ 'erased.md': planText({ worktree: unfolded(checkout, 'missing', '..'), slices: ['complete'] }) });
+  assert.deepEqual(erased, { progress: null, errors: [] }, 'the folded text names this checkout, the path itself names nothing');
   // A status outside the four `aidrian plan` writes counts in the denominator and in `other`, never in `complete`.
   const words = read({ 'words.md': planText({ worktree: checkout, slices: ['done', 'skipped', 'complete'] }) });
   assert.deepEqual(words.progress.slices, counts({ total: 3, complete: 1, other: 2 }));
@@ -1626,11 +1633,19 @@ test('a plan naming this checkout in another spelling of its path matches; one n
   const dir = plansFolder(ctx.state);
   const trees = path.join(env.base, 'trees');
   const tree = path.join(trees, 'task');
+  const decoy = path.join(env.base, 'decoy');
   mkdirSync(tree, { recursive: true });
+  // Two folders a wrong reading could land on: the one the link's own `..` leads to, and a sibling of this checkout.
+  mkdirSync(path.join(env.base, 'task'), { recursive: true });
+  mkdirSync(path.join(decoy, 'task'), { recursive: true });
   // What `git.worktrees.dir` pointing through a symlink leaves: git lists the worktree by its resolved path, and the
   // plan carries the spelling `aidrian worktree new --plan` printed, which is the configured one.
   const link = path.join(env.base, 'linked');
   symlinkSync(trees, link);
+  // A link inside this checkout's own parent that leads out of it: `hop/..` lands where the link leads, not where the
+  // text would fold it to. Only following the links in turn tells the two apart.
+  const hop = path.join(trees, 'hop');
+  symlinkSync(decoy, hop);
   const checkout = tree;
   const read = (files) => {
     for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
@@ -1647,6 +1662,15 @@ test('a plan naming this checkout in another spelling of its path matches; one n
   assert.deepEqual(sibling, { progress: null, errors: [] }, 'a path that resolves to another folder under the same spelling is no spelling of this one');
   const gone = read({ 'gone.md': planText({ worktree: path.join(env.base, 'removed', 'task'), slices }) });
   assert.deepEqual(gone, { progress: null, errors: [] }, 'and so is one no folder answers for, such as a checkout of another machine');
+  // A `..` after a link, where the link leads out of this checkout's parent: this spelling reaches the checkout, and
+  // folding the text first would reject it, since `trees/hop/../trees/task` names no folder as text.
+  const reaches = read({ 'reaches.md': planText({ worktree: unfolded(hop, '..', 'trees', 'task'), slices }) });
+  assert.deepEqual(reaches, { progress: { plan: 'reaches.md', phase: 'implementing', slices: marked }, errors: [] },
+    'a path that reaches this checkout through a link is this checkout, whatever the folded text says');
+  // The same reading the other way round: folding the text first would take `trees/hop/..` for `trees` and count this
+  // plan as the session's, while the path itself leads through the link to a folder outside this checkout.
+  const elsewhere = read({ 'elsewhere.md': planText({ worktree: unfolded(hop, '..', 'task'), slices }) });
+  assert.deepEqual(elsewhere, { progress: null, errors: [] }, 'and one whose `..` is taken after that link reaches another folder that is there, not this checkout');
 });
 
 test('two plans of one checkout resolve to the live one, and two live ones leave the section silent', (t) => {

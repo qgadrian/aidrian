@@ -157,6 +157,20 @@ test('no plugin code but project.mjs tests a path against GUARDED_PATHS itself: 
   assert.deepEqual(raw, [path.join('lib', 'project.mjs')]);
 });
 
+// The list is read by eye whenever a module joins it, and a name out of place hides a duplicate or a near-miss from
+// that reading. `check-names` landed after `check-runs`, which no test would have caught.
+test('GUARDED_LIB is in alphabetical order, with each name once, so a new module`s place in it is unambiguous', () => {
+  const source = readFileSync(path.join(ROOT, PLUGIN, 'lib', 'project.mjs'), 'utf8');
+  const literal = source.slice(source.indexOf('const GUARDED_LIB = ['));
+  const end = literal.indexOf("\n].join(");
+  assert.ok(end > 0, 'the GUARDED_LIB literal ends where it is joined into the pattern');
+  const names = [...literal.slice(0, end).matchAll(/'([^']+)'/gu)].map(([, name]) => name);
+  assert.ok(names.length > 100, `the GUARDED_LIB literal was read: ${names.length} names`);
+  assert.ok(names.includes('check-names') && names.includes('pr-checks'), 'the names read are the module names');
+  assert.deepEqual(names, [...new Set(names)], 'a name listed twice');
+  assert.deepEqual(names, [...names].sort(), 'out of alphabetical order: move each name to its place');
+});
+
 // Every module GUARDED_LIB names, as a path from the repository root: a guarded module is the gate's machinery, so what
 // it loads is too, even when the walk from the entries reaches it only through a command dispatch it does not follow.
 const guardedModules = () => readdirSync(path.join(ROOT, PLUGIN, 'lib')).map((name) => `${PLUGIN}/lib/${name}`).filter((file) => file.endsWith('.mjs') && guarded(file));

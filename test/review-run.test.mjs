@@ -903,7 +903,10 @@ test('citationProblem: a path:line must exist at the head, a test:<name> must ap
 });
 
 test('flow evidence: a deleted flow test needs the Human, and the flow`s checks must pass on the head', async (t) => {
-  const flows = { booking: { files: ['src/booking/**'], tests: ['test/booking*'], checks: ['E2E booking'] } };
+  // `=🎭 E2E` is the whole-name form: the evidence step filters the head's rows by these entries before judging them,
+  // and a raw `includes` filtered that row out, so the verdict read the gate as a required check that never reported
+  // and the step pended for good. A part, `E2E booking`, still takes in every shard whose name holds it.
+  const flows = { booking: { files: ['src/booking/**'], tests: ['test/booking*'], checks: ['E2E booking', '=🎭 E2E'] } };
   const r = repo(t, {
     baseConfig: { version: 1, review: { flows } },
     baseFiles: { 'test/booking.test.js': "test('books', () => {});\n" },
@@ -928,7 +931,10 @@ test('flow evidence: a deleted flow test needs the Human, and the flow`s checks 
   assert.equal((await r.step({ exec: clean })).status, 'checks_pending');
   runs = [{ name: 'E2E booking (shard 1)', status: 'completed', conclusion: 'skipped' }];
   assert.equal((await r.step({ exec: clean })).status, 'fix_required', 'a skipped required check is not a pass');
-  runs = [{ name: 'E2E booking (shard 1)', status: 'completed', conclusion: 'success' }];
+  // The shard passed, and the aggregate gate the `=` entry names passed too: both entries have a row of their own here,
+  // which is the whole point of naming the gate apart from the shards whose name it is a part of.
+  runs = [{ name: 'E2E booking (shard 1)', status: 'completed', conclusion: 'success' },
+    { name: '🎭 E2E', status: 'completed', conclusion: 'success' }];
   assert.equal((await r.step({ exec: clean })).status, 'received');
 });
 

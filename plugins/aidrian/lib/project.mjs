@@ -65,15 +65,15 @@ const defaultRead = () => undefined;
 // At the repository root: the marketplace manifests that install the plugin, and the optional `aidrian-mod`
 // plugin's folder, `plugins/aidrian-claude-mod/`, whole, since it picks and runs the aidrian binary.
 const GUARDED_LIB = [
-  'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'brief-markers', 'check-runs',
-  'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',
+  'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'brief-markers', 'check-names',
+  'check-runs', 'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',
   'config-local', 'config-merge', 'config-schema', 'config-tracker', 'config-types', 'config-version', 'confine-guard', 'continuation', 'deadline', 'decisions',
   'delivery-check', 'dispatch-log', 'dispatch-rows', 'drop-file', 'feedback-handover', 'feedback-record', 'finding-disposition', 'foreground-dispatch', 'fs', 'full-autonomy', 'gate-snapshot', 'git', 'git-answers',
   'git-push', 'glob-links', 'guard-receipt', 'handoff-continue', 'handoff-guard', 'handoff-markers', 'handoff-sections', 'hidden-text', 'hook-deny', 'hook-io', 'hook-result', 'index-edits', 'issue-forge-guard', 'issue-push-checkout',
   'jsonl', 'knowledge', 'knowledge-cli', 'lesson-inbox', 'lesson-signals', 'linked-checkout', 'main-commits', 'markdown-prose', 'markdown-sections', 'markdown-wrap',
-  'merge-consent', 'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-auto-merge-verdicts', 'pr-await-review', 'pr-checks', 'pr-diff', 'pr-product-feedback',
-  'plugin-manifest', 'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report', 'project-runners',
-  'project-result', 'project-run', 'project-run-cli', 'project-run-gate', 'project-run-guard', 'project-setup-doc', 'project-start', 'project-stops', 'project-token', 'project-tree', 'project-trust', 'project-unattended-start', 'push-preflight',
+  'merge-consent', 'model-prices', 'names', 'names-reminder', 'override-guard', 'package-runner', 'personas', 'plugin-manifest', 'pr', 'pr-auto-merge', 'pr-auto-merge-docs', 'pr-auto-merge-verdicts', 'pr-await-review', 'pr-checks', 'pr-diff',
+  'pr-product-feedback', 'pr-ready-wait', 'pr-resolve', 'pr-signoff-status', 'project', 'project-confine', 'project-decision', 'project-decision-store', 'project-feedback', 'project-forge-holds', 'project-full-auto', 'project-human-merges', 'project-issue-text', 'project-kept', 'project-limit', 'project-linger', 'project-preflight', 'project-recheck', 'project-registries', 'project-report',
+  'project-result', 'project-run', 'project-run-cli', 'project-run-gate', 'project-run-guard', 'project-runners', 'project-setup-doc', 'project-start', 'project-stops', 'project-token', 'project-tree', 'project-trust', 'project-unattended-start', 'push-preflight',
   'readiness', 'remotes', 'resume-tokens', 'review-dispatch', 'review-gate', 'run-driver', 'session-folder', 'session-length', 'session-links', 'session-links-writer', 'session-origins',
   'session-prs', 'session-rows', 'session-start-gate', 'shell-init', 'shell-lex', 'solo', 'state-root', 'stop-announce', 'stop-handback', 'stop-history', 'stop-review-loop',
   'summary-context', 'terminal-replace', 'terms', 'test-changed', 'test-run', 'tracker-check', 'tracker-guard', 'transcript', 'transcript-actions', 'transcript-guard', 'transcript-lines', 'transcript-prompts', 'unattended-mark', 'unattended-shell',

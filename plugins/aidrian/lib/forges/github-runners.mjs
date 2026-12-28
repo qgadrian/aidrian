@@ -6,6 +6,8 @@
 // does a job that calls a reusable workflow. It also says which check names a job may report, and reads the runner
 // and queued-job answers of GitHub's API.
 
+import { wholeName } from '../check-names.mjs';
+
 // The folder of a repository whose workflow files the forge runs on a push or a pull request.
 export const CI_FOLDER = '.github/workflows';
 
@@ -220,14 +222,18 @@ export function workflowJobs(text) {
   });
 }
 
-// Whether the check name `name`, whose expressions GitHub fills in, may contain `entry`: a part of it between
-// expressions does, or the whole name, each expression read as any text, is `entry`. A name of expressions alone, whose
-// text no file says, contains nothing the check can know.
+// Whether the check name `name`, whose expressions GitHub fills in, may be the one `entry` names (check-names.mjs): a
+// part of it between expressions holds the entry, or the whole name, each expression read as any text, is the entry. A
+// name of expressions alone, whose text no file says, contains nothing the check can know. An entry that names a whole
+// name asks only the second question: a job whose name holds that text in part reports another check.
 function mayContain(name, entry) {
+  const whole = wholeName(entry);
+  const wanted = whole ?? entry;
   const parts = name.split(EXPRESSIONS);
-  if (parts.some((part) => part.includes(entry))) return true;
+  if (whole === null && parts.some((part) => part.includes(entry))) return true;
+  if (whole !== null && parts.length === 1) return parts[0] === whole;
   if (parts.length < 2 || parts.every((part) => part.trim() === '')) return false;
-  return new RegExp(`^${parts.map(escaped).join('[\\s\\S]*')}$`, 'u').test(entry);
+  return new RegExp(`^${parts.map(escaped).join('[\\s\\S]*')}$`, 'u').test(wanted);
 }
 
 // Whether a check whose name contains `entry` may come from the job `job` ({ id, name, matrix }): GitHub names a job's check by

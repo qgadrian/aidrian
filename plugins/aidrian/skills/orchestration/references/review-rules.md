@@ -14,6 +14,37 @@ Before triage or any fix on a pull request's branch:
 3. Whoever makes a fix starts with `git pull --ff-only`. Until then the checkout can be behind,
    so triage and search read the fetched head `@{u}`, never the working tree: `git show @{u}:<path>`, `git grep <pattern> @{u}`.
 
+## A head's checks as evidence
+
+`aidrian pr checks <n>` gives one verdict for the head it names, and no verdict but exit 0 lets a step go on:
+
+| Exit | Verdict | What it says |
+| --- | --- | --- |
+| 0 | `ready` | No row is unfinished, failed, or skipped where no rule allows it, and on a draft every row an entry of config.json `github.requiredChecks` names ran and passed. |
+| 1 | `failing` | A check failed, or skipped where no rule allows it. |
+| 2 | `pending` | A check has not finished, or a required one has not reported yet. |
+| 4 | `unproven` | A draft no check that must pass has passed on, or one where a row such a check's entry names was held back while another row of it passed. Nothing failed, and nothing was proven either. |
+| 3 | error | No verdict at all: the head, the pull request, or the check rows could not be read. |
+
+Proof is the draft's rule. On a draft, exit 0 says every check that must pass ran and passed, so that head was proven.
+Off the draft it says every row the forge reported passed, which is not the same claim: a repository whose config.json
+names no `github.requiredChecks` can reach exit 0 on a label sweep alone, since there is no check it must weigh against.
+Naming those checks is what makes exit 0 off the draft mean proven too; until then, report the head as checked without
+calling it proven.
+
+The absence of a failure is never evidence. A workflow gated on the draft state reports no row for the jobs it holds
+back, so a draft's checks can be a label sweep and a change detector while no test, lint, type check, build, or E2E has
+run: that head is `unproven`, and a step that stops there says so in its report, by that word. No report, sign-off,
+body line, or reply calls an `unproven` head checked, green, or verified, and no merge runs on that verdict.
+
+`unproven` is the ready step's cue, since marking the draft ready is what makes the gated jobs run: where that step's own
+conditions hold it marks it ready, then judges the checks again on the pull request that is no longer a draft, and any
+merge waits for exit 0 there. A repository whose config.json names no `github.requiredChecks` declares no check that
+proves a head, and one whose proving checks are all gated on the draft state can hold no such check's `SUCCESS` on a
+draft whatever that list names: in both, every draft reads `unproven` for good. That is the correct reading of those
+setups, not a misconfiguration, so report it as the state it is and go on; the fix for the first is to name those checks
+in config.json (docs/config.md § Naming a check), and there is nothing to fix in the second.
+
 ## A ready pull request
 
 A pull request that `autopilot`, the `orchestrator`, or `pr-review-loop` marked ready in this run gets no more pushes:

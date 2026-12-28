@@ -118,6 +118,13 @@ test('a job counts as required when a required check\'s name may come from it, a
   // A name of expressions alone says no text the check can know, so it matches no entry rather than every one.
   for (const name of ['${{ matrix.name }}', '${{ matrix.a }} ${{ matrix.b }}']) assert.equal(requiredJob({ id: 'deploy', name }, ['build', 'test (gpu)']), false, name);
   assert.equal(requiredJob({ id: 'deploy', name: '${{ matrix.os }} build' }, ['build']), true, 'its text between expressions still counts');
+  // An entry that names a whole name (check-names.mjs) names the job of that name, and not the jobs whose names hold it
+  // in part: the runner check reads the entries the verdict reads, so an aggregate gate keeps its runner guard.
+  assert.equal(requiredJob({ id: 'e2e', name: '🎭 E2E' }, ['=🎭 E2E']), true, 'the gate itself');
+  assert.equal(requiredJob({ id: 'shard', name: '🎭 E2E Shard ${{ matrix.shard }}/6' }, ['=🎭 E2E']), false, 'a shard whose name holds it in part');
+  assert.equal(requiredJob({ id: 'report', name: '🎭 E2E Report' }, ['=🎭 E2E']), false, 'the report job beside it');
+  assert.equal(requiredJob({ id: 'check', name: 'Check (Node ${{ matrix.node }})' }, ['=Check (Node 22)']), true, 'a matrix name a value fills in');
+  assert.equal(requiredJob({ id: 'check', name: 'Check (Node ${{ matrix.node }})' }, ['=Check']), false, 'no value makes that whole name');
 });
 
 test('runnerRows reads GitHub\'s runner pages, and the adapter lists the repository\'s runners on the pinned host in one call', () => {

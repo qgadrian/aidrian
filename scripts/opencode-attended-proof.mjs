@@ -283,7 +283,7 @@ async function launch(dir, port, requests, mode) {
           .catch(error => { record(String(error)); ctx.ui.toast.show({ message: 'TrialComplete' }); }), 1000);
       } };
     `);
-    await runTerminal(dir, terminal, manual);
+    await runTerminal(dir, terminal, { manual });
     const rows = readFileSync(events, 'utf8').trim().split('\n').map(JSON.parse);
     if (manual) {
       const copy = join(dir, 'probe-state', `continued-${fixture.sha}.md`);
@@ -293,7 +293,9 @@ async function launch(dir, port, requests, mode) {
     return proofVersion(rows[0]);
 }
 
-export async function runTerminal(dir, program = driver('[(b"TrialComplete", b"")]'), manual = false) {
+// `seconds` is how long one step may wait for its marker. Twelve is enough for a trial that opens one session; a trial
+// whose setup builds a family of them before the first marker can be painted says so and waits longer.
+export async function runTerminal(dir, program = driver('[(b"TrialComplete", b"")]'), { manual = false, seconds = 12 } = {}) {
     const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, TERM: 'xterm-256color',
       XDG_CONFIG_HOME: join(dir, 'config'), XDG_STATE_HOME: join(dir, 'state'),
       XDG_DATA_HOME: join(dir, 'data'), XDG_CACHE_HOME: join(dir, 'cache'),
@@ -302,7 +304,7 @@ export async function runTerminal(dir, program = driver('[(b"TrialComplete", b""
     const policy = `(version 1)(allow default)(deny network-outbound)
       (allow network-outbound (remote tcp "localhost:*"))`;
     await promisify(execFile)('/usr/bin/sandbox-exec', ['-p', policy, 'python3', '-c', program,
-      '12', 'opencode', '--standalone'], { cwd: dir, env });
+      String(seconds), 'opencode', '--standalone'], { cwd: dir, env });
 }
 
 async function run(mode) {

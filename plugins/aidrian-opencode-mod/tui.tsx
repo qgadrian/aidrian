@@ -374,11 +374,42 @@ export default Plugin.define({
         )
       },
     })
+    // OpenCode gives a key to the focused renderable alone, and the panel's `scrollbox` never is one: `pane.focus.right`
+    // focuses the host's own session-panel box. A `focused` prop is not the answer, because on 2.6.7 it is not a
+    // declaration that a renderable may answer keys but an imperative run at mount: it calls `focus()` on a box that is
+    // focusable by default, and the host's `changeFocus` blurs whatever held focus. So the panel's keys are commands in
+    // the layer below instead, held to the panel being open by `enabled`, each calling the same `scrollBy` with the same
+    // amount and unit as the host's own scrollbar handler.
+    type Scroller = { scrollBy(amount: number, unit: "viewport" | "content"): void, scrollX: boolean }
+    let panelView: Scroller | undefined
+    const onPanel = () => context.ui.panel.current()?.name === panelName
+    // `across` is the host's own guard on the horizontal keys: its handler answers them only while the bar is
+    // horizontal and otherwise leaves the key to whatever is focused. This box scrolls vertically alone, so the pair is
+    // bound and inert, and a `scrollX` panel would answer them with no further change here.
+    const scrollCommand = (name: string, bind: string, title: string, amount: number,
+      unit: "viewport" | "content", across = false) => ({
+      id: `aidrian.cockpit.scroll.${name}`, bind, title, group: "Aidrian",
+      enabled: () => onPanel() && (!across || panelView?.scrollX === true),
+      run: () => { panelView?.scrollBy(amount, unit) },
+    })
+    // The eight keys the host's scrollbar binds, read from its own `handleKeyPress`, rather than the three its diff
+    // layer names: a plugin's command table inherits nothing the host binds to that scrollbar later, so it binds the
+    // whole set the host binds today.
+    const scrollCommands = [
+      scrollCommand("left", "left,h", "Scroll cockpit left", -0.2, "viewport", true),
+      scrollCommand("right", "right,l", "Scroll cockpit right", 0.2, "viewport", true),
+      scrollCommand("up", "up,k", "Scroll cockpit up", -0.2, "viewport"),
+      scrollCommand("down", "down,j", "Scroll cockpit down", 0.2, "viewport"),
+      scrollCommand("page-up", "pageup", "Scroll cockpit up a page", -0.5, "viewport"),
+      scrollCommand("page-down", "pagedown", "Scroll cockpit down a page", 0.5, "viewport"),
+      scrollCommand("start", "home", "Scroll cockpit to the top", -1, "content"),
+      scrollCommand("end", "end", "Scroll cockpit to the bottom", 1, "content"),
+    ]
     context.ui.slot({
       append: "session.panel",
       render: panel => (
         <Show when={panel.name === panelName}>
-          <scrollbox>
+          <scrollbox ref={(element: Scroller) => { panelView = element }}>
             <Show when={prefs().contextDetail}>
               <box marginBottom={1}><ContextMeter id={panel.sessionID} detail /></box>
             </Show>
@@ -408,6 +439,7 @@ export default Plugin.define({
             { id: "aidrian.refresh", palette: true, title: "Aidrian: Refresh cockpit", run: () => { refresh(n => n + 1) } },
             handoffEstimate(context),
             ...manual,
+            ...scrollCommands,
           ],
         }))
         return null

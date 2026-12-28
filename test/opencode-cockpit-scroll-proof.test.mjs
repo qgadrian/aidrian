@@ -7,81 +7,104 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { driver } from '../scripts/opencode-attended-proof.mjs';
-import { children, columns, expected, failedStep, first, heading, keys, keyStep, last, mark, opened, palette, prepare,
-  program, rows, scrollSteps, segments, setupFailure, title, verifyScroll,
-  waitCodes } from '../scripts/opencode-cockpit-scroll-proof.mjs';
+import { children, columns, echo, expected, failedStep, first, heading, keys, keyStep, last, mark, opened, palette,
+  prepare, program, rows, scrollSteps, segments, setupFailure, title, verifyScroll, waitCodes,
+  waitSeconds } from '../scripts/opencode-cockpit-scroll-proof.mjs';
 import { framesShow, readFrames } from '../scripts/terminal-screen.mjs';
 
 // One frame of the open panel, as a renderer paints it: the session title on the first row, the section heading, and
 // ten agent rows in the panel's own column, which is about as many as a 42-row window holds now that a row takes the
 // glyph and title on its own line, the state word on the next and the context line after it. `from` is the first row
-// the window shows, so a scrolled view is the same frame painted from a later row.
+// the window shows, so a scrolled view is the same frame painted from a later row. `prompt`, when given, is the word
+// the prompt holds at the foot of the window.
 const perFrame = 10;
-const panel = from => `\x1b[?2026h\x1b[2J\x1b[1;4HScrollTrial\x1b[2;71H${heading}${
+const panel = (from, prompt = '') => `\x1b[?2026h\x1b[2J\x1b[1;4HScrollTrial${
+  from === 1 ? `\x1b[2;71H${heading}` : ''}${
   Array.from({ length: perFrame }, (unused, index) => from + index).filter(index => index <= children)
     .map((index, line) => `\x1b[${4 + line * 4};71H○ ${title(index)}` +
       `\x1b[${5 + line * 4};71Hidle\x1b[${6 + line * 4};71HContext unknown`)
-    .join('')}\x1b[?2026l`;
+    .join('')}${prompt ? `\x1b[40;3H${prompt}` : ''}\x1b[?2026l`;
 
 // The command palette over the open panel. It repaints the rows it covers, which is what a key the host answers looks
 // like beside one it does not.
 const overlay = () => `\x1b[?2026h\x1b[13;45H${palette}\x1b[15;45HSwitch session\x1b[16;45HNew session\x1b[?2026l`;
 
-// A recording of the run. `scrolls` says whether the pagedown moved the view, which no release has yet painted, and
-// `quiet` what a scroll key wrote: with both left alone, this is the recording OpenCode 2.6.7 gave, in which every
-// scroll key writes nothing at all between palette steps that paint, and the last palette's dismissal reads the panel
-// still open behind it.
-const recording = ({ scrolls = false, quiet = '' } = {}) => panel(1) + panel(1)
+// A recording of the run, as a release whose panel answers its own keys paints it: the typed word and the `h` the panel
+// declines reach nothing, `j` carries the view off its first row, pagedown carries it further, end brings the last row
+// on screen, and dismissing the last palette reads the panel still there. `scrolls` turns the three scroll keys back
+// into the silent ones OpenCode 2.6.7 painted before the panel bound them, which is the failure this reading is here to
+// catch; `caught` makes `j` reach the prompt instead of the panel, which is the regression the keys could cause.
+const scrolled = { jkey: perFrame, pagedown: 2 * perFrame, end: children - perFrame + 1 };
+const recording = ({ scrolls = true, caught = false } = {}) => panel(1) + panel(1)
   + mark('palette') + overlay()
   + mark('dismiss') + panel(1)
-  + mark('focus') + quiet
-  + mark('pagedown') + (scrolls ? panel(children - perFrame + 1) : '')
-  + mark('jkey')
-  + mark('end')
+  + mark('letter')
+  + mark('hkey')
+  + mark('jkey') + (caught ? panel(1, echo) : scrolls ? panel(scrolled.jkey) : '')
+  + mark('pagedown') + (scrolls ? panel(scrolled.pagedown) : '')
+  + mark('end') + (scrolls ? panel(scrolled.end) : '')
   + mark('again') + overlay()
-  + mark('closing') + panel(1);
+  + mark('closing') + panel(scrolled.end);
 
 test('a recording is cut into one segment per step, each carrying the step it was painted for', () => {
   const cut = segments(recording());
   assert.deepEqual(cut.map(segment => segment.step), expected.map(segment => segment.step));
   assert.ok(cut[0].bytes.includes(first));
   assert.ok(cut[1].bytes.includes(palette));
-  assert.ok(cut.at(-1).bytes.includes(first));
-  // The four scroll keys wrote nothing at all, which is the recording this reading was taken for.
-  assert.deepEqual(cut.slice(3, 7).map(segment => [segment.step, segment.bytes]),
-    [['focus', ''], ['pagedown', ''], ['jkey', ''], ['end', '']]);
+  assert.ok(cut.at(-1).bytes.includes(last));
+  // The two keys read for silence wrote nothing at all, which is the recording this reading was taken against.
+  assert.deepEqual(cut.slice(3, 5).map(segment => [segment.step, segment.bytes]), [['letter', ''], ['hkey', '']]);
   // No mark at all is the one segment the panel opened in, not an error: a run that pressed nothing is still a
   // recording of the panel.
   assert.deepEqual(segments(panel(1)), [{ step: 'open', bytes: panel(1) }]);
   assert.deepEqual(segments(''), [{ step: 'open', bytes: '' }]);
 });
 
-test('the panel opens longer than the window and no key scrolls it, and it is read again after the keys', () => {
+test('the panel opens longer than the window, and its own keys carry it to its last rows', () => {
   const read = verifyScroll(recording());
-  assert.deepEqual(read.map(({ step, frames }) => [step, frames > 0]), [['open', true], ['palette', true],
-    ['dismiss', true], ['focus', false], ['pagedown', false], ['jkey', false], ['end', false], ['again', true],
-    ['closing', true]]);
+  assert.deepEqual(read.map(({ step, frames }) => [step, frames > 0]),
+    expected.map(({ step, paints }) => [step, paints]));
   // The heading counts more rows than any frame of the open panel shows, which is what says the panel is longer than
-  // the window: a key that scrolled it would have had somewhere to scroll to.
+  // the window: a key that scrolled it had somewhere to scroll to.
   assert.deepEqual(read[0].read, { [first]: true, [heading]: true, [last]: false });
   assert.deepEqual(read[1].read, { [palette]: true });
-  assert.deepEqual(read[7].read, { [palette]: true });
-  // The palette is a global binding, so the two steps that open it say the keys reached the program and nothing about
-  // the panel. These two read the panel itself, before the scroll keys and after them: open, on its first rows, with
-  // the last row still off screen.
+  assert.deepEqual(read[8].read, { [palette]: true });
+  // The panel itself, before the keys and after them: on its first rows behind the palette, then on its last rows,
+  // where the keys left it rather than back where it opened.
   assert.deepEqual(read[2].read, { [first]: true, [last]: false });
-  assert.deepEqual(read[8].read, { [first]: true, [last]: false });
+  assert.deepEqual(read[9].read, { [first]: false, [last]: true, [echo]: false });
+  // Nothing the run pressed put the typed word on screen, and the three scroll steps left the first row behind.
+  for (const index of [5, 6]) assert.deepEqual(read[index].read, { [first]: false, [echo]: false });
+  assert.deepEqual(read[7].read, { [last]: true, [first]: false, [echo]: false });
 });
 
-// A frame is not a byte. The reader starts a frame only for a painted or erased cell, so a synchronized block of
-// cursor moves and colour changes alone reads as no frame although the program answered the key. A step read for
-// answering nothing is therefore read for both.
-test('a scroll key that wrote bytes which paint no frame still fails the reading', () => {
+// The failure this reading exists to catch, which is the state the surface was in before these keys: a key that writes
+// nothing at all. Both halves are read, because a frame is not a byte: a synchronized block of cursor moves and colour
+// changes alone reads as no frame although the program answered the key.
+test('a release whose scroll keys paint nothing fails the reading instead of passing as a scroll', () => {
+  assert.throws(() => verifyScroll(recording({ scrolls: false })),
+    /j paints and leaves the first row off the cells it painted: the jkey segment painted no frame/u);
   const parked = '\x1b[?2026h\x1b[5;5H\x1b[0m\x1b[12;80H\x1b[38;5;8m\x1b[?2026l';
   assert.deepEqual(readFrames(parked, { rows, columns }), [],
     'the fixture must paint no frame, or it tests the frame assertion instead of the byte one');
-  assert.throws(() => verifyScroll(recording({ quiet: parked })),
-    /nothing is painted for `pane\.focus\.right`: the focus segment wrote \d+ bytes that painted no frame/u);
+  assert.throws(() => verifyScroll(recording().replace(mark('hkey'), `${mark('hkey')}${parked}`)),
+    /the key the panel declines paints nothing: the hkey segment wrote \d+ bytes that painted no frame/u);
+});
+
+// The regression the keys themselves could cause: a panel key that reaches the prompt is a letter a person cannot type
+// while the panel is open. On 2.6.7 the prompt answers no key at all with a session panel open, so the reading is the
+// other way round — the typed word reaches nothing — and a release that gave `j` to the prompt would hold it instead.
+test('a key that reaches the prompt instead of scrolling the panel fails the reading', () => {
+  // A `j` the prompt took is a `j` the panel did not use, so it leaves the view where it was and the scroll claim
+  // catches it.
+  assert.throws(() => verifyScroll(recording({ caught: true })),
+    new RegExp(`j paints[^:]*: a frame of the jkey segment held \`${first}\``, 'u'));
+  // The word is read for its own sake beside that, so a frame that both scrolled and typed fails on the word alone.
+  const both = recording().replace(panel(scrolled.jkey), panel(scrolled.jkey, echo));
+  assert.throws(() => verifyScroll(both), new RegExp(`a frame of the jkey segment held \`${echo}\``, 'u'));
+  // And a release that gave the prompt its keys at all fails at the word's own step, before any of them.
+  assert.throws(() => verifyScroll(recording().replace(mark('letter'), `${mark('letter')}${panel(1, echo)}`)),
+    /a word typed with the panel open reaches nothing[^:]*: the letter segment painted 1 frame/u);
 });
 
 // The whole risk of this reading, and the reason the recording is cut. An uncut recording is read as one list of
@@ -90,8 +113,7 @@ test('a scroll key that wrote bytes which paint no frame still fails the reading
 // because the frames painted before the scroll are in the same list. Only the per-step read, which starts each step's
 // list at that step's own key, can say which step painted what.
 test('an uncut recording answers for a key from the frames painted before it', () => {
-  const scrolled = recording({ scrolls: true });
-  const whole = readFrames(segments(scrolled).map(segment => segment.bytes).join(''), { rows, columns });
+  const whole = readFrames(segments(recording()).map(segment => segment.bytes).join(''), { rows, columns });
   assert.ok(framesShow(whole, first) && framesShow(whole, last),
     'the fixture must reproduce the false pass it exists to refuse; the uncut recording has stopped reporting both rows');
   // It is the list that answers wrongly, not any one screen in it: the frame the scroll painted does not hold the
@@ -100,49 +122,56 @@ test('an uncut recording answers for a key from the frames painted before it', (
   assert.ok(scroll > 0, 'the fixture must paint the scrolled view in a frame of its own');
   assert.ok(!framesShow([whole[scroll]], first), 'the frame the scroll painted must not hold the departed row');
   assert.ok(framesShow(whole.slice(0, scroll), first), 'a frame painted before the key must hold the departed row');
-  const perStep = readFrames(segments(scrolled)[4].bytes, { rows, columns });
+  const perStep = readFrames(segments(recording())[7].bytes, { rows, columns });
   assert.ok(framesShow(perStep, last), 'the scrolled segment must hold the row the scroll brought on screen');
   assert.ok(!framesShow(perStep, first), 'the scrolled segment must not hold the row the scroll took off screen');
 });
 
-test('a release whose keys do paint fails the reading instead of passing as this one', () => {
-  assert.throws(() => verifyScroll(recording({ scrolls: true })),
-    /nothing is painted for pagedown: the pagedown segment painted 1 frame/u);
+test('a reading fails when the control stops answering, a step is missing, or a segment is the wrong step', () => {
   // The palette steps are the control, so a run whose keys stopped reaching the program fails too.
   const deaf = recording().replace(`${mark('again')}${overlay()}`, mark('again'));
   assert.throws(() => verifyScroll(deaf),
     /the palette answers a key after the scroll keys: the again segment painted no frame/u);
-});
-
-test('a reading fails when a step is missing, or a segment is not the step it was painted for', () => {
   const short = recording().replace(mark('end'), '');
-  assert.throws(() => verifyScroll(short), /holds 8 step segments, not the 9 the run keys through/u);
+  assert.throws(() => verifyScroll(short), /holds 9 step segments, not the 10 the run keys through/u);
   const wrong = recording().replace(mark('jkey'), mark('kkey'));
   assert.throws(() => verifyScroll(wrong), /segment 5 was painted for kkey, not jkey/u);
 });
 
 test('the steps open the panel, then press one key each, and a timeout names the stage', () => {
   assert.deepEqual(scrollSteps().map(([label]) => label), ['the session', 'the open panel', 'the palette key',
-    'the dismiss key', 'the focus key', 'the pagedown key', 'the jkey key', 'the end key', 'the again key',
-    'the closing key']);
-  assert.deepEqual(waitCodes(), [80, 81, 82, 83, 84, 85, 86, 87, 88, 89]);
+    'the dismiss key', 'the letter key', 'the hkey key', 'the jkey key', 'the pagedown key', 'the end key',
+    'the again key', 'the closing key']);
+  assert.deepEqual(waitCodes(), [80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90]);
   assert.equal(failedStep(81), 'the open panel');
-  assert.equal(failedStep(89), 'the closing key');
-  assert.equal(failedStep(90), null);
+  assert.equal(failedStep(90), 'the closing key');
+  assert.equal(failedStep(91), null);
+  // No step transfers focus: the panel answers these keys as commands of the plugin's own layer, so a run that moved
+  // focus first would read them in a state no reader is in and would say nothing about the prompt underneath.
+  assert.ok(!Object.keys(keys).includes('focus'));
+  assert.ok(!scrollSteps().some(([, source]) => source.includes('x18')));
   // The panel is waited on by a row title, never by the heading: the count rises as each child arrives and the
   // renderer repaints the digits alone, so the heading the cells hold is never in the stream in one piece.
   assert.equal(opened, first);
   assert.ok(scrollSteps().some(([, source]) => source.includes(first)));
   assert.ok(!scrollSteps().some(([, source]) => source.includes('Agents')));
   // The key is a callable step and a mark in the same recording: no new driver, and nothing for the reader to learn.
-  const step = keyStep('focus', { before: 0.1, after: 0.2, between: 0.05 });
-  assert.match(step, /^\(b"", lambda: \(settle\(0\.1\), record\.write\(b"\\x00SCROLL:focus\\x00"\), /u);
-  assert.match(step, /os\.write\(fd, b"\\x18"\), time\.sleep\(0\.05\), os\.write\(fd, b"\\x1b\[C"\), settle\(0\.2\)\)\)$/u);
+  const step = keyStep('jkey', { before: 0.1, after: 0.2, between: 0.05 });
+  assert.match(step, /^\(b"", lambda: \(settle\(0\.1\), record\.write\(b"\\x00SCROLL:jkey\\x00"\), /u);
+  assert.match(step, /os\.write\(fd, b"j"\), settle\(0\.2\)\)\)$/u);
+  // The typed word arrives as its own presses, so a parser never reads it as one paste.
+  const word = keyStep('letter', { before: 0.1, after: 0.2, between: 0.05 });
+  assert.equal(word.match(/os\.write\(fd, b"[A-Za-z]"\)/gu).length, echo.length);
   assert.ok(program('/private/dump').includes('dump = "/private/dump"'));
+  // The panel's first row cannot be painted until the family behind it exists, so the two steps that wait on a marker
+  // wait longer here than a trial that opens one session does.
+  assert.ok(waitSeconds > 12, 'the family this trial builds needs more than the default step budget');
 });
 
-// The reader is unchanged by this reading, and must stay so: a scroll region, scrolling and character width are still
-// refused or unmodelled. The recorded paint needed none of them, and nothing here is a reason to change that.
+// The reader is unchanged by this reading: a scroll region, scrolling and character width are still refused or
+// unmodelled. A panel that scrolls is the first paint of this surface that could have used one, and the recorded paint
+// uses none — OpenCode repaints the viewport's cells rather than asking the terminal to move them — so a run that
+// recorded one would fail the read by name, which is a finding of the run rather than a silent pass.
 test('the sequences the reader refuses are still refused, and this recording holds none of them', () => {
   for (const sequence of ['\x1b[1;20r', '\x1b[2S', '\x1b[2T', '\x1b[2L', '\x1b[2M']) {
     assert.throws(() => readFrames(`\x1b[?2026h${sequence}\x1b[?2026l`), /Unmodelled/u);
@@ -185,7 +214,7 @@ test('the key step sends its own keys to the program it drives, after its own ma
     + 'while True:\n    data = os.read(0, 64)\n    if not data: break\n'
     + '    sys.stdout.write("KEY " + data.hex() + "\\r\\n")\n    sys.stdout.flush()\n';
   const settle = { before: 0.2, after: 0.6, between: 0.05 };
-  const pressed = ['focus', 'pagedown', 'jkey'];
+  const pressed = ['letter', 'jkey', 'pagedown'];
   const steps = [`(b"READY", b"")`, ...pressed.map(step => keyStep(step, settle))];
   // process-proof: typing into a program and reading what it saw needs a real terminal session.
   const result = spawnSync('python3', ['-c', driver(`[${steps.join(',')}]`, [], { dump }), '20', 'python3', '-c', stub],
@@ -200,7 +229,9 @@ test('the key step sends its own keys to the program it drives, after its own ma
         `the ${segment.step} segment never saw ${hex}: ${JSON.stringify(segment.bytes)}`);
     }
   }
-  // Each key belongs to its own segment, so the mark is at the boundary and not beside it.
+  // Each key belongs to its own segment, so the mark is at the boundary and not beside it: the segment after the word
+  // saw one key and it was that step's own, not a letter of the word before it.
   assert.ok(!cut[0].bytes.includes('KEY '), result.stderr);
-  assert.ok(!cut[2].bytes.includes(Buffer.from(keys.focus[0], 'utf8').toString('hex')), result.stderr);
+  assert.deepEqual([...cut[2].bytes.matchAll(/KEY ([0-9a-f]+)/gu)].map(([, hex]) => hex),
+    [Buffer.from(keys.jkey[0], 'utf8').toString('hex')], result.stderr);
 });

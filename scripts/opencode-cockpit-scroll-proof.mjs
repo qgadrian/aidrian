@@ -12,11 +12,15 @@
 // brought it there; the grid is fixed-size by contract besides. Each step is read on its own fresh grid, so what is
 // read in a step's segment was painted after that step's own key, and what is absent from it was not.
 //
-// Two of the steps press a key the host does answer, `ctrl+p` for the command palette, before and after the scroll
-// keys. Without them a step that paints nothing says only that nothing was painted; with them it says the run's keys
-// were reaching a live program on either side of it. That palette is a global binding, though, so it says nothing about
-// the panel: the closing step dismisses the last palette and reads the panel underneath it, still open and still on its
-// first rows, which is what makes the reading of the keys between them a reading of the panel.
+// Two of the steps press a key the host answers whatever the panel is doing, `ctrl+p` for the command palette, before
+// and after the scroll keys, so a step that reads wrongly is a step of a run whose keys were reaching a live program on
+// either side of it. That palette is a global binding, so it says nothing about the panel itself: the closing step
+// dismisses the last palette and reads the panel underneath it, where the keys left it.
+//
+// The run also types a word with the panel open, and presses one key the panel binds beside one it cannot use, so that
+// what the panel's keys moved is read against what they left alone. On 2.6.7 the word and the declined key each write
+// no byte at all, because the host gives the prompt no key while a session panel is open; the same run against the
+// plugin without these commands records the same silence, which is what says this change did not cause it.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -59,17 +63,28 @@ export const palette = 'Search commands';
 export const mark = step => `\0SCROLL:${step}\0`;
 const MARK = /\0SCROLL:([a-z]+)\0/u;
 
-// The keys each step sends, in the order the run presses them, each step's keys written one at a time so a leader
-// sequence arrives as two presses rather than one burst. `focus` is the host's own `pane.focus.right`, the leader
-// `ctrl+x` then `right`, because OpenCode gives key events to the focused renderable alone and the panel is not the
-// focused renderable when it opens. `pagedown`, `jkey` and `end` are what a focused `scrollbox` binds to half a
-// viewport down, one fifth of a viewport down, and the end of its content.
+// What the `letter` step types. A single character cannot be read from a grid of cells, so the step types a word, and
+// every step after it is read for that word's absence: nothing the run presses may put it on screen.
+export const echo = 'PromptKeys';
+
+// The keys each step sends, in the order the run presses them, each step's keys written one at a time so a word arrives
+// as its own presses rather than one burst a parser could read as a paste.
+//
+// No step transfers focus. `pane.focus.right` is deliberately not pressed: the panel answers these keys as commands of
+// the plugin's own layer rather than as the focused renderable, so a run that moved focus first would read them in a
+// state no reader is in, and would say nothing about what the panel's own keys do.
+//
+// `letter` and `hkey` are read for silence and `jkey` for a paint, which is what says this change moved the keys it
+// bound and no others: `h` is a key the panel's own command declines, as the host's scrollbar handler declines it on a
+// box that scrolls vertically alone, and the word is ten keys the panel binds nothing to at all. `pagedown` and `end`
+// are half a viewport down and the end of the content, the amounts the host's own handler scrolls them by.
 export const keys = {
   palette: ['\x10'],
   dismiss: ['\x1b'],
-  focus: ['\x18', '\x1b[C'],
-  pagedown: ['\x1b[6~'],
+  letter: [...echo],
+  hkey: ['h'],
   jkey: ['j'],
+  pagedown: ['\x1b[6~'],
   end: ['\x1b[F'],
   again: ['\x10'],
   closing: ['\x1b'],
@@ -87,20 +102,29 @@ export function segments(bytes) {
   return cut;
 }
 
-// What each segment of the run must read as, which is what OpenCode 2.6.7 painted. `paints` is whether the step put
-// anything on screen at all, `holds` is read as a presence and `omits` as an absence, both on a grid that holds only
-// the cells painted after this step's own key.
+// What each segment of the run must read as. `paints` is whether the step put anything on screen at all, `holds` is
+// read as a presence and `omits` as an absence, both on a grid that holds only the cells painted after this step's own
+// key.
 //
-// The scroll keys paint nothing: no frame, and no byte either, which is asserted separately because a frame is not a
-// byte. Nothing but a painted or erased cell starts a frame, so a synchronized block of cursor moves or colour changes
-// alone would read as no frame while the program was plainly answering the key. Both are therefore required of a step
-// that is read for answering nothing.
+// The two palette steps are the control: `command.palette.show` is a global binding that fires whatever the panel is
+// doing, so they say a key reached the program and nothing about the panel. The steps between them read the panel
+// itself, and the closing step reads it once more after the keys, where it must be where the keys left it rather than
+// back on its first rows.
 //
-// The panel is longer than the window, as its own heading counts more rows than any frame of the run ever shows. That
-// has to be read again *after* the scroll keys, which is what the closing step is for: the palette steps show a key
-// reaching the program, but `command.palette.show` is a global binding that fires whatever the panel is doing, so they
-// say nothing about the panel. The step that dismisses the last palette repaints the panel underneath it, and reads it
-// still open, still on its first rows, with the last row still off screen.
+// A step read for painting nothing is also read for writing nothing, because a frame is not a byte: the reader starts
+// a frame only for a painted or erased cell, so a synchronized block of cursor moves or colour changes alone would read
+// as no frame while the program was plainly answering the key.
+//
+// Two steps are read for silence, and both are silent on this release with the panel's keys bound and without them.
+// OpenCode gives the prompt no key at all while a session panel is open, so the typed word reaches nothing; and the
+// panel's own horizontal command is disabled on a box that scrolls vertically alone, as the host's scrollbar handler
+// is for the same key. Together with the three that scroll, they say this change moved the keys it bound and no
+// others. Reading the prompt answering a key with the panel open is therefore not available on 2.6.7 by any route,
+// which is a limit of the host rather than of the panel.
+//
+// `jkey` makes the weakest of the three scroll claims, and deliberately so: one fifth of a viewport shifts each row
+// title by two rows, and the renderer repaints only the digits that differ, so the grid holds no row title whole. What
+// says the content moved is `pagedown` and `end`, whose frames carry their rows in full.
 export const expected = [
   { step: 'open', paints: true, holds: [first, heading], omits: [last],
     label: 'the panel opens on its first rows, with more rows than the window holds' },
@@ -108,14 +132,20 @@ export const expected = [
     label: 'the palette answers a key before the scroll keys' },
   { step: 'dismiss', paints: true, holds: [first], omits: [last],
     label: 'the panel is behind the palette, on its first rows' },
-  { step: 'focus', paints: false, holds: [], omits: [], label: 'nothing is painted for `pane.focus.right`' },
-  { step: 'pagedown', paints: false, holds: [], omits: [], label: 'nothing is painted for pagedown' },
-  { step: 'jkey', paints: false, holds: [], omits: [], label: 'nothing is painted for j' },
-  { step: 'end', paints: false, holds: [], omits: [], label: 'nothing is painted for end' },
+  { step: 'letter', paints: false, holds: [], omits: [],
+    label: 'a word typed with the panel open reaches nothing, as it did before these keys' },
+  { step: 'hkey', paints: false, holds: [], omits: [],
+    label: 'the key the panel declines paints nothing' },
+  { step: 'jkey', paints: true, holds: [], omits: [first, echo],
+    label: 'j paints and leaves the first row off the cells it painted' },
+  { step: 'pagedown', paints: true, holds: [], omits: [first, echo],
+    label: 'pagedown carries the panel past its first rows' },
+  { step: 'end', paints: true, holds: [last], omits: [first, echo],
+    label: 'end brings the last row on screen and takes the first one off' },
   { step: 'again', paints: true, holds: [palette], omits: [],
     label: 'the palette answers a key after the scroll keys' },
-  { step: 'closing', paints: true, holds: [first], omits: [last],
-    label: 'the panel is still open on its first rows after the scroll keys' },
+  { step: 'closing', paints: true, holds: [last], omits: [first, echo],
+    label: 'the panel is still open where the keys left it, on its last rows' },
 ];
 
 // Reads each segment on its own grid. A row read in a segment was painted after that segment's key, and a row absent
@@ -159,9 +189,8 @@ export const keyStep = (step, { before = 1.5, after = 3.0, between = 0.15 } = {}
   `, settle(${after})))`;
 
 // How the run reaches each reading: the session, the panel's first whole paint, then one key per step. Only the
-// opening steps wait on a label; the key steps wait on nothing and settle instead, because a step that is read for
-// painting nothing has nothing to wait for, and a scroll repaints rows whose text is already in accumulated output,
-// which no marker in that output could pace either.
+// opening steps wait on a label; the key steps wait on nothing and settle instead, because a scroll repaints rows whose
+// text is already in the accumulated output, so no marker in that output could pace one.
 export function scrollSteps(settle) {
   return [
     ['the session', '(b"ScrollTrial", b"")'],
@@ -237,10 +266,16 @@ export const setupFailure = dir => {
   return existsSync(file) ? readFileSync(file, 'utf8') : null;
 };
 
+// The panel cannot paint its first row until the family behind it exists, and this trial creates two dozen sessions
+// before that: on a cold disposable home, where the release boots its database and its watchers first, the step that
+// waits for that row has been read taking over a minute. Only the two opening steps wait on a marker at all, so this is
+// the budget of those two and the ceiling on a run that never reaches them, not time any passing run spends.
+export const waitSeconds = 120;
+
 async function launch(dir, port, requests) {
   prepare(dir, port);
   const dump = join(dir, 'screen');
-  await runTerminal(dir, program(dump)).catch(cause => {
+  await runTerminal(dir, program(dump), { seconds: waitSeconds }).catch(cause => {
     const setup = setupFailure(dir);
     if (setup) throw new ScrollFailure(`the setup stopped at ${setup}`, { cause });
     const failed = failedStep(cause?.code);
@@ -274,11 +309,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const where = read.map(({ step, frames }) =>
       `${step}: ${frames} ${frames === 1 ? 'frame' : 'frames'}`).join('; ');
     console.log(`OpenCode ${version}: the cockpit panel opens on \`${first}\` with \`${heading}\` rows behind it, and ` +
-      `no key scrolls it. \`pane.focus.right\`, pagedown, j and end wrote no byte at all and painted no frame, and ` +
-      `\`${last}\` never reached a cell. ctrl+p painted \`${palette}\` before and after them, so the keys were ` +
-      `reaching the program, and dismissing that last palette read the panel still open on \`${first}\` with ` +
-      `\`${last}\` still off screen (${where}). Every byte of the paint was read: no sequence of it is one the ` +
-      'reader refuses.');
+      `its own keys scroll it with no focus transfer at all. j painted and left \`${first}\` behind, pagedown carried ` +
+      `it further, and end brought \`${last}\` into the cells. Nothing else moved: \`${echo}\`, ten keys the panel ` +
+      'binds nothing to, and `h`, which the panel\'s own command declines on a box that scrolls vertically alone, ' +
+      `each wrote no byte at all, so the word never reached a cell. ctrl+p painted \`${palette}\` before and after ` +
+      `the keys, and dismissing that last palette read the panel still open where they left it, on \`${last}\` ` +
+      `(${where}). Every byte of the paint was read: no sequence of it is one the reader refuses.`);
   } catch (error) {
     console.error(error instanceof ShutdownUnconfirmed ? 'Shutdown unconfirmed; retained disposable home.'
       : error instanceof ScrollFailure ? `OpenCode cockpit scroll proof failed: ${error.message}.`

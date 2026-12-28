@@ -142,12 +142,22 @@ const openCode = () => section('### OpenCode', readme);
 // A fenced block of any language, for a snippet a reader pastes rather than runs.
 const fenced = (body) => [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/gu)].map(([, block]) => block);
 
+// The one block that installs the roles: the block holding the preview, which a reader runs whatever they do about
+// the optional coordinated launch. Every step the install itself needs is read from this block and not from the
+// section around it, where a step placed under an optional heading reads as present while a reader never reaches it.
+function installBlock() {
+  const blocks = fenced(openCode())
+    .filter((text) => /opencode-agent-setup\.mjs install /u.test(text));
+  assert.equal(blocks.length, 1,
+    `the section has ${blocks.length} blocks previewing the agent install, so which one installs the roles is unclear`);
+  return blocks[0].split('\n').map((line) => line.trim()).filter(Boolean);
+}
+
 test('the README OpenCode section installs the agents, not the plugin alone', () => {
-  const lines = commands(openCode());
+  const lines = installBlock();
   const preview = lines.findIndex((line) => /opencode-agent-setup\.mjs install /u.test(line));
   const apply = lines.findIndex((line) => /opencode-agent-setup\.mjs --apply install /u.test(line));
-  assert.ok(preview !== -1, 'the README never installs the agents, so a reader gets the plugin and no agents');
-  assert.ok(apply !== -1, 'the README previews the agent install and never applies it');
+  assert.ok(apply !== -1, 'the block that previews the agent install never applies it');
   assert.ok(preview < apply, 'the README applies the agent install before previewing it');
 });
 
@@ -159,15 +169,10 @@ test('the README agent install says where the checkout it runs from comes from',
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,
     'the agent install runs a path out of a checkout the README never tells the reader to make');
-  // The restart the roles need, in the block that installs them: a reader who installs roles and stops there must
-  // still have been told to restart, so neither the later restart for the orchestration option nor one in the prose
-  // introducing it can stand in for this one.
-  const section = openCode();
-  const beforeOption = section.slice(0, section.indexOf('"orchestration": true'));
-  const block = fenced(beforeOption).find((text) => /opencode-agent-setup\.mjs --apply /u.test(text));
-  assert.ok(block, 'no block before the optional orchestration step applies the install, so a reader who stops '
-    + 'before that step only previews it');
-  const inBlock = block.split('\n').map((line) => line.trim()).filter(Boolean);
+  // The restart the roles need, read from the install block itself: a reader who installs roles and stops there must
+  // still have been told to restart, so neither the later restart for the orchestration option nor one under its
+  // heading can stand in for this one, wherever the option's own literal happens to sit.
+  const inBlock = installBlock();
   const apply = inBlock.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
   assert.ok(inBlock.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
     'the block that installs the roles never restarts the service, so a reader who stops there never does');

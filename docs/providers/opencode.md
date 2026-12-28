@@ -1764,6 +1764,10 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
 }
 ```
 
+`claudeLimits` above is the one setting here that spends: it has the cockpit ask Claude for a reading when
+the row has aged out, at most one short reply per poll. Leave it out to keep every reading mirrored from
+another client.
+
 Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
@@ -1804,8 +1808,12 @@ Subscription meters are independent of the Context meter:
   only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
   the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
   the row shows what is on disk now and the next poll shows what arrived. One terminal takes one reading at
-  a time, however many cockpits are open in it, and a reply that published nothing buys half an hour's quiet
-  rather than another reply on the next poll. The row appears for this on its own,
+  a time, however many cockpits are open in it. A reply that published nothing buys half an hour's quiet
+  rather than another reply on the next poll, and so does a run that left no answer to read, since a run
+  killed after its reply and before its answer spent one all the same; a command that never started, or that
+  reports spending nothing, buys no quiet, so repairing what stopped it and asking again works at once.
+  The row is pinned by this setting on its own, with no `alwaysShowProviders` entry, and reads
+  `No account limit reading` until the first one lands. The row appears for this on its own,
   without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
   while its sidebar is mounted in the launch directory, so readings are taken while someone is looking at
   them and not otherwise.

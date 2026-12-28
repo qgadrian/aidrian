@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, claudeAttempt, claudeEnabled, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, QUIET_AFTER_NOTHING_MS, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -286,6 +286,14 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
 
   assert.equal((await run())[0].name, 'Anthropic · Claude', 'the row is there without shareLimits and without the id in the list');
   assert.deepEqual(taken, [], 'a fresh reading buys nothing');
+  // With nothing in the exchange yet the row is still pinned, and says it holds no reading rather than vanishing.
+  reading = [];
+  const pinned = providerUsage([], options);
+  assert.deepEqual(pinned.map(row => row.id), ['anthropic']);
+  const empty = providerGroups({ usage: pinned, groups: await run(), providers: [], options, showEmpty: false, loaded: true, now: Date.now() });
+  assert.deepEqual(empty.map(group => [group.name, group.unavailable]), [['anthropic', true]]);
+  reading = live;
+  taken.length = 0;
 
   reading = [{ ...live[0], at: at - 600000 }];
   await run();
@@ -322,15 +330,21 @@ test('claudeLimits asks once at a time, and waits after a reply that published n
   await poll();
   assert.equal(taken.length, 1, 'the second poll joins the attempt in flight rather than making another');
 
+  const before = Date.now();
   settle.reject(Object.assign(new Error('unwritten'), { spent: true }));
   await claudeAttempt.taking;
-  assert.ok(claudeAttempt.nextAt > Date.now(), 'a reply that published nothing buys quiet');
+  assert.ok(claudeAttempt.nextAt >= before + QUIET_AFTER_NOTHING_MS, 'a reply that published nothing buys the documented half hour');
+  assert.ok(claudeAttempt.nextAt <= Date.now() + QUIET_AFTER_NOTHING_MS);
   await poll();
   assert.equal(taken.length, 1, 'and the next poll spends nothing');
 
-  claudeAttempt.nextAt = 0;
+  // The boundary itself: the moment the wait names is the moment another may be made, and not before.
+  claudeAttempt.nextAt = Date.now() + 60000;
   await poll();
-  assert.equal(taken.length, 2, 'once the wait is over it asks again');
+  assert.equal(taken.length, 1, 'inside the wait, nothing is asked');
+  claudeAttempt.nextAt = Date.now();
+  await poll();
+  assert.equal(taken.length, 2, 'at the moment the wait names it asks again');
   settle.resolve();
   await claudeAttempt.taking;
   assert.equal(claudeAttempt.nextAt, 0, 'a reading taken clears the wait');
@@ -359,8 +373,14 @@ test('refreshClaude reads the command`s own answer for whether a reply was spent
     'a command that exited clean needs no wait, whatever it spent');
   await assert.rejects(refreshClaude('/bin/aidrian', child(1, '{"status":"unwritten","spent":true}')), error => error.spent === true);
   await assert.rejects(refreshClaude('/bin/aidrian', child(1, '{"status":"unavailable","spent":false}')), error => error.spent === false);
-  await assert.rejects(refreshClaude('/bin/aidrian', child(1, 'not json')), error => error.spent === true,
-    'an answer that cannot be read counts as a reply spent, so it cannot be asked again at once');
+  // Spent unless it says otherwise: a run killed after the reply and before the answer leaves nothing to read, and
+  // reading that as nothing spent would ask for another reply every few minutes.
+  for (const answer of ['not json', '', '{}', '{"status":"failed"}']) {
+    await assert.rejects(refreshClaude('/bin/aidrian', child(1, answer)), error => error.spent === true, answer || '(no answer)');
+  }
+  // A command that never started spent nothing, and an operator who repairs what stopped it asks again at once.
+  const broken = () => { const l = {}; queueMicrotask(() => l.error?.(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))); return { stdout: null, kill() {}, once: (n, f) => { l[n] = f; } }; };
+  await assert.rejects(refreshClaude('/bin/aidrian', broken), error => error.spent === false && error.code === 'ENOENT');
   await assert.rejects(refreshClaude('relative/aidrian', child(0, '')), /No aidrian command/u);
 });
 

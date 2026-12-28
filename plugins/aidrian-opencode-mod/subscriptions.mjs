@@ -290,14 +290,17 @@ export function refreshClaude(binary, run = spawn) {
       answer += chunk;
       if (answer.length > 65536) child.kill();
     });
-    child.once('error', reject);
+    // A command that never started spent nothing, and the state that stopped it — a path that is gone, a mode that
+    // refuses — is one an operator repairs and then asks again, so it buys no wait.
+    child.once('error', error => reject(Object.assign(error, { spent: false })));
     child.once('close', (code) => {
       if (code === 0) return resolve({ spent: false });
-      let spent = false;
+      // Spent unless the command says otherwise. A run killed after the reply and before the answer leaves nothing to
+      // read, and reading that as nothing spent would ask for another reply on the next poll, every few minutes.
+      let spent = true;
       try {
-        spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '{}').spent === true;
+        spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '').spent !== false;
       } catch {
-        // No answer to read: treat it as a reply spent, so a command that fails unread cannot be asked again at once.
         spent = true;
       }
       reject(Object.assign(new Error(`limits refresh: ${code}`), { spent }));

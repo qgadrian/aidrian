@@ -22,7 +22,7 @@ import { PastDeadline } from './deadline.mjs';
 import { DROP_FILE } from './drop-file.mjs';
 import { BACKGROUND_HOPS, baseBranchConfig } from './handoff-continue.mjs';
 import { PROJECT_SUB, PROJECT_SUBCOMMANDS, PROJECT_WORD, stateFolders } from './handoff-guard.mjs';
-import { isStartClaimId, lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
+import { lookStarted, openStore, readStartedDated, SESSION_ID } from './handoff-markers.mjs';
 import { resolvedPath } from './fs.mjs';
 import { indexFilesIn } from './index-edits.mjs';
 import { detectHost, opaqueShellCommand } from './hosts/index.mjs';
@@ -31,30 +31,18 @@ import { activeRuns, attemptBranches, attendedProblem, haltOf, ISSUE_KEY, issueB
 import { aidrianArgs, walkCommands } from './shell-lex.mjs';
 import { driverAfter, droveRun, endedIn, runDriver } from './run-driver.mjs';
 import { marksNaming, readUnattendedMark, startingAttempt } from './unattended-mark.mjs';
+import { RECOVERY_REQUEST, recoveryAction } from './project-recovery-choice.mjs';
+import { isStartRow, timeOf } from './project-start-row.mjs';
+export { isStartRow, timeOf, ISSUE_ATTEMPTS, LIMIT_WAITS, ATTEMPT_CEILING, START_OUTCOMES } from './project-start-row.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 // How far back a start record of an issue's chain is read: the window of a chain floor.
 export const FLOOR_WINDOW = 30 * DAY;
-// The most attempts of an issue that count, whatever any config says: an attempt a usage or rate limit ended does not
-// (spentAttempts), since the run's own cap on pauses, LIMIT_WAITS, bounds those.
-export const ISSUE_ATTEMPTS = 3;
-// The most pauses on a usage or rate limit one run waits out (lib/project-limit.mjs); the next limit halts it.
-export const LIMIT_WAITS = 24;
-// The highest attempt number a start row may carry: every attempt that counts, and one per pause besides.
-export const ATTEMPT_CEILING = ISSUE_ATTEMPTS + LIMIT_WAITS;
 // Every `aidrian project` subcommand, today's and those a later step adds: a command that names one is the run's.
 export const SUBCOMMANDS = PROJECT_SUBCOMMANDS;
 // The subcommands a subagent may run.
 const SUBAGENT_MAY = new Set(['next']);
-// What a start row records of its start: a session held to its floor, one whose launch is unknown, one that could not be
-// held, or a start that ran nothing, or stopped what it ran, and gave its attempt back (`void`). The gate writes each
-// start ahead, as `uncertain` with `pending: true`, before the host starts anything, then once more when it knows.
-export const START_OUTCOMES = Object.freeze(['started', 'uncertain', 'unheld', 'void']);
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
-
 const isSession = (value) => typeof value === 'string' && SESSION_ID.test(value);
-// The time of a row's `at`, or NaN when it is not a timestamp as toISOString writes it.
-export const timeOf = (row) => (typeof row?.at === 'string' && ISO.test(row.at) ? Date.parse(row.at) : Number.NaN);
 
 // The driver of the run `found` (readRun) holds: { session, since }, the session and when the row that made it driver
 // was written: the init row, or the latest `driver` row that moved custody from the driver before it.
@@ -146,7 +134,8 @@ export function resumerProblem({ found, store, session, now = Date.now(), env })
 
 // The options `aidrian project resume` takes, which the command (project-run-cli.mjs) and the hook both read with
 // resumeWords, so the two never read its words apart.
-export const RESUME_OPTIONS = Object.freeze({ project: { type: 'string' }, custody: { type: 'boolean' } });
+export const RESUME_OPTIONS = Object.freeze({ project: { type: 'string' }, custody: { type: 'boolean' },
+  'recovery-request': { type: 'string' }, 'recovery-action': { type: 'string' }, 'recovery-exclusions-stdin': { type: 'boolean' } });
 
 // The words after `aidrian project resume`, as { run, custody, project }, or null when node's parser refuses them, as
 // for an unknown option or `--custody=false`, when an option comes twice, or when they name no single run.
@@ -159,6 +148,13 @@ export function resumeWords(args) {
   }
   const named = parsed.tokens.filter((token) => token.kind === 'option').map((token) => token.name);
   if (new Set(named).size !== named.length || parsed.positionals.length !== 1) return null;
+  const request = parsed.values['recovery-request'], action = parsed.values['recovery-action'];
+  const exclusions = parsed.values['recovery-exclusions-stdin'] === true;
+  if (request !== undefined || action !== undefined || exclusions) {
+    if (!RUN_ID.test(parsed.positionals[0]) || !RECOVERY_REQUEST.test(request ?? '') || !recoveryAction(action) || parsed.values.custody) return null;
+    if (exclusions && action !== 'recover') return null;
+    return { run: parsed.positionals[0], custody: false, project: parsed.values.project ?? null, recoveryRequest: request, recoveryAction: action, exclusions };
+  }
   return { run: parsed.positionals[0], custody: parsed.values.custody === true, project: parsed.values.project ?? null };
 }
 
@@ -328,13 +324,6 @@ function slugsShared(found, key, branch) {
     handoffShared: others.some((other) => other === own || other.startsWith(`${own}-`) || own.startsWith(`${other}-`)),
   };
 }
-
-// Whether `row` is a start row as the gate writes it. Legacy starts have no claim identity.
-export const isStartRow = (row) => row?.event === 'start' && (row.claimId === undefined || isStartClaimId(row.claimId))
-  && typeof row.key === 'string' && ISSUE_KEY.test(row.key)
-  && Number.isInteger(row.attempt) && row.attempt >= 1 && row.attempt <= ATTEMPT_CEILING && START_OUTCOMES.includes(row.outcome)
-  && isSession(row.session) && Number.isFinite(timeOf(row)) && typeof row.cwd === 'string' && path.isAbsolute(row.cwd) && typeof row.name === 'string'
-  && (row.outcome !== 'started' || (isSession(row.id) && (row.child === null || isSession(row.child))));
 
 // The start rows of the run `found`, the latest of each issue's attempt, in the order each attempt was first written:
 // the gate writes an attempt's row ahead of the start and once more after it, so each attempt counts once.
@@ -579,6 +568,8 @@ const RULES = Object.freeze({
     const read = found && !found.problem ? found : null;
     const store = read ? runStore(project, config, state) : null;
     const form = resumeWords(words ?? []);
+    if (!form) return 'invalid project resume arguments';
+    if (form.recoveryRequest && read && hostContinued(read, { ...(home ? { home } : {}) })?.id === session) return 'the driver continuation cannot answer a recovery request';
     const waived = read && form?.custody === true && form.project === null && form.run === run && localFullAuto(project)
       && custodyWaiverProblem({ found: read, store, session, ...(home ? { home } : {}) }) === null;
     if (waived) return null;

@@ -34,13 +34,14 @@ import { appendRowsAtOnce, withLocks } from './jsonl.mjs';
 import { defaultStateDir, stateDir, stateRoot } from './project.mjs';
 import { dropIssueReads, partialKeys, partialProblem, recordedTexts, sweepIssueReads, writeIssueTexts } from './project-issue-text.mjs';
 import { setupPointer } from './project-setup-doc.mjs';
+import { pendingRecovery, recoveryState } from './project-recovery-choice.mjs';
+import { ISSUE_KEY } from './project-start-row.mjs';
+export { ISSUE_KEY } from './project-start-row.mjs';
 import { endedIn } from './run-driver.mjs';
 import { MARK_FOLDER, markDriver, plainMark, readUnattendedMark } from './unattended-mark.mjs';
 
 // A run id: lower-case letters, digits, and dashes, starting with a letter or digit.
 export const RUN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/u;
-// An issue key: a team key and a number, such as ENG-12, or a number alone.
-export const ISSUE_KEY = /^(?:[A-Z][A-Z0-9]{0,15}-)?[1-9][0-9]{0,8}$/u;
 // A decision a parked issue waits on, as an id: the ledger keeps no text of it.
 export const DECISION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 // The status types an issue may have, as the tracker groups its statuses.
@@ -601,7 +602,10 @@ export function readRun(state, run) {
     if (row.event !== 'issue' || !keys.has(row.key) || !ISSUE_STATES.includes(row.state)) continue;
     states.set(row.key, { state: row.state, decision: typeof row.decision === 'string' && DECISION_ID.test(row.decision) ? row.decision : null });
   }
-  return { init, snapshot: checked.snapshot, states, rows: rows.slice(1) };
+  const text = ledger.bytes.toString('utf8');
+  const ledgerIntegrity = text.endsWith('\n') && Buffer.from(text).equals(ledger.bytes)
+    && text.split('\n').filter(line => line.trim() !== '').length === rows.length;
+  return { init, snapshot: checked.snapshot, states, rows: rows.slice(1), ledgerIntegrity };
 }
 
 // The attempt branch `<base>-a<attempt>` an earlier version of the start gate cut fresh from the base tip when an
@@ -829,7 +833,7 @@ const isInit = (row, run) => isObject(row) && row.event === 'init' && row.run ==
 // session wrote with `aidrian project resume` comes after it. A start whose proof failed writes the halt row
 // (lib/project-run-gate.mjs), and an environment result's row carries its own `halt` (project-result.mjs haltCause);
 // nothing lifts either but a resume, which a person runs, or the driver's re-check (project-recheck.mjs).
-export const haltOf = (found) => latestHalt(found)?.cause ?? null;
+export const haltOf = (found) => pendingRecovery(found) ?? latestHalt(found)?.cause ?? null;
 
 // The halt haltOf reads, as { cause, kind, key, attempt, index }, or null: `kind` is 'environment' for an environment
 // result's, and a halt row's own for a start whose proof failed, 'sandbox' when the sandbox's proof did and 'proof'
@@ -838,9 +842,12 @@ export const haltOf = (found) => latestHalt(found)?.cause ?? null;
 // none, as one an older plugin wrote.
 export function latestHalt(found) {
   let halt = null;
+  const recovery = recoveryState(found);
   found.rows.forEach((row, index) => {
     const at = { key: typeof row.key === 'string' ? row.key : null, attempt: Number.isInteger(row.attempt) ? row.attempt : null, index };
-    if (row.event === 'halt') halt = { cause: typeof row.cause === 'string' && row.cause !== '' ? row.cause.slice(0, 300) : 'a start failed its proof', kind: ['proof', 'sandbox'].includes(row.kind) ? row.kind : null, ...at };
+    if (row.event === 'recovery-request' && recovery.request?.requestId === row.requestId) halt = { cause: pendingRecovery(found), kind: 'recovery', requestId: row.requestId, ...at };
+    else if (['recovery-choice', 'recovery-invalidate'].includes(row.event) && halt?.kind === 'recovery' && halt.requestId === row.requestId) halt = null;
+    else if (row.event === 'halt') halt = { cause: typeof row.cause === 'string' && row.cause !== '' ? row.cause.slice(0, 300) : 'a start failed its proof', kind: ['proof', 'sandbox', 'recovery'].includes(row.kind) ? row.kind : null, ...at };
     else if (row.event === 'result' && row.status === 'environment') halt = { cause: typeof row.halt === 'string' && row.halt !== '' ? row.halt.slice(0, 300) : 'an issue\'s session found its environment broken', kind: 'environment', class: typeof row.cause === 'string' ? row.cause : null, ...at };
     else if (row.event === 'resume') halt = null;
   });

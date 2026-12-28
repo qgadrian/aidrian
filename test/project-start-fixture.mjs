@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -45,6 +45,27 @@ export const ISSUES = [
   { key: 'ENG-4', branch: 'fix/eng-4-typo', status: 'unstarted', priority: 3 },
 ];
 export const noWait = () => {};
+// Explicit test operator action, never an automatic fixture default. Existing payload assertions still apply.
+export function chooseRecovery(fx, { key = 'ENG-1', action = 'recover', patterns = '' } = {}) {
+  const waiting = fx.cmd(['start', 'launch', key]);
+  assert.notEqual(waiting.exitCode, 0, 'ambiguous/policy-required retry waits for attendance');
+  const request = fx.rows().findLast(row => row.event === 'recovery-request');
+  assert.ok(request, JSON.stringify(waiting));
+  const args = ['resume', 'launch', '--recovery-request', request.requestId, '--recovery-action', action];
+  if (action !== 'recover' || !request.needsExclusionPolicy) {
+    const answer = fx.cmd(args, { session: null });
+    assert.equal(answer.exitCode, 0, JSON.stringify(answer));
+  } else {
+    const file = path.join(fx.root, 'operator-patterns');
+    writeFileSync(file, patterns);
+    const fd = openSync(file, 'r');
+    try {
+      const answer = fx.cmd([...args, '--recovery-exclusions-stdin'], { session: null, recoveryInputFd: fd });
+      assert.equal(answer.exitCode, 0, JSON.stringify(answer));
+    } finally { closeSync(fd); }
+  }
+  return request;
+}
 // Appends an issue row to run `run`'s ledger, as the gate's own writes do (appendToRun).
 export const recordIssue = (state, run, row) => appendToRun(state, run, () => ({ rows: [{ event: 'issue', key: row.key, state: row.state, ...(row.decision ? { decision: row.decision } : {}), at: new Date().toISOString() }] }));
 // The line of the driver's sweep that keeps the folder of issue `key`'s latest attempt in run `launch` of the fixture

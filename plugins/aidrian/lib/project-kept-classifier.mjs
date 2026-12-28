@@ -244,7 +244,7 @@ function initialize(gitDir, format, run, files, budget) {
   if (allowed.size) throw new Error('incomplete recovery initialization output');
 }
 
-function isolatedGit(scratch, budget) {
+function isolatedGit(scratch, budget, policyFile) {
   const env = recoveryEnvironment(scratch);
   return (args, { gitDir, work, index, input } = {}) => {
     budget.time();
@@ -254,7 +254,8 @@ function isolatedGit(scratch, budget) {
     const settle = budget.reserve(cap * 2);
     const location = [...(gitDir ? [`--git-dir=${gitDir}`] : []), ...(work ? [`--work-tree=${work}`, '-c', 'core.bare=false'] : [])];
     const options = { env: { ...env, ...(index ? { GIT_INDEX_FILE: index } : {}) }, encoding: null, input, timeout: budget.time(), killSignal: 'SIGKILL', maxBuffer: cap };
-    const result = gateGit(['--no-pager', ...SETTINGS.flatMap((each) => ['-c', each]), ...location, ...args], scratch, options);
+    const settings = SETTINGS.map(each => policyFile && each === 'core.excludesFile=/dev/null' ? `core.excludesFile=${policyFile}` : each);
+    const result = gateGit(['--no-pager', ...settings.flatMap((each) => ['-c', each]), ...location, ...args], scratch, options);
     const stdout = result.stdout ?? Buffer.alloc(0);
     const stderr = result.stderr ?? Buffer.alloc(0);
     settle(stdout.length + stderr.length);
@@ -380,7 +381,7 @@ function headMembers(head, object, format, budget) {
 }
 
 // Each query is against a private, driver-generated store; old config, attributes, packs and alternates never enter it.
-export function classifyKept({ candidate, scratch, baselineGit, guards, budget }) {
+export function classifyKept({ candidate, scratch, baselineGit, guards, budget, policy }) {
   if (!candidate.trustedRoot || !path.isAbsolute(candidate.trustedRoot)) throw new Error('recovery has no trusted state root');
   const reader = stableReader(candidate.trustedRoot, budget);
   const oldGit = path.join(candidate.folder, 'git');
@@ -393,7 +394,13 @@ export function classifyKept({ candidate, scratch, baselineGit, guards, budget }
   const files = privateFiles(scratch, budget);
   for (const name of ['home', 'xdg', 'tmp', 'ignore', 'repository']) files.dir(path.join(scratch, name));
   const gitDir = path.join(scratch, 'repository');
-  const run = isolatedGit(scratch, budget);
+  const policyFile = policy ? path.join(scratch, 'exclusions.patterns') : null;
+  if (policy) {
+    if (!Buffer.isBuffer(policy.body) || typeof policy.verify !== 'function') throw new Error('invalid recovery policy input');
+    budget.file(policy.body.length);
+    files.write(policyFile, policy.body);
+  }
+  const run = isolatedGit(scratch, budget, policyFile);
   initialize(gitDir, format, run, files, budget);
   rmSync(path.join(gitDir, 'HEAD'));
   budget.bytes(Buffer.byteLength(head) + 1);
@@ -408,10 +415,10 @@ export function classifyKept({ candidate, scratch, baselineGit, guards, budget }
   if (listed.status || !listed.stdout.equals(Buffer.from(expected))) throw new Error('incomplete isolated recovery index output');
   const object = objectReader({ reader, oldGit, baselineGit, gitDir, run, files, budget, format });
   const members = headMembers(head, object, format, budget);
-  return discover({ work, oldGit, reader, index: index.entries, members, files, run, gitDir, scratch, guards, budget, format });
+  return discover({ work, oldGit, reader, index: index.entries, members, files, run, gitDir, scratch, guards, budget, format, policy });
 }
 
-function discover({ work, oldGit, reader, index, members, files, run, gitDir, scratch, guards, budget, format }) {
+function discover({ work, oldGit, reader, index, members, files, run, gitDir, scratch, guards, budget, format, policy }) {
   const selected = [];
   const refused = [];
   const candidates = [];
@@ -484,7 +491,12 @@ function discover({ work, oldGit, reader, index, members, files, run, gitDir, sc
     if (ignored.has(candidate.path)) refused.push({ path: candidate.path, why: 'untracked ignored file' });
     else selected.push(candidate);
   }
-  return { selected, refused, verify: () => reader.verify() };
+  const verify = () => { reader.verify(); policy?.verify(); };
+  if (!policy && selected.some(file => !tracked.has(file.path))) {
+    verify();
+    return { needsPolicy: true };
+  }
+  return { selected, refused, verify };
 }
 
 // Snapshot only repository ignore inputs needed by a query. An excluded directory needs its ancestors'

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileCandidate, fileOfferLines, fileOfferPrompt, takeKeptFiles } from '../plugins/aidrian/lib/project-kept-files.mjs';
 import { appendToRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { attemptFolder } from '../plugins/aidrian/lib/project-start.mjs';
-import { runFixture, STARTED } from './project-start-fixture.mjs';
+import { chooseRecovery, runFixture, STARTED } from './project-start-fixture.mjs';
 
 test('timeout file offer reaches only the next cache and never overwrites its fresh checkout', (t) => {
   // process-proof: the real start and sweep must retain dirty source bytes and deliver the next isolated cache.
@@ -30,6 +30,7 @@ test('timeout file offer reaches only the next cache and never overwrites its fr
   const refused = { ...options, found: { ...options.found, rows: options.found.rows.map((row) => row === options.found.rows.findLast((each) => each.event === 'ended') ? { ...row, reason: 'no_result' } : row) } };
   assert.match(fileCandidate(refused).why, /did not end/u);
   let launch;
+  chooseRecovery(fx);
   const next = fx.cmd(['start', 'launch', 'ENG-1'], { spawn: (program, args, options) => {
     if (args[0] === '--bg') {
       const cache = path.join(path.dirname(options.cwd), 'cache');
@@ -103,6 +104,7 @@ test('a refusal-only timeout start exposes protected-file reasons and manifest t
   const at = new Date().toISOString();
   appendToRun(fx.state, 'launch', () => ({ rows: [{ event: 'ended', key: 'ENG-1', attempt: 1, reason: 'timeout', at }, { event: 'issue', key: 'ENG-1', state: 'open', at }] }));
   assert.equal(fx.cmd(['wait', 'launch', '--max-wait', '0']).exitCode, 0);
+  chooseRecovery(fx);
   const next = fx.cmd(['start', 'launch', 'ENG-1']);
   assert.equal(next.exitCode, 0, next.err.join('\n'));
   const fresh = attemptFolder(fx.state, 'launch', 'ENG-1', 2);

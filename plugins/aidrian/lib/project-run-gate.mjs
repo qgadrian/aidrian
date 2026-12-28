@@ -90,7 +90,10 @@ import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-d
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
 import { fileOfferLines, fileOfferPrompt } from './project-kept-files.mjs';
-import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
+import { appendToRun, attendedProblem, haltOf, latestHalt, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
+import { RECOVERY_REQUEST, recoveryAction as validRecoveryAction, recoveryBinding, recoveryConsumption, recoveryInstructions, recoveryRequest, recoverySource, recoveryState, sameRecovery, sameObservation } from './project-recovery-choice.mjs';
+import { readRecoveryInput, storeRecoveryPolicy, loadRecoveryPolicy } from './project-recovery-policy.mjs';
+import { recoveryBudget } from './project-kept-budget.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, isStartRow, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
 import { attemptTiming, hoursOf, PROJECT_PARALLEL, PROJECT_STARTS, settlePolicy, teamPolicy } from './project-run-policy.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, missingProjectStart, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
@@ -609,8 +612,12 @@ function startContext(given) {
   // A start that lifts a halt launches nothing: the next start reads the run, its policy, and its access afresh.
   if (rechecked.lifted) return { answer: { exitCode: 0, out: rechecked.lines, err: [] } };
   const { found } = opened;
+  const recovery = recoveryState(found);
+  if (recovery.problem) return plain(recovery.problem);
   const halted = haltOf(found);
-  if (halted) return { answer: haltAnswer(`the run is halted: ${halted}`, { lift: RESUME(run), lines: rechecked.lines }) };
+  const observingRecovery = recovery.request?.binding.key === given.key
+    && (!latestHalt(found) || latestHalt(found).kind === 'recovery');
+  if (halted && !observingRecovery) return { answer: haltAnswer(`the run is halted: ${halted}`, { lift: RESUME(run), lines: rechecked.lines }) };
   const paused = pauseOf(found, given.now);
   const lifted = paused ? liftPause({ state, run, cap: detectHost({ env }).capabilities.projectStart, env, home, custodian, now: given.now }) : null;
   // As a start that lifts a halt, one that lifts a pause launches nothing.
@@ -911,7 +918,8 @@ function confinedRoom({ project, state, run, key, branch, resumed, recorded, rev
   // The folders product feedback keeps, made before the sandbox denies them, or the start halts.
   const feedback = guardedFeedback(state, { env });
   if (feedback.problem) return { halt: feedback.problem };
-  const clone = prepareAttempt({ project, state, run, found, key, attempt, branch, recorded, tip, reviewed, guards, spelled, env });
+  const clone = prepareAttempt({ project, state, run, found, key, attempt, branch, recorded, tip, reviewed, guards, spelled, env,
+    recovery: observation => observeRecovery({ state, run, key, branch, attempt, observation, custodian: driverOf(found).session }) });
   if (clone.halt) return { halt: clone.halt };
   if (clone.retry) return { retry: clone.retry };
   if (clone.park) return { park: clone.park };
@@ -970,13 +978,115 @@ function confinedRoom({ project, state, run, key, branch, resumed, recorded, rev
   return { folder: clone.folder, cwd: clone.work, git: clone.git, grants: [clone.git, clone.drop, clone.cache, ...folders.folders], feedbackFolders: feedback.folders, drop: clone.drop, cache: clone.cache, vars, main: resolvedPath(main) ?? main, mainGit, issueFile: issueFile?.file ?? null, decision, pushUrl: url || null, claim, branch: clone.branch,
     head: clone.head, overlay: clone.overlay?.sha ?? null, baseCopies: baseCopies?.file ?? null, indexFiles, policyFiles, startLoaded,
     // The earlier run's work goes on only on its branch as the forge has it: a branch deleted since starts afresh.
-    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept, unfinished: clone.unfinished };
+    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept, unfinished: clone.unfinished, recoveryRequestId: clone.recoveryRequestId };
 }
 
 // The file in an attempt's folder that names the host files its clone holds the base branch's copies of.
 export const BASE_COPIES = 'base-copies.txt';
 // The most names it lists.
 const BASE_COPIES_CAP = 200;
+
+// Remote observation is already complete; never hold the ledger lock across a forge read.
+function observeRecovery({ state, run, key, branch, attempt, observation, custodian }) {
+  const { budget } = observation;
+  const written = appendToRun(state, run, fresh => {
+    budget.time();
+    if (driverOf(fresh).session !== custodian) return { problem: 'run custody moved during recovery preparation' };
+    const current = recoveryState(fresh);
+    if (current.problem) return current;
+    if (endedIn(fresh)) return { problem: `the run ${run} ended during recovery preparation` };
+    const halt = latestHalt(fresh);
+    if (halt && halt.kind !== 'recovery') return { problem: 'an unrelated halt must be resolved before recovery preparation' };
+    const binding = recoveryBinding(fresh, key, branch, attempt);
+    if ((binding !== null || observation.binding !== null) && !sameRecovery(binding, observation.binding)) return { problem: 'retained recovery source changed during preparation' };
+    let request = current.request;
+    const rows = [];
+    if (request && request.binding.key !== key) return { problem: recoveryInstructions(request) };
+    if (request && (!sameObservation(request.observedBranch, observation.remote)
+      || (observation.needsPolicy === true && current.choice?.action === 'recover' && !current.choice.policy))) {
+      rows.push({ event: 'recovery-invalidate', version: 1, requestId: request.requestId,
+        reason: !sameObservation(request.observedBranch, observation.remote) ? 'remote-changed' : 'policy-needed', at: iso(Date.now()) });
+      request = null;
+    }
+    if (observation.observeOnly) return { rows, disposition: {} };
+    if (!binding) return { rows, disposition: {} };
+    const source = recoverySource(fresh, key);
+    if (observation.remote.kind === 'absent' && source.onForge === true) return { rows, disposition: { suppress: 'the previously published source branch is absent; retained files are preserved' } };
+    if (request && current.choice) return { rows, disposition: {
+      requestId: request.requestId,
+      policyDescriptor: current.choice.policy,
+      ...(current.choice.action === 'start-over' ? { suppress: 'the attended choice starts over; retained files are preserved' } : {}),
+    } };
+    if (request) return { rows, disposition: { problem: recoveryInstructions(request) } };
+    if (observation.needsPolicy === undefined) return { rows, disposition: { inspect: true } };
+    if (observation.remote.kind === 'present' && !observation.needsPolicy) return { rows, disposition: {} };
+    const pending = recoveryRequest(binding, Date.now(), observation.remote, observation.needsPolicy);
+    return { rows: [...rows, pending], disposition: { problem: recoveryInstructions(pending) } };
+  }, { waitMs: Math.min(1000, budget.time()) });
+  if (written.problem) return { problem: written.problem };
+  const disposition = written.disposition;
+  if (disposition.policyDescriptor) {
+    try { disposition.policy = loadRecoveryPolicy({ state, folder: runFolder(state, run), requestId: disposition.requestId, descriptor: disposition.policyDescriptor, budget }); }
+    catch { return { problem: 'the accepted recovery policy snapshot is unavailable or changed; no offer or launch' }; }
+  }
+  return disposition;
+}
+
+function answerRecovery({ project, opened, run, requestId, action, session, eligible, env, home, now, refuse, exclusions, recoveryInputFd }) {
+  const budget = recoveryBudget();
+  const current = recoveryState(opened.found);
+  if (current.problem) return refuse(current.problem);
+  const request = current.request;
+  if (!request || request.requestId !== requestId) return refuse('the recovery request is stale, consumed or unavailable');
+  if (current.choice && (exclusions || current.choice.action !== action)) return refuse('the recovery request already has a different answer');
+  if (endedIn(opened.found)) return refuse(`the run ${run} ended`);
+  const unrelated = latestHalt(opened.found);
+  if (unrelated && unrelated.kind !== 'recovery') return refuse('a different halt must be resolved before answering recovery');
+  const main = opened.found.init.main;
+  const wrong = repositoryProblem([...new Set([project.root, main])], opened.found.init.repository);
+  if (wrong) return refuse(wrong);
+  if (!current.choice && action === 'recover' && request.needsExclusionPolicy && !exclusions) return refuse('recover requires --recovery-exclusions-stdin with an explicitly supplied regular pattern file');
+  let body;
+  try { if (exclusions) body = readRecoveryInput(recoveryInputFd, budget); }
+  catch (error) { return refuse(`recovery policy input refused: ${error.code ?? error.message}`); }
+  const remote = gateGit(['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${request.binding.branch}`], main, { env, timeout: budget.time(), killSignal: 'SIGKILL' });
+  if (![0, 2].includes(remote.status)) return retryAnswer('resume', 'the remote branch cannot be observed; no recovery choice recorded');
+  const observation = remote.status === 2 ? { kind: 'absent' } : { kind: 'present', head: remote.stdout.trim().split(/\s/u)[0] };
+  if (observation.kind === 'present' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(observation.head)) return refuse('the remote branch answer is malformed');
+  const written = appendToRun(opened.state, run, fresh => {
+    budget.time();
+    const problem = eligible(fresh);
+    if (problem) return { problem };
+    if (session !== null && hostContinued(fresh, { env, ...(home ? { home } : {}) })?.id === session) return { problem: 'the driver continuation cannot answer recovery' };
+    if (endedIn(fresh)) return { problem: `the run ${run} ended` };
+    const again = recoveryState(fresh);
+    if (again.problem) return again;
+    if (again.request?.requestId !== requestId || !sameRecovery(request.binding, again.request.binding)) return { problem: 'the recovery request changed while answering' };
+    const halt = latestHalt(fresh);
+    if (halt && halt.kind !== 'recovery') return { problem: 'another halt appeared while answering recovery' };
+    if (!sameObservation(request.observedBranch, observation)) return {
+      rows: [{ event: 'recovery-invalidate', version: 1, requestId, reason: 'remote-changed', at: iso(now) }],
+      invalidated: true,
+    };
+    let policy;
+    try {
+      if (again.choice) {
+        if (exclusions || again.choice.action !== action) return { problem: 'the recovery request already has a different answer' };
+        if (again.choice.policy) loadRecoveryPolicy({ state: opened.state, folder: runFolder(opened.state, run), requestId, descriptor: again.choice.policy, budget }).verify();
+        return { rows: [], already: true };
+      }
+      if (body !== undefined) policy = storeRecoveryPolicy({ state: opened.state, folder: runFolder(opened.state, run), requestId, body, budget });
+      const answer = { event: 'recovery-choice', version: 1, requestId, action, actor: session, at: iso(now), ...(policy ? { policy } : {}) };
+      budget.bytes(Buffer.byteLength(JSON.stringify(answer)));
+      budget.time();
+      return { rows: [answer] };
+    } catch (error) { return { problem: `recovery policy snapshot refused: ${error.code ?? error.message}` }; }
+  }, { waitMs: Math.min(1000, budget.time()) });
+  if (written.problem) return refuse(written.problem);
+  if (written.invalidated) return refuse('the remote branch changed; the recovery request is invalidated. Start again.');
+  if (written.already) return { exitCode: 0, out: [`recovery choice already recorded for ${requestId}`], err: [] };
+  return { exitCode: 0, out: [`recovery ${action} recorded for ${requestId}; retained source stays intact`], err: [] };
+}
 
 // The names `files`, at most BASE_COPIES_CAP, each cleaned to one bounded line (index-edits.mjs shownPath), in a fence no name can close,
 // with how many more there are.
@@ -1134,6 +1244,8 @@ function launchStart(context, place) {
   // is in the row for the audit alone: nothing reads it back.
   const overlaid = overlay ? { overlay, policyFiles: (policyFiles ?? []).filter((each) => typeof each === 'string').slice(0, 20), ...(startLoaded ? { startLoaded } : {}), ...(indexFiles?.length ? { indexFiles } : {}) } : {};
   const base = { event: 'start', key, attempt, session, name, cwd, branch, issueHours: policy.issueHours, machine, ...(drop ? { drop } : {}), ...(pushUrl ? { pushUrl } : {}), ...(head ? { head } : {}), ...(kept?.took ? { took: kept.took } : {}), ...overlaid, ...(decision?.sha256 ? { decision: decision.sha256 } : {}) };
+  if (place.onForge === true) base.onForge = true;
+  if (place.recoveryRequestId) base.recoveryRequestId = place.recoveryRequestId;
   let proof = null;
   // Why the write-ahead row was refused under the ledger's lock, when the order or the cap moved since the start read it.
   const ahead = {};
@@ -1221,6 +1333,11 @@ function writeAhead({ state, run, base, held, session, now, found, env, parallel
   const custodian = held.role === 'driver' ? session : held.driver.session;
   const written = safely(() => appendToRun(state, run, (fresh) => {
     if (driverOf(fresh).session !== custodian) return { problem: 'custody of the run moved while the session started' };
+    const recovery = recoveryConsumption(fresh, base.key, base.branch, base.attempt, base.recoveryRequestId);
+    if (recovery) {
+      refused.why = recovery;
+      return { problem: recovery };
+    }
     // A halt another process wrote since the start read the run, such as a wait that took in an environment result.
     const halted = haltOf(fresh);
     if (halted) {
@@ -1765,7 +1882,7 @@ export function releaseMark({ run, env = process.env, home, now = Date.now(), pr
 // writes no `resume` row for any session; where the team's policy sets projectRun.fullAuto (teamPolicy, through `forge`),
 // the host-named continuation takes it with no attended check (custodyWaiverProblem), and files a plain unattended mark
 // beside its driver mark, so it is held as a background continuation is until the Human types into it.
-export function resumeRun({ project, config, run, custody: custodyOnly = false, env = process.env, home, now = Date.now(), spawn, forge }) {
+export function resumeRun({ project, config, run, custody: custodyOnly = false, recoveryRequest: requestId, recoveryAction: action, exclusions = false, recoveryInputFd = 0, env = process.env, home, now = Date.now(), spawn, forge }) {
   const refuse = (why) => ({ exitCode: 1, out: [], err: [`aidrian project resume: ${why}`] });
   const { session } = sessionIdentity(env);
   const opened = openRun(project, config, run, { env, home });
@@ -1775,6 +1892,15 @@ export function resumeRun({ project, config, run, custody: custodyOnly = false, 
   const recorded = named ? hostContinued(opened.found, { env, home }) : null;
   // Only the session the host names takes custody this way; any other may still lift a halt, and takes no custody.
   const continued = recorded && recorded.id === session ? recorded : null;
+  const answering = requestId !== undefined || action !== undefined || exclusions;
+  if (answering && (custodyOnly || continued || !RECOVERY_REQUEST.test(requestId ?? '') || !validRecoveryAction(action))) return refuse('recovery requires a valid request and action from an attended non-driver, without --custody');
+  if (answering) {
+    const eligible = fresh => named ? resumerEligibility({ found: fresh, session, waived: false, project, config, opened, env, home, now }) : null;
+    const problem = eligible(opened.found);
+    if (problem) return refuse(problem);
+    if (exclusions && action !== 'recover') return refuse('exclusion input is only valid for recover');
+    return answerRecovery({ project, opened, run, requestId, action, session: named ? session : null, eligible, env, home, now, refuse, exclusions, recoveryInputFd });
+  }
   // A failed move would leave its driver mark in place of the one the session holds: a session that holds one of
   // another run, or one that cannot be read, takes no custody with --custody, and nothing is filed.
   const held = custodyOnly && named ? readDriverMark(session, { env, ...(home ? { home } : {}) }) : null;
@@ -1824,6 +1950,9 @@ function resumeRows({ fresh, run, session, named, continued, stranded, waiver, l
   if (changed) return { problem: 'the host\'s record of the run\'s driver changed while this command read it; run resume again' };
   const problem = named ? eligible(fresh) : null;
   if (problem) return { problem };
+  const recovery = recoveryState(fresh);
+  if (recovery.problem) return { problem: recovery.problem };
+  if (lifts && recovery.request && !recovery.choice && (!latestHalt(fresh) || latestHalt(fresh).kind === 'recovery')) return { problem: recoveryInstructions(recovery.request) };
   const take = stranded && driver.session === stranded ? [{ event: 'driver', session, from: driver.session, sha256: sha256(Buffer.from(`resume ${run} ${session} ${iso(now)}`)), via: 'resume', at: iso(now) }] : [];
   if (take.length && waiver.waived && !markUnattended(session, { root: fresh.init.main, cwd: fresh.init.main, env, now })) return { problem: 'this session\'s unattended mark cannot be filed, so custody stays where it is; run resume again' };
   if (take.length && !markCustodian(session, fresh, run, opened.state, env)) return { problem: 'this session\'s driver mark cannot be filed, so custody stays where it is; run resume again' };

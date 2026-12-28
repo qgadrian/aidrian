@@ -45,6 +45,8 @@ import { findProject, stateRoot } from './project.mjs';
 import { NPM_CONFIGS, SHELL_VAR_NAMES, varsProblem } from './project-registries.mjs';
 import { DROP_FILE, plainFolderProblem } from './project-result.mjs';
 import { appendToRun, pinnedRepository, runFolder, runsFolder } from './project-run.mjs';
+import { recoveryBinding } from './project-recovery-choice.mjs';
+import { recoveryBudget } from './project-kept-budget.mjs';
 import { commitFiles, commitGitlinks, isGuarded, namedFiles, overlayGuarded } from './project-trust.mjs';
 import { latestStart, ownAttemptFolder, startRows } from './project-run-guard.mjs';
 import { decisionStoreFolders } from './project-decision-store.mjs';
@@ -338,7 +340,7 @@ export function belowTopProblem(project, read = (cwd) => gateGit(['rev-parse', '
 // `kept` is that offer, or why the latest kept clone's are not offered, or null. Nothing else here reads them: the
 // checkout, the review asked, and the base copies go by the forge's head. `spelled(paths)`, when given, says why a path of
 // that head spells a name the harness holds another way, which refuses the start. `env` is the environment of its network calls.
-export function prepareAttempt({ project, state, run, found, key, attempt, branch, recorded = null, tip, reviewed = () => 'no review was asked', guards = isGuarded, spelled = null, env }) {
+export function prepareAttempt({ project, state, run, found, key, attempt, branch, recorded = null, tip, reviewed = () => 'no review was asked', guards = isGuarded, spelled = null, recovery, env }) {
   const folder = attemptFolder(state, run, key, attempt);
   const [work, gitFolder, drop, cache] = ['work', 'git', 'drop', 'cache'].map((name) => path.join(folder, name));
   const main = project.checkouts.at(-1);
@@ -388,6 +390,19 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
   let overlay = null;
   let kept = null;
   const listed = git(['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${branch}`]);
+  if (![0, 2].includes(listed.status)) return failed('ls-remote', listed);
+  const binding = recoveryBinding(found, key, branch, attempt);
+  const remote = listed.status === 2 ? { kind: 'absent' } : { kind: 'present', head: listed.stdout.trim().split(/\s/u)[0] };
+  if (remote.kind === 'present' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(remote.head)) return gone('the remote branch answer is malformed');
+  const budget = recoveryBudget();
+  // Persist a changed observation before a later fetch, review or overlay can refuse preparation.
+  // Otherwise a branch that disappears again could revive an answer already seen to be stale.
+  if (recovery) {
+    try {
+      const observed = recovery({ remote, binding, budget, observeOnly: true });
+      if (observed.problem) return gone(observed.problem);
+    } catch (error) { return gone(`recovery observation refused: ${error.code ?? error.message}`); }
+  }
   // A first attempt cuts the branch from the base tip: one the forge has already is work this run's ledger does not
   // account for, unless an earlier run parked the issue on it at a commit the branch still holds.
   const own = typeof recorded === 'string' ? recorded : null;
@@ -404,6 +419,9 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
       if (head.status !== 0) return failed('rev-parse', head);
       from = head.stdout.trim();
       onHead = from;
+      remote.head = from;
+      // Accepted lifecycle residual: a later preparation refusal can leave prior consent valid
+      // if this fetched head differs from ls-remote and the remote returns to the original observation.
       // A path of the head that spells a name the harness holds another way (project-run-gate.mjs spellingAt) refuses.
       if (spelled) {
         const tree = git(['ls-tree', '-r', '-z', '--full-tree', '--name-only', from], work, { maxBuffer: WHOLE_TREE_BUFFER });
@@ -466,10 +484,30 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
   const plain = plainFolderProblem(drop) ?? plainFolderProblem(cache);
   if (plain) return gone(plain);
   const candidate = fileCandidate({ found, key, branch, state, folderOf: (each) => attemptFolder(state, run, key, each) });
-  const unfinished = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards });
+  if (candidate?.problem) return gone(candidate.problem);
+  if (candidate?.folder && !binding) return gone('the latest retained source has no valid recovery binding; no older source is used');
+  let disposition = {}, unfinished;
+  try {
+    disposition = recovery ? recovery({ remote, binding, budget }) : binding && remote.kind === 'absent' ? { problem: 'attended recovery requires the driver request boundary' } : {};
+    if (disposition.inspect) {
+      const inspected = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, inspectOnly: true });
+      if (inspected?.problem) return gone(inspected.problem);
+      if (inspected?.why) unfinished = inspected;
+      else disposition = recovery({ remote, binding, budget, needsPolicy: inspected?.needsPolicy === true });
+    }
+    if (disposition.problem) return { halt: gone(`${disposition.problem}${candidate?.folder ? `; preserved source ${JSON.stringify(path.join(candidate.folder, 'work'))}` : ''}`).problem };
+    if (!unfinished) unfinished = disposition.suppress ? { attempt: candidate?.attempt, why: disposition.suppress }
+      : takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, policy: disposition.policy });
+    if (unfinished?.needsPolicy) {
+      disposition = recovery ? recovery({ remote, binding, budget, needsPolicy: true }) : { problem: 'recovery exclusion policy is required' };
+      return { halt: gone(disposition.problem ?? 'recovery policy is required before launch').problem };
+    }
+  } catch (error) {
+    return gone(`recovery preparation refused: ${error.code ?? error.message}`);
+  }
   if (unfinished?.problem) return gone(unfinished.problem);
   // `onForge`: the attempt goes on on the issue's branch the forge has, not one the forge lacks.
-  return { folder, work, git: gitFolder, drop, cache, branch, onForge: later && listed.status === 0, head: onHead ?? tip, reviewed: passed, overlay, kept, unfinished };
+  return { folder, work, git: gitFolder, drop, cache, branch, onForge: later && listed.status === 0, head: onHead ?? tip, reviewed: passed, overlay, kept, unfinished, recoveryRequestId: disposition.requestId };
 }
 
 // Why the base tip's copies cannot be written safely over `overlay.files` in the clone `work`, read from the two

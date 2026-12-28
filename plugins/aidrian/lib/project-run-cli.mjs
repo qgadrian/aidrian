@@ -56,7 +56,7 @@ import { owedKeys, recordedCommand, reportCommand } from './project-report.mjs';
 import { runConfine } from './project-confine.mjs';
 import { belowTopProblem } from './project-start.mjs';
 import { haltOf, initRun, nextLines, pinnedRepository, planRun, readRun, runPlace, writeSummary } from './project-run.mjs';
-import { resumeWords, runStore } from './project-run-guard.mjs';
+import { RESUME_OPTIONS, resumeWords, runStore } from './project-run-guard.mjs';
 import { stopAction } from './project-stops.mjs';
 import { unattendedStartProblem } from './project-unattended-start.mjs';
 import { endRun, recordHandoff, releaseMark, recordResult, resumeRun, RETRY_EXIT, runParallel, startIssue, WAIT_CEILING, WAIT_DEFAULT, waitRun } from './project-run-gate.mjs';
@@ -113,13 +113,13 @@ export function projectCommand(args, options = {}) {
 // The exit of a refusal that may pass when tried again: project-run-gate.mjs's.
 export { RETRY_EXIT };
 
-function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec, machineIo, probe } = {}) {
+function projectAction(args, { cwd = process.cwd(), env = process.env, home, forge, spawn, wait, pause, clock, now, platform, autoMerge, exec, machineIo, probe, recoveryInputFd = 0 } = {}) {
   // When the command began, on wait's clock: wait's --max-wait counts from here, the command's own setup included.
   const started = (clock ?? Date.now)();
   const [action, ...rest] = args;
   if (!ACTIONS.includes(action)) return fail(`project takes ${ACTIONS.slice(0, -1).join(', ')}, or ${ACTIONS.at(-1)}${action ? `, not "${action}"` : ''}`);
   // resume's words as the hook reads them too (project-run-guard.mjs resumeWords): an option twice is refused.
-  if (action === 'resume' && !resumeWords(rest)) return fail('project resume takes one run id, and --custody and --project DIR at most once each');
+  if (action === 'resume' && !resumeWords(rest)) return fail('project resume takes one run id, --project DIR, and either --custody or paired --recovery-request REQUEST --recovery-action recover|start-over; --recovery-exclusions-stdin is only for recover; no duplicate options');
   const word = { type: 'string' };
   const { values, positionals } = parseArgs({
     args: rest,
@@ -132,7 +132,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
       ...(['next', 'report'].includes(action) ? { json: { type: 'boolean' } } : {}),
       ...(action === 'wait' ? { 'max-wait': word } : {}),
       ...(action === 'decision' ? { heading: word, record: { type: 'boolean' }, forget: { type: 'boolean' } } : {}),
-      ...(action === 'resume' ? { custody: { type: 'boolean' } } : {}),
+      ...(action === 'resume' ? RESUME_OPTIONS : {}),
       ...(action === 'stop-action' ? { 'catch-up': { type: 'boolean' } } : {}),
     },
   });
@@ -191,7 +191,7 @@ function projectAction(args, { cwd = process.cwd(), env = process.env, home, for
     return recordResult({ ...gate, key: second, file: path.resolve(cwd, values.file), uncommitted: values.uncommitted === true });
   }
   if (action === 'handoff') return recordHandoff({ ...gate, brief: path.resolve(cwd, second) });
-  if (action === 'resume') return resumeRun({ ...gate, custody: values.custody === true, spawn });
+  if (action === 'resume') return resumeRun({ ...gate, custody: values.custody === true, recoveryRequest: values['recovery-request'], recoveryAction: values['recovery-action'], exclusions: values['recovery-exclusions-stdin'] === true, recoveryInputFd, spawn });
   if (action === 'end') return endRun({ ...gate, spawn });
   if (action === 'stop-action') return stopAction({ ...gate, key: second, catchUp: values['catch-up'] === true, ...(autoMerge ? { autoMerge } : {}) });
   if (action === 'wait') {

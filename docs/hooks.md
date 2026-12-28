@@ -1909,6 +1909,16 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   for plain or structured output. Unknown hosts skip advisories. No routes, bridge behavior or receipts are added.
   Unfinished-file recovery uses only the next attempt's existing cache grant, with no sandbox access expansion:
   opaque payloads and an escaped data-only manifest, never the old checkout or classifier metadata.
+  Recovery choices reuse the guarded `project resume` grammar: paired `--recovery-request` and
+  `--recovery-action recover|start-over`, with optional `--recovery-exclusions-stdin` only for recover.
+  Ordinary file input redirection supplies data, not commands. These flags never combine with `--custody`
+  or its full-auto waiver. Native session/agent identity and attended eligibility remain required; request ids
+  and snapshot digests are correlation/integrity evidence, not bearer authorization. The host-named driver
+  continuation cannot answer. Existing optional/absent host-guard limitations are unchanged.
+  Protected run state holds one canonical request, an authenticated answer reference and a consuming
+  write-ahead start; remote-change invalidation persists. Incomplete ledger/unsupported recovery state refuses.
+  The pending gate survives generic resumes and unrelated halts. Explicit recovery-time pattern snapshots
+  are the sole new classifier source; no arbitrary configuration reads or child grants are added.
 - **The write allowlist of a session no Human attends** (`lib/unattended-write.mjs`). A session its own unattended
   mark holds, read by the hook payload's session id, and every subagent of it, writes only the places below. A call that
   writes anything and names a target that climbs with `..` from a folder it names, as `<worktree>/a/out/../x`,

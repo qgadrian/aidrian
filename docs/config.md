@@ -3050,11 +3050,57 @@ status: normalization-only differences can be offered conservatively. A move's e
 can be offered as a content snapshot, staged or unstaged; no rename operation, source deletion or replay instruction
 is produced. Neither the retained source nor the fresh checkout is changed.
 
+An absent issue branch is not proof it was never published. When the exact source start recorded a present
+branch and the branch is now confirmed absent, unfinished files are suppressed as a reset, with source retained.
+Otherwise a qualifying absent retry waits for an attended **recover** or **start-over** choice. Remote read
+failure never counts as absence. The request names this repository/run, issue/branch, exact source start/end/kept
+rows and next attempt; another source or a consumed start cannot reuse it, even if that start later becomes void.
+Observed remote changes invalidate the request persistently; unseen forge creation/deletion history is not proved.
+One accepted lifecycle limit remains: a fetch can learn a different head than the earlier remote listing, then a
+later preparation check can fail before that change is recorded. If the remote returns to the original observation,
+prior consent can remain valid. Attendance, source binding and policy integrity checks still apply.
+Recovery validates the latest replacement start row before using it as authority; a malformed row, including a
+malformed void row, never exposes an older valid source for binding, acceptance, consumption or file selection.
+
+External exclusions for an offer are the authenticated operator's explicitly designated **recovery-time policy**,
+not a reconstruction of historical global Git settings. Validated retained repository ignore inputs take their
+ordinary Git precedence over it. A selectable untracked path needs policy; missing policy is unknown, never empty
+and never a tracked-only partial offer. All-tracked or conclusively repository-ignored candidates need no external
+policy. A present branch needing policy uses the same attended request; start-over then means **skip the unfinished
+file offer**, not reset, delete or rewind the branch, and committed-offer rules stay unchanged.
+
+The pending diagnostic gives both commands. In an attended non-driver session or the Human's shell:
+
+```sh
+aidrian project resume RUN --recovery-request REQUEST --recovery-action recover --recovery-exclusions-stdin < PATTERN_FILE
+aidrian project resume RUN --recovery-request REQUEST --recovery-action start-over
+```
+
+For an all-tracked recover, omit the stdin flag unless explicitly supplying optional policy. Input must be an
+already-open, single-link regular file of at most 8 MiB: an empty regular file explicitly means empty policy.
+Pipes, terminals, devices including `/dev/null`, NUL bytes, changed input and hardlinks refuse; no pathname option,
+automatic Git-config discovery or original-file reopen exists. The shell opens the file before the command; the
+command cannot control a shell blocked opening a FIFO. Exact bytes are stored in the protected run's
+`recovery-policies/REQUEST.patterns`, outside child grants, and bound by size/digest to the authenticated answer.
+Snapshots never enter the manifest, prompt or child checkout. Changed or unavailable accepted policy refuses,
+never defaults to empty. Input, snapshot and classifier work share the existing caps within each invocation;
+attendance between invocations is not a running deadline, and synchronous filesystem operations are not hard-real-time.
+
+A request pauses all new starts in the run, not running sessions. Generic resume, custody transfer, full-auto,
+recheck, subagents and unattended drivers cannot answer it. A request row is its own halt transition and an
+authenticated answer its matching resume; malformed/incomplete relevant state grants nothing. An unrelated halt
+must still be resolved separately. The consuming write-ahead start records the request before child launch.
+Legacy retained attempts can receive a new recovery-time choice/policy without rewriting historical starts.
+Use the updated driver/CLI for this workflow: older installed drivers may ignore these records; downgrade
+enforcement is not claimed.
+
 The driver runs no Git in the retained checkout. A private classifier imports only validated HEAD/ref data,
 complete v2/v3 index data and verified loose commit/tree objects, plus necessary ignore files. Missing objects may
 be read from the driver-owned fresh baseline, never through an old alternate or pack. Unsupported metadata refuses
 the offer, not an empty-HEAD fallback. Classifier Git has an isolated environment, no hooks, filters, inherited
-configuration or network, and is removed before launch.
+configuration or network, and is removed before launch. The only external-pattern input is the authenticated,
+driver-derived snapshot, copied into a fixed private `core.excludesFile`; no retained or inherited config path
+can select it. Required policy and all source identities are verified before atomic publication.
 
 One shared budget bounds discovery, metadata, classification and publication: 2,000 inspected entries (including
 directories, refusals, repeated parent checks and scratch entries), 8 MiB per file/object encoded and expanded,

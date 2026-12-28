@@ -13,6 +13,7 @@ import { recoveryBudget, stableReader, RECOVERY_CAPS } from '../plugins/aidrian/
 import { classifyKept, recoveryEnvironment, recoveryIndex, recoveryPath, RECOVERY_PATH } from '../plugins/aidrian/lib/project-kept-classifier.mjs';
 import { takeKeptFiles, fileOfferPrompt } from '../plugins/aidrian/lib/project-kept-files.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+const emptyPolicy = () => ({ body: Buffer.alloc(0), verify() {} });
 
 test('one recovery budget charges repeated reads and writes and stops at the common boundaries', () => {
   let now = 0;
@@ -233,7 +234,7 @@ function classifierFixture(t, format = 'sha1') {
 test('real isolated classifier distinguishes HEAD, index-only and ignored membership without executing old config', (t) => {
   const fx = classifierFixture(t);
   const before = ['HEAD', 'index', 'config', 'refs/heads/task'].map((file) => readFileSync(path.join(fx.git, file)));
-  const result = classifyKept({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root }, scratch: fx.scratch, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), budget: recoveryBudget() });
+  const result = classifyKept({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root }, scratch: fx.scratch, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), budget: recoveryBudget(), policy: emptyPolicy() });
   assert.deepEqual(result.selected.map((file) => file.path).sort(), ['deleted.ignored', 'new.js', 'staged.ignored', 'tracked.ignored']);
   assert.deepEqual(result.refused.map((file) => file.path).sort(), ['.gitattributes', 'AGENTS.md', 'untracked.ignored']);
   result.verify();
@@ -337,7 +338,7 @@ test('classifier children use isolated environment and allowlisted reads; flags 
     return childProcess.spawnSync(program, args, options);
   });
   try {
-    const result = classifyKept({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root }, scratch: fx.scratch, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), budget: recoveryBudget() });
+    const result = classifyKept({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root }, scratch: fx.scratch, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), budget: recoveryBudget(), policy: emptyPolicy() });
     assert.deepEqual(result.selected.map((file) => file.path).sort(), ['deleted.ignored', 'new.js', 'staged.ignored', 'tracked.ignored']);
     result.verify();
     assert.ok(seen.length > 0);
@@ -359,7 +360,7 @@ function assertPrivateCall(args, options, scratch) {
     'diff.ignoreSubmodules=dirty', 'protocol.ext.allow=never', 'log.showSignature=false', 'core.useReplaceRefs=false',
   ].flatMap((value) => ['-c', value]);
   fixed.push('--no-pager', ...[
-    'core.attributesFile=/dev/null', 'core.excludesFile=/dev/null', 'core.autocrlf=false',
+    'core.attributesFile=/dev/null', `core.excludesFile=${path.join(scratch, 'exclusions.patterns')}`, 'core.autocrlf=false',
     'gc.auto=0', 'maintenance.auto=false', 'protocol.allow=never',
   ].flatMap((value) => ['-c', value]));
   assert.deepEqual(args.slice(0, fixed.length), fixed);
@@ -400,9 +401,33 @@ function offerFixture(t, format = 'sha1') {
   mkdirSync(cache);
   return {
     ...fx, cache,
-    options: { candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file) },
+    options: { candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), policy: emptyPolicy() },
   };
 }
+
+test('missing policy is unknown, while explicit recovery policy uses real repository precedence and final verification', t => {
+  const fx = offerFixture(t);
+  fs.writeFileSync(path.join(fx.work, 'credential.secret'), 'sensitive');
+  fs.writeFileSync(path.join(fx.work, 'keep.secret'), 'allowed');
+  fs.writeFileSync(path.join(fx.work, '.gitignore'), '*.ignored\n!keep.secret\n');
+  const missing = takeKeptFiles({ ...fx.options, policy: null });
+  assert.equal(missing.needsPolicy, true);
+  assert.deepEqual(fs.readdirSync(fx.cache), [], 'no partial tracked sibling publication');
+  let verified = 0;
+  const policy = { body: Buffer.from('*.secret\ntracked.ignored\n'), verify: () => { verified += 1; } };
+  const offer = takeKeptFiles({ ...fx.options, policy });
+  assert.ok(offer.manifest, JSON.stringify(offer));
+  const manifest = JSON.parse(readFileSync(offer.manifest));
+  assert.ok(manifest.files.some(file => file.path === 'keep.secret'));
+  assert.ok(manifest.files.some(file => file.path === 'tracked.ignored'));
+  assert.ok(manifest.refused.some(file => file.path === 'credential.secret'));
+  assert.ok(verified > 0);
+  assert.ok(!JSON.stringify(manifest).includes('sensitive'));
+  rmSync(path.dirname(offer.manifest), { recursive: true });
+  const changed = takeKeptFiles({ ...fx.options, policy: { body: policy.body, verify: () => { throw new Error('policy changed before publication'); } } });
+  assert.match(changed.problem, /policy changed/u);
+  assert.deepEqual(fs.readdirSync(fx.cache), []);
+});
 
 for (const staged of [false, true]) test(`${staged ? 'staged' : 'unstaged'} move offers destination snapshot only, without replay or mutation`, (t) => {
   const fx = offerFixture(t);
@@ -695,7 +720,7 @@ test('metadata, budget and cleanup refusals publish nothing and retain the sourc
   mkdirSync(cache);
   const indexFile = path.join(fx.git, 'index');
   const originalIndex = readFileSync(indexFile);
-  const options = { candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file) };
+  const options = { candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), policy: emptyPolicy() };
   const absent = () => {
     for (const file of ['unfinished-files', '.recovery-classifier', '.recovery-stage']) assert.equal(existsSync(path.join(cache, file)), false, file);
     assert.equal(readFileSync(path.join(fx.work, 'new.js'), 'utf8'), 'new');
@@ -805,7 +830,7 @@ test('trusted baseline fallback is read-only and escaped payload names never bec
   mkdirSync(cache);
   const config = readFileSync(path.join(fx.baselineGit, 'config'));
   const unchanged = [dataTree(fx.folder), dataTree(fx.baselineGit)];
-  const offer = takeKeptFiles({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file) });
+  const offer = takeKeptFiles({ candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file), policy: emptyPolicy() });
   assert.ok(offer.manifest, JSON.stringify(offer));
   const text = readFileSync(offer.manifest, 'utf8');
   assert.ok(text.includes('line\\n\\"quoted\\".js'));

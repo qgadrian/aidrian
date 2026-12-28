@@ -6,13 +6,15 @@ import { quoteName } from './fs.mjs';
 import { HIDDEN } from './hidden-text.mjs';
 import { recoveryBudget } from './project-kept-budget.mjs';
 import { classifyKept } from './project-kept-classifier.mjs';
-import { startsOf } from './project-run-guard.mjs';
+import { recoverySource } from './project-recovery-choice.mjs';
+import { isStartRow } from './project-start-row.mjs';
 
 export function fileCandidate({ found, key, branch, folderOf, state }) {
-  const prior = startsOf(found, key).filter((row) => row.outcome !== 'void').at(-1);
+  const prior = recoverySource(found, key);
   if (!prior) return null;
   const attempt = prior.attempt;
   const not = (why) => ({ attempt, why });
+  if (!isStartRow(prior)) return { attempt, problem: 'the latest retained source has no valid recovery binding; no older source is used' };
   if (prior.branch !== branch) return not('the preceding attempt worked on another branch');
   if (!found.rows.some((row) => row.event === 'kept' && row.key === key && row.attempt === attempt)) return not('the preceding attempt has no retained clone');
   const ended = found.rows.findLast((row) => row.event === 'ended' && row.key === key && row.attempt === attempt);
@@ -22,8 +24,8 @@ export function fileCandidate({ found, key, branch, folderOf, state }) {
 
 // Publish one complete directory in the new cache. Opaque names never interpret a kept path as a destination.
 // Cleanup failures are launch blockers, not ordinary refusals. No classifier metadata is published.
-export function takeKeptFiles({ candidate, cache, baselineGit, guards, budget = recoveryBudget(), remove = rmSync }) {
-  if (!candidate || candidate.why) return candidate;
+export function takeKeptFiles({ candidate, cache, baselineGit, guards, policy, inspectOnly = false, budget = recoveryBudget(), remove = rmSync }) {
+  if (!candidate || candidate.why || candidate.problem) return candidate;
   const { attempt } = candidate;
   const scratch = path.join(cache, '.recovery-classifier');
   const staged = path.join(cache, '.recovery-stage');
@@ -31,6 +33,11 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, budget = 
   const made = [];
   let offer;
   let cleanupFailed = false;
+  let policyFailed = false;
+  const checkedPolicy = policy && { ...policy, verify: () => {
+    try { policy.verify(); }
+    catch (error) { policyFailed = true; throw error; }
+  } };
   try {
     for (const dir of [scratch, staged, published]) {
       budget.entry();
@@ -46,7 +53,14 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, budget = 
       mkdirSync(dir, { mode: 0o700 });
       made.push(dir);
     }
-    const classified = classifyKept({ candidate, scratch, baselineGit, guards, budget });
+    const classified = classifyKept({ candidate, scratch, baselineGit, guards, budget, policy: checkedPolicy });
+    if (classified.needsPolicy || inspectOnly) {
+      classified.verify?.();
+      offer = { attempt, needsPolicy: classified.needsPolicy === true };
+      try { remove(scratch, { recursive: true, force: true }); }
+      catch (error) { cleanupFailed = true; throw error; }
+      made.splice(made.indexOf(scratch), 1);
+    } else {
     const entries = [];
     for (const file of classified.selected) {
       const payload = `payload-${entries.length + 1}`;
@@ -76,6 +90,7 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, budget = 
     renameSync(staged, published);
     made.splice(made.indexOf(staged), 1);
     offer = { attempt, count: entries.length, refused: classified.refused.length, refusals: classified.refused.slice(0, 10), manifest: path.join(published, 'manifest.json') };
+    }
   } catch (error) {
     offer = { attempt, why: error.code ? `recovery filesystem operation failed (${error.code})` : error.message };
   }
@@ -85,6 +100,7 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, budget = 
     cleanupFailed = true;
   }
   if (cleanupFailed) return { problem: 'unfinished-file recovery cleanup failed; no issue session may start' };
+  if (policyFailed) return { problem: 'recovery policy changed before publication; no issue session may start' };
   return offer;
 }
 

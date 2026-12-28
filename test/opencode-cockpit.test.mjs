@@ -85,24 +85,99 @@ test('partial data and stale counts remain visible independently of handoff', ()
 
 const counted = (total, complete, rest = {}) => ({ total, complete, inProgress: 0, blocked: 0, pending: total - complete, other: 0, ...rest });
 
-test('the plan row pairs its phase word with the slices marked complete, and a done plan shows no percentage', () => {
+test('the plan row pairs its phase word with the measure that phase calls for, and draws no percentage', () => {
   const base = { tickets: [{ key: '#12' }], audits: { untriaged: 2 } };
   const others = ['Tickets: #12', '🔎 Untriaged findings: 2'];
   const live = { ...base, progress: { plan: 'sidebar-plan.md', phase: 'implementing', slices: counted(4, 2, { inProgress: 1 }) } };
-  assert.deepEqual(plain(rows(live)), [...others, '📋 Plan: implementing · 50% (2 of 4 slices marked complete)']);
-  assert.deepEqual(plain(rows(live, true)).slice(-2),
-    ['📋 Plan: implementing · 50% (2 of 4 slices marked complete)', 'sidebar-plan.md']);
-  const done = { ...base, progress: { plan: 'sidebar-plan.md', phase: 'done', slices: counted(4, 4) } };
-  const finished = plain(rows(done)).at(-1);
-  assert.equal(finished, '📋 Plan: done · 4 of 4 slices marked complete');
-  assert.ok(!finished.includes('%'), `a finished plan is the durable record, not 100% of a live task: ${finished}`);
-  assert.deepEqual(plain(rows(done, true)).at(-1), 'sidebar-plan.md');
+  assert.deepEqual(plain(rows(live)), [...others, '📋 Plan: implementing · 2/4 complete']);
+  const row = (phase, slices) => plain(rows({ progress: { plan: 'p.md', phase, slices } })).at(-1);
+  assert.equal(row('blocked', counted(4, 1, { blocked: 1 })), '📋 Plan: blocked · 1/4 complete', 'free: a plan can be blocked at any point');
+  assert.equal(row('planning', counted(4, 0)), '📋 Plan: planning · 0/4 complete', 'free: open-questions fixes no slice`s status');
+  // Where the phase forces the fraction the row shows the task`s size: `not started` is always 0/N, `done` always N/N.
+  assert.equal(row('not started', counted(2, 0)), '📋 Plan: not started · 2 slices');
+  assert.equal(row('done', counted(4, 4)), '📋 Plan: done · 4 slices');
+  assert.equal(row('done', counted(1, 1)), '📋 Plan: done · 1 slice', 'and the noun agrees');
+  // `in review` is forced to N/N too, and with no record read the row falls back to that fraction.
+  assert.equal(row('in review', counted(3, 3)), '📋 Plan: in review · 3/3 complete');
+  for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'in review', 'done']) {
+    const drawn = row(phase, counted(50, 29));
+    assert.ok(!drawn.includes('%'), `the compact row encodes the fraction's own number once: ${drawn}`);
+  }
+  // A count that is no count draws no measure rather than junk.
+  assert.equal(row('implementing', { total: '4', complete: 2 }), '📋 Plan: implementing');
+  assert.equal(row('implementing', { total: 4, complete: 2.5 }), '📋 Plan: implementing');
+});
+
+// At `in review` every slice is marked complete by definition, so the row shows this machine's review record instead of
+// a fraction the phase forces (docs/handoff.md#the-plan-row).
+test('the plan row shows the review stage at `in review`, and never a round the snapshot did not read', () => {
+  const progress = { plan: 'p.md', phase: 'in review', slices: counted(4, 4) };
+  const record = fields => ({ pr: 7, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
+  const row = review => plain(rows({ progress, review })).at(-1);
+  assert.equal(row(record({ stage: 'open', open: 3, outcome: 'fix_required' })), '📋 Plan: in review · round 2 · 3 open');
+  assert.equal(row(record({ stage: 'head_moved', open: 3, outcome: 'fix_required', headMoved: true })), '📋 Plan: in review · round 2 · head moved');
+  assert.equal(row(record({ stage: 'owed', owed: 1, outcome: 'round_limit' })), '📋 Plan: in review · round 2 · 1 owed');
+  assert.equal(row(record({ stage: 'stopped', outcome: 'incomplete' })), '📋 Plan: in review · round 2 · stopped');
+  assert.equal(row(record({ stage: 'reviewed', outcome: 'received' })), '📋 Plan: in review · round 2 · reviewed');
+  assert.equal(row(record({ stage: null, outcome: 'dispatch' })), '📋 Plan: in review · round 2', 'a round and nothing to say about it');
+  // The fallback: no record, a failed read, or a record with no round yet. No round and no finding count is shown.
+  for (const review of [null, undefined, record({ round: 0 }), record({ round: null, stage: 'open', open: 3 })]) {
+    assert.equal(row(review), '📋 Plan: in review · 4/4 complete', JSON.stringify(review ?? null));
+  }
+  // A record the row may not read numbers from shows no fact rather than junk, and the round alone where it has one.
+  for (const review of [record({ stage: 'open', open: '3' }), record({ stage: 42, open: 3 }), record({ stage: 'constructor' })]) {
+    assert.equal(row(review), '📋 Plan: in review · round 2', JSON.stringify(review));
+  }
+  for (const review of ['round 2 · 3 open', [record({ stage: 'open', open: 3 })], record({ round: '2', stage: 'open', open: 3 })]) {
+    assert.equal(row(review), '📋 Plan: in review · 4/4 complete', JSON.stringify(review));
+  }
+  // The cap and the exact outcome word belong to the detail panel alone.
+  const compact = plain(rows({ progress, review: record({ stage: 'open', open: 3, outcome: 'fix_required' }) })).join('\n');
+  assert.ok(!/of 10|fix_required/u.test(compact), compact);
+  // Every other phase shows what its own slices say, whatever the record holds.
+  for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'done']) {
+    const drawn = plain(rows({ progress: { ...progress, phase }, review: record({ stage: 'open', open: 3 }) })).at(-1);
+    assert.ok(!/round|open/u.test(drawn), drawn);
+  }
+});
+
+// The panel has room for what the compact row drops: the sentence that says the count is of slices a caller *marked*,
+// with the one percentage any surface draws, and which pull request the round belongs to.
+test('the detail panel draws the full sentence, this machine`s record, and the plan`s file name', () => {
+  const progress = { plan: 'sidebar-plan.md', phase: 'in review', slices: counted(4, 4) };
+  const review = { pr: 1348, stage: 'owed', round: 2, maxRounds: 10, open: null, owed: 1, outcome: 'fix_required', headMoved: false };
+  assert.deepEqual(plain(rows({ progress, review }, true)), [
+    '📋 Plan: in review · round 2 · 1 owed',
+    '4 of 4 slices marked complete (100%)',
+    "#1348 · round 2 of 10 · fix_required · 1 owed · this machine's record",
+    'sidebar-plan.md',
+  ]);
+  const panel = (fields, detail = {}) => plain(rows({ progress: { ...progress, ...fields }, ...detail }, true));
+  // No percentage for a finished plan: it is the durable record, not 100% of a live task.
+  const done = panel({ phase: 'done', slices: counted(4, 4) });
+  assert.deepEqual(done, ['📋 Plan: done · 4 slices', '4 of 4 slices marked complete', 'sidebar-plan.md']);
+  assert.ok(!done.join('\n').includes('%'), done.join('\n'));
   // The whole-number floor, so a plan one slice short of finished never reads 100%.
-  const nearly = { progress: { plan: 'p.md', phase: 'implementing', slices: counted(3, 2) } };
-  assert.deepEqual(plain(rows(nearly)), ['📋 Plan: implementing · 66% (2 of 3 slices marked complete)']);
+  assert.equal(panel({ phase: 'implementing', slices: counted(3, 2) })[1], '2 of 3 slices marked complete (66%)');
   // The count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%.
-  const half = { progress: { plan: 'p.md', phase: 'implementing', slices: counted(50, 29) } };
-  assert.deepEqual(plain(rows(half)), ['📋 Plan: implementing · 58% (29 of 50 slices marked complete)']);
+  assert.equal(panel({ phase: 'implementing', slices: counted(50, 29) })[1], '29 of 50 slices marked complete (58%)');
+  // Each line only when it holds something: no record read, no slice to count, no plan name.
+  assert.deepEqual(panel({ phase: 'implementing', slices: counted(4, 2) }),
+    ['📋 Plan: implementing · 2/4 complete', '2 of 4 slices marked complete (50%)', 'sidebar-plan.md']);
+  assert.deepEqual(panel({ phase: 'planning', slices: counted(0, 0) }), ['📋 Plan: planning', 'sidebar-plan.md']);
+  assert.deepEqual(panel({ plan: null, slices: counted(2, 1), phase: 'implementing' }), ['📋 Plan: implementing · 1/2 complete', '1 of 2 slices marked complete (50%)']);
+  // A record whose values the panel may not read drops the line, or the part it could not read.
+  const line = fields => panel({}, { review: { ...review, ...fields } })[2];
+  assert.equal(line({ maxRounds: null }), "#1348 · round 2 · fix_required · 1 owed · this machine's record", 'no cap read, no cap drawn');
+  assert.equal(line({ outcome: null }), "#1348 · round 2 of 10 · 1 owed · this machine's record", 'no step recorded an outcome');
+  assert.equal(line({ owed: 0 }), "#1348 · round 2 of 10 · fix_required · this machine's record", 'nothing owed');
+  assert.equal(line({ round: '2' }), "#1348 · fix_required · 1 owed · this machine's record", 'a round that is no count is no round');
+  for (const pr of [null, 0, '1348', 1.5]) {
+    assert.deepEqual(panel({}, { review: { ...review, pr } }).length, 3, `no pull request to name the record by: ${JSON.stringify(pr)}`);
+  }
+  for (const value of [null, undefined, 'x', 42, []]) assert.deepEqual(panel({}, { review: value }).length, 3, String(value));
+  // The settings key turns the whole row off, the detail lines with it: the review data has no row of its own.
+  assert.deepEqual(plain(rows({ progress, review }, true, { progress: false })), []);
 });
 
 test('the plan row stands down for no plan, an unnamed phase, the key off, and a snapshot that predates it', () => {

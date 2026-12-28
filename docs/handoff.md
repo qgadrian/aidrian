@@ -1699,11 +1699,47 @@ and never from `prs`, so a `prs` that is null or stale cannot make it wrong. The
 | `null` | None holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry only words no command writes. |
 
 What `slices` counts is what the caller declared, since `aidrian plan` asks nothing about who marks a slice
-([Marking a plan](project-folder.md#marking-a-plan)), so every surface says it counts the slices **marked** complete,
-never work left or an estimate of it. `total` counts every `### Slice <id>` section the parser finds, the
+([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
+checks it, so the count is of the slices **marked** complete, never work left or an estimate of it. A slice is marked
+`complete` just before that slice's own commit, so the fraction saturates before review and merge, and the phase word
+beside it is what reports that window. The cockpit's detail panel says it in the row itself,
+`2 of 4 slices marked complete (50%)`, and the compact surfaces say it through the pairing: a measure never draws
+without the phase word. `total` counts every `### Slice <id>` section the parser finds, the
 `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
 none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
 would be a guess about a word no command writes.
+
+<a id="the-plan-row"></a>**What the row shows behind the phase word.** Three of the phases force the fraction: `not started` holds only while
+every slice is `pending`, so it is always 0/N; `done` comes only from a frontmatter `complete`, which
+`aidrian plan set --plan complete` writes once every slice is complete; and `in review` is the window where every slice
+is marked complete and the plan itself is not. There the fraction restates the phase word and carries nothing, so the
+row shows the most informative measured fact the stage has instead. Every surface draws the same measure, the plugin
+derives none of it from another section, and the row is **not** a completion estimate: review rounds have no
+denominator, so there is no single number for how much of a task is left.
+
+| `phase` | Measure | Why |
+| --- | --- | --- |
+| `not started` | `4 slices` | The fraction is forced to 0/N, so the number left to report is the task's size. |
+| `implementing` | `2/4 complete` | Free, and the measure. |
+| `blocked` | `1/4 complete` | Free: a plan can be blocked at any point. |
+| `planning` | `0/4 complete` | Free: `open-questions` fixes no slice's status, so a planning plan may hold complete slices. |
+| `in review` | `round 2 · 3 open` | Forced to N/N; the review loop's own numbers are what is left ([Review stage](#review-stage)). |
+| `done` | `4 slices` | Forced to N/N, so the task's size again. |
+| any, with no slice | nothing | The phase word stands alone. |
+
+At `in review` the review measure draws only when `review.round` is above 0. Where `review` is null, its read failed,
+or the record holds no round yet, the row falls back to `4/4 complete`, which is true though uninformative, and the
+failure, where there was one, is reported through `errors` alone: **no surface ever prints a round or a finding count
+it did not read.** Behind `round N` comes the one fact of the record's `stage`, `3 open`, `1 owed`, `head moved`,
+`stopped`, or `reviewed`, and nothing at all for a `null` stage. The round's cap is not on the compact row:
+`github.extraRounds` can grant rounds past `maxReviewRounds`, so `round 2 of 10` would read as a denominator it is not.
+`N owed` carries no noun, which parallels `N open` and needs no plural agreement.
+
+**No compact surface draws a percentage.** A percentage and the fraction encode the same number twice, and at the
+three to six slices a real plan holds it moves in 25% jumps while reading as continuous. The one place it is drawn is
+the cockpit's detail panel ([Optional terminal cockpit](providers/opencode.md#optional-terminal-cockpit)), which has
+room for the full sentence, `2 of 4 slices marked complete (50%)`, and omits the percentage for a `done` plan:
+finished plans are kept as the durable record, so a `100%` of one would read as a live task that has just finished.
 
 **Run time.** Every git call the snapshot starts, those of finding the project and its state folder included, is
 killed outright at git's 2 s limit, even one that ignores SIGTERM, and once one is, the later ones of the
@@ -1735,13 +1771,14 @@ come from more than one repository, each carries its repository's letter, `PRs �
 when their hosts and paths are sorted, and a pull request with no number takes none; the segment is at most 58
 characters, and lists fewer numbers and a larger `+N` rather than cut one), then
 `📥 1 P1 · ⚖️ 2 decisions · 🧹 1 worktree · 🔎 3 findings`, each part only above 0, and last the resolved plan's
-progress, `📋 implementing · 50% (2/4 marked complete)`: the phase word, then the whole-number floor of the slices
-marked complete with the fraction behind it, so a plan one slice short of finished never reads `100%`. It goes last, so
-the check counts still come first and a narrow terminal still cuts numbers and never a failure. A plan whose
-frontmatter is already `complete` reads `📋 done · 4/4 marked complete`, with no percentage anywhere: finished plans are
-kept as the durable record, so `100%` of one would read as a live task that has just finished. The fraction never shows
+progress, `📋 implementing · 2/4 complete`: the phase word, then the measure that phase calls for
+([What the row shows behind the phase word](#the-plan-row)). It goes last, so
+the check counts still come first and a narrow terminal still cuts numbers and never a failure. Where the phase forces
+the fraction the measure is something else: `📋 not started · 4 slices` and `📋 done · 4 slices` show the task's size,
+and `📋 in review · round 2 · 3 open` shows the review loop's own numbers, falling back to `📋 in review · 4/4 complete`
+where no round was read. No percentage shows on this line at all. The measure never shows
 without the phase word; with no slice the word stands alone, `📋 planning`, and with no phase word the segment is gone,
-so no surface shows a fraction by itself. The pull request summary counts pull
+so no surface shows a measure by itself. The pull request summary counts pull
 requests, not checks: `✗` one with a failed check, `⏳` one with a pending check and none failed, `✓` one whose checks
 all passed or were skipped; one with no check counts in none. A merged or closed pull request is in no count, number,
 or `+N`, and the segment is gone once none is left; `--json` still lists it, and the letters still count its repository.
@@ -1809,7 +1846,13 @@ What a failure does. The two shapes the sections share decide it, and which one 
 | `prs` failed, so the section cannot name a pull request, including a session id that fails `SESSION_ID` | Null, and **`review` in `errors`**. Unlike `tickets`, which keeps the keys of its other rules, this section has one source, so a bare null would read as "no pull request". |
 | The state folder is inside a checkout, or is not the user's own, or its `reviews/` resolves inside one | Null, and **`review` in `errors`**, as `lessons`, `audits`, and `progress` are. |
 
-No surface draws this section yet: it reaches `--json` alone.
+Every surface draws this section as part of the one plan row, at the `in review` phase alone, where it replaces a
+fraction that phase has already forced to N/N ([What the row shows behind the phase word](#the-plan-row)). `stage` and
+`round` are what the compact row shows; `maxRounds`, the exact `outcome`, and `owed` show in the cockpit's detail panel,
+beside the pull request's own number, since the two halves of that row come from two independent sections — the phase
+from the plan that resolved to this checkout, the review from the newest pull request the session's ledger names —
+and nothing in either proves they are the same task. In an ordinary session they are, which is why the compact row
+deliberately shows too little to act on without opening the panel.
 
 ## The cost model
 

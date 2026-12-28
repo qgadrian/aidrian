@@ -1505,6 +1505,40 @@ test('review: a record file that cannot be read names review in errors; one that
   assert.equal(env.calls().length, 1, 'no read above started a forge call');
 });
 
+// The two sections composed at the render layer, end to end: the phase from the plan of this checkout, the measure
+// behind it from the record of the pull request the session's ledger names (docs/handoff.md#the-plan-row).
+test('the line draws the review record behind the phase word, and falls back to the fraction once the record is gone', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
+  writeFileSync(plan, planText({ worktree: env.dir, slices: ['complete', 'complete', 'complete'] }));
+  const file = writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const { json, stdout } = env.run(['--session', ID, '--line']);
+  assert.equal(json, null, '--line prints no JSON');
+  assert.equal(stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · round 1 · 3 open\n', 'the plan`s phase word and the record`s own numbers, in one row');
+  assert.match(stdout, CLEAN);
+  const read = env.run(['--session', ID]).json;
+  assert.deepEqual([read.progress.phase, read.review.stage, read.review.round, read.errors], ['in review', 'open', 1, []]);
+  // The record gone, the row falls back to the fraction the phase forces, and names no round and no count it did not read.
+  rmSync(file);
+  const fallback = env.run(['--session', ID, '--line']).stdout;
+  assert.equal(fallback, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · 3/3 complete\n');
+  assert.deepEqual([env.run(['--session', ID]).json.review, env.run(['--session', ID]).json.errors], [null, []], 'no record is an answer, not a failed read');
+  // A record that cannot be read is a failed read: the line says so and still draws the fraction, never a round.
+  // process-proof: only a real FIFO at the record's own name makes the record read fail from the filesystem
+  spawnSync('mkfifo', [file]);
+  const failed = env.run(['--session', ID, '--line']).stdout;
+  assert.equal(failed, '⚠️ unavailable: review · PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · 3/3 complete\n');
+  assert.doesNotMatch(failed, /round|open/u);
+  rmSync(file);
+  // A plan still being implemented draws its own fraction, whatever the record holds: only `in review` reads it.
+  writeFileSync(plan, planText({ worktree: env.dir, slices: ['complete', 'in_progress', 'pending'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const implementing = env.run(['--session', ID, '--line']).stdout;
+  assert.equal(implementing, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 implementing · 1/3 complete\n');
+  assert.equal(env.run(['--session', ID]).json.review.stage, 'open', 'the section still reports it, at any phase');
+  assert.equal(env.calls().length, 1, 'every line above took the warm prs cache: the record read starts no forge call');
+});
+
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The
 // distinction is `inherited !== true`: `rank` is set on a *ref* (lib/session-prs.mjs) and reaches no row, so a row
 // carrying one anyway must change nothing.
@@ -2162,18 +2196,24 @@ test('the progress section and the line, end to end, for the worktree the plan n
   assert.deepEqual(inTree.json.progress, { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 4, complete: 2, inProgress: 1, pending: 1 }) });
   assert.deepEqual(inTree.json.errors, []);
   const line = env.run(['--line'], { cwd: tree });
-  assert.equal(line.stdout, '📋 implementing · 50% (2/4 marked complete)\n');
+  assert.equal(line.stdout, '📋 implementing · 2/4 complete\n');
   assert.match(line.stdout, CLEAN);
   // The main checkout holds that worktree, so a rule that took the list`s first entry would call its plan the session`s.
   const inMain = env.run([]);
   assert.deepEqual([inMain.json.progress, inMain.json.errors], [null, []]);
   assert.equal(env.run(['--line']).stdout, '\n');
-  // A finished plan is kept as the durable record, so it reads as done, with no percentage on either surface.
+  // Every slice marked complete and the plan itself not: the fraction is forced to N/N, and with no review record read
+  // the row falls back to it rather than naming a round it never read.
+  writeFileSync(path.join(dir, 'task-plan.md'), planText({ worktree: tree, slices: ['complete', 'complete'] }));
+  const reviewing = env.run([], { cwd: tree });
+  assert.deepEqual([reviewing.json.progress.phase, reviewing.json.review], ['in review', null], 'no session, so no pull request and no record');
+  assert.equal(env.run(['--line'], { cwd: tree }).stdout, '📋 in review · 2/2 complete\n');
+  // A finished plan is kept as the durable record, so it reads as done, with its size and no percentage on either surface.
   writeFileSync(path.join(dir, 'task-plan.md'), planText({ status: 'complete', worktree: tree, slices: ['complete', 'complete'] }));
   const finished = env.run([], { cwd: tree });
   assert.deepEqual(finished.json.progress, { plan: 'task-plan.md', phase: 'done', slices: counts({ total: 2, complete: 2 }) });
   const doneLine = env.run(['--line'], { cwd: tree }).stdout;
-  assert.equal(doneLine, '📋 done · 2/2 marked complete\n');
+  assert.equal(doneLine, '📋 done · 2 slices\n');
   assert.doesNotMatch(doneLine, /%/u);
   assert.doesNotMatch(JSON.stringify(finished.json.progress), /%|100/u);
 });
@@ -2296,7 +2336,7 @@ test('a checkout whose git folder is separate resolves its own plan, though git 
   assert.deepEqual(run.json.progress, { plan: 'separate-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
     'the checkout git named with no work tree is still the session`s own');
   assert.ok(!run.json.errors.includes('progress'), `nothing was refused: ${run.json.errors.join(', ')}`);
-  assert.equal(env.run(['--line'], { cwd: work }).stdout, '📋 implementing · 50% (1/2 marked complete)\n');
+  assert.equal(env.run(['--line'], { cwd: work }).stdout, '📋 implementing · 1/2 complete\n');
 });
 
 // A repository whose metadata directory stands apart, in the folder `holder`, with a linked worktree of it on
@@ -2340,7 +2380,7 @@ test('a linked worktree of such a repository resolves its own plan where the one
     'the folder git named for this one names the checkout by path, with no entry of a list to go by');
   assert.ok(!run.json.errors.includes('progress'), `the plan resolved, so nothing was refused: ${run.json.errors.join(', ')}`);
   assert.ok(run.json.errors.includes('worktrees'), 'the list itself still failed, which every section that needs it says');
-  assert.equal(env.run(['--line'], { cwd: tree }).stdout, '⚠️ unavailable: worktrees · 📋 implementing · 50% (1/2 marked complete)\n',
+  assert.equal(env.run(['--line'], { cwd: tree }).stdout, '⚠️ unavailable: worktrees · 📋 implementing · 1/2 complete\n',
     'the line says the list failed and still shows the plan it did not need it for');
   // A plan of another checkout stays another task's, with no list to go by and nothing refused.
   rmSync(path.join(plans, 'task-plan.md'));
@@ -2350,24 +2390,75 @@ test('a linked worktree of such a repository resolves its own plan where the one
     'no plan names this checkout: unsupported, not failed, and the path identified the checkout without the list');
 });
 
-test('the line pairs the fraction with the phase word, and shows neither without it', () => {
+// The measure the row draws behind each phase word (docs/handoff.md#the-plan-row): the task's size where the phase
+// forces the fraction, the fraction where it is free, and the review loop's own numbers at `in review`.
+test('the line draws the measure the phase calls for, and none of them without the phase word', () => {
   const line = (progress) => snapshotLine({ progress });
-  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }), '📋 implementing · 50% (2/4 marked complete)');
-  assert.equal(line({ plan: 'p.md', phase: 'in review', slices: counts({ total: 3, complete: 3 }) }), '📋 in review · 100% (3/3 marked complete)');
-  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 3, complete: 2 }) }), '📋 implementing · 66% (2/3 marked complete)', 'the whole-number floor: one slice short never reads 100%');
-  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 50, complete: 29 }) }), '📋 implementing · 58% (29/50 marked complete)',
-    'the count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%');
-  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 4 }) }), '📋 done · 4/4 marked complete', 'a finished plan shows no percentage');
-  assert.equal(line({ plan: 'p.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }), '📋 not started · 0% (0/2 marked complete)');
+  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }), '📋 implementing · 2/4 complete');
+  assert.equal(line({ plan: 'p.md', phase: 'blocked', slices: counts({ total: 4, complete: 1, blocked: 1 }) }), '📋 blocked · 1/4 complete',
+    'free: a plan can be blocked at any point');
+  assert.equal(line({ plan: 'p.md', phase: 'planning', slices: counts({ total: 4, pending: 4 }) }), '📋 planning · 0/4 complete',
+    'free: open-questions fixes no slice`s status, so 0/N there is a measurement');
+  assert.equal(line({ plan: 'p.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }), '📋 not started · 2 slices',
+    'forced to 0/N, so the number left to report is the task`s size');
+  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 4 }) }), '📋 done · 4 slices', 'forced to N/N');
+  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 1, complete: 1 }) }), '📋 done · 1 slice', 'and the noun agrees');
   assert.equal(line({ plan: 'p.md', phase: 'planning', slices: counts({}) }), '📋 planning', 'with no slice the phase word stands alone');
-  assert.equal(line({ plan: 'p.md', phase: null, slices: counts({ total: 2, other: 2 }) }), '', 'no phase word, so no fraction either');
+  assert.equal(line({ plan: 'p.md', phase: null, slices: counts({ total: 2, other: 2 }) }), '', 'no phase word, so no measure either');
   assert.equal(line({ plan: 'p.md', phase: null, slices: null }), '');
   assert.equal(line(null), '');
+  // No compact surface draws a percentage: it encodes the fraction`s own number a second time, and at the slice counts
+  // a real plan holds it moves in 25% jumps while reading as continuous. The cockpit`s detail panel keeps the sentence.
+  for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'in review', 'done']) {
+    const drawn = line({ plan: 'p.md', phase, slices: counts({ total: 50, complete: 29 }) });
+    assert.doesNotMatch(drawn, /%/u, drawn);
+  }
   // Last of the line`s segments, after the harness counts, so the band`s check counts still come first.
   const whole = snapshotLine({
     handoff: { ratio: 2.3, breakEven: 37.5, level: 'due' }, prs: [], lessons: { byTier: { P1: 1 } }, audits: { untriaged: 3 },
     progress: { plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }, errors: [],
   });
-  assert.equal(whole, '2.3x · handoff worth it if 38+ calls left · 📥 1 P1 · 🔎 3 findings · 📋 implementing · 50% (2/4 marked complete)');
+  assert.equal(whole, '2.3x · handoff worth it if 38+ calls left · 📥 1 P1 · 🔎 3 findings · 📋 implementing · 2/4 complete');
   assert.match(`${whole}\n`, CLEAN);
+});
+
+// At `in review` every slice is marked complete by definition, so the fraction restates the phase word: the row draws
+// the review loop's own numbers instead, and falls back to the fraction where it read no round.
+test('the line draws the review stage at `in review`, and the fraction where no round was read', () => {
+  const full = counts({ total: 4, complete: 4 });
+  const line = (review) => snapshotLine({ progress: { plan: 'p.md', phase: 'in review', slices: full }, review });
+  const record = (fields) => ({ pr: 7, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
+  assert.equal(line(record({ stage: 'open', open: 3, outcome: 'fix_required' })), '📋 in review · round 2 · 3 open');
+  assert.equal(line(record({ stage: 'head_moved', open: 3, outcome: 'fix_required', headMoved: true })), '📋 in review · round 2 · head moved',
+    'spelled in words, which `stale` would let a reader take for the plan');
+  assert.equal(line(record({ stage: 'owed', owed: 1, outcome: 'round_limit' })), '📋 in review · round 2 · 1 owed', 'no noun, so no plural agreement');
+  assert.equal(line(record({ stage: 'stopped', outcome: 'incomplete' })), '📋 in review · round 2 · stopped');
+  assert.equal(line(record({ stage: 'reviewed', outcome: 'received' })), '📋 in review · round 2 · reviewed');
+  assert.equal(line(record({ stage: null, outcome: 'dispatch' })), '📋 in review · round 2', 'a round and nothing to say about it');
+  // The cap never shows beside the round: `github.extraRounds` can grant rounds past it, so it is no denominator.
+  assert.doesNotMatch(line(record({ stage: 'open', open: 3 })), /of 10/u);
+  // The fallback: review null, its read failed, or a record with no round yet. No round and no finding count is drawn.
+  for (const review of [null, undefined, record({ round: 0 }), record({ round: null, stage: 'open', open: 3 })]) {
+    assert.equal(line(review), '📋 in review · 4/4 complete', JSON.stringify(review ?? null));
+  }
+  assert.equal(snapshotLine({ progress: { plan: 'p.md', phase: 'in review', slices: counts({}) }, review: record({ stage: 'open', open: 3 }) }), '📋 in review',
+    'a plan with no slice draws no measure at all, whatever the record says');
+  // A record the row may not read numbers from draws no measure rather than junk, and the round alone where it has one.
+  const junk = [
+    [record({ stage: 'open', open: '3' }), '📋 in review · round 2'],
+    [record({ stage: 'open', open: 1.5 }), '📋 in review · round 2'],
+    [record({ stage: 'owed', owed: Number.MAX_SAFE_INTEGER + 2 }), '📋 in review · round 2'],
+    [record({ stage: 42, open: 3 }), '📋 in review · round 2'],
+    [record({ stage: 'constructor' }), '📋 in review · round 2'],
+    [record({ stage: 'open', open: 3, round: '2' }), '📋 in review · 4/4 complete'],
+    [record({ stage: 'open', open: 3, round: -1 }), '📋 in review · 4/4 complete'],
+    ['round 2 · 3 open', '📋 in review · 4/4 complete'],
+    [[record({ stage: 'open', open: 3 })], '📋 in review · 4/4 complete'],
+  ];
+  for (const [review, words] of junk) assert.equal(line(review), words, JSON.stringify(review));
+  // Only `in review` reads the record: at every other phase the row draws what its own slices say.
+  for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'done']) {
+    const drawn = snapshotLine({ progress: { plan: 'p.md', phase, slices: full }, review: record({ stage: 'open', open: 3 }) });
+    assert.doesNotMatch(drawn, /round|open/u, drawn);
+  }
 });

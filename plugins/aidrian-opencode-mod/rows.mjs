@@ -46,28 +46,92 @@ function changeRows(pr, detail) {
   return rows;
 }
 
-// The session's own plan as the sidebar shows it: the phase word, then how its slices are *marked*, never work left or
-// an estimate of it, since what a slice holds is what its caller declared. The fraction never shows without the phase
-// word, and a `done` plan shows no percentage: finished plans are kept as the durable record, so a `100%` of one would
-// read as a live task that has just finished. With no slice the word stands alone; a phase the snapshot could not name
-// shows nothing, so no fraction ever stands by itself. In detail the plan's own file name follows, as a change's
-// title does. The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would
-// floor to 57 beside a fraction every reader sees as 58%.
-function progressRows(progress, detail) {
-  if (!progress?.phase) return [];
-  const { total = 0, complete = 0 } = progress.slices ?? {};
-  const row = [span(`📋 Plan: ${progress.phase}`)];
-  if (total > 0) {
-    const marked = `${complete} of ${total} slices marked complete`;
-    row.push(span(' · ', 'muted'), span(progress.phase === 'done' ? marked : `${Math.floor((complete * 100) / total)}% (${marked})`));
+const isCount = value => Number.isSafeInteger(value) && value >= 0;
+
+// What each review stage adds behind `round N`, the one trailing fact the row shows at `in review`, in the words the
+// snapshot's own line uses (its lib/session-snapshot.mjs STAGE_WORDS). A stage word the table does not name, and a
+// count that is no count, add nothing: the round was read and the fact was not.
+const STAGE_WORDS = {
+  head_moved: () => 'head moved',
+  open: ({ open }) => (isCount(open) ? `${open} open` : ''),
+  owed: ({ owed }) => (isCount(owed) ? `${owed} owed` : ''),
+  stopped: () => 'stopped',
+  reviewed: () => 'reviewed',
+};
+
+// The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
+// `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction and never shows
+// a round or a finding count the snapshot did not read.
+function reviewMeasure(review) {
+  const round = review?.round;
+  if (!isCount(round) || round < 1) return [];
+  const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
+  return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
+}
+
+// The measure behind the phase word, as the snapshot's line draws it: where the phase forces the fraction the row shows
+// something else — `not started` is always 0/N and `done` always N/N, so both show the task's size, and `in review` is
+// always N/N, so it shows the review loop's own numbers, the thing actually left — and where the fraction is free, at
+// `implementing`, `blocked`, and `planning`, it is the measure. This row draws no percentage: it encodes the fraction's
+// own number a second time, and at the slice counts a real plan holds it moves in 25% jumps while reading as
+// continuous. The detail panel below keeps the full sentence. [] with no countable slice, so the phase word stands
+// alone and no measure ever stands by itself.
+function planMeasure(progress, review) {
+  const { total, complete } = progress.slices ?? {};
+  if (!isCount(total) || !isCount(complete) || total === 0) return [];
+  if (progress.phase === 'not started' || progress.phase === 'done') return [`${total} slice${total === 1 ? '' : 's'}`];
+  if (progress.phase === 'in review') {
+    const measure = reviewMeasure(review);
+    if (measure.length > 0) return measure;
   }
+  return [`${complete}/${total} complete`];
+}
+
+// The sentence the detail panel has room for, and the one place any surface draws a percentage:
+// `2 of 4 slices marked complete (50%)`. It keeps the word *marked* because that is what a slice status is — a marker
+// the caller declared, with no gate checking it — and the compact row's phase word is what reports the window the
+// fraction saturates in. No percentage for a `done` plan: finished plans are kept as the durable record, so a `100%` of
+// one would read as a live task that has just finished. '' with no countable slice.
+// The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would floor to 57
+// beside a fraction every reader sees as 58%. This is the one such floor left in the repository.
+function markedSentence(progress) {
+  const { total, complete } = progress.slices ?? {};
+  if (!isCount(total) || !isCount(complete) || total === 0) return '';
+  const marked = `${complete} of ${total} slices marked complete`;
+  return progress.phase === 'done' ? marked : `${marked} (${Math.floor((complete * 100) / total)}%)`;
+}
+
+// `#1348 · round 2 of 10 · fix_required · 1 owed · this machine's record`: which pull request the round belongs to,
+// since the phase comes from the plan of this checkout and the review from the newest pull request the session's ledger
+// names; the cap, which a compact row must not read as a denominator because `github.extraRounds` can lift it; the
+// exact outcome word the stage folds; the owed count; and whose record it is, since under `review.record: "comment"`
+// the authoritative copy lives in a comment the snapshot does not read. '' when no record was read.
+function recordSentence(review) {
+  if (!isCount(review?.pr) || review.pr === 0) return '';
+  const parts = [`#${review.pr}`];
+  if (isCount(review.round)) parts.push(isCount(review.maxRounds) ? `round ${review.round} of ${review.maxRounds}` : `round ${review.round}`);
+  if (typeof review.outcome === 'string' && review.outcome !== '') parts.push(review.outcome);
+  if (isCount(review.owed) && review.owed > 0) parts.push(`${review.owed} owed`);
+  return [...parts, "this machine's record"].join(' · ');
+}
+
+// The session's own plan as the sidebar shows it: the phase word, then the measure that phase calls for, never work
+// left or an estimate of it, since what a slice holds is what its caller declared. In detail the full sentence, this
+// machine's review record for the pull request the round belongs to, and the plan's own file name follow, each only
+// when it holds something, as a change's title does.
+function progressRows(progress, detail, review) {
+  if (!progress?.phase) return [];
+  const row = [span(`📋 Plan: ${progress.phase}`)];
+  for (const measure of planMeasure(progress, review)) row.push(span(' · ', 'muted'), span(measure));
   const rows = [row];
-  if (detail && progress.plan) rows.push([span(progress.plan, 'muted')]);
+  if (!detail) return rows;
+  for (const text of [markedSentence(progress), recordSentence(review)]) if (text) rows.push([span(text)]);
+  if (progress.plan) rows.push([span(progress.plan, 'muted')]);
   return rows;
 }
 
 export function rows(snapshot, detail = false, settings = {}) {
-  const { links, tickets, prs, lessons, decisions, audits, worktrees, progress, errors } = snapshot;
+  const { links, tickets, prs, lessons, decisions, audits, worktrees, progress, review, errors } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
   if (settings.worktrees !== false && links) result.push([span('⎇  Worktree: '), span(links.branch, 'warning', true)]);
@@ -89,7 +153,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   }
   if (settings.decisions !== false && decisions?.provisional) result.push([span(`⚖️ Provisional decisions: ${decisions.provisional}`)]);
   if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
-  if (settings.progress !== false) result.push(...progressRows(progress, detail));
+  if (settings.progress !== false) result.push(...progressRows(progress, detail, review));
   return result;
 }
 

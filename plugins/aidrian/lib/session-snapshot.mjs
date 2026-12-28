@@ -352,6 +352,7 @@ LEVEL_WORDS.due = LEVEL_WORDS.offer;
 LEVEL_WORDS.reminded = LEVEL_WORDS.offer;
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 // The sections `errors` names, as the line's first segment: the form the cockpit's "Unavailable or partial" row carries
 // (aidrian-opencode-mod/rows.mjs). Without it a section whose read was refused shows the same as one that is genuinely
@@ -365,27 +366,57 @@ const unavailableSegment = (errors) => {
   return `⚠️ unavailable: ${names.length === SECTIONS.length ? 'every section' : names.join(', ')}`;
 };
 
-// The whole-number floor of `part` of `whole`, the count multiplied before it is divided: `29 / 50 * 100` is the double
-// just below 58, which would floor to 57 beside a fraction every reader sees as 58%.
-const percent = (part, whole) => Math.floor((part * 100) / whole);
+// What each review stage adds behind `round N`, the one trailing fact a compact surface shows at `in review`
+// (docs/handoff.md#review-stage). A stage word the table does not name, and a count that is no count, add nothing: the
+// round was read and the fact was not, which is what the ladder's own `null` row shows.
+const STAGE_WORDS = Object.freeze({
+  head_moved: () => 'head moved',
+  open: ({ open }) => (isCount(open) ? `${open} open` : ''),
+  owed: ({ owed }) => (isCount(owed) ? `${owed} owed` : ''),
+  stopped: () => 'stopped',
+  reviewed: () => 'reviewed',
+});
 
-// The resolved plan's progress, the line's last segment: the phase word, then the whole-number floor of the slices
-// marked complete with the fraction behind it, `📋 implementing · 50% (2/4 marked complete)`, so a plan one slice short
-// of finished never reads `100%`. A plan whose frontmatter is already `complete` gives `📋 done · 4/4 marked complete`,
-// with no percentage anywhere: finished plans are kept as the durable record, so `100%` of one would read as a live
-// task that has just finished. The fraction never shows without the phase word, and with no slice the word stands
-// alone; with no phase word nothing shows, so no surface shows a fraction by itself.
-function progressSegment(progress) {
-  if (!progress?.phase) return '';
-  const { total = 0, complete = 0 } = progress.slices ?? {};
-  if (!(total > 0)) return `📋 ${progress.phase}`;
-  const marked = `${complete}/${total} marked complete`;
-  if (progress.phase === 'done') return `📋 done · ${marked}`;
-  return `📋 ${progress.phase} · ${percent(complete, total)}% (${marked})`;
+// The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
+// `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction, and no surface
+// ever prints a round or a finding count it did not read.
+function reviewMeasure(review) {
+  const round = review?.round;
+  if (!isCount(round) || round < 1) return [];
+  const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
+  return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
+}
+
+// The measure behind the phase word: the most informative measured fact for the stage the session is in
+// (docs/handoff.md#plan-progress). Where the phase forces the fraction the row shows something else — `not started` is
+// always 0/N and `done` always N/N, so both show the task's size, and `in review` is always N/N, so it shows the review
+// loop's own numbers, the thing actually left. Where the fraction is free, at `implementing`, `blocked`, and
+// `planning`, it is the measure. No compact surface draws a percentage: it encodes the fraction's own number a second
+// time, and at the three to six slices a real plan holds it moves in 25% jumps while reading as continuous; the
+// cockpit's detail panel keeps the full sentence, where there is room to say what it counts.
+// [] with no countable slice, so the phase word stands alone and no surface shows a measure by itself.
+function planMeasure(phase, slices, review) {
+  const { total, complete } = slices ?? {};
+  if (!isCount(total) || !isCount(complete) || total === 0) return [];
+  if (phase === 'not started' || phase === 'done') return [plural(total, 'slice')];
+  if (phase === 'in review') {
+    const measure = reviewMeasure(review);
+    if (measure.length > 0) return measure;
+  }
+  return [`${complete}/${total} complete`];
+}
+
+// The resolved plan's progress, the line's last segment: the phase word, then the measure that phase calls for,
+// `📋 implementing · 2/4 complete`, `📋 in review · round 2 · 3 open`, `📋 done · 4 slices`. The measure never shows
+// without the phase word, and with no phase word nothing shows, so no surface shows one by itself.
+function progressSegment(progress, review) {
+  const phase = typeof progress?.phase === 'string' ? progress.phase : '';
+  if (phase === '') return '';
+  return [`📋 ${phase}`, ...planMeasure(phase, progress.slices, review)].join(' · ');
 }
 
 // The snapshot as one line of plain text for a status line: its segments that hold something, joined by ` · `, or ''.
-export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits, progress, errors }) {
+export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits, progress, review, errors }) {
   const segments = [];
   const unavailable = unavailableSegment(errors);
   if (unavailable) segments.push(unavailable);
@@ -405,7 +436,7 @@ export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktree
   if (harness.length) segments.push(harness.join(' · '));
   // Last, after the harness counts, so the band's documented ordering is untouched: the check counts still come first,
   // and a narrow terminal still cuts numbers and never a failure.
-  const plan = progressSegment(progress);
+  const plan = progressSegment(progress, review);
   if (plan) segments.push(plan);
   return segments.join(' · ');
 }

@@ -19,7 +19,7 @@ const MOD_LIB = path.join(ROOT, 'plugins/aidrian-claude-mod/lib');
 // What a terminal must never receive: C0, DEL, and C1.
 const CLEAN = /^[^\u0000-\u001f\u007f-\u009f]*$/u;
 const HOSTILE = ['\u001b]52;c;aGk=\u0007', '\u001b[2J', '‮', '‏', '⁠', '\u{E0041}'];
-const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'progress'];
+const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'progress', 'review'];
 
 const CHECKS = { passed: 3, failed: 0, pending: 0, skipped: 1 };
 const pull = (number, fields = {}) => ({
@@ -335,31 +335,77 @@ test('null sections, and absent ones, draw no segment and no zero', () => {
   assert.equal(ticketRow(null), null);
 });
 
-test('the plan`s progress draws last, pairs the fraction with the phase word, and shows no percentage when it is done', () => {
+test('the plan`s progress draws last, draws the measure its phase calls for, and draws no percentage at all', () => {
   const slices = (fields) => ({ total: 0, complete: 0, inProgress: 0, blocked: 0, pending: 0, other: 0, ...fields });
   const progress = (phase, fields = {}) => ({ plan: 'a-plan.md', phase, slices: slices(fields) });
   const cases = [
-    [progress('implementing', { total: 4, complete: 2, inProgress: 1, pending: 1 }), '📋 implementing · 50% (2/4 marked complete)'],
-    [progress('in review', { total: 3, complete: 3 }), '📋 in review · 100% (3/3 marked complete)'],
-    [progress('implementing', { total: 3, complete: 2 }), '📋 implementing · 66% (2/3 marked complete)'],
-    // The count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%.
-    [progress('implementing', { total: 50, complete: 29 }), '📋 implementing · 58% (29/50 marked complete)'],
-    [progress('done', { total: 4, complete: 4 }), '📋 done · 4/4 marked complete'],
-    [progress('not started', { total: 2, pending: 2 }), '📋 not started · 0% (0/2 marked complete)'],
+    [progress('implementing', { total: 4, complete: 2, inProgress: 1, pending: 1 }), '📋 implementing · 2/4 complete'],
+    [progress('implementing', { total: 50, complete: 29 }), '📋 implementing · 29/50 complete'],
+    [progress('blocked', { total: 4, complete: 1, blocked: 1 }), '📋 blocked · 1/4 complete'],
+    [progress('planning', { total: 4, pending: 4 }), '📋 planning · 0/4 complete'],
+    // Where the phase forces the fraction the row draws the task`s size instead: `not started` is always 0/N, `done` N/N.
+    [progress('not started', { total: 2, pending: 2 }), '📋 not started · 2 slices'],
+    [progress('done', { total: 4, complete: 4 }), '📋 done · 4 slices'],
+    [progress('done', { total: 1, complete: 1 }), '📋 done · 1 slice'],
+    // `in review` is forced to N/N too, and with no record read the row falls back to that fraction.
+    [progress('in review', { total: 3, complete: 3 }), '📋 in review · 3/3 complete'],
     [progress('planning'), '📋 planning'],
     [{ plan: 'a-plan.md', phase: null, slices: slices({ total: 2, other: 2 }) }, ''],
     [{ plan: 'a-plan.md', phase: null, slices: null }, ''],
   ];
   for (const [value, words] of cases) {
-    assert.equal(textsOf(progressParts(value)), words, words || 'no phase word, so no fraction either');
+    assert.equal(textsOf(progressParts(value)), words, words || 'no phase word, so no measure either');
+    assert.doesNotMatch(textsOf(progressParts(value)), /%/u, 'the band encodes the fraction`s own number once');
     const band = snap({ progress: value, lessons: { open: 1, byTier: { P1: 1, P2: 0, P3: 0 } } });
     assert.equal(plainText(bandSegments(band)), snapshotLine(band), 'the band draws the line`s own words');
     assert.equal(plainText(bandSegments(band)).startsWith('📥 1 P1'), true, 'after the harness counts, so a narrow band cuts numbers and never a failure');
   }
-  assert.doesNotMatch(textsOf(progressParts(progress('done', { total: 4, complete: 4 }))), /%/u);
   for (const value of [null, undefined, 'x', [], 42]) assert.deepEqual(progressParts(value), [], String(value));
-  assert.deepEqual(progressParts({ phase: '\u001b[2J', slices: slices({ total: 2, complete: 1 }) }), [{ text: '📋 [2J · 50% (1/2 marked complete)', color: COLORS.text }], 'the phase word passes displayText');
+  assert.deepEqual(progressParts({ phase: '\u001b[2J', slices: slices({ total: 2, complete: 1 }) }), [{ text: '📋 [2J · 1/2 complete', color: COLORS.text }], 'the phase word passes displayText');
   assert.deepEqual(progressParts({ phase: 'implementing', slices: { total: '4', complete: 2 } }), [{ text: '📋 implementing', color: COLORS.text }], 'a count that is no safe integer draws no fraction');
+});
+
+// At `in review` every slice is marked complete by definition, so the band draws the review loop's own numbers instead
+// of a fraction the phase forces (docs/handoff.md#the-plan-row), in the line's own words.
+test('the band draws the review stage at `in review`, and never a round the snapshot did not read', () => {
+  const slices = { total: 4, complete: 4, inProgress: 0, blocked: 0, pending: 0, other: 0 };
+  const progress = { plan: 'a-plan.md', phase: 'in review', slices };
+  const record = (fields) => ({ pr: 7, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
+  const cases = [
+    [record({ stage: 'open', open: 3, outcome: 'fix_required' }), '📋 in review · round 2 · 3 open'],
+    [record({ stage: 'head_moved', open: 3, outcome: 'fix_required', headMoved: true }), '📋 in review · round 2 · head moved'],
+    [record({ stage: 'owed', owed: 1, outcome: 'round_limit' }), '📋 in review · round 2 · 1 owed'],
+    [record({ stage: 'stopped', outcome: 'incomplete' }), '📋 in review · round 2 · stopped'],
+    [record({ stage: 'reviewed', outcome: 'received' }), '📋 in review · round 2 · reviewed'],
+    [record({ stage: null, outcome: 'dispatch' }), '📋 in review · round 2'],
+    // The fallback: no record, a failed read, or a record with no round yet. No round and no count is drawn.
+    [null, '📋 in review · 4/4 complete'],
+    [undefined, '📋 in review · 4/4 complete'],
+    [record({ round: 0 }), '📋 in review · 4/4 complete'],
+    [record({ round: null, stage: 'open', open: 3 }), '📋 in review · 4/4 complete'],
+    // A record the band may not read numbers from draws no fact rather than junk, and the round alone where it has one.
+    [record({ stage: 'open', open: '3' }), '📋 in review · round 2'],
+    [record({ stage: 'open', open: 2.5 }), '📋 in review · round 2'],
+    [record({ stage: 42, open: 3 }), '📋 in review · round 2'],
+    [record({ stage: 'constructor' }), '📋 in review · round 2'],
+    [record({ stage: 'open', open: 3, round: '2' }), '📋 in review · 4/4 complete'],
+    ['round 2 · 3 open', '📋 in review · 4/4 complete'],
+    [[record({ stage: 'open', open: 3 })], '📋 in review · 4/4 complete'],
+  ];
+  for (const [review, words] of cases) {
+    assert.equal(textsOf(progressParts(progress, review)), words, JSON.stringify(review ?? null));
+    const band = snap({ progress, review, lessons: { open: 1, byTier: { P1: 1, P2: 0, P3: 0 } } });
+    assert.equal(plainText(bandSegments(band)), snapshotLine(band), 'the band draws the line`s own words');
+    assert.doesNotMatch(plainText(bandSegments(band)), /of 10|fix_required|round_limit|incomplete|received|dispatch/u,
+      'the cap and the exact outcome word belong to the cockpit`s detail panel, not to a compact surface');
+  }
+  // Every other phase draws what its own slices say, whatever the record holds.
+  for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'done']) {
+    const value = { ...progress, phase };
+    const review = record({ stage: 'open', open: 3 });
+    assert.doesNotMatch(textsOf(progressParts(value, review)), /round|open/u, phase);
+    assert.equal(plainText(bandSegments(snap({ progress: value, review }))), snapshotLine(snap({ progress: value, review })), phase);
+  }
 });
 
 test('the sections `errors` names open the band, in the line`s words', () => {

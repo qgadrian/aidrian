@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -431,11 +431,15 @@ test('the inventory`s stop is escaped like every other line the check returns', 
   writeFileSync(path.join(dir, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
   mkdirSync(path.join(dir, TARGET_FOLDER), { recursive: true });
   const named = path.join(dir, TARGET_FOLDER, 'we\nird\u001b[31m.md');
-  writeFileSync(named, '---\nname: weird\ndescription: Theirs.\n---\n\nTheirs.\n');
-  // Unreadable as the filesystem makes it, not as a stub does: the scan then cannot say which role it defines.
-  chmodSync(named, 0o000);
+  // Unreadable as the filesystem makes it, not as a stub does, and unreadable for **every** user: one byte past the
+  // 64 KiB definition cap, which `readDefinition` turns away on its own size before it opens anything. Mode 000 was
+  // the obvious fixture and the wrong one -- a root-run container reads it through the usual DAC override, discovery
+  // then emits no refusal, and the case fails for a reason that has nothing to do with the escape it is about. Any
+  // read this reader refuses reaches the same line; this is the one no privilege undoes.
+  writeFileSync(named, `---\nname: weird\ndescription: Theirs.\n---\n\n${'x'.repeat(64 * 1024)}\n`);
+  // No privilege is in play: this very user can open the file, and the reader refuses it all the same.
+  assert.equal(readFileSync(named, 'utf8').startsWith('---\n'), true, 'the fixture is readable, and refused for its size');
   const result = await run(['check'], dir);
-  chmodSync(named, 0o644);
   assert.equal(result.status, 0, result.stderr);
   const line = result.stderr.split('\n').find((each) => each.includes('no agent of this project can be registered'));
   assert.match(line ?? '', /^warning: OpenCode is set up here, and no agent of this project can be registered for it: \.opencode\/agents\/we\\u000aird\\u001b\[31m\.md: cannot be read, so which role it defines is unknown$/u);

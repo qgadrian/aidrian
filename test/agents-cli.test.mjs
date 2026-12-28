@@ -483,11 +483,17 @@ test('an over-budget run retires an installed table it cannot read back, whateve
   assert.throws(() => get(target('edited-reviewer')), { code: 'ENOENT' }, 'the rules it carried are not left installed');
 });
 
-// The other half of the rule above, which the docs promise an operator can predict: the unreadable-table rule selects
-// retirement in a **refused** run alone. With a source that still carries over and a plan the folders take, the same
-// hand edit -- the same unreadable block-list table, the same deny-only example in the body -- is out of sync, not
-// retired, and the sync writes this command's own table over it in place. Read as an unconditional retirement, the
-// docs told an operator their edited role would be removed on the first sync, while the sync rewrote it
+// The other half of the rule above, which the docs promise an operator can predict: a **successful rewrite** is the
+// path that keeps the file. With a source that still carries over, a plan the folders take, and an edit that leaves
+// the role's identity alone, the same hand edit -- the same unreadable block-list table, the same deny-only example in
+// the body -- is out of sync, not retired, and the sync writes this command's own table over it in place. Read as an
+// unconditional retirement, the docs told an operator their edited role would be removed on the first sync, while the
+// sync rewrote it.
+//
+// This is the rewrite alone. The other states are held elsewhere, and the docs now name all of them: a write the
+// budget refuses (`an over-budget run retires an installed table it cannot read back`), a write that **fails** under a
+// plan that fitted, whose retirement is attempted and may itself fail (`a rewrite that fails attempts the same
+// retirement, and says so when it cannot`), and an edit that changes which role the file claims, below
 // (docs/project-folder.md#a-projects-own-agents, docs/providers/opencode.md#register-project-roles).
 test('a hand edit the sync can rewrite is out of sync, and is rewritten in place rather than retired', async (t) => {
   const { get, run, put, source } = fixture(t);
@@ -515,6 +521,29 @@ test('a hand edit the sync can rewrite is out of sync, and is rewritten in place
   // In place, and nothing of the edit survives: the file is what the source makes now, shell grant and all gone.
   assert.equal(get(target('edited-reviewer')), generated);
   assert.doesNotMatch(get(target('edited-reviewer')), /"action":"shell"/);
+});
+
+// The third answer a hand edit can get, which neither page admitted: an edit that changes which role the file claims.
+// The marker is kept, so the file is still this command's own, and the source still carries over -- but a frontmatter
+// `name` other than the file stem makes discovery ambiguous for every role, and the run stops before any role is
+// judged. Documented as rewrite-in-place, this read as a promise the command keeps for every edit under a fitting
+// plan, while all four modes refuse and leave the edit exactly where it is.
+test('a hand edit that claims another role stops every mode, and leaves the edit where it is', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('edited-reviewer', { extra: ['tools: Read'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  // The generated file with one line added: the marker untouched, and a `name` that is not its stem.
+  const claiming = get(target('edited-reviewer')).replace(`${GENERATED_MARKER}\n`, `${GENERATED_MARKER}\nname: other-reviewer\n`);
+  put(target('edited-reviewer'), claiming);
+  const stop = /\.opencode\/agents\/edited-reviewer\.md: its frontmatter claims the role "other-reviewer", not "edited-reviewer", its file name, so discovery is ambiguous for every role; rename or move it, then run again/u;
+  for (const args of [['preview'], ['sync', '--opencode', '--check'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode']]) {
+    const result = await run(...args);
+    assert.equal(result.status, 1, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(`${result.stdout}${result.stderr}`, stop, args.join(' '));
+    // No role is judged at all: nothing is reported out of sync, written, rewritten or removed.
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /out of sync|would rewrite|rewrote|removed/u, args.join(' '));
+    assert.equal(get(target('edited-reviewer')), claiming, `${args.join(' ')}: the edit is left exactly where it is`);
+  }
 });
 
 // A key the mapping does not read is recorded by name, and its value is neither read nor judged. No host ever loads a

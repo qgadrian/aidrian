@@ -600,15 +600,34 @@ definition it has and is reported as refused. Where **such a run** cannot read b
 file goes with the ones whose grants narrowed: an installed file that cannot be read says nothing about what it
 already grants, which is the same answer reached for a source this reader could not establish.
 
-**That rule selects retirement in a refused run alone, and a hand edit to a generated definition is no refusal.** With
-a source that still carries over and a plan the folders take, the edited file is simply not what its source makes:
-`--check` and `preview` report it as out of sync, `--dry-run` says it would rewrite it, and the sync writes this
-command's own table over the edit in place, as it does for any generated file a changed source left behind. Nothing is
-retired and nothing of the edit survives, whether or not its table could be read back — removing the ownership marker
-is what keeps an edit, since the file then reads as the project's own. So the answer an operator gets is predictable
-from one question: whether the rewrite can land. It can, and the file is rewritten; it cannot, and an unreadable or
-wider table is retired. Only a source whose **bytes** are unavailable leaves the installed role exactly as it stands,
-whatever its own table says.
+**A hand edit to a generated definition is no refusal of its source, and the rewrite is the path that keeps it.** With
+a source that still carries over, a plan the folders take, and an edit that leaves the role's identity alone, the
+edited file is simply not what its source makes: `--check` and `preview` report it as out of sync, `--dry-run` says it
+would rewrite it, and the sync writes this command's own table over the edit in place, as it does for any generated
+file a changed source left behind. Nothing is retired and nothing of the edit survives, whether or not its table could
+be read back — removing the ownership marker is what keeps an edit, since the file then reads as the project's own.
+
+**A successful rewrite is that path, not the only path.** The unreadable-table rule reaches a file wherever the
+rewrite does not happen, and that is three states, not one: the folder budget refused the write, the write itself
+**failed** — a full disk, a folder gone, a permission — even under a plan that fitted, or the source's own frontmatter
+could not be established. In each, a table this reader cannot read back counts as wider than the source now yields and
+the run **attempts** to retire the file.
+
+**An attempted retirement is not a removal.** The removal re-reads the file and compares it with the one the scan read,
+so a definition changed since is left alone, and the `unlink` itself can fail. Then the run reports both failures, the
+file stands where it was, and the rules it carries — the edited ones — are still installed. That state is reported, never
+silent: sync exits 1 naming the write that failed and the removal that failed after it, and the fix is to resolve what
+the messages name and run again.
+
+Only a source whose **bytes** are unavailable leaves the installed role exactly as it stands **as the answer the rule
+reaches**, whatever its own table says. A file left standing because its removal failed is the other thing entirely: not
+an answer but a run that could not finish, and it says so.
+
+**A third answer, where the edit changes which role the file claims.** A generated file keeps the marker while a hand
+edit adds a frontmatter `name` other than its file stem. Discovery is then ambiguous for every role and the run stops
+before any role is judged: `preview`, `--check`, `--dry-run` and `sync` all refuse with that one line, nothing is
+written, nothing is retired, and the edit stays exactly where it is until the file is renamed or moved. So the
+rewrite-in-place answer above is the answer for an edit that leaves the role's identity alone and lets discovery pass.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

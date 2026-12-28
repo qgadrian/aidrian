@@ -680,7 +680,13 @@ test('an installed definition`s grants are read back from its frontmatter, never
 // content, so a counterfeit `permissions:` after one inside a quoted `description` would be read as the table. The
 // read here has no `m` flag and splits the block on `\n` alone, so no separator makes an element for `^` to match at:
 // the parser holds the whole counterfeit as the description's own text, and the table read back is the real one.
-// Asserted against the parser the host reads with, not against a second account of YAML.
+//
+// **Which parser this holds it against: the one this plugin carries, and no other.** `definitionFields` reads with
+// `lib/vendor/yaml`, so every assertion below is about this plugin's own reader. OpenCode loads these folders with
+// `gray-matter`, which retries some failed parses (docs/providers/opencode.md#register-project-roles), and nothing
+// here measures it; no row claims what that loader does with either shape. The decision this read feeds needs no such
+// claim, because the hazard is this read answering **narrower** than the rules a host has installed, and in both
+// shapes it answers the file's own wider table or null, which counts as wider.
 test('a Unicode line separator inside a quoted scalar forges no permissions line', () => {
   const deny = { action: '*', resource: '*', effect: 'deny' };
   const counterfeit = `permissions: ${JSON.stringify([deny])}`;
@@ -699,7 +705,8 @@ test('a Unicode line separator inside a quoted scalar forges no permissions line
     assert.deepEqual(carriedPermissions(file('A role.').replace(`permissions: ${JSON.stringify(real)}`, counterfeit)), [deny]);
   }
   // The one way to stand such a line at column 0 inside a scalar is a continuation line there, which YAML indents past
-  // its mapping and no loader reads. The read is then null, which counts as wider: the fail-closed answer.
+  // its mapping: the parser this plugin carries refuses the document, and the read answers null, which counts as
+  // wider -- the fail-closed answer. What `gray-matter` makes of the same bytes is not asserted here.
   const folded = `---\n${GENERATED_MARKER}\ndescription: "A role.\n${counterfeit.replaceAll('"', '\\"')}"\nmode: subagent\n`
     + `permissions: ${JSON.stringify(real)}\n---\n\nReview it.\n`;
   assert.match(definitionFields(folded, { needed: ['description'] }).problem ?? '', /^line 3: missing closing/u);

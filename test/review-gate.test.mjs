@@ -242,7 +242,11 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
   const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
   const pr = 5;
   const config = loadConfig(project).config;
-  writeLocalState(project, { ...emptyState(pr, 'acme/notes'), passes: {
+  const pending = [
+    { id: 'review-owed', kind: 'review', repo: 'acme/notes', head },
+    { id: 'request-sent', kind: 'request', repo: 'acme/notes', head, sent: { at: '2026-01-01T00:00:00Z', head } },
+  ];
+  writeLocalState(project, { ...emptyState(pr, 'acme/notes'), pending, passes: {
     'agent:critic': { head, reviewer: 'critic', files: null, findings: 0, open: 0 },
   } });
   const target = recordFile(project, pr, 'acme/notes');
@@ -276,9 +280,21 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
       process.env[OVERRIDE] = override;
       failures = 0;
       const forge = quietForge();
+      const post = forge.postComment;
+      let failuresAtEmission = null;
+      forge.postComment = (...args) => {
+        failuresAtEmission = failures;
+        return post(...args);
+      };
       const code = await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge });
       results.push({ unreadable, override, surface: 'CLI', allowed: code === 2 && forge.posts.length === 1,
-        denied: code === 5 && forge.posts.length === 0, failures });
+        denied: code === 5 && forge.posts.length === 0, failures: failuresAtEmission ?? failures });
+      if (unreadable === 'sibling') {
+        assert.equal(failuresAtEmission, 0, 'authorization reads no unrelated sibling before emitting the request');
+        assert.ok(failures > failuresAtEmission, 'post-request marking retains its full adoption snapshot');
+      } else {
+        assert.equal(failuresAtEmission, null, 'failed target evidence never reaches request emission');
+      }
       for (const [surface, handle, payload] of [
         ['Bash', bash, { tool_name: 'Bash', tool_input: { command: "gh pr comment 5 --body '@codex review'" } }],
         ['MCP', mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: 5, body: '@codex review' } }],
@@ -295,11 +311,14 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
     'normal write-capable reads still capture all adoption sources');
   failedFile = null;
   assert.deepEqual([target, sibling].map(file => readFileSync(file, 'utf8')), before);
+  assert.deepEqual(readLocalState(project, pr, 'acme/notes').pending, pending,
+    'post-request marking preserves the owed review and already-sent request without answering or rewriting either');
   assert.equal(readRecord(project, pr, 'acme/notes'), null, 'a qualifying pass needs no override audit write');
-  // The CLI also opens a write-capable review record for its round bookkeeping before judging the request.
-  // That snapshot must retain sibling reads; the evidence-only hooks must never open the unrelated file.
+  // The CLI's gate must read no sibling before postComment. After emission, markRequestsSent legitimately
+  // reads a full write snapshot even though the explicit reviewer skips round bookkeeping.
+  // Hooks have no post-request writer, so their counts cover the entire call.
   assert.deepEqual(results.map(({ unreadable, override, surface, allowed, denied, failures }) =>
-    ({ unreadable, override, surface, correct: unreadable === 'sibling' ? allowed && (surface === 'CLI' || failures === 0) : denied && failures > 0 })),
+    ({ unreadable, override, surface, correct: unreadable === 'sibling' ? allowed && failures === 0 : denied && failures > 0 })),
   results.map(({ unreadable, override, surface }) => ({ unreadable, override, surface, correct: true })));
 });
 

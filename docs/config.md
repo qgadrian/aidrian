@@ -1817,9 +1817,11 @@ an override whose audit could not be recorded. This applies in the command, Bash
 errors keep their ordinary fail-open behavior.
 Those locked decisions distinguish missing records from failed reads in both the gate attestation and detailed
 review sources: a failed read is not permission to use another source or overwrite the unread record with an override.
-The full-diff pass check reads only the target's evidence sources, not sibling repositories used for a future write's
-obligation-adoption snapshot. An unreadable unrelated sibling therefore does not block a qualifying target pass;
+With a resolved repository, the full-diff pass check reads only the target's evidence sources, not sibling repositories
+used for a future write's obligation-adoption snapshot. An unreadable unrelated sibling therefore does not block a qualifying target pass;
 target evidence failures still deny normal and override requests. Write-capable reads retain their full snapshots.
+Without a resolved repository (including no origin), the by-number lookup still scans repository records and can
+deny a request when a sibling record cannot be read.
 
 `checklist` names a file the reviewer reads the diff against; the gate's message names it.
 

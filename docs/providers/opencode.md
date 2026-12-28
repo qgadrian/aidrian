@@ -2005,6 +2005,17 @@ muted and marked `Snapshot stale` until a successful read. Changing root session
 settings clears them, as does losing local access. A mounted view refreshes every minute by default.
 Partial and stale results are marked. Remove the entry to uninstall.
 
+One row shows the session's own [local plan](../handoff.md#plan-progress): the phase word the plan's own fields give,
+then how its slices are marked, as `📋 Plan: implementing · 50% (2 of 4 slices marked complete)`. It counts the slices
+**marked** complete, never work left or an estimate of it, since what a slice holds is what the session that marked it
+declared. The percentage never shows without the phase word, and a plan whose own status is already `complete` shows
+`📋 Plan: done · 4 of 4 slices marked complete`, with no percentage anywhere: finished plans are kept as the durable
+record, so a `100%` of one would read as a live task that has just finished. A plan with no slice shows the phase word
+alone, and a phase the snapshot could not name shows no row at all, so no fraction ever stands by itself. The panel
+adds the plan's own file name below the row. No row appears when no plan resolved, which is most sessions, and that is
+no failure; a plan that is there but could not be read names `progress` in `Unavailable or partial` instead. Turn the
+row off with **Plan progress** in **Aidrian: Configure cockpit**, where it is on until a person turns it off.
+
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
 cannot distinguish a remote directory without a workspace ID from a local one with the same path.
 The snapshot requires a root session without a workspace ID in the terminal launch directory.

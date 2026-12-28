@@ -12,7 +12,7 @@ gives the snapshot's line without it.
 ```text
 🪐 Opus 5.5 xhigh · ctx 48% ━━━━──── · ♨️ cache 5m · 5h 26% ↻3h09m · 7d 15%
    ⧉  feature-band · ABC-12 In Progress · ◐ 2 agents
-   2.3x · handoff worth it if 38+ calls left · armed 1/3 · 📥 1 P1 · 🧹 1 worktree
+   2.3x · handoff worth it if 38+ calls left · armed 1/3 · 📥 1 P1 · 🧹 1 worktree · 📋 implementing · 50% (2/4 marked complete)
    PRs ✓5 ✗1 ⏳1 · #4012, #4019, #4023, #4031, #4036, +2
 ```
 
@@ -27,7 +27,13 @@ gives the snapshot's line without it.
   three keys and `+N` for the rest, `ABC-12, ABC-15, #42, +2`.
   Two rows below them are `aidrian session snapshot` ([The snapshot](handoff.md#the-snapshot)): first the handoff verdict the Stop hook would give
   and the harness signals to act on, P1 lessons, provisional decisions, merged worktrees to clean, and untriaged
-  persona findings; then, on a row of their own so a long list never cuts the signals off, the pull requests the
+  persona findings, then, last on that row, the progress of the local plan of this checkout,
+  `📋 implementing · 50% (2/4 marked complete)`: its phase word, then the whole-number floor of the slices it *marks*
+  complete with the fraction behind it ([Plan progress](handoff.md#plan-progress)). It draws after the signals, so the
+  ordering above it is untouched. A plan whose frontmatter is already complete draws `📋 done · 4/4 marked complete`,
+  with no percentage: finished plans are kept as the durable record, so `100%` of one would draw as a task that has
+  just finished. The fraction never draws without the phase word, and with no slice the word stands alone.
+  Then, on a row of their own so a long list never cuts the signals off, the pull requests the
   session touched: the check counts first, so a narrow terminal cuts numbers and never a failure, then up to five
   numbers, each in the color of its checks, and `+N` for the rest. When the numbers come from more than one
   repository, each carries its repository's letter, `PRs ✓1 ✗1 ⏳0 · a#42, b#42`: `a` is the first repository when
@@ -48,7 +54,7 @@ gives the snapshot's line without it.
   `⚠️ unavailable: every section` when `errors` names every one of them, the words of the line's own first segment:
   on the band too, a section whose read was refused never draws the same as one that is genuinely empty. The pane
   carries it in the card that holds the handoff.
-  The line keeps one row: the handoff, then the pull requests, then the harness signals.
+  The line keeps one row: the handoff, then the pull requests, then the harness signals, then the plan's progress.
 - **The pane.** `/aidrian-mod` shows the same data with one row per ticket, its key, title, and state, and a link to
   its issue, one row per pull request and a link to it, and one row per subagent.
   Each pull request's row starts with its number as the band lists it, `PR a#42`,

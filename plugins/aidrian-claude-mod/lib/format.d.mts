@@ -1,7 +1,7 @@
 // The types of format.mjs, for the hooks' type check.
 
 export type Part = { text: string; color: string }
-export type Segment = { id: 'unavailable' | 'handoff' | 'changes' | 'harness'; parts: Part[] }
+export type Segment = { id: 'unavailable' | 'handoff' | 'changes' | 'harness' | 'progress'; parts: Part[] }
 export type Row = { parts: Part[]; link: string | null }
 
 export const DISPLAY_CAPS: Readonly<{ title: number; name: number; path: number }>
@@ -12,9 +12,11 @@ export const SECTION_COUNT: number
 export function unavailableParts(errors: unknown): Part[]
 export function handoffParts(handoff: unknown): Part[]
 export const SUMMARY_BUDGET: number
+export const LISTED_CHANGES: number
 export function changesParts(prs: unknown): Part[]
 export function changesHeading(prs: unknown): Part[]
 export function harnessParts(snapshot: { lessons?: unknown; decisions?: unknown; worktrees?: unknown; audits?: unknown }): Part[]
+export function progressParts(progress: unknown): Part[]
 export function bandSegments(snapshot: unknown): Segment[]
 export function plainText(segments: Segment[]): string
 export function changeRows(prs: unknown): Row[]

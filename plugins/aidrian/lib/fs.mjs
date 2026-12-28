@@ -135,6 +135,37 @@ export function isWithin(dir, file) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// Whether two paths name the same folder: the very same spelling, or two spellings the filesystem answers for with one
+// existing folder (realDir). Where the spellings differ at all each is resolved as written, and the folders they land
+// on are compared, so a spelling that reaches another folder, one no folder answers for, and one the filesystem cannot
+// traverse each name another place. The disk is asked only where the spellings differ, so the common case stays a
+// string comparison. Either value that is no string is no path and names nothing.
+// Neither comparison folds case: this is a check that lets paths through, and foldCase takes the operating system for
+// the volume's case rule, so on a case-sensitive volume under macOS or Windows it would let two distinct folders named
+// `Task` and `task` through before either was resolved. The volume itself answers instead, once per differing
+// spelling: realpathSync.native gives the path as the filesystem holds it, so one folder a case-folding volume answers
+// for under both spellings resolves to one path, while a volume that keeps them apart answers for at most one of them.
+export function samePlace(one, other) {
+  if (typeof one !== 'string' || typeof other !== 'string') return false;
+  if (one === other) return true;
+  const [first, second] = [realDir(one), realDir(other)];
+  return first !== null && second !== null && first === second;
+}
+
+// The existing folder `file` names, as the system takes the path as written: realpathSync.native follows each link in
+// turn, so a `..` is taken after the links before it, never folded away as text first, and a component that is not
+// there is refused rather than erased. Null where no folder answers for the path, a file, a broken link, and a path
+// the filesystem cannot traverse included. Unlike resolvedPath it invents nothing for a path that is not there: a
+// comparison of two places asks where each one is, not where a write to it would land.
+function realDir(file) {
+  try {
+    const real = realpathSync.native(file);
+    return isDirectory(real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 // `file` with every symlink resolved: the real path of its nearest existing part, then the parts that do not exist yet.
 // Null when that part is a broken symlink, whose target a write would create.
 export function resolvedPath(file) {
@@ -312,6 +343,10 @@ function readPart(file, bytes, uid, { head = false } = {}) {
 
 // The text of the last `bytes` of the regular file `file` of user `uid`, whose first line may be cut, or null (readPart).
 export const tailText = (file, bytes, uid) => readPart(file, bytes, uid)?.text ?? null;
+
+// The text of the first `bytes` of the regular file `file` of user `uid`, whose last line may be cut, or null (readPart):
+// the head a reader of a Markdown file's frontmatter needs, where the whole file is far larger than the block it reads.
+export const headText = (file, bytes, uid) => readPart(file, bytes, uid, { head: true })?.text ?? null;
 
 // The JSON objects of the last `bytes` of the regular file `file`, one a whole line, in order, read without following a
 // link: a line cut at the start of the read, or that is no JSON object, is left out. null when it cannot be read, and,

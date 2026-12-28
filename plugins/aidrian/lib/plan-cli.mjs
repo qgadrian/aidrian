@@ -24,11 +24,11 @@ import { isFile, joinSpelled, readOnce, systemPath } from './fs.mjs';
 import { runGit, underGit, withoutLocation } from './git.mjs';
 import { hasHidden, HIDDEN, plainLine } from './hidden-text.mjs';
 import { LOCKED, withLocks } from './jsonl.mjs';
-import { closes, fencedIn, fenceOf, LIST_ITEM } from './markdown-sections.mjs';
+import { fenceOf, LIST_ITEM } from './markdown-sections.mjs';
+import { apply, EMPTY, fieldAt, lineEnd, oneLineValue, outline, ownBlock, refuse, REFUSED, sectionEnd, sliceName, slices, SLICE_STATUSES, statusOf, uncommented } from './plan-file.mjs';
 import { projectAt, stateDir } from './project.mjs';
 import { usageLines } from './usage.mjs';
 
-const SLICE_STATUSES = ['pending', 'in_progress', 'complete', 'blocked'];
 // Without `ready` and `open-questions`: they say the plan is decision-complete, which planning-agent alone asserts.
 const PLAN_STATUSES = ['in-progress', 'complete', 'blocked'];
 
@@ -47,11 +47,6 @@ export const commands = {
     run: planCommand,
   },
 };
-
-const REFUSED = 'EPLANREFUSED';
-function refuse(...lines) {
-  throw Object.assign(new Error(lines.join('\n')), { code: REFUSED, lines });
-}
 
 export function planCommand([action, ...args]) {
   try {
@@ -157,77 +152,6 @@ function replaceFile(file, text, mode) {
   }
 }
 
-// A plan's text by line: `lines` with their line ends, whose join is the text; `texts` without them; `code`, whether a
-// line is fenced code or frontmatter; `front`, the frontmatter's lines as { from, to }, or null; and `headings` outside
-// both, each { at, level, title }.
-function outline(text) {
-  const lines = text.split(/(?<=\n)/u);
-  const texts = lines.map((line) => line.replace(/\r?\n$/u, ''));
-  const close = texts[0].trimEnd() === '---' ? texts.findIndex((line, at) => at > 0 && line.trimEnd() === '---') : -1;
-  const code = [...texts.slice(0, close + 1).fill(true), ...fencedIn(texts.slice(close + 1))];
-  const headings = texts.flatMap((line, at) => {
-    const found = code[at] ? null : /^ {0,3}(#{1,6})[ \t]+(\S.*)$/u.exec(line);
-    return found ? [{ at, level: found[1].length, title: found[2].trimEnd().replace(/(?<=[ \t])#+$/u, '').trimEnd() }] : [];
-  });
-  return { lines, texts, code, front: close > 0 ? { from: 1, to: close } : null, headings };
-}
-
-// The line after the last of the section `heading` opens: the next heading of its level or above, or the end.
-const sectionEnd = ({ headings, lines }, { at, level }) => headings.find((each) => each.at > at && each.level <= level)?.at ?? lines.length;
-
-// Every `### Slice <id>` section, each { id, from, to }. The id is the first word, without the colon a title may follow.
-const slices = (plan) => plan.headings.flatMap((heading) => {
-  const id = heading.level === 3 ? /^Slice\s+(\S+)/u.exec(heading.title)?.[1].replace(/:$/u, '') : null;
-  return id ? [{ id, from: heading.at + 1, to: sectionEnd(plan, heading) }] : [];
-});
-
-// The lines of the slice's own fenced block, as { from, to }: the one whose `slice_id` is the slice's id, or, when no block
-// in its section holds a `slice_id`, the first that closes.
-function ownBlock(plan, slice) {
-  const blocks = [];
-  for (let at = slice.from; at < slice.to; at += 1) {
-    if (!plan.code[at]) continue;
-    const open = fenceOf(plan.texts[at]);
-    const from = at + 1;
-    for (at = from; at < slice.to && plan.code[at] && !closes(fenceOf(plan.texts[at]), open); at += 1);
-    if (at < slice.to && plan.code[at]) blocks.push({ from, to: at });
-  }
-  const named = blocks.map((block) => ({ block, at: fieldAt(plan, block, 'slice_id', sliceName(slice)) })).filter(({ at }) => at !== null);
-  const own = named.filter(({ at }) => SLICE_ID.exec(plan.texts[at])?.[1] === slice.id);
-  if (own.length > 1 || (own.length === 0 && named.length > 0)) refuse(`${sliceName(slice)} has ${own.length || 'no'} fenced blocks with its own slice_id`);
-  return own[0]?.block ?? blocks[0] ?? refuse(`${sliceName(slice)} has no fenced block`);
-}
-
-// A `slice_id:` line's id: one word, quoted or not.
-const SLICE_ID = /^slice_id:[ \t]+["']?([^\s"'#]+)/u;
-
-const sliceName = ({ id }) => `slice ${JSON.stringify(id)}`;
-
-// The line of the top-level field `key` in a block, or null. One held twice is refused: either could be the one in force.
-function fieldAt({ texts }, { from, to }, key, where) {
-  const found = [];
-  for (let at = from; at < to; at += 1) if (new RegExp(`^${key}:(?![^ \\t])`, 'u').test(texts[at])) found.push(at);
-  if (found.length > 1) refuse(`${where} holds ${found.length} ${key}: lines`);
-  return found[0] ?? null;
-}
-
-// A `status:` line whose value is one word, quoted or not, with an optional comment after it.
-const STATUS = /^status:([ \t]*)(?![ \t])(?:"([^"\\]*)"|'([^']*)'|([A-Za-z][\w-]*))?(?:[ \t]*(?<=[ \t])#.*)?$/u;
-
-// The status line of a block: { at, value, write }, where `write` gives the line with another value, in the line's own
-// quotes and without its comment.
-function statusOf(plan, block, where) {
-  const at = fieldAt(plan, block, 'status', where) ?? refuse(`${where} has no status: line`);
-  const found = STATUS.exec(plan.texts[at].trimEnd());
-  if (!found || (at + 1 < block.to && /^[ \t]+[^\s#]/u.test(plan.texts[at + 1]))) refuse(`${where} has a status: line whose value is not one word on that line`);
-  const [, space, double, single, bare] = found;
-  const quote = single === undefined ? '"' : "'";
-  const write = (value) => `status:${space || ' '}${bare === undefined ? `${quote}${value}${quote}` : value}${lineEnd(plan.lines[at])}`;
-  return { at, value: double ?? single ?? bare ?? '', write };
-}
-
-const lineEnd = (line) => /\r?\n$/u.exec(line)?.[0] ?? '\n';
-
 const statusEdit = (status, value) => (status.value === value ? [] : [{ at: status.at, remove: 1, insert: [status.write(value)] }]);
 
 // The edit that adds `note` to a block's `notes`, right after its status line when it has none. What the field holds
@@ -254,23 +178,7 @@ function noteEdit(plan, block, status, note, where) {
   return rest.at(-1) === added.at(-1) || (value === '' && item && oneLineValue(uncommented(item)) === note) ? [] : [{ at: end, remove: 0, insert: added.map((text) => `${text}${eol}`) }];
 }
 
-// A field's value without the comment after it, which goes when the value changes, as a status line's does.
-const uncommented = (value) => /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?!["'])(?:(?!(?:^|\s)#).)*)(?:(?:^|\s+)#.*)?$/u.exec(value)?.[1].trim() ?? value;
-const EMPTY = /^(?:""|''|~|null|[|>][+-]?)?$/u;
 const cannotAdd = (where) => `${where} has a notes: value a line cannot be added to; planning-agent edits it, or --note '' clears it first`;
-
-// The text of a value on the field's own line: in double quotes, in single quotes, or plain. Null for any other.
-function oneLineValue(value) {
-  if (value.startsWith('"')) {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
-  if (/^'(?:[^']|'')*'$/u.test(value)) return value.slice(1, -1).replaceAll("''", "'");
-  return /^[\p{L}\p{N}]/u.test(value) && !/:(?:\s|$)|\s#/u.test(value) ? value : null;
-}
 
 // The lines that add `note` after `rest`, the lines of a list or of a `|` or `>` block. Null for any other value, and for a
 // note that would close the code fence the block stands in.
@@ -282,19 +190,6 @@ function addedLines(value, rest, note) {
   if (!/^[|>][+-]?$/u.test(value) || !indent || !note.trim() || fenceOf(text) || !rest.at(-1).startsWith(indent)) return null;
   // `>` joins a line to the one before it, unless an empty line stands between.
   return value.startsWith('>') ? ['', text] : [text];
-}
-
-// `plan` with each of `edits`, { at, remove, insert }, made: { text, changes }, with every other line as it was. A line
-// put after a last line that has no line end gives it one.
-function apply(plan, edits) {
-  const lines = [...plan.lines];
-  const changes = [];
-  for (const { at, remove, insert } of [...edits].sort((a, b) => b.at - a.at)) {
-    const lead = at > 0 && !lines[at - 1].endsWith('\n') ? lineEnd(plan.lines[0]) : '';
-    lines.splice(at, remove, lead, ...insert);
-    changes.unshift({ at, old: plan.lines.slice(at, at + remove), now: insert });
-  }
-  return { text: lines.join(''), changes };
 }
 
 function setEdit(rest, { note, plan: planStatus }) {

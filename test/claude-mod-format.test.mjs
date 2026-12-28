@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import {
   alertText, bandSegments, changeRows, changesHeading, changesParts, COLORS, DISPLAY_CAPS, displayText, FORGES, handoffParts, harnessParts,
-  isIssueLink, LISTED_TICKETS, MAX_TICKETS, NOTICES, noticeOf, plainText, SECTION_COUNT, SUMMARY_BUDGET, ticketRow, ticketRows,
+  isIssueLink, LISTED_TICKETS, MAX_TICKETS, NOTICES, noticeOf, plainText, progressParts, SECTION_COUNT, SUMMARY_BUDGET, ticketRow, ticketRows,
   ticketsOf, ticketsSummary, unavailableParts,
 } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { SUMMARY_BUDGET as LINE_BUDGET } from '../plugins/aidrian/lib/session-prs.mjs';
@@ -19,7 +19,7 @@ const MOD_LIB = path.join(ROOT, 'plugins/aidrian-claude-mod/lib');
 // What a terminal must never receive: C0, DEL, and C1.
 const CLEAN = /^[^\u0000-\u001f\u007f-\u009f]*$/u;
 const HOSTILE = ['\u001b]52;c;aGk=\u0007', '\u001b[2J', '‮', '‏', '⁠', '\u{E0041}'];
-const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets'];
+const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'progress'];
 
 const CHECKS = { passed: 3, failed: 0, pending: 0, skipped: 1 };
 const pull = (number, fields = {}) => ({
@@ -335,6 +335,33 @@ test('null sections, and absent ones, draw no segment and no zero', () => {
   assert.equal(ticketRow(null), null);
 });
 
+test('the plan`s progress draws last, pairs the fraction with the phase word, and shows no percentage when it is done', () => {
+  const slices = (fields) => ({ total: 0, complete: 0, inProgress: 0, blocked: 0, pending: 0, other: 0, ...fields });
+  const progress = (phase, fields = {}) => ({ plan: 'a-plan.md', phase, slices: slices(fields) });
+  const cases = [
+    [progress('implementing', { total: 4, complete: 2, inProgress: 1, pending: 1 }), '📋 implementing · 50% (2/4 marked complete)'],
+    [progress('in review', { total: 3, complete: 3 }), '📋 in review · 100% (3/3 marked complete)'],
+    [progress('implementing', { total: 3, complete: 2 }), '📋 implementing · 66% (2/3 marked complete)'],
+    // The count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%.
+    [progress('implementing', { total: 50, complete: 29 }), '📋 implementing · 58% (29/50 marked complete)'],
+    [progress('done', { total: 4, complete: 4 }), '📋 done · 4/4 marked complete'],
+    [progress('not started', { total: 2, pending: 2 }), '📋 not started · 0% (0/2 marked complete)'],
+    [progress('planning'), '📋 planning'],
+    [{ plan: 'a-plan.md', phase: null, slices: slices({ total: 2, other: 2 }) }, ''],
+    [{ plan: 'a-plan.md', phase: null, slices: null }, ''],
+  ];
+  for (const [value, words] of cases) {
+    assert.equal(textsOf(progressParts(value)), words, words || 'no phase word, so no fraction either');
+    const band = snap({ progress: value, lessons: { open: 1, byTier: { P1: 1, P2: 0, P3: 0 } } });
+    assert.equal(plainText(bandSegments(band)), snapshotLine(band), 'the band draws the line`s own words');
+    assert.equal(plainText(bandSegments(band)).startsWith('📥 1 P1'), true, 'after the harness counts, so a narrow band cuts numbers and never a failure');
+  }
+  assert.doesNotMatch(textsOf(progressParts(progress('done', { total: 4, complete: 4 }))), /%/u);
+  for (const value of [null, undefined, 'x', [], 42]) assert.deepEqual(progressParts(value), [], String(value));
+  assert.deepEqual(progressParts({ phase: '\u001b[2J', slices: slices({ total: 2, complete: 1 }) }), [{ text: '📋 [2J · 50% (1/2 marked complete)', color: COLORS.text }], 'the phase word passes displayText');
+  assert.deepEqual(progressParts({ phase: 'implementing', slices: { total: '4', complete: 2 } }), [{ text: '📋 implementing', color: COLORS.text }], 'a count that is no safe integer draws no fraction');
+});
+
 test('the sections `errors` names open the band, in the line`s words', () => {
   assert.equal(SECTION_COUNT, SNAPSHOT_SECTIONS.length, 'the mod`s copy of how many sections a snapshot holds');
   const cases = [
@@ -476,6 +503,24 @@ test('the pane`s notice for each result that holds no snapshot', () => {
   for (const [kind, text] of Object.entries(words)) assert.equal(noticeOf({ kind }), text, kind);
   for (const kind of ['no-node', 'refused']) assert.doesNotMatch(noticeOf({ kind }), /not installed/u, kind);
   for (const result of [{ kind: 'ok', snapshot: {} }, { kind: 'toString' }, null]) assert.equal(noticeOf(result), null);
+});
+
+test('each declaration file of the Claude mod`s lib names every export of its module, and every band segment id', () => {
+  // The mod's hooks are type-checked against these files alone (plugins/aidrian-claude-mod/tsconfig.json), so an export
+  // or an id they do not name is one a TypeScript caller cannot reach, however well the module answers at run time.
+  for (const name of readdirSync(MOD_LIB).filter((each) => each.endsWith('.mjs'))) {
+    const code = readFileSync(path.join(MOD_LIB, name), 'utf8');
+    const declared = readFileSync(path.join(MOD_LIB, name.replace(/\.mjs$/u, '.d.mts')), 'utf8');
+    const exported = [...code.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gmu)].map(([, each]) => each);
+    assert.ok(exported.length > 0, `${name}: the check read no export of it`);
+    for (const each of exported) {
+      assert.match(declared, new RegExp(`^export\\s+(?:declare\\s+)?(?:function|const|type|class)\\s+${each}\\b`, 'mu'), `${name} exports ${each}`);
+    }
+  }
+  const union = /^export type Segment = \{ id: ([^;]+);/mu.exec(readFileSync(path.join(MOD_LIB, 'format.d.mts'), 'utf8'))?.[1] ?? '';
+  const ids = [...readFileSync(path.join(MOD_LIB, 'format.mjs'), 'utf8').matchAll(/\{ id: '([^']+)', parts:/gu)].map(([, id]) => id);
+  assert.ok(ids.includes('progress'), `the band's own ids: ${ids.join(', ')}`);
+  assert.deepEqual([...union.matchAll(/'([^']+)'/gu)].map(([, id]) => id).sort(), [...ids].sort(), 'the declared Segment ids are the ones bandSegments gives');
 });
 
 test('no file of the Claude mod`s lib imports a Node built-in or uses process', () => {

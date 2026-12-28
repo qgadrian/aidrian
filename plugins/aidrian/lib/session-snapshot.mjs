@@ -1,7 +1,7 @@
 // `aidrian session snapshot`: what a status line shows about the session it runs for and the project at the current
 // folder, as one JSON object or one line of plain text (docs/handoff.md#the-snapshot). Display data only: no hook, gate,
 // skill, or agent decides anything from it, and the Stop hook keeps reading the whole transcript.
-//   { session: { id, transcript, cwd }, handoff, prs, lessons, worktrees, decisions, audits, tickets, links, ticket, errors }
+//   { session: { id, transcript, cwd }, handoff, prs, lessons, worktrees, decisions, audits, tickets, links, progress, ticket, errors }
 // `ticket` is deprecated and no section: the first entry of `tickets`, or null, computed in snapshotOf alone, so an
 // aidrian-mod older than the one that reads `tickets` still shows one ticket (docs/handoff.md#the-snapshot names when
 // it goes). `errors` never names it. The caller passes what it needs, `--session` and `--transcript`: the command reads no host variable and no stdin.
@@ -25,13 +25,13 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { changesSummary, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
-import { auditsSection, KILL, lessonsSection, originOf, ownState, snapshotContext } from './session-snapshot-state.mjs';
+import { auditsSection, KILL, lessonsSection, originOf, ownState, planCheckout, progressSection, snapshotContext } from './session-snapshot-state.mjs';
 import { handoffStatus, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
 import { listWorktrees, mergedHeads } from './worktree.mjs';
 
-export const SECTIONS = Object.freeze(['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links']);
+export const SECTIONS = Object.freeze(['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress']);
 // How long the forge calls of one snapshot may take together, in milliseconds; `--deadline-ms` shortens it.
 export const FORGE_BUDGET_MS = 4000;
 // The merged heads' and the change requests' caches: each refreshed at most once a minute, and never read past 1 MiB.
@@ -53,7 +53,7 @@ const OPTIONS = Object.fromEntries([...['session', 'transcript', 'ticket-prefixe
 export const commands = {
   session: {
     usage: 'snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
-    about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, and links",
+    about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, links, and a plan's progress",
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const deadline = values['deadline-ms'] ?? String(FORGE_BUDGET_MS);
@@ -102,6 +102,14 @@ function unavailableSections(cwd, found) {
   return local ? LOCAL_FILE_SECTIONS : [];
 }
 
+// Each section of `unavailable` named in `errors` and marked as never read (sectionRunner).
+function markUnavailable(unavailable, refused, errors) {
+  for (const name of unavailable) {
+    refused.add(name);
+    errors.add(name);
+  }
+}
+
 // The runner of a section: `read`'s value in `out[name]`, or, when it throws, the name in `errors`. A section in
 // `refused` is named in `errors` already and never read: its own input is the file that could not be read.
 const sectionRunner = (out, errors, refused) => (name, read) => {
@@ -135,10 +143,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
     const unavailable = unavailableSections(cwd, found);
     // Every section unavailable needs none of the reads below, so it answers before snapshotContext.
     if (unavailable.length === SECTIONS.length) return { ...out, errors: [...SECTIONS] };
-    for (const name of unavailable) {
-      refused.add(name);
-      errors.add(name);
-    }
+    markUnavailable(unavailable, refused, errors);
     ctx = snapshotContext(found, { session, transcript, validId }, errors);
   } catch {
     return { ...out, errors: [...SECTIONS] };
@@ -157,6 +162,8 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
+  // Inside the worktree thunk's scope: the section shares that one read and `project.top`, git's own answer for this folder (planCheckout), so it starts no git call and a failed list still leaves a checkout.
+  section('progress', () => shownProgress(progressSection(ctx, planCheckout(cwd, project.top, worktrees), errors)));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -179,6 +186,9 @@ function ticketsSection(cwd, prefixes, { links, changes }, errors) {
 }
 
 const shownLink = (link) => link && { branch: displayText(link.branch), worktree: displayText(link.worktree, DISPLAY_CAPS.path), source: link.source };
+
+// A plan's progress as shown: its file name through displayText, as every name from a file is.
+const shownProgress = (progress) => progress && { plan: displayText(progress.plan), phase: progress.phase, slices: progress.slices };
 
 // `read`'s value, or what it threw, read once and given again.
 function once(read) {
@@ -340,8 +350,27 @@ const unavailableSegment = (errors) => {
   return `⚠️ unavailable: ${names.length === SECTIONS.length ? 'every section' : names.join(', ')}`;
 };
 
+// The whole-number floor of `part` of `whole`, the count multiplied before it is divided: `29 / 50 * 100` is the double
+// just below 58, which would floor to 57 beside a fraction every reader sees as 58%.
+const percent = (part, whole) => Math.floor((part * 100) / whole);
+
+// The resolved plan's progress, the line's last segment: the phase word, then the whole-number floor of the slices
+// marked complete with the fraction behind it, `📋 implementing · 50% (2/4 marked complete)`, so a plan one slice short
+// of finished never reads `100%`. A plan whose frontmatter is already `complete` gives `📋 done · 4/4 marked complete`,
+// with no percentage anywhere: finished plans are kept as the durable record, so `100%` of one would read as a live
+// task that has just finished. The fraction never shows without the phase word, and with no slice the word stands
+// alone; with no phase word nothing shows, so no surface shows a fraction by itself.
+function progressSegment(progress) {
+  if (!progress?.phase) return '';
+  const { total = 0, complete = 0 } = progress.slices ?? {};
+  if (!(total > 0)) return `📋 ${progress.phase}`;
+  const marked = `${complete}/${total} marked complete`;
+  if (progress.phase === 'done') return `📋 done · ${marked}`;
+  return `📋 ${progress.phase} · ${percent(complete, total)}% (${marked})`;
+}
+
 // The snapshot as one line of plain text for a status line: its segments that hold something, joined by ` · `, or ''.
-export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits, errors }) {
+export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktrees, audits, progress, errors }) {
   const segments = [];
   const unavailable = unavailableSegment(errors);
   if (unavailable) segments.push(unavailable);
@@ -359,5 +388,9 @@ export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktree
     [audits?.untriaged, (n) => `🔎 ${plural(n, 'finding')}`],
   ].filter(([n]) => n > 0).map(([n, words]) => words(n));
   if (harness.length) segments.push(harness.join(' · '));
+  // Last, after the harness counts, so the band's documented ordering is untouched: the check counts still come first,
+  // and a narrow terminal still cuts numbers and never a failure.
+  const plan = progressSegment(progress);
+  if (plan) segments.push(plan);
   return segments.join(' · ');
 }

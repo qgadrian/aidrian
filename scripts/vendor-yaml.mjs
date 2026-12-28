@@ -14,7 +14,7 @@
 // declares no `type`, so `.js` there is CommonJS and `createRequire` loads this tree as the package's own files do.
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -65,15 +65,25 @@ function source() {
   return { files };
 }
 
-// What the vendored tree holds now, by the same keys, and which of its paths are no regular file.
+// What the vendored tree holds now, by the same keys, which of its paths are no regular file, and -- before any of
+// that -- whether the tree's own root is a real directory.
+//
+// **`lstatSync`, never `statSync`, at the root.** `walk` reports a link where a carried *file* belongs, but
+// `readdirSync` follows one at the directory above them, so the root itself replaced by a link -- to another
+// checkout's matching copy, which is the case that passes -- was read through, compared byte for byte with the pin and
+// certified, while this repository carried none of those bytes and a clean checkout on a host with no `node_modules`
+// held a link to nothing. That is the very thing the copy exists to prevent, and the staged-index assertion catches it
+// only once something is staged (R2-10).
 function vendored() {
   const files = new Map();
   const irregular = [];
+  let root;
   try {
-    statSync(VENDOR);
+    root = lstatSync(VENDOR);
   } catch {
     return { files, irregular };
   }
+  if (!root.isDirectory()) return { files, irregular, problem: 'not a directory: plugins/aidrian/lib/vendor/yaml' };
   for (const { relative, regular } of walk(VENDOR)) {
     if (!regular) irregular.push(relative);
     else files.set(relative, readFileSync(path.join(VENDOR, relative)));
@@ -88,7 +98,10 @@ export function drift() {
   const read = source();
   if (read.problem) return [read.problem];
   const from = read.files;
-  const { files: here, irregular } = vendored();
+  const { files: here, irregular, problem } = vendored();
+  // A root that is no directory is the whole answer: every carried file is then "missing" by the same one fault, and a
+  // report of 75 such lines says less than the line that names it.
+  if (problem) return [problem];
   const problems = irregular.map((relative) => `not a regular file: ${relative}`);
   for (const [relative, bytes] of from) {
     const mine = here.get(relative);

@@ -1,11 +1,12 @@
 // The controls on the parser the plugin carries (plugins/aidrian/lib/vendor/yaml, scripts/vendor-yaml.mjs).
 //
-// 8,224 lines of third-party code enter this repository that no reviewer reads line by line, and their whole defence is
-// that they are **not authored here**: the copy's identity, rather than its content, is the reviewable fact
-// (docs/adr/0001-carry-the-pinned-yaml-parser.md). This file holds the four things that identity rests on, and each of
-// them is held against something outside `scripts/vendor-yaml.mjs`, because that script is an unguarded root file and
-// outside the workflow carve-out: a test that asked only `drift()` whether the copy had drifted would be silenced by
-// the same one edit that silences the check.
+// 8,224 lines of third-party code enter this repository, and what the checks here establish about them is **one**
+// thing: that these bytes are the published release's (docs/adr/0001-carry-the-pinned-yaml-parser.md). That is not a
+// substitute for reading them and it narrows no part of a review — the two exposures this file holds, on stdout and on
+// stderr, were both found in a copy whose every byte matched the pin. This file holds the four things that identity rests
+// on, and each of them is held against something outside `scripts/vendor-yaml.mjs`, because that script is an unguarded
+// root file and outside the workflow carve-out: a test that asked only `drift()` whether the copy had drifted would be
+// silenced by the same one edit that silences the check.
 //
 //   1. the copy is the pinned package, asserted by this file's **own** byte comparison, which imports nothing of the
 //      script, and by the script's answer, which must agree;
@@ -14,12 +15,13 @@
 //   3. `npm run check:static`, which CI runs, calls `--check`;
 //   4. `plugins/aidrian/package.json` declares no `"type"`, which is what makes the carried `.js` CommonJS.
 //
-// And one thing the carry **brings with it**, which is held here for the same reason: the parser's own `LOG_TOKENS` and
-// `LOG_STREAM` switches print the document they are given to stdout, and the copy may not be edited to remove them.
+// And two things the carry **brings with it**, which are held here for the same reason, since the copy may not be
+// edited to remove either: the parser's own `LOG_TOKENS` and `LOG_STREAM` switches print the document they are given to
+// stdout, and its warnings carry a construct of that document to stderr through `process.emitWarning`.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -71,6 +73,11 @@ test('the carried parser is the pinned yaml package, byte for byte, by this test
   const { YAML_VERSION } = await import('../plugins/aidrian/lib/yaml.mjs');
   assert.equal(YAML_VERSION, PINNED, 'lib/yaml.mjs names another version than package.json pins');
 
+  // The root of the tree itself, asked with `lstatSync` before anything is read through it: `readdirSync` follows a
+  // link where a directory belongs, so this file's own walk would have read another checkout's matching copy and
+  // certified it as the bytes this repository carries, as `scripts/vendor-yaml.mjs` did (R2-10).
+  assert.ok(lstatSync(VENDOR_PATH).isDirectory(),
+    'the carried tree`s own root is not a real directory: its bytes are read through a link and are not in this repository');
   const carried = walk(VENDOR_PATH);
   assert.deepEqual(carried.filter(({ regular }) => !regular).map(({ relative }) => relative), [],
     'a carried path is no regular file: a link matches the pinned bytes while carrying none of them');
@@ -190,6 +197,40 @@ test('an inherited LOG_TOKENS or LOG_STREAM, including one set to 0, puts no def
   assert.deepEqual(['LOG_TOKENS', 'LOG_STREAM'].filter((name) => name in process.env), []);
 });
 
+// **R2-8: and what the parser writes to stderr about what it was handed, which the row above does not see.** A warning
+// the parser raises goes out through `process.emitWarning`, and the construct it warns about is in the text: a key
+// whose resolved value is no string -- a scalar tagged `!!binary`, a timestamp -- is stringified for a JS object key
+// and the warning quotes the **decoded** key. That happens while a document is *converted*, not while it is parsed, so
+// it needs neither debug switch and no fault in the document: the reader returned success, raised nothing, and a
+// definition's own bytes were on stderr. `lib/yaml.mjs` holds `logLevel` at `'error'` for every read, which is the
+// level the checkout exporter already read at.
+//
+// Read in a child process, and both halves in the **same** one: `process.emitWarning` reaches stderr through Node's
+// own warning handler, on a later tick and never through a call this process can wrap, so only a real process shows
+// what it wrote. The control is the unguarded copy reading the same shape under its own default `logLevel`, carrying
+// its own marker, so a run that captured nothing fails on the control's marker before it can pass on the guard's.
+test('converting a definition writes none of it to stderr, where the parser`s own warning would carry a decoded key', () => {
+  const keyOf = (marker) => Buffer.from(marker).toString('base64');
+  const source = `
+    import { definitionFields } from ${JSON.stringify(new URL('../plugins/aidrian/lib/definition-fields.mjs', import.meta.url).href)};
+    import { createRequire } from 'node:module';
+    const block = (marker) => \`name: local-reviewer\\ndescription: Reviews.\\ntools: [Read]\\nnotes:\\n  !!binary \${marker}: x\\n\`;
+    const raw = createRequire(${JSON.stringify(path.join(VENDOR_PATH, 'dist', 'index.js'))})('./index.js');
+    raw.parseDocument(block(${JSON.stringify(keyOf('CONTROL-KEY'))})).toJS();
+    const read = definitionFields(\`---\\n\${block(${JSON.stringify(keyOf('GUARDED-KEY'))})}---\\n\\nBody.\\n\`, { needed: ['name', 'tools'] });
+    await new Promise((done) => setTimeout(done, 50));
+    process.stdout.write(JSON.stringify({ problem: read.problem, ignored: read.ignored }));
+  `;
+  // process-proof: a warning reaches stderr through Node's own handler on a later tick, so only a real process shows whether the decoded key was written.
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { problem: null, ignored: ['description', 'notes'] },
+    'the guarded read must have returned success, or this holds nothing about a read that raised no fault');
+  assert.match(run.stderr, /Keys with collection values will be stringified[^\n]*CONTROL-KEY/u,
+    'the unguarded copy wrote no decoded key to stderr, so this test captures nothing and proves nothing');
+  assert.doesNotMatch(run.stderr, /GUARDED-KEY/u, 'the guarded read wrote a definition`s own decoded key to stderr');
+});
+
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
 // `node_modules` so `yaml` resolves, and a copy of the carried tree for the fixture to spoil.
 // The path is realpathed: on macOS the temporary folder is reached through a symlink, and the script decides whether
@@ -255,6 +296,28 @@ test('--check refuses a carried file that is a link to the installed package, ho
   const result = check(root);
   assert.equal(result.status, 1, 'a linked carried file must fail the check, whatever it reads as');
   assert.match(result.stderr, /not a regular file: dist[/\\]public-api\.js/u, 'the linked path must be named');
+});
+
+// **And a carried tree whose own root is a link is refused, however well every file under it matches** (R2-10). Both
+// readers of the copy asked `statSync` or `readdirSync` at the root, and both follow a link there, so replacing the
+// local vendor directory with a link to another checkout's matching copy was read through and certified: the bytes
+// compared byte for byte with the pin and this repository carried none of them, which is the one thing the copy exists
+// to do. The link here points at this repository's own carried tree, so every byte under it matches and the root is
+// the only fault there is.
+test('--check refuses a carried tree whose own root is a link, however well its files match', (t) => {
+  const { root, vendor } = fixtureRoot(t);
+  assert.equal(check(root).status, 0, 'the untouched fixture must pass, or the rows below prove nothing');
+  rmSync(vendor, { force: true, recursive: true });
+  symlinkSync(VENDOR_PATH, vendor, 'dir');
+  assert.ok(readFileSync(path.join(vendor, 'dist/index.js')).equals(readFileSync(path.join(VENDOR_PATH, 'dist/index.js'))),
+    'the link must be read through to the very bytes the check compares, or it is not the case this refuses');
+
+  const result = check(root);
+  assert.equal(result.status, 1, 'a linked vendor root must fail the check, whatever its files read as');
+  assert.match(result.stderr, /not a directory: plugins\/aidrian\/lib\/vendor\/yaml/u, 'the root must be named as the one fault');
+  assert.doesNotMatch(result.stderr, /missing: /u, 'one fault at the root is the whole report, not 75 missing files');
+  // And the same one-line predicate this file`s own byte comparison now asks of the real tree catches this fixture.
+  assert.equal(lstatSync(vendor).isDirectory(), false);
 });
 
 // **A pin raised without a re-vendor is reported, not raised.** It threw an uncaught stack trace, which says neither

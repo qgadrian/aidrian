@@ -4,6 +4,7 @@ import { parse } from 'yaml';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { nativeRoles, permissionAction, projectSpecialistId } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { MISSING_SERVER, RuleRefusal, WIDENED_SKILLS, shownLine } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
 import { capabilities, declaredServers, sources, specialist, unlinkedText } from './opencode-specialist-source.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -21,7 +22,13 @@ function config(project) {
   if (text.includes('\uFFFD')) throw new Error();
   const { agents } = JSON.parse(text);
   // JSON.parse checks syntax but drops duplicate keys. Check decoded keys before using the result.
-  parse(text, { schema: 'json', logLevel: 'error' });
+  // **Through the same guard the readers of a definition use** (lib/yaml.mjs withoutParserLogging): an inherited
+  // `LOG_TOKENS` or `LOG_STREAM`, either of which counts `0` as on, makes this parser print every token of what it is
+  // handed to stdout, and what it is handed here is the **whole** of a project's root `opencode.json` -- an MCP
+  // server's environment among it, which can hold a credential. `logLevel` holds the parser's warnings; it says
+  // nothing about those switches, and they print whatever it is set to. That text would land in this command's own
+  // stdout, which a caller parses as the JSON report, including on a run that then refuses the selected role (R2-7).
+  withoutParserLogging(() => parse(text, { schema: 'json', logLevel: 'error' }));
   if (!record(agents)) throw new Error();
   return agents;
 }
@@ -149,8 +156,10 @@ function main(project, ...ids) {
       // Both readers are the same parser now (lib/definition-fields.mjs carries it), and both judge a document sound
       // by the same four faults -- a warning, a dangling alias, a doubled key at any depth, a key that is no scalar --
       // asked of the whole document rather than of one key, so over a corpus of 3,803 generated documents neither
-      // accepts one the other refuses. What is left between them is **mapping policy**, which refuses more here and
-      // nothing there: a key the mapping reads whose value is a nested map or a scalar that is no text. So this line
+      // accepts one the other refuses. What is left between them is **mapping policy**, which refuses at the read here
+      // and after it there: a key the mapping reads whose value is a nested map or a scalar that is no text is refused
+      // by this command too, by the shared mapping or the shared validator rather than by its reader, so the source
+      // does not export either way (docs/providers/opencode.md). So this line
       // is for the case that remains theoretically open rather than a class anyone has produced, and it says so rather
       // than leaving a reader of this report to take a missing comparison for a missing role.
       if (error.message === 'Invalid project agent frontmatter') {

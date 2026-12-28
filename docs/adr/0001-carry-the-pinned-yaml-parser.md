@@ -87,13 +87,18 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
 4. `--check` **reports** a pin the installed package does not match, and a missing package, rather than raising a stack
    trace, per the working agreement's rule that a reader that cannot read says which read failed.
 5. Every carried path is in git's index, compared path for path against the package's own file set rather than counted,
-   and each is held to being a **regular file**: both readers of the copy follow a symbolic link, so a carried file
-   linked to the installed package matches the pin byte for byte while the repository carries none of those bytes.
-6. Neither `LOG_TOKENS` nor `LOG_STREAM`, the parser's own debug switches, can put a definition on stdout. The carried
-   parser prints every lexical token under the first and the whole token tree under the second, both to stdout and
-   both treating `0` as on, since `process.env` holds strings. The copy may not be edited, so the environment the
-   parser runs in is controlled at each entry point instead: `withoutParserLogging` in `lib/yaml.mjs`, through which
-   every read in the plugin goes, and the same guard around the checkout exporter's own parse.
+   and each is held to being a **regular file**, the tree's own root included: both readers of the copy follow a
+   symbolic link, so a carried file linked to the installed package matches the pin byte for byte while the repository
+   carries none of those bytes, and a *root* linked to another checkout's matching copy was read straight through by
+   both until each asked `lstat` there as well as at the children.
+6. Nothing the parser may print about what it was handed is left on. `LOG_TOKENS` and `LOG_STREAM`, its own debug
+   switches, print every lexical token and the whole token tree to **stdout**, both treating `0` as on, since
+   `process.env` holds strings; a warning it raises goes to **stderr** through `process.emitWarning` carrying the
+   construct it warns about, which for a key that resolves to no string is the decoded key, out of a *conversion* that
+   needs no switch and raises no fault. The copy may not be edited, so what the parser may print is controlled where it
+   is run instead, and in one place: `lib/yaml.mjs` holds the switches off and `logLevel` at `'error'` for every read
+   in the plugin, and the checkout exporter's two parses — a definition's frontmatter and the project's own
+   `opencode.json` — pass through the same guard at the same level.
 
 ## Raising the pin
 
@@ -113,8 +118,8 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   **Provenance is all that establishes, and it narrows no other part of a review.** How the copy behaves *here* is in
   scope and a reviewer should look: which of its surfaces this repository exposes, what it does with an input this
   repository hands it, what it reads from the environment it is run in, and how every module that reads through it
-  treats what it returns. The `LOG_TOKENS` and `LOG_STREAM` exposure above was found that way, in a copy whose every
-  byte matched the pin — the check was green and the finding was real, which is the relationship between the two.
+  treats what it returns. The exposures in control 6 above were each found that way, in a copy whose every byte matched
+  the pin — the check was green and the findings were real, which is the relationship between the two.
 
 ## Alternatives
 
@@ -140,11 +145,15 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
 
 ## Consequences
 
-- 8,224 lines enter the repository that no reviewer reads line by line. Their defence is that they are not authored
-  here: the byte check makes the copy's **provenance**, rather than its content, the reviewable fact, and that
-  provenance is exact. This is adequate for an unmodified copy of a pinned release and would not be adequate for
-  anything edited. It settles nothing about how the copy behaves in this repository, which is reviewed like any other
-  code here — see *How a reviewer confirms the copy's provenance* above.
+- 8,224 lines of third-party code enter the repository. The byte comparison establishes **exactly one** thing about
+  them: that these bytes are the published release's, which it establishes exactly. It is not a substitute for reading
+  them, it does not make content unreviewable or provenance the thing reviewed **instead of** content, and it narrows
+  no part of a review — not the vendored source, not how the copy behaves when this repository runs it, and not how the
+  modules that read through it treat what it returns. A green check and a real defect are compatible, and both of this
+  pull request's second review round found one in a copy whose every byte matched the pin: the whole of an
+  `opencode.json` on a command's stdout under an inherited debug switch (R2-7), and a definition's own decoded key on
+  stderr out of a conversion that raised nothing (R2-8). What the check does rule out is an *edited* copy, which is why
+  the copy may not be edited — see *How a reviewer confirms the copy's provenance* above for what a reviewer looks at.
 - `lib/vendor/` depends on `plugins/aidrian/package.json` declaring no `"type"`, which is what makes `.js` there
   CommonJS. Adding `"type": "module"` to that manifest breaks every carried file with
   `ReferenceError: require is not defined in ES module scope`, reproduced on the copy. A test holds the manifest to no
@@ -159,5 +168,7 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   `npm ci` before `npm run check:static`.
 - The parse layer is fixed; the field-shape policy above it is not. `definition-fields.mjs` still refuses a needed key
   whose value is a nested map, and OpenCode's own native `tools: {read: true, …}` form is such a map, so definitions
-  written in it are still refused — now by a stated policy rather than by a reader defect. Naming that residual, and
+  written in it are still refused — now by a stated policy rather than by a reader defect, and refused by the checkout
+  exporter too, which decodes the map and then cannot map it, so the two agree on the source and differ only in which
+  stage says so ([the guide](../providers/opencode.md), and a row of the equivalence table). Naming that residual, and
   deciding whether the policy should read the map, belongs to the slice that owns what the sync does with a read value.

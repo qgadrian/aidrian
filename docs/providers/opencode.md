@@ -291,9 +291,21 @@ plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports
 things to a registration and to this review. **Both read with the same parser**, the copy the plugin carries, and both
 judge a document sound by the same four faults — a parser warning, a dangling alias, a doubled key at any depth and a
 key that is no scalar — asked of the whole document and never of one key, so **neither accepts a document the other
-refuses**, in either direction, over a corpus of 3,803 generated documents. What is left between them is mapping
-policy, which decides output alone: the registration refuses a key the mapping reads whose value is a nested map or a
-scalar that is no text, where this exporter, which maps nothing, resolves it and moves on.
+refuses**, in either direction, over a corpus of 3,803 generated documents and the shapes their test names by hand.
+That corpus is a measurement over a bounded set of documents, not a proof over YAML's grammar.
+
+**What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
+A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot
+carry what it decoded to, and that is where the registration and this exporter read differently: the registration
+refuses a key the mapping reads whose value is a nested map or a scalar that is no text **at the read**, naming the key
+and its line, while this exporter's reader resolves such a value and hands it to the same shared mapping and the same
+shared validator, which refuse it there instead. `tools: {read: true}`, which is OpenCode's own native spelling for a
+permission and so the form most likely to be carried across by hand, decodes in both and exports from neither: here as
+`a needed key cannot carry a nested map`, there as `Expected plain tool names`. A boolean `description` decodes in both
+too, and is refused here by its own line and there by the shared validator, as `no description in its frontmatter`.
+So the two commands accept the same sources over every form their equivalence table holds, and differ in **which stage
+refuses and in the words it uses**, never in whether a source exports. Read the message rather than inferring the
+stage from it: a refusal from either command names what in the file it is about.
 Their equivalence test runs a table of fixtures through both, the refused forms as well as the accepted ones, and holds
 two rules: where both accept, the permissions and the warnings are equal, and whatever this reader refuses the built-in
 one refuses too. A form newly accepted by either belongs in that table, by its convention rather than by a check: which

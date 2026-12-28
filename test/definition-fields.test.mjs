@@ -160,6 +160,33 @@ test('definitionFields reads a quoted key as the key it is, and refuses a double
   assert.deepEqual(odd.ignored, ['a key']);
 });
 
+// **R2-9: which pair of keys is one key written twice is the parser's question, and this reader asks it.** The check
+// at every depth compared by `Set` membership, which equates `NaN` with itself where the parser's own comparator uses
+// `===`, so `{.nan: a, .nan: b}` was a doubled key here and two keys to the parser the checkout exporter and every
+// host load with: this command refused the source and retired the role an earlier sync generated from it, for a
+// document a loader reads. The comparator is now shared (lib/yaml.mjs sameKey), and the first rows below hold it
+// against the parser's own answer rather than against a second statement of what it ought to be -- including `.inf`,
+// which `===` does equate, so no row can pass by the comparator refusing to equate anything at all.
+test('a doubled key is the parser`s own judgement, for every spelling of a key', async () => {
+  const { parseDocument, sameKey } = await import('../plugins/aidrian/lib/yaml.mjs');
+  const errorsOf = (source, uniqueKeys) => parseDocument(source, { uniqueKeys }).errors.map((error) => error.code);
+  for (const key of ['.nan', '.inf', '-.inf', '1', '1.0', 'true', 'null', '~', 'a', '"a"', '2001-01-01', '[a]', '{a: b}']) {
+    const source = `notes:\n  ? ${key}\n  : one\n  ? ${key}\n  : two\n`;
+    assert.deepEqual(errorsOf(source, sameKey), errorsOf(source, true),
+      `${key}: the shared comparator and the parser's own default disagree on whether this is one key twice`);
+  }
+  // And the pair that showed the drift: equated by the parser for `.inf`, not for `.nan`, in both readers alike.
+  assert.deepEqual(errorsOf('notes:\n  .inf: a\n  .inf: b\n', sameKey), ['DUPLICATE_KEY']);
+  assert.deepEqual(errorsOf('notes:\n  .nan: a\n  .nan: b\n', sameKey), []);
+
+  // So this reader accepts the one and refuses the other, by that judgement and not by a rule of its own.
+  const nan = read('name: reviewer\ntools: [Read]\nnotes:\n  .nan: a\n  .nan: b');
+  assert.equal(nan.problem, null, 'a key the parser does not equate with itself is no doubled key here either');
+  assert.deepEqual(nan.ignored, ['notes']);
+  assert.match(read('name: reviewer\ntools: [Read]\nnotes:\n  .inf: a\n  .inf: b').problem ?? '',
+    /^`Infinity` \(line 6\): the key appears twice/u);
+});
+
 // The policies that remain, each about a value the mapping would have to put in a role: nothing at all, a collection
 // where a role takes text, and a scalar YAML reads as something other than text. None of them is a syntax judgement.
 test('definitionFields refuses what the mapping cannot carry, naming the key and the line', () => {

@@ -19,7 +19,7 @@
 // never asks where a fault sits or whose key it is, and a caller that needs nothing of a document still gets no field
 // from an unsound one.
 import { frontmatterBlock, unclosedFence } from './frontmatter.mjs';
-import { LineCounter, isAlias, isMap, isScalar, parseDocument, visit } from './yaml.mjs';
+import { LineCounter, isAlias, isMap, isScalar, parseDocument, sameKey, visit } from './yaml.mjs';
 
 // The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
 // reads; every other key is recorded in `ignored` by **name alone**, and no mapping policy is applied to its value,
@@ -36,8 +36,11 @@ export function definitionFields(text, { needed = [] } = {}) {
   if (block === null) return { fields: {}, ignored: [], problem: unclosedFence(whole) };
   const counter = new LineCounter();
   // `uniqueKeys` is off because this reader has its own words for a doubled key and applies them **at every depth**
-  // (`soundness` below), where the parser's own option reports only the message; `merge` is off because a `<<` key is a
-  // key like any other here, so the mapping records it by name instead of expanding it over the document.
+  // (`soundness` below), where the parser's own option reports only the message; what it compares by is still the
+  // parser's own comparator and not a second rule (`sameKey`). `merge` is off because a `<<` key is a key like any
+  // other here, so the mapping records it by name instead of expanding it over the document. Nothing sets `logLevel`:
+  // `lib/yaml.mjs` holds it at `'error'` for every read, so neither resolving this document nor converting it can
+  // print any of it (R2-8), and the warnings this reader refuses on are read off `document.warnings` either way.
   const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
   // Where a line of the block falls in the file: line 1 of the file is the opening `---`.
   const lineOf = (offset) => counter.linePos(offset).line + 1;
@@ -102,16 +105,18 @@ function soundness(document, lineOf) {
       if (node.resolve(document) === undefined) refuse(`line ${lineOf(node.range?.[0] ?? 0)}: unresolved alias *${node.source}`);
     },
     Map(_key, node) {
-      const seen = new Set();
+      const seen = [];
       for (const pair of node.items) {
         if (!isScalar(pair.key)) {
           refuse(`line ${lineOf(pair.key?.range?.[0] ?? node.range?.[0] ?? 0)}: this reader cannot read a frontmatter line that is no "key: value"`);
           continue;
         }
-        // Compared by the key's own value, as the parser's `uniqueKeys` compares it, so that this reader and the
-        // exporter cannot differ on which pair of keys is one key written twice.
-        if (seen.has(pair.key.value)) refuse(`\`${pair.key.value}\` (line ${lineOf(pair.key.range[0])}): the key appears twice`);
-        seen.add(pair.key.value);
+        // Compared by `sameKey` (lib/yaml.mjs), which **is** the parser's own `uniqueKeys` comparator, so that this
+        // reader and the exporter cannot differ on which pair of keys is one key written twice. A `Set` stood here and
+        // was a second rule: it equates `NaN` with itself, so `{.nan: a, .nan: b}` was a doubled key here -- which
+        // retires an installed role -- and two keys to the parser the exporter and every host read with (R2-9).
+        if (seen.some((key) => sameKey(key, pair.key))) refuse(`\`${pair.key.value}\` (line ${lineOf(pair.key.range[0])}): the key appears twice`);
+        seen.push(pair.key);
       }
     },
   });

@@ -4,7 +4,7 @@ import { isScalar, parseDocument, visit } from 'yaml';
 import { configAgents } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { MAPPED_KEYS, RuleRefusal, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
-import { withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
+import { sameKey, withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -57,7 +57,10 @@ export function unlinkedText(file, id) {
 export function projectMeta(input) {
   // Conversion can warn independently of parsing and quote collection keys from the source.
   try {
-    const doc = withoutParserLogging(() => parseDocument(input, { logLevel: 'error' }));
+    // `uniqueKeys` is passed the comparator the parser uses by default, as the plugin's reader passes it to its own
+    // check (lib/yaml.mjs sameKey): one key written twice then means one thing to both commands by construction,
+    // rather than by the default here happening to agree with a rule written there (R2-9).
+    const doc = withoutParserLogging(() => parseDocument(input, { logLevel: 'error', uniqueKeys: sameKey }));
     if (doc.errors.length || doc.warnings.length) throw new Error();
     visit(doc, {
       Pair(_, pair) {

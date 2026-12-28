@@ -18,7 +18,15 @@
 // of the failure class five review rounds found, and it is why the refusal boundary below is measured separately --
 // and now asserted empty, which is the strongest form that measurement can take.
 //
-// **And, since R1-1, the two accept the same documents.** The plugin used to accept frontmatter this YAML reader
+// **And, since R1-1, the two accept the same documents over this corpus and over the rows the last test names.** That
+// is the whole of the claim: the corpus is generated from construct tables crossed with each other, so it is a
+// measurement over a bounded set of documents and never a proof over the grammar, and every round of review has found
+// a shape the tables do not reach. R2-9 was one: the two readers compared a doubled key by two different rules, which
+// no row here spells -- `{.nan: a, .nan: b}` was one key twice to the plugin and two keys to the parser the exporter
+// loads with -- and the claim as it stood, that the two simply accept the same documents, read as having covered it.
+// A shape found that way belongs in the last test's named rows, where it is checked rather than claimed.
+//
+// The plugin used to accept frontmatter this YAML reader
 // rejects whenever the fault sat under a key the mapping does not read -- a dangling alias, a doubled key at depth, a
 // collection key -- on the argument that such a value reaches no host: the generated definition carries a JSON
 // description, a literal `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped,
@@ -243,7 +251,9 @@ test('the refusal boundary is measured: what a real loader reads and this reader
 // ignored key is one of them. A fixture that asserts a discrepancy makes the discrepancy a contract: with that row
 // green, `name`, `description`, `tools: [Read]` and `notes: *absent` produced an OpenCode `read: ask` rule out of a
 // document the exporter -- and the host's own loader -- refuses, which is a permission granted from a source nothing
-// loads. The two sets are equal now, in both directions, and that is what is asserted.
+// loads. The two sets are equal now, in both directions, **over this corpus and over the rows this test names** --
+// which is what is asserted, and all that is: a set these two enumerate, never the grammar. A shape in neither is
+// unmeasured until a row for it is here, which is how R2-9's doubled `.nan` key went unseen.
 test('neither reader accepts a document the other refuses', () => {
   const onlyHere = [];
   const onlyThere = [];
@@ -286,6 +296,21 @@ test('neither reader accepts a document the other refuses', () => {
   ]) {
     assert.equal(builtInReads(block), null, `${what} is read here and refused there`);
     assert.equal(yamlReads(block), null, `${what} is read there, so this row no longer measures the drift`);
+  }
+
+  // **R2-9: a key the parser does not equate with itself, which both readers therefore read** -- the direction that
+  // costs a role. `Set` membership equates `NaN` with itself and the parser's own comparator uses `===`, so these two
+  // documents were refused here, which retires the definition an earlier sync generated, and read there and by every
+  // host's loader. `.inf` is the pair of it: the parser does equate that one, so both readers refuse it, and a
+  // comparator that equated nothing at all would fail on that row rather than pass on the two above it.
+  for (const [what, block, accepted] of [
+    ['a key doubled as NaN at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  .nan: a\n  .nan: b\n', true],
+    ['NaN as a key and as a value', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes: {.nan: .nan, .nan: b}\n', true],
+    ['a key doubled as Infinity at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  .inf: a\n  .inf: b\n', false],
+  ]) {
+    assert.equal(builtInReads(block) !== null, accepted, `${what}: this reader disagrees with the parser's own comparator`);
+    assert.equal(yamlReads(block) !== null, accepted, `${what}: the exporter disagrees with this reader`);
+    if (accepted) assert.deepEqual(builtInReads(block), yamlReads(block), `${what}: the two map it differently`);
   }
 });
 

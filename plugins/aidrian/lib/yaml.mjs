@@ -42,8 +42,32 @@ export function withoutParserLogging(read) {
   }
 }
 
+// **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default, and a warning
+// the parser raises is written with `process.emitWarning`, which Node prints to **stderr** -- with the construct it
+// warns about in the text. Converting a document is one of the places that happens: a key whose resolved value is no
+// string, such as a scalar tagged `!!binary` or `!!timestamp`, is stringified for a JS object key and the warning
+// quotes the **decoded** key, so a definition's own bytes reach stderr out of a read that returned success and raised
+// nothing (dist/nodes/addPairToJSMap.js stringifyKey). `logLevel` is therefore set here, where the environment
+// switches are held, rather than at each call: the two are one boundary -- what the parser may print about what it was
+// handed -- and a caller that forgot one would have had to remember the other. It is `'error'`, the level the checkout
+// exporter already read at, and a caller may still pass its own.
+//
+// What a warning *means* is unaffected: `logLevel` governs printing alone. A document's warnings stay on
+// `document.warnings`, which is where this plugin's own reader reads them from (lib/definition-fields.mjs soundness),
+// so a warned document is refused exactly as before and only the printing stops.
+//
 // Every read of a definition in this plugin goes through here, so none of them can print one.
-export const parseDocument = (source, options) => withoutParserLogging(() => vendored.parseDocument(source, options));
+export const parseDocument = (source, options) => withoutParserLogging(() => vendored.parseDocument(source, { logLevel: 'error', ...options }));
+
+// **One key written twice, as one definition.** This is the comparator the parser's own `uniqueKeys` option uses when
+// it is left at its default (dist/compose/util-map-includes.js), and it is exported so that every reader of a
+// definition in this repository compares keys by it rather than by a second rule of its own: the plugin's reader
+// applies this repository's own words to a doubled key at every depth, and the checkout exporter leaves the judgement
+// to the parser, so the two agreed only for as long as nobody wrote a key the two rules compare differently. `Set`
+// membership was such a rule: it equates `NaN` with itself where `===` does not, so `{.nan: a, .nan: b}` was one key
+// twice to the plugin -- which retires the role an earlier sync generated -- and two keys to the parser the exporter
+// and every host load with. A test holds this function against the parser's own answer over a table (R2-9).
+export const sameKey = (a, b) => a === b || (vendored.isScalar(a) && vendored.isScalar(b) && a.value === b.value);
 
 // The version the copy is of. `scripts/vendor-yaml.mjs --check` holds the tree to the version package.json pins, and a
 // test holds this constant to the same pin, so a raised pin that was not re-vendored cannot pass as this one.

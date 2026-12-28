@@ -837,9 +837,12 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);
-  // The glyph and the title on one line, the state word and the duration on the next.
+  // The glyph and the title on one line, then the state word and the duration together on the next: the duration says
+  // how long this state has held, so a row that lost it, or placed it elsewhere, says something else.
   assert.match(row, /\$\{state\(\)\.glyph\} \$\{state\(\)\.reason \? `\$\{state\(\)\.reason\} · ` : ""\}\$\{session\(\)\?\.title \|\| "Agent"\}/u);
-  assert.match(row, /<text fg=\{shade\(\)\}>\{state\(\)\.word\}<\/text>/u);
+  assert.match(row, new RegExp(['<text fg=\\{shade\\(\\)\\}>\\{state\\(\\)\\.word\\}</text>',
+    '<Show when=\\{elapsed\\(\\)\\}>\\{label => <text fg=\\{context\\.theme\\.text\\.muted\\}>\\{` · \\$\\{label\\(\\)\\}`\\}</text>\\}</Show>',
+  ].join('\\s*'), 'u'));
   assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
   assert.match(source, /<RunningAgents id=\{props\.sessionID\} \/>/u);
   assert.match(source, /<RunningAgents id=\{panel\.sessionID\} detail \/>/u);

@@ -18,12 +18,15 @@ test('current proof reports and instructions describe the animated Running marke
   const proof = readFileSync(new URL('../scripts/opencode-running-agents-proof.mjs', import.meta.url), 'utf8');
   const docs = readFileSync(new URL('../docs/providers/opencode.md', import.meta.url), 'utf8');
   const report = proof.slice(proof.indexOf('console.log(`OpenCode ${version}: the list'));
-  for (const title of ['ALPHA', 'BETA']) assert.ok(report.includes(`Run ${title}`));
+  for (const title of ['ALPHA', 'BETA']) assert.ok(report.includes(`\`Run ${title}\``));
   for (const text of [proof, docs]) {
     assert.doesNotMatch(text, /◐ Run (?:WORKER|ALPHA|BETA)/u);
-    for (const title of ['ALPHA', 'BETA']) assert.ok(text.includes(`Run ${title}`));
+    for (const title of ['ALPHA', 'BETA']) assert.ok(text.includes(`\`Run ${title}\``));
+    // The marker the matcher accepts is the glyph and the title. A description that still quotes the word the row no
+    // longer paints beside the title is drift, and reads as a pace the probe cannot take.
+    assert.doesNotMatch(text, /Running · Run (?:WORKER|ALPHA|BETA)/u);
   }
-  assert.ok(docs.includes('Run WORKER'));
+  assert.ok(docs.includes('`Run WORKER`'));
 });
 
 test('the agent list must rise to both children and then fall one at a time to none', () => {

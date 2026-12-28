@@ -48,7 +48,9 @@ export function unlinkedText(file, id) {
   return source.text;
 }
 
-function projectMeta(input) {
+// Exported for the containment test (test/frontmatter-containment.test.mjs), which holds the plugin's own reader
+// against this one over a generated corpus: a test that rebuilt these steps itself would hold a copy, not this reader.
+export function projectMeta(input) {
   // Conversion can warn independently of parsing and quote collection keys from the source.
   try {
     const doc = parseDocument(input, { logLevel: 'error' });

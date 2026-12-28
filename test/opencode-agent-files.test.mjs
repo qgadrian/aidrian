@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { configAgents, translate } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
   ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,

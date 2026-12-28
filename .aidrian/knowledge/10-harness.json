@@ -23,6 +23,10 @@
       "summary": "Repository layout and how agents-src, providers, generated agents, skills, hooks, lib, and the aidrian command connect.",
       "tags": ["harness_engineering", "docs"]
     },
+    "adr/0001-carry-the-pinned-yaml-parser.md": {
+      "summary": "Decision record: why lib/vendor/yaml carries the yaml package byte for byte, what the copy holds, and how the pin is raised and confirmed.",
+      "tags": []
+    },
     "agent-sources.md": {
       "summary": "Editing the plugin's agents: group folders, neutral fields, provider files, addon merge order, adding a provider.",
       "tags": ["harness_engineering"]

@@ -1,0 +1,144 @@
+# 0001. Carry the pinned yaml parser in the plugin
+
+The first decision record in this repository. A rule every change keeps belongs in
+[working-agreement.md](../working-agreement.md) and a surface's shape in that surface's page; a decision whose
+**reasoning** is the thing worth keeping belongs here, where no route reads it whole and search finds it by summary.
+[architecture.md](../architecture.md) points here from the layout entry for `lib/vendor/yaml/`.
+
+- Date: 2026-12-28
+- Deciders: Adrian, on `architect`'s ruling for slice S1 of the `#1322` split
+- Status: Accepted
+
+## Context
+
+`aidrian agents sync --opencode` reads a project agent definition's YAML frontmatter to decide what permissions a
+generated OpenCode role carries. A grant it reads wrong is destructive in both directions: a refusal of a document a
+host loads deletes an installed role's grants, and an acceptance of a document no host loads registers permissions from
+a source nothing reads.
+
+`plugins/aidrian/lib/` ran that read on a hand-rolled scanner, because of the rule in
+[working-agreement.md](../working-agreement.md): `lib/` and its scripts use Node 22 built-ins only, since they run
+from the installed plugin with no `npm ci`. Over nine review rounds of `#1322` that scanner failed on ordinary YAML; three
+findings recurred in every round from the fifth to the ninth, each fix opening an adjacent one.
+
+Two measurements decided it. Against a deduplicated corpus of 2,136 real agent definitions and `SKILL.md` files on a
+development machine — this repository, both hosts' plugin caches, and the installed plugins of other publishers — the
+scanner on `main` refuses 162, of which 158 are refusals of documents the `yaml` loader reads without complaint, and it
+accepts one document the loader rejects. 149 of the 158 are one shape: `description: >-`, a block scalar, which is the
+most common idiom in this ecosystem's own frontmatter and which Anthropic's official plugins use throughout. Over a
+wider corpus of 38,034 frontmatter blocks the scanner refuses 133, 132 of them falsely. The `yaml` loader reads every
+document the scanner misreads, and refuses only what is not YAML.
+
+A dependency cannot answer it. Two of the three hosts install this plugin as a Git clone and never run `npm install`:
+`~/.claude/plugins/marketplaces/aidrian-harness` and `~/.codex/plugins/cache/aidrian-harness` both hold the checkout
+with no `node_modules` anywhere beneath them, and `import('yaml')` with either as the working directory throws
+`ERR_MODULE_NOT_FOUND`. Codex copies the plugin folder alone, so nothing outside `plugins/aidrian/` is even present
+there. Only OpenCode installs the folder as a package, where a dependency resolves. One `dependencies` entry would
+therefore work on one host and break two.
+
+The working agreement's other rule points the same way as the measurements: keep each mechanism small, and when review
+keeps finding edge cases of one mechanism, simplify or remove it rather than adding a gate for every case. Nine rounds
+of edge cases of one scanner is exactly the condition that rule names.
+
+## Decision
+
+The plugin **carries** the `yaml` package at `plugins/aidrian/lib/vendor/yaml/`, byte for byte, and reads a
+definition's frontmatter with it. `lib/yaml.mjs` is the only module that names that path; it reaches the copy through
+one `createRequire` and re-exports `parseDocument`, `LineCounter`, `isMap`, `isScalar` and `isSeq`.
+
+- **The pin is `package.json`'s `devDependencies.yaml`.** The same pin serves the repository's own tooling, which
+  imports `yaml` from `node_modules`, so the carried copy and the checkout's tooling agree by construction rather than
+  by review. `YAML_VERSION` in `lib/yaml.mjs` repeats the pin and a test holds the two equal.
+- **`scripts/vendor-yaml.mjs` writes the copy and `--check` proves it.** `--check` compares every file byte for byte
+  with the installed package and reports a differing file, a missing file, an extra file, and a pin raised without a
+  re-vendor. It runs in `npm run check:static`, so a drifted copy fails the same check CI runs.
+- **The copy is never hand-edited.** A diff inside `lib/vendor/` in a pull request that does not also raise the pin is
+  a defect, not a change.
+- **The subset is the whole compiled CommonJS tree**, `dist/**/*.js`, plus the package's `LICENSE`; not the CLI
+  (`bin.mjs`, `dist/cli.mjs`), not the 78 `.d.ts` declarations, not the `browser/` ESM build, and not the package's own
+  `package.json`, whose presence would change how Node resolves the module type of the tree. 75 files, 8,224 lines.
+- **`lib/vendor/` is not a guarded path.** The bytes are held by an exact machine check, which is a stronger control
+  than a review gate; `GUARDED_PATHS` holds the files whose content no machine can check, such as the text that
+  instructs a session. The modules that read through the parser — `definition-fields.mjs`, `frontmatter.mjs`,
+  `agent-registration.mjs` — are unguarded too, so guarding the copy alone would protect the least load-bearing file of
+  the chain.
+- **The copy is committed.** `.gitignore`'s `dist/` line matches this tree at any depth, so a negation keeps it in the
+  commit; without it the plugin every host clones carries no parser at all, and a hook that reads a frontmatter fails.
+  A test asks git, not the filesystem, whether every carried file is tracked and whether any ignore rule still matches
+  one.
+
+**Carry nothing else without the same proof** — that a dependency cannot serve all three hosts, that the package is
+permissively licensed with no dependencies of its own, and that a byte check holds the copy to a pin.
+
+## What this decision still owes
+
+The branch that carries the parser holds the copy, the script, the `.gitignore` negation, the `NOTICE` attribution and
+a test that fails on a hand edit, a dropped file, an added file and an unre-vendored pin — all four verified. Four
+controls the paragraphs above describe are **not** in it yet, and the slice that lands the carry lands them too:
+
+1. `node scripts/vendor-yaml.mjs --check` is not yet called from `check:static`; today only a `test/` case runs it.
+   Both are wanted: the check gives the fast signal, the test gives the one CI cannot skip.
+2. The test asserts drift only by calling the script's own `drift()`, so one edit to `scripts/vendor-yaml.mjs` — an
+   unguarded root script, outside the workflow carve-out — silences the check and the test together. The test needs an
+   assertion that does not route through `drift()`: a known-bad fixture the script must reject.
+3. Nothing holds `plugins/aidrian/package.json` to declaring no `"type"`. A test must, with the failure named.
+4. `--check` throws an uncaught stack trace when `yaml` is not installed or the pin disagrees. The diagnosis is right
+   and names the command to run; it should be reported as a refusal, not raised, per the working agreement's rule that
+   a reader that cannot read says which read failed.
+
+## Raising the pin
+
+- **Trigger.** A security advisory on `yaml`, or a frontmatter shape a host accepts and the pinned version misreads.
+  Nothing else: the parser is a settled dependency, and chasing versions only spends review attention.
+- **Who.** Whoever raises `devDependencies.yaml`, in the same pull request. The two are one change by construction,
+  because `--check` fails on a raised pin that was not re-vendored.
+- **How.** `npm ci`, then `node scripts/vendor-yaml.mjs`, then commit what changes.
+- **Evidence in the pull request body.** The `yaml` changelog entry for every version between the old pin and the new,
+  why the raise was needed, and `node scripts/vendor-yaml.mjs --check` exiting 0.
+- **How a reviewer confirms it.** Not by reading the vendored diff. By reading three things — the pin in
+  `package.json`, `YAML_VERSION` in `lib/yaml.mjs`, and a green `check:static` — and, where the diff's provenance is in
+  doubt, by reproducing it: `npm ci && node scripts/vendor-yaml.mjs && git diff --exit-code` leaves no change when the
+  committed copy is the pinned package.
+
+## Alternatives
+
+- **Keep a hand-rolled reader.** Rejected on the measurements above and on nine rounds of review evidence in
+  `frontmatter.mjs`'s history. A reader of this kind has to decide what *every* YAML spelling means, and it is wrong
+  until it is complete; the carried parser is complete because it is the definition of the answer.
+- **Write a smaller, bounded parser for the subset a definition's frontmatter can hold.** Rejected: the subset is not
+  the project's to choose. A foreign definition is written for a host, and the host loads it with a general YAML
+  loader, so the shapes that can appear are every shape YAML has. Narrowing the subset does not narrow the input; it
+  only moves each unsupported shape from "read correctly" to "refused", and a refusal here revokes grants. The nine
+  rounds are what that loop looks like, and each round narrowed the subset by exactly one spelling.
+- **Make the cloning hosts resolve a dependency, or ship the plugin pre-bundled.** Rejected: the install behaviour of
+  Claude Code and Codex is not this repository's to change, and the working agreement's provider-agnostic rule makes
+  waiting on one host's feature the worst of the three options. A committed bundle is the same bytes through a
+  bundler — fewer files, but a *modified* artifact that matches no published release, so the byte check that is this
+  decision's whole defence would no longer have anything to compare against, and the bundler itself becomes a
+  dependency.
+- **Read no foreign YAML at all**, and detect the mapped keys by over-approximation as the identity rule does.
+  Rejected: it fails on this repository's own sources. A `tools:` or `skills:` value has to be *read* to build a role's
+  permissions, not merely detected.
+- **Do nothing** — ship the reader as it stands. Rejected: 24.7% of the documents a loader reads are refused on the
+  measurement `#1322` recorded, and every such refusal deletes an installed role's grants.
+
+## Consequences
+
+- 8,224 lines enter the repository that no reviewer reads line by line. Their defence is that they are not authored
+  here: the byte check makes the copy's identity, rather than its content, the reviewable fact, and that identity is
+  exact. This is adequate for an unmodified copy of a pinned release and would not be adequate for anything edited.
+- `lib/vendor/` depends on `plugins/aidrian/package.json` declaring no `"type"`, which is what makes `.js` there
+  CommonJS. Adding `"type": "module"` to that manifest breaks every carried file with
+  `ReferenceError: require is not defined in ES module scope`, reproduced on the copy. A test holds the manifest to no
+  `"type"` (owed, above).
+- `scripts/vendor-yaml.mjs` is the only witness to the copy's identity, and it is neither a guarded path nor inside the
+  workflow carve-out, so a test must assert the drift on a known-bad fixture rather than only calling the script's own
+  `drift()` (owed, above). Guarding the script through `PLUGIN_REPOSITORY_PATHS`, as `scripts/version.mjs` is, is a
+  second belt and not a substitute: a guard asks a person, and the fixture asks a machine.
+- `--check` resolves the installed `yaml` through `createRequire`, so it needs `npm ci` and cannot run from the
+  installed plugin. That is correct — it is a repository check, not a runtime one — and it means a contributor runs
+  `npm ci` before `npm run check:static`.
+- The parse layer is fixed; the field-shape policy above it is not. `definition-fields.mjs` still refuses a needed key
+  whose value is a nested map, and OpenCode's own native `tools: {read: true, …}` form is such a map, so definitions
+  written in it are still refused — now by a stated policy rather than by a reader defect. Naming that residual, and
+  deciding whether the policy should read the map, belongs to the slice that owns what the sync does with a read value.

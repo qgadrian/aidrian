@@ -108,6 +108,31 @@ function write(root, { target, current, text }) {
   }
 }
 
+// Whether the file at `target` is, byte for byte, the one the scan read (`digest`). Both the removal and the line a
+// removal that failed prints are decided by this one question, so both ask it with the same reader: it opens
+// nonblocking, so a path replaced by a FIFO never hangs this run with the sync lock in its hand, and it reads nothing
+// larger than a definition, so a replacement of any size is turned away before its bytes are read rather than after.
+// A plain read of the path gave up both. A path this reader turns away answers no, which is the only answer it has:
+// what it could not read it cannot identify as the file the scan read.
+function matchesScan(root, target, digest) {
+  const found = readDefinition(path.join(root, target), DEFINITION_CAP, { digest: true });
+  return typeof digest === 'string' && typeof found?.digest === 'string' && found.digest === digest;
+}
+
+// What a removal that did not happen says, which is two claims and has to read as two, because an operator acts
+// differently on each. Where the file this run scanned is the one at the path, the definition and every rule it
+// carries are installed exactly as they were, and the line says so. Where it is not -- the removal stopped at the
+// byte-for-byte match, over a file gone, replaced, or too large for this reader, or the unlink found nothing to
+// remove -- the run knows only that it took nothing away there, and saying `still there` asserted the old definition
+// and its rules in the one case the run cannot see them.
+// The claim is read, never inferred from the failure: `unlink` may answer EACCES for a path that holds no file at all,
+// so an errno establishes neither that the file is there nor that it is gone, and the match that came before the
+// unlink speaks for that moment and not for this one. One extra read, on a failed removal only, buys the one claim
+// this line makes; what the weaker line declines is settled by looking at the path (docs/project-folder.md).
+export const failedRemovalLine = (root, { target, digest }) => (matchesScan(root, target, digest)
+  ? `still there (${target})`
+  : `this run took nothing away at ${target}; what that path holds now is settled by looking at it, not by this line`);
+
 // Removes a generated definition after reading it again and matching it, byte for byte, against the file the scan read
 // (`digest`). Decoded text was not enough: two byte sequences that are no UTF-8 at all decode to the same replacement
 // character, so a file replaced by a different malformed one compared equal.
@@ -119,13 +144,7 @@ function write(root, { target, current, text }) {
 // rules out another run of this command. Neither covers an editor or a checkout writing at that moment
 // (docs/project-folder.md).
 export function remove(root, { target, digest }) {
-  // Read with the same reader the scan used: it opens nonblocking, so a path replaced by a FIFO never hangs this run
-  // with the sync lock in its hand, and it reads nothing larger than a definition, so a replacement of any size is
-  // turned away before its bytes are read rather than after. A plain read of the path gave up both.
-  const found = readDefinition(path.join(root, target), DEFINITION_CAP, { digest: true });
-  if (typeof digest !== 'string' || !found?.digest || found.digest !== digest) {
-    throw new Error(`${target}: file changed during sync`);
-  }
+  if (!matchesScan(root, target, digest)) throw new Error(`${target}: file changed during sync`);
   try {
     unlinkSync(path.join(root, target));
   } catch (error) {
@@ -221,7 +240,7 @@ function sync(root, values) {
       print(`${removal.id}: ${removedLine(removal)}`);
     } catch (error) {
       failures.push(error.message);
-      print(`${removal.id}: still there (${removal.target})`);
+      print(`${removal.id}: ${failedRemovalLine(root, removal)}`);
     }
   }
   const { written, retired } = writing ? publish(root, updates, folders, failures) : { written: new Set(updates), retired: new Set() };

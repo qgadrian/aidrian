@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { remove } from '../plugins/aidrian/lib/agents-cli.mjs';
+import { failedRemovalLine, remove } from '../plugins/aidrian/lib/agents-cli.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -1112,7 +1112,10 @@ test('a removal that failed does not credit the budget it would have freed', asy
     chmodSync(locked, 0o700);
   }
   assert.equal(result.status, 1);
+  // `still there` is the claim this case, and only this case, leaves the run: the unlink was refused, and the file is
+  // the very one the scan read, so the definition and every rule it carries are installed as they were.
   assert.match(result.stdout, /locked\/orphan-0: still there \(\.opencode\/agents\/locked\/orphan-0\.md\)/);
+  assert.equal(get(`${TARGET_FOLDER}/locked/orphan-0.md`), stale, 'the file the run says is still there is still there');
   assert.match(result.stderr, new RegExp(`\\.opencode/agents/local-reviewer\\.md: not written \\(it would leave the folders OpenCode reads at ${SCAN_BUDGET.files + 1} definitions, over the ${SCAN_BUDGET.files} a scan reads, which the next run could not read whole\\); rerun sync after resolving it`, 'u'));
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
   // What the refusal is for: the folders the host reads are still ones the next run can read whole.
@@ -1412,6 +1415,38 @@ test('a definition replaced after the scan is left where it is, however its byte
   writeFileSync(file, bytes(0xff));
   remove(cwd, recorded);
   assert.throws(() => readFileSync(file), { code: 'ENOENT' });
+});
+
+// What a removal that did not happen says about the file it was for. `still there` claims the definition this run
+// scanned, and every rule it carries, is installed exactly as it was, so it is read off the path and never taken from
+// the failure: a removal that stopped at the byte-for-byte match saw a file gone, replaced, or too large for this
+// reader to identify, and `unlink` may answer EACCES for a path that holds no file at all, so neither failure
+// establishes what stands there. Saying `still there` for every failure asserted the old definition and its rules in
+// the cases the run cannot see them at all. The run that prints the stronger line end to end is the budget case above
+// ('a removal that failed does not credit the budget it would have freed'); the weaker line's own cases need a writer
+// inside the window between the match and the unlink, which is the window this command documents and does not close.
+test('what a failed removal claims is read off the path, not taken from the failure', (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  put(target('legacy-reviewer'), `${head}Old.\n`);
+  const file = path.join(cwd, target('legacy-reviewer'));
+  const [recorded] = registration(cwd).removals;
+  const unseen = `this run took nothing away at ${target('legacy-reviewer')};`
+    + ' what that path holds now is settled by looking at it, not by this line';
+
+  // The file the scan read, still at its path: whatever stopped the removal, the old grants are where they were.
+  assert.equal(failedRemovalLine(cwd, recorded), `still there (${target('legacy-reviewer')})`);
+
+  for (const [what, replace] of [
+    ['the file is gone', () => undefined],
+    ['another definition stands there', () => writeFileSync(file, `${head}New.\n`)],
+    ['the path is no readable definition of its size', () => writeFileSync(file, head + 'x'.repeat(DEFINITION_CAP))],
+  ]) {
+    rmSync(file, { force: true });
+    replace();
+    assert.throws(() => remove(cwd, recorded), /legacy-reviewer\.md: file changed during sync/u, what);
+    assert.equal(failedRemovalLine(cwd, recorded), unseen, what);
+  }
 });
 
 // A path replaced by something a plain read would block on, or by more bytes than a definition may hold: the retirement

@@ -625,9 +625,13 @@ dry run that says it would rewrite is a statement about the plan.
 Where a run may not leave the installed file carrying rules its source no longer yields, a writing sync **attempts**
 to remove it — the table above is which refusals select a definition for retirement and which leave it where it
 stands. The attempt re-reads the file and unlinks it only where the re-read matched the digest the scan read; either
-step can fail, and then the old grants are still installed. **What a path holds after a removal that did not happen is
-settled by looking at it, not by the message**: the run reports that it did not take the file away, never what stands
-there now.
+step can fail, and then this run took nothing away at that path, so whatever stands there stands there unchanged by it.
+**What a path holds after a removal that did not happen is read off the path, never taken from the failure**: the run
+looks once more, and says `still there` only where the file it finds is, byte for byte, the one the scan read, since
+that is the only state in which the old definition and every rule it carries are installed as they were. Where it is
+not — the match found the file gone, replaced, or too large for this reader to identify, or the unlink found nothing to
+remove, and an errno proves neither way, because `unlink` may answer `EACCES` for a path that holds no file at all —
+the line says that this run took nothing away there and leaves what stands there now to a look at the path.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

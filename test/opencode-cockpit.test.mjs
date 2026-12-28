@@ -83,6 +83,42 @@ test('partial data and stale counts remain visible independently of handoff', ()
   ]);
 });
 
+const counted = (total, complete, rest = {}) => ({ total, complete, inProgress: 0, blocked: 0, pending: total - complete, other: 0, ...rest });
+
+test('the plan row pairs its phase word with the slices marked complete, and a done plan shows no percentage', () => {
+  const base = { tickets: [{ key: '#12' }], audits: { untriaged: 2 } };
+  const others = ['Tickets: #12', '🔎 Untriaged findings: 2'];
+  const live = { ...base, progress: { plan: 'sidebar-plan.md', phase: 'implementing', slices: counted(4, 2, { inProgress: 1 }) } };
+  assert.deepEqual(plain(rows(live)), [...others, '📋 Plan: implementing · 50% (2 of 4 slices marked complete)']);
+  assert.deepEqual(plain(rows(live, true)).slice(-2),
+    ['📋 Plan: implementing · 50% (2 of 4 slices marked complete)', 'sidebar-plan.md']);
+  const done = { ...base, progress: { plan: 'sidebar-plan.md', phase: 'done', slices: counted(4, 4) } };
+  const finished = plain(rows(done)).at(-1);
+  assert.equal(finished, '📋 Plan: done · 4 of 4 slices marked complete');
+  assert.ok(!finished.includes('%'), `a finished plan is the durable record, not 100% of a live task: ${finished}`);
+  assert.deepEqual(plain(rows(done, true)).at(-1), 'sidebar-plan.md');
+  // The whole-number floor, so a plan one slice short of finished never reads 100%.
+  const nearly = { progress: { plan: 'p.md', phase: 'implementing', slices: counted(3, 2) } };
+  assert.deepEqual(plain(rows(nearly)), ['📋 Plan: implementing · 66% (2 of 3 slices marked complete)']);
+});
+
+test('the plan row stands down for no plan, an unnamed phase, the key off, and a snapshot that predates it', () => {
+  const base = { tickets: [{ key: '#12' }], audits: { untriaged: 2 } };
+  const others = ['Tickets: #12', '🔎 Untriaged findings: 2'];
+  assert.deepEqual(plain(rows(base)), others, 'a snapshot with no progress key at all keeps every other row');
+  assert.deepEqual(plain(rows({ ...base, progress: null })), others, 'no plan resolved is unsupported, not failed');
+  assert.deepEqual(plain(rows({ ...base, progress: { plan: 'p.md', phase: null, slices: counted(0, 0) } })), others);
+  // The failed read keeps the plan's name with no counts, and names the section, as the snapshot's two shapes differ.
+  assert.deepEqual(plain(rows({ ...base, progress: { plan: 'p.md', phase: null, slices: null }, errors: ['progress'] })),
+    ['Unavailable or partial: progress', ...others]);
+  const live = { ...base, progress: { plan: 'p.md', phase: 'implementing', slices: counted(4, 2) } };
+  assert.deepEqual(plain(rows(live, false, { progress: false })), others, 'the toggle hides the row alone');
+  assert.deepEqual(plain(rows(live, true, { progress: false })), others);
+  // With no slice the phase word stands alone, so no fraction ever renders without it.
+  assert.deepEqual(plain(rows({ progress: { plan: 'p.md', phase: 'done', slices: counted(0, 0) } })), ['📋 Plan: done']);
+  assert.equal(preferences({}).progress, true, 'the row is on until a person turns it off');
+});
+
 test('failure first in compact view; details preserve ledger order, closed changes and review context', () => {
   const prs = [1, 2, 3, 4, 5].map(number => ({ number, repo: 'org/repo', state: 'open', checks: null }));
   Object.assign(prs[3], {

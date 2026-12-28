@@ -46,8 +46,27 @@ function changeRows(pr, detail) {
   return rows;
 }
 
+// The session's own plan as the sidebar shows it: the phase word, then how its slices are *marked*, never work left or
+// an estimate of it, since what a slice holds is what its caller declared. The fraction never shows without the phase
+// word, and a `done` plan shows no percentage: finished plans are kept as the durable record, so a `100%` of one would
+// read as a live task that has just finished. With no slice the word stands alone; a phase the snapshot could not name
+// shows nothing, so no fraction ever stands by itself. In detail the plan's own file name follows, as a change's
+// title does.
+function progressRows(progress, detail) {
+  if (!progress?.phase) return [];
+  const { total = 0, complete = 0 } = progress.slices ?? {};
+  const row = [span(`📋 Plan: ${progress.phase}`)];
+  if (total > 0) {
+    const marked = `${complete} of ${total} slices marked complete`;
+    row.push(span(' · ', 'muted'), span(progress.phase === 'done' ? marked : `${Math.floor((complete / total) * 100)}% (${marked})`));
+  }
+  const rows = [row];
+  if (detail && progress.plan) rows.push([span(progress.plan, 'muted')]);
+  return rows;
+}
+
 export function rows(snapshot, detail = false, settings = {}) {
-  const { links, tickets, prs, lessons, decisions, audits, worktrees, errors } = snapshot;
+  const { links, tickets, prs, lessons, decisions, audits, worktrees, progress, errors } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
   if (settings.worktrees !== false && links) result.push([span('⎇  Worktree: '), span(links.branch, 'warning', true)]);
@@ -69,6 +88,7 @@ export function rows(snapshot, detail = false, settings = {}) {
   }
   if (settings.decisions !== false && decisions?.provisional) result.push([span(`⚖️ Provisional decisions: ${decisions.provisional}`)]);
   if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
+  if (settings.progress !== false) result.push(...progressRows(progress, detail));
   return result;
 }
 

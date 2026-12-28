@@ -11,7 +11,7 @@
 //
 // What this module decides is therefore **mapping policy alone**, never syntax: which keys the sync reads, and which
 // shapes of a read value it will carry into a role's permissions. Every refusal below is one of those policies.
-import { frontmatterBlock, unclosedFence } from './frontmatter.mjs';
+import { frontmatterBlock, lenientFence } from './frontmatter.mjs';
 import { LineCounter, isMap, isScalar, parseDocument } from './yaml.mjs';
 
 // The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
@@ -20,12 +20,13 @@ import { LineCounter, isMap, isScalar, parseDocument } from './yaml.mjs';
 // A needed key's value is a string scalar, however it is written, or a list of them; `tools: Read, Write` is the one
 // string it reads as, and the caller splits it. `problem`, one line naming the key and the line where that is known,
 // is the whole file's refusal: no caller receives a field from a file that has one.
-// A text with no frontmatter block has no fields and no problem; one that opens a block and never closes it is a file
-// this reader could not frame, which is a different answer and says so.
+// A text with no frontmatter block has no fields and no problem; one holding a fence this reader could not frame while
+// a wider reader still would (lenientFence) is a file this reader could not frame, which is a different answer and
+// says so, because what that file grants is then unknown rather than nothing.
 export function definitionFields(text, { needed = [] } = {}) {
   const whole = String(text);
   const block = frontmatterBlock(whole);
-  if (block === null) return { fields: {}, ignored: [], problem: unclosedFence(whole) };
+  if (block === null) return { fields: {}, ignored: [], problem: lenientFence(whole) };
   const counter = new LineCounter();
   // `uniqueKeys` is off because this reader has its own words for a doubled key, and `merge` because a `<<` key is a
   // key like any other here: the mapping never reads one, so it is recorded by name and its value left alone.
@@ -121,7 +122,9 @@ const named = (value) => {
 };
 
 // **The role ID a host would give this definition, or null for its file name**, with a `problem` only where the
-// document could not be parsed at all: { claimed, problem }.
+// document could not be parsed at all: { claimed, framed, problem }. `framed` says the document reached a parser --
+// this reader's, or a wider one that frames what this one will not -- and so is the field that decides whether an
+// unreadable definition holds back every role that is not installed yet (agent-registration.mjs, claimedId).
 //
 // This is a different question from the fields above and is asked separately, because the host asks it separately.
 // Read on 2026-12-28 from the installed OpenCode 2.6.7 with `opencode debug agents`, over a `theirs.md` holding each
@@ -137,10 +140,17 @@ const named = (value) => {
 export function claimedRole(text) {
   const whole = String(text);
   const block = frontmatterBlock(whole);
-  // A file whose fence never closes is one the host does not load at all, so it claims no role and risks no collision:
-  // `theirs.md` opening `---` with no closing fence appears in no agent list. `framed` is what separates that from a
-  // block the host will hand to its own parser.
-  if (block === null) return { claimed: null, framed: false, problem: unclosedFence(whole) };
+  // **A fence this reader will not frame fails closed.** The reader a host reads these folders with frames shapes this
+  // one refuses -- a trailing space after the opening `---`, a leading byte-order mark, a `---x` closing fence, a
+  // block with no closing fence whose lines are all YAML -- and loads the file under a `name` found inside them
+  // (lenientFence, measured). Reporting those as "no block here" let the sync write a second definition for a role the
+  // host already loads, so such a text is `framed` with the framing that failed as its `problem`, which holds the role
+  // back. Only a text no reader frames -- no fence at all, or four dashes on line 1 -- claims nothing and holds
+  // nothing back.
+  if (block === null) {
+    const unframed = lenientFence(whole);
+    return { claimed: null, framed: Boolean(unframed), problem: unframed };
+  }
   const counter = new LineCounter();
   const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
   if (document.errors.length) {

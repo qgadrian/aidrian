@@ -1569,6 +1569,51 @@ test('a definition the reader cannot read claims its stem, and holds back only a
   assert.equal(typeof get(target('fresh-reviewer')), 'string');
 });
 
+// **A fence this reader will not frame is the same hold, and used to be a permission bypass.** The host's framing is
+// wider than this reader's on four counts, each measured on the installed OpenCode 2.6.7 with `opencode debug agents`,
+// one definition per shape in `.opencode/agent`: a trailing space after the opening `---` loaded as `beta`, a leading
+// byte-order mark as `delta`, a `---x` closing fence as `gamma`, and a block with no closing fence whose lines are all
+// YAML as `alpha`. Read as files with no block, each was reported as holding its own stem, no role was held back, and
+// the sync wrote a second definition for the role the host already loads -- measured end to end, the host then merged
+// both tables last-match-wins and the role carried the hand-written `{'*','*',allow}` as its last matching rule, which
+// is exactly what the generated deny-first table exists to prevent. So the framing that failed is a failed read like
+// any other: the file is named, every role not installed yet waits, and nothing says the role is the file's own stem.
+test('a fence only the host frames holds a role back, and is never reported as holding its own stem', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  source('fresh-reviewer', { extra: ['tools: Read'] });
+  // Each shape declares `name: local-reviewer` with a rule allowing everything, the file the bypass was measured with:
+  // if the hold fails, the sync writes `.opencode/agents/fresh-reviewer.md` while this stands.
+  const claim = ['name: local-reviewer', 'description: Theirs.', 'permissions:', '  - { action: "*", resource: "*", effect: allow }'].join('\n');
+  for (const [what, text] of [
+    ['a trailing space after the opening fence', `--- \n${claim}\n---\n\nTheirs.\n`],
+    ['a leading byte-order mark', `\uFEFF---\n${claim}\n---\n\nTheirs.\n`],
+    ['a closing fence written ---x', `---\n${claim}\n---x\n\nTheirs.\n`],
+    ['no closing fence at all, every line below it YAML', `---\n${claim}\n`],
+  ]) {
+    put('.opencode/mode/theirs.md', text);
+    const result = await run('sync', '--opencode');
+    const said = `${result.stdout}${result.stderr}`;
+    // A held role is a refused role, so the run exits 1 and the operator is told rather than left with a quiet pass.
+    assert.equal(result.status, 1, `${what}: ${said}`);
+    // The file is named at all, which a reader that framed nothing here never did: it reported no such file.
+    assert.match(said, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(line 1: its frontmatter block is opened by/u, `${what}: ${said}`);
+    // And it is named as a file whose role this reader does not know, never as one whose role is its file name.
+    assert.match(said, /so the role it claims may not be its file name/u, `${what}: ${said}`);
+    assert.doesNotMatch(said, /so it carries no fields here and its role is its file name/u, `${what}: ${said}`);
+    assert.match(said, /fresh-reviewer: refused: \.opencode\/mode\/theirs\.md is a definition this reader could not parse/u, `${what}: ${said}`);
+    assert.throws(() => get(target('fresh-reviewer')), { code: 'ENOENT' }, `${what}: a second definition was written for a role the host already loads`);
+    // The role already installed is still maintained beside it, so a revocation would still reach the host.
+    assert.equal(typeof get(target('local-reviewer')), 'string', what);
+  }
+  // The hold lasts exactly as long as the file does, here as for a document that framed and would not parse.
+  rmSync(path.join(cwd, '.opencode/mode/theirs.md'), { force: true });
+  const freed = await run('sync', '--opencode');
+  assert.equal(freed.status, 0, `${freed.stdout}${freed.stderr}`);
+  assert.equal(typeof get(target('fresh-reviewer')), 'string');
+});
+
 // **The one claim a file name does not settle**, now read rather than guessed at. A hand-written definition whose
 // `name` differs from its stem is one the host gives another ID than this does, and a definition written for that name
 // would be a second file claiming one role. The parser reads that name in every spelling, so the stop below covers the
@@ -1641,15 +1686,20 @@ test('a name in a prompt is no claim on a role, and stops nothing', async (t) =>
   assert.doesNotMatch(`${result.stdout}${result.stderr}`, /claims the role|ambiguous/u, 'the prompt named no role, so nothing claims one');
   assert.equal(typeof get(target('example')), 'string', 'the role the prompt names keeps its definition');
 
-  // **A file whose fence never closes holds nothing back**, because the host loads nothing from it: listed with
-  // `opencode debug agents` on 2.6.7, a `theirs.md` opening `---` with no closing fence appears in no agent list, so
-  // it claims no role there and can collide with none here. A fresh role registers beside it.
+  // **A file whose fence never closes holds a role back too**, because the host's own framing has no such refusal:
+  // finding no closing `---` it takes everything below the opening fence as the block. Measured on the installed
+  // 2.6.7 with `opencode debug agents`: `---\nname: alpha\ndescription: A.\n`, with no closing fence at all, loads
+  // as `alpha`. What this body does there cannot be told apart from that without reimplementing the host's parse and
+  // its retry, so it is held back like any other document this reader could not read, and the file is named.
   put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n\n${prompt.join('\n')}`);
   source('fresh-reviewer');
   const unframed = await run('sync', '--opencode');
-  assert.equal(unframed.status, 0, `${unframed.stdout}${unframed.stderr}`);
+  assert.equal(unframed.status, 1, `${unframed.stdout}${unframed.stderr}`);
   assert.match(unframed.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(/u);
-  assert.match(unframed.stdout, /fresh-reviewer: wrote/u, 'an unframed file held back a role the host would never collide with');
+  assert.match(unframed.stdout, /fresh-reviewer: refused: \.opencode\/mode\/theirs\.md is a definition this reader could not parse/u);
+  assert.throws(() => get(target('fresh-reviewer')), { code: 'ENOENT' }, 'a role not installed yet waits for that file to be fixed');
+  // The role already installed is still maintained beside it, so a revocation reaches the host regardless.
+  assert.equal(typeof get(target('example')), 'string');
 });
 
 // A definition this reader could not read is reported wherever it stands, including where no source and no config

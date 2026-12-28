@@ -183,8 +183,8 @@ const claimedTwice = (entry, configured) => ({
 // What a definition kept under its own stem reads as, with the read that failed named: the one wording every surface
 // uses for it (docs/project-folder.md).
 const keptUnread = (entry) => `kept, not regenerated: ${entry.file}${unreadNote(entry)}`;
-// A file whose frontmatter could not be read carries no fields here, and its role is its own file name: the line says
-// so, since there is nothing for a project to resolve, only a file it may want to fix.
+// What a file whose frontmatter could not be read leaves unsettled, in one clause: either nothing for a project to
+// resolve, only a file it may want to fix, or the role the host gives that file, which this reader does not know.
 const unreadNote = (entry) => {
   if (!entry.unread) return '';
   // Which of the two an unreadable file is: one the host ignores as well, or one it may load under a name this reader
@@ -419,16 +419,22 @@ const sizedAt = (read, normal, generated) => (generated ? Math.max(read.bytes, d
 //   - **the host recovers some documents a strict parser refuses**, and then takes the name from them: it reads
 //     Markdown frontmatter with `gray-matter` and retries a failed parse with recoverable values rewritten as block
 //     scalars, so `description: Review: carefully` and a tab in the indentation each load as `reviewer`;
-//   - a file whose fence never closes loads nothing at all, and an unterminated quote, an unclosed flow collection,
-//     an invalid escape and a second document in the block are each dropped entirely.
+//   - an unterminated quote, an unclosed flow collection, an invalid escape and a second document in the block are
+//     each dropped entirely;
+//   - **its framing is wider than this reader's too**, so a fence this reader will not frame is no answer either: a
+//     trailing space after the opening `---` loads as its `name`, so does a leading byte-order mark, so does a block
+//     closed by `---x`, and so does one with no closing fence at all whose every line below the fence is YAML. Four
+//     or more dashes on line 1 is the one shape it reads no frontmatter from, and it gives that file its stem, as
+//     this reader does (frontmatter.mjs, lenientFence).
 //
-// So a document this reader cannot parse is **not** a document that claims nothing, which is what was claimed here
-// before this was measured. Where such a document stands in those folders, the role the host gives it is unknown to
-// this command, so no **new** definition is written while it stands: that is the only way one run could add a second
-// file for a role the host already loads. What is installed keeps being maintained -- a rewrite replaces one file and
-// adds no claimant, a retirement takes one away -- so a revocation still lands. The hold is narrow where the predicate
-// that used to stand here was not: it fires on a parse failure inside a framed block alone, never on a valid key that
-// merely looks like a name, never on a `name:` written in a prompt, and never on a fence the host ignores as well.
+// So a document this reader cannot parse **or cannot frame** is not a document that claims nothing, which is what was
+// claimed here before this was measured. Where such a document stands in those folders, the role the host gives it is
+// unknown to this command, so no **new** definition is written while it stands: that is the only way one run could add
+// a second file for a role the host already loads. What is installed keeps being maintained -- a rewrite replaces one
+// file and adds no claimant, a retirement takes one away -- so a revocation still lands. The hold stays narrow where
+// the predicate that used to stand here was not: it fires where a document reached a parser, this reader's or the
+// wider one's, and failed there, never on a valid key that merely looks like a name, never on a `name:` written in a
+// prompt below a block that framed and read cleanly, and never on a file neither reader frames.
 // The residual is a file whose **bytes** this run never read, over the cap or unreadable: the host reads such a file
 // whole and takes a `name` from it -- proved with a definition of 80 KB, which loads as its `name` -- and nothing here
 // can know what it says. It is stated in docs/project-folder.md.
@@ -515,16 +521,6 @@ const inTarget = (target) => String(target).startsWith(`${TARGET_FOLDER}/`);
 const sum = (state, change) => ({
   files: state.files + change.files, bytes: state.bytes + change.bytes, entries: state.entries + change.entries,
 });
-
-// How a folder state is past what one scan reads, in the phrase every refusal carries, or null. The whole plan is held
-// to this: a run whose writes would leave the folders unreadable writes nothing.
-export function overCapacity(state, change = { files: 0, bytes: 0, entries: 0 }) {
-  const planned = sum(state, change);
-  if (planned.bytes > SCAN_BUDGET.bytes) return `${planned.bytes} bytes, over the ${SCAN_BUDGET.bytes} a scan reads`;
-  if (planned.files > SCAN_BUDGET.files) return `${planned.files} definitions, over the ${SCAN_BUDGET.files} a scan reads`;
-  if (planned.entries > SCAN_BUDGET.entries) return `${planned.entries} entries in ${TARGET_FOLDER}, over ${SCAN_BUDGET.entries}`;
-  return null;
-}
 
 // How one write would leave a limit worse than it found it, or null. A run that writes file by file asks this of what
 // it has **completed**, since a removal or a shrink it counted on can fail: crediting the whole plan let a later

@@ -391,11 +391,21 @@ string is no claim either; the host falls back to the stem for it, as it does fo
 failed parse with recoverable values rewritten as block scalars**, so a document this reader refuses can still be
 loaded there with its `name` intact. Measured on the installed 2.6.7 with `opencode debug agents`: a `theirs.md` whose
 `description` holds `Review: carefully` loads as `reviewer`, and so does one with a tab in its indentation, while an
-unterminated quote, an unclosed flow collection, an invalid escape, a second document in the block and a fence that
-never closes are each loaded as nothing at all. Which class a given failure falls in cannot be told without
-reimplementing that retry, so **a definition this reader cannot parse holds back every role that is not installed
-yet**: that is the only way one run could add a second file for a role the host already loads. What is installed keeps
-being checked, rewritten and retired, so a revocation still reaches the host, and the run names the file to fix.
+unterminated quote, an unclosed flow collection, an invalid escape and a second document in the block are each loaded
+as nothing at all. Which class a given failure falls in cannot be told without reimplementing that retry.
+
+**Its framing is wider than this reader's too**, so a fence this reader will not frame is no answer about the file
+either. Measured the same way: a trailing space after the opening `---` loads under its `name`, so does a leading
+byte-order mark, so does a block whose closing fence is written `---x`, and so does a block with no closing fence at
+all whose every line below the fence is YAML. Four or more dashes on line 1 is the one shape that reader reads no
+frontmatter from, and it gives such a file its own stem, as this reader does.
+
+So **a definition this reader cannot parse, or cannot frame, holds back every role that is not installed yet**: that is
+the only way one run could add a second file for a role the host already loads. What is installed keeps being checked,
+rewritten and retired, so a revocation still reaches the host, and the run names the file to fix. The hold fires where
+a document reached a parser — this reader's, or the wider one's — and failed there, and nowhere else: a `name:` written
+in a prompt below a block that framed and read cleanly holds nothing back, and neither does a file neither reader
+frames.
 
 **The residual that leaves.** A file whose **bytes** this run never read — over the 64 KiB cap, or unreadable — may
 carry a `name` the host reads and this reader never saw: an 80 KB definition loads under its `name` there. Nothing here
@@ -418,7 +428,8 @@ list revokes a grant whichever way it is written, so none of them may preserve w
 `tools: []` for an empty list, and leave a key out to inherit.
 **A source refused loses the definition an earlier sync generated**, by the rule below: the bytes were read and this
 reader is what could not read them, so the installed grant goes rather than standing on the reader's say-so.
-A frontmatter block opened by `---` and never closed is a file this reader could not frame; a block opened and closed
+A frontmatter block opened by `---` and closed by no `---` line of its own is a file this reader could not frame, and
+so is one opened by a `---` line that carries anything else, a byte-order mark included; a block opened and closed
 with nothing between the fences is a definition with no fields, which is read and judged like any other. The closing
 fence is the **next** `---`, never a later one, so a `---` thematic break in the Markdown below is body and not a fence:
 taking one for the fence read a role's own instructions as its fields.
@@ -441,8 +452,7 @@ resolves every value, so it refuses a few sources the sync registers, and its co
 of leaving a missing comparison to read as a missing role. What they owe each other is the same **mapping** -- for a
 definition both accept, the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and
 `skills`, and the set of key names each records as ignored, are equal, held over a corpus generated from YAML's own
-constructs. Of the 3,803 documents of that corpus a real loader reads, this reader now refuses **none**; the reader
-that shipped before this change refused 941 of them, and the one nine rounds of hand-fixing produced refused 378.
+constructs. Of the 3,803 documents of that corpus a real loader reads, this reader refuses **none**.
 
 Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands:
 

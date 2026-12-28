@@ -10,7 +10,8 @@
 //
 // The copy is byte for byte, and `--check` compares it against the installed package, so the vendored tree cannot
 // drift from the version `package.json` pins: raise the pin, run `npm ci`, run this script, and commit what changes.
-// Only the compiled CommonJS of the read path is taken -- no `.d.ts`, no CLI, no browser build. The plugin folder
+// Only the compiled CommonJS of the read path is taken -- no `.d.ts`, no CLI, no browser build, and no file of the
+// package's own test harness, since nothing in the carried tree requires one. The plugin folder
 // declares no `type`, so `.js` there is CommonJS and `createRequire` loads this tree as the package's own files do.
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -24,8 +25,12 @@ export const VENDOR = path.join(ROOT, 'plugins/aidrian/lib/vendor/yaml');
 const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).devDependencies.yaml;
 
 // Every file of the package this plugin carries: the compiled CommonJS of the read path, and the licence it ships
-// under, which the copy must carry with it (ISC, attribution only).
-const wanted = (relative) => relative === 'LICENSE' || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !relative.endsWith('cli.mjs'));
+// under, which the copy must carry with it (ISC, attribution only). The extension filter already leaves out the CLI,
+// which the package ships as `dist/cli.mjs`; `dist/test-events.js` is named because it is `.js` and nothing in the
+// carried tree requires it, so carrying it would put a file in the plugin that no code of the plugin can reach.
+const UNWANTED = new Set([path.join('dist', 'test-events.js')]);
+const wanted = (relative) => relative === 'LICENSE'
+  || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !UNWANTED.has(relative));
 
 const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name);

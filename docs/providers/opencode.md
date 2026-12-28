@@ -226,10 +226,12 @@ still installed, two layers claim the role and the sync reports a conflict and e
 A hand-written definition in those folders whose frontmatter `name` claims another role stops the run and names the
 file, in every spelling of that key and of its value: the plugin carries the `yaml` parser and reads the name the host
 reads. `id` claims nothing — `theirs.md` holding `id: reviewer` loads here as `theirs`. A definition this reader cannot
-parse is the open case: OpenCode reads these folders with `gray-matter` and retries a failed parse with recoverable
-values rewritten as block scalars, so it may still load that file under a `name` this reader never saw (measured on the
-installed 2.6.7 with `opencode debug agents`). While such a file stands, no definition is written for a role that is
-not installed here yet, and the run names it; every role already installed is still synced, so a revocation lands.
+parse, or cannot frame, is the open case: OpenCode reads these folders with `gray-matter`, which frames a fence this
+reader refuses — a trailing space after the opening `---`, a byte-order mark, a `---x` closing fence, a block with no
+closing fence whose lines are all YAML — and retries a failed parse with recoverable values rewritten as block scalars,
+so it may still load that file under a `name` this reader never saw (measured on the installed 2.6.7 with
+`opencode debug agents`, one definition per shape). While such a file stands, no definition is written for a role that
+is not installed here yet, and the run names it; every role already installed is still synced, so a revocation lands.
 
 **Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
 are only installed while the file is: what could not be read decides it, and the full table with every refusal in each

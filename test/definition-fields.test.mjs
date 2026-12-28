@@ -9,7 +9,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
+import { claimedRole, definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { YAML_VERSION } from '../plugins/aidrian/lib/yaml.mjs';
 
 const NEEDED = ['name', 'description', 'tools', 'disallowedTools', 'permissionMode', 'skills'];
@@ -201,6 +201,36 @@ test('definitionFields frames a file before it reads one, and says which framing
   assert.deepEqual(definitionFields('---\n# a comment alone\n---\n\nBody.\n', { needed: NEEDED }), { fields: {}, ignored: [], problem: null });
   assert.equal(definitionFields('---\nname: reviewer\n\nBody.\n', { needed: NEEDED }).problem,
     'line 1: its frontmatter block is opened by "---" and never closed');
+  // A fence only a wider reader frames is a failed read here too, not a source with no fields: a source refused for
+  // "no name in its frontmatter" claims its bytes were read and understood, which is the one thing that did not happen.
+  assert.equal(definitionFields('--- \nname: reviewer\n---\n\nBody.\n', { needed: NEEDED }).problem,
+    'line 1: its frontmatter block is opened by a "---" line this reader does not accept as a fence');
+});
+
+// **`framed` is what holds a role back, so a fence this reader will not frame sets it.** The reader a host reads these
+// folders with frames four shapes this one refuses and loads the file under the `name` inside it: measured on the
+// installed OpenCode 2.6.7 with `opencode debug agents`, `--- ` loaded as `beta`, a byte-order mark as `delta`, a
+// `---x` closing fence as `gamma`, and a block with no closing fence whose lines are all YAML as `alpha`. With
+// `framed` false for those, `unresolved` was never set, the hold never fired, and the sync wrote a second definition
+// for a role the host already loads, whose merged table ended in the hand-written `*`/`*` allow.
+test('claimedRole fails closed on a fence only a wider reader frames, so the role it claims is held back', () => {
+  for (const [what, text] of [
+    ['a trailing space after the opening fence', '--- \nname: beta\ndescription: B.\n---\n\nB.\n'],
+    ['a leading byte-order mark', '\uFEFF---\nname: delta\ndescription: C.\n---\n\nC.\n'],
+    ['a closing fence written ---x', '---\nname: gamma\ndescription: D.\n---x\n\nD.\n'],
+    ['no closing fence at all, every line below it YAML', '---\nname: alpha\ndescription: A.\n'],
+  ]) {
+    const claim = claimedRole(text);
+    assert.equal(claim.framed, true, `${what}: the wider reader hands this to a parser, so the role is held back`);
+    assert.match(claim.problem ?? '', /^line 1: its frontmatter block is opened by/u, what);
+    assert.equal(claim.claimed, null, `${what}: the name inside it is the host's answer, never this reader's`);
+  }
+  // A file no reader frames claims nothing and holds nothing back: there is no `name` for either to read.
+  for (const text of ['# No block at all\n', '----\nname: epsilon\n----\n\nE.\n']) {
+    assert.deepEqual(claimedRole(text), { claimed: null, framed: false, problem: null }, JSON.stringify(text));
+  }
+  // And a block that frames here is read here: its own `name` is the claim, with nothing held back for it.
+  assert.deepEqual(claimedRole('---\nname: reviewer\n---\n\nReview.\n'), { claimed: 'reviewer', framed: true, problem: null });
 });
 
 // The parser is carried in the plugin, so **which** copy is carried is part of its contract, and the contract is held

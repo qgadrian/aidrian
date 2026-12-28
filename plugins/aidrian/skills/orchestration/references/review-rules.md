@@ -34,7 +34,10 @@ body line, or reply calls an `unproven` head checked, green, or verified, and no
 `unproven` is the ready step's cue, since marking the draft ready is what makes the gated jobs run: where that step's own
 conditions hold it marks it ready, then judges the checks again on the pull request that is no longer a draft, and any
 merge waits for exit 0 there. A repository whose config.json names no `github.requiredChecks` declares no check that
-proves a head, so every draft there is `unproven` until that list names its test, lint, and build checks.
+proves a head, and one whose proving checks are all gated on the draft state can hold no such check's `SUCCESS` on a
+draft whatever that list names: in both, every draft reads `unproven` for good. That is the correct reading of those
+setups, not a misconfiguration, so report it as the state it is and go on; the fix for the first is to name those checks
+in config.json (docs/config.md § Naming a check), and there is nothing to fix in the second.
 
 ## A ready pull request
 

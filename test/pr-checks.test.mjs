@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { checkoutRepos, computeVerdict, currentRows, namesRemote, parseCliArgs, remoteRepo, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { checkoutRepos, computeVerdict, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
 
 const row = (name, state) => ({ name, state });
 const verdict = (rows, policy, options) => computeVerdict(rows, policy, options).verdict;
@@ -78,7 +78,11 @@ test('on a draft, a skip the rules would fail has not run yet: named under draft
   assert.equal(verdict([row('E2E', 'SKIPPED'), row('unit', 'FAILURE')], policy, { draft: true }), 'failing');
   assert.equal(verdict([row('E2E', 'SKIPPED'), row('unit', 'IN_PROGRESS')], policy, { draft: true }), 'pending');
   assert.equal(computeVerdict([row('E2E', 'SUCCESS'), row('docs', 'NEUTRAL')], policy, { draft: true }).reason, 'unexpected skip: docs');
-  assert.equal(verdict([row('Lint', 'SKIPPED')], policy, { draft: true }), 'pending', 'a required check that never reported');
+  // A required check with no row on the draft is held back by the draft like its skips, not pending: a workflow gated
+  // on the draft state never reports it there, so waiting for it on the draft would wait for good.
+  assert.equal(verdict([row('Lint', 'SKIPPED')], policy, { draft: true }), 'unproven', 'a required check that cannot report on the draft');
+  assert.equal(verdict([row('Lint', 'SKIPPED'), row('other', 'QUEUED')], policy, { draft: true }), 'pending', 'a row of this head still running');
+  assert.equal(verdict([row('Lint', 'SKIPPED')], policy), 'failing', 'off the draft the same rows fail, required check absent or not');
 });
 
 test('a draft whose substantive jobs never register is unproven, never ready: nothing failing is no evidence anything ran', () => {
@@ -99,9 +103,50 @@ test('a draft whose substantive jobs never register is unproven, never ready: no
   assert.equal(verdict(rows, {}), 'ready', 'a caller that reads no draft state keeps the old verdict');
   // A policy that names what must pass is what turns evidence on: until such a check passes, the draft is never ready.
   const policy = { requiredChecks: ['⚫️ Unit'] };
-  assert.equal(verdict(rows, policy, { draft: true }), 'pending', 'a required check that has not reported on the draft');
   assert.equal(verdict([...rows, row('⬣ Lint + ʦ TypeCheck + ⚫️ Unit', 'SUCCESS')], policy, { draft: true }), 'ready', 'the check that proves it passed');
   assert.equal(verdict([...rows, row('⬣ Lint + ʦ TypeCheck + ⚫️ Unit', 'FAILURE')], policy, { draft: true }), 'failing', 'a failure still wins');
+  // Every proving check of that repository is gated on the draft state, so none can hold a row on a draft whatever the
+  // policy names: every one of these reads unproven, which is what the ready step acts on. Naming them must not turn
+  // the draft into a wait that never ends, which is what a pending verdict for an unreported required check would be.
+  const lists = [[], ['⬣ Lint + ʦ TypeCheck + ⚫️ Unit'], ['=🎭 E2E'], ['⬣ Lint + ʦ TypeCheck + ⚫️ Unit', '🏗️ Build Next.js', '=🎭 E2E']];
+  for (const requiredChecks of lists) assert.equal(verdict(rows, { requiredChecks }, { draft: true }), 'unproven', JSON.stringify(requiredChecks));
+  // A check of a name the policy does name, which passed here, is proof by that policy's own word: naming a change
+  // detector is a project saying that detector proves its heads, and the docs say what to name instead.
+  assert.equal(verdict(rows, { requiredChecks: ['Detect Changes'] }, { draft: true }), 'ready', 'the policy names what proves a head');
+});
+
+test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {
+  // Found while this change was in review: a repository's always-run E2E gate is `🎭 E2E`, and its matrix reports
+  // `🎭 E2E Shard 1/6` … `6/6` and `🎭 E2E Report` beside it, every one of which holds `🎭 E2E` in its name. As a part,
+  // the entry made the gate unrequirable: each shard became a required check, so a shard `conditionalChecks` allows to
+  // skip failed the head and no entry could exempt it, and any one of the eight passing proved the head, the report job
+  // included. The whole-name form names the gate alone.
+  const shards = (state) => [1, 2, 3, 4, 5, 6].map((n) => row(`🎭 E2E Shard ${n}/6`, state));
+  const base = [row('⬣ Lint + ʦ TypeCheck + ⚫️ Unit', 'SUCCESS'), row('🏗️ Build Next.js', 'SUCCESS')];
+  const policy = { requiredChecks: ['=🎭 E2E'], conditionalChecks: ['⚫️ Test DB', '🎭 E2E Shard', '🎭 E2E Report'] };
+  const green = [...base, row('🎭 E2E', 'SUCCESS'), ...shards('SUCCESS'), row('🎭 E2E Report', 'SUCCESS')];
+  assert.deepEqual([verdict(green, policy), computeVerdict(green, policy).reason], ['ready', '10 pass']);
+  // A shard the conditional list allows to skip is a skip, not a required check that failed.
+  const skipped = [...base, row('🎭 E2E', 'SUCCESS'), ...shards('SKIPPED'), row('🎭 E2E Report', 'SKIPPED')];
+  const held = computeVerdict(skipped, policy);
+  assert.deepEqual([held.verdict, held.failing, held.skipped.length], ['ready', [], 7]);
+  // Only the gate's own SUCCESS proves the head: neither a single shard nor the report job stands in for it.
+  assert.equal(proves([row('🎭 E2E', 'SUCCESS')], ['=🎭 E2E']), true);
+  for (const name of ['🎭 E2E Shard 1/6', '🎭 E2E Report']) {
+    assert.equal(proves([row(name, 'SUCCESS')], ['=🎭 E2E']), false, name);
+    assert.equal(verdict([row(name, 'SUCCESS')], policy, { draft: true }), 'unproven', `${name}: the gate has not reported`);
+  }
+  assert.equal(verdict([row('🎭 E2E', 'SUCCESS')], policy, { draft: true }), 'ready', 'the gate passed on the draft itself');
+  // What the gate must still do, and what a part-of-the-name entry still does.
+  assert.equal(verdict([...base, row('🎭 E2E', 'FAILURE'), ...shards('SUCCESS')], policy), 'failing', 'the gate itself failed');
+  assert.equal(computeVerdict([...base, ...shards('SUCCESS')], policy).reason, '1 not terminal: =🎭 E2E (required, not reported yet)',
+    'the entry is reported as written when no check of that name registered');
+  assert.equal(verdict([...base, row('🎭 E2E', 'SUCCESS'), ...shards('SUCCESS').map((each, i) => (i === 2 ? row(each.name, 'IN_PROGRESS') : each))], policy),
+    'pending', 'every row on the head is judged, required or not: a shard still running holds the verdict');
+  assert.equal(verdict([row('e2e shard 1', 'SUCCESS'), row('e2e shard 2', 'SUCCESS')], { requiredChecks: ['e2e'] }), 'ready', 'a part of a name still covers a matrix');
+  assert.equal(verdict([row('Vercel – acme (Preview)', 'CANCELLED'), row('unit', 'SUCCESS')], { ignoreCancelledChecks: ['Vercel'] }), 'ready', 'and still covers a forge`s own suffixes');
+  assert.equal(verdict([row('=odd name', 'SUCCESS')], { requiredChecks: ['=odd name'] }), 'pending', 'a check whose own name starts with = is named by a part of it');
+  assert.equal(verdict([row('=odd name', 'SUCCESS')], { requiredChecks: ['odd name'] }), 'ready');
 });
 
 test('a superseded run and a skipped matrix template row are left out: a draft-then-ready pull request reads ready', () => {

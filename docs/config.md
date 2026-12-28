@@ -153,9 +153,9 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.maxReviewRounds` | The review rounds a pull request may get, 3 by default: the review loop and `aidrian pr await-review --request` stop there, unless `extraRounds` grants one more. They read it from the pull request's base branch, as the remote naming its repository has it ([The record](review.md#the-record)), so an edit to the working copy does not raise it; `aidrian pr await-review` without `--request` posts nothing and reads no base branch. A `--max-rounds` above it runs only with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, and runs at exactly that count; a higher cap an earlier bot request recorded in its comment carries over only to a run with the variable set and no `--max-rounds`. The Human sets it in their own shell, or an agent sets it inline on the exact raise the Human approved by an answer, a typed grant, or the Human's own run of that raise in the session's prompt ([review.md](review.md#unattended-rulings)). The refusal names that run, and the answer and typed grant, only for a command the Bash rule accepts as a raise: `aidrian pr review`, or `aidrian pr await-review <PR> --request --max-rounds <N>` with at most one `--repo <owner>/<name>`. Any other form, such as a wait that requests nothing or one with `--reviewer`, `--head`, or `--timeout-sec`, is refused with the cap to report: the Human runs that command with the variable in their own shell. A wait with no reviewer reads no cap: it ends at once as `no_reviewer`. A Bash rule refuses it on any other ground, and any bot request made outside `aidrian pr`. |
 | `github.extraRounds` | What happens at that cap: [Extra rounds](review.md#extra-rounds). `"ask"`, the default: a read-only judge decides whether one more round is worth it, with any red flag of the round history (not converging, looping, drifting, bloating) as evidence, and the Human approves it. `"auto"`: the judge's word grants it, unless a red flag stands, when the Human approves it too, or, with the [unattended waiver](#unattended-waiver)'s switches on, the cap stands with no question. `"off"`: the cap stops, as `round_limit`. Read from the base branch, like the cap. |
 | `github.maxExtraRounds` | The most extra rounds `extraRounds` may grant one pull request, 2 by default; a hard ceiling, read from the base branch. `0` grants none. Only [the closing round](#the-closing-round) of full autonomy stands outside it. |
-| `github.requiredChecks` | Parts of check names that must be present and pass before `aidrian pr checks` says ready. It is also the project's one statement of what proves a head at all, since a check's name says nothing about what its job ran: on a draft that no check it names passed on, the verdict is `unproven`, never ready. [Auto-merge](#auto-merge) stays off until the default branch names one. |
-| `github.ignoreCancelledChecks` | Parts of check names whose `CANCELLED` result is routine and not a failure. |
-| `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. A value here is the name of a skip the project accepts; the key names no value for "no check may skip", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |
+| `github.requiredChecks` | Check names that must be present and pass before `aidrian pr checks` says ready, each a part of a name or, with a leading `=`, a whole one ([Naming a check](#naming-a-check)). It is also the project's one statement of what proves a head at all, since a check's name says nothing about what its job ran: on a draft that no check it names passed on, the verdict is `unproven`, never ready. [Auto-merge](#auto-merge) stays off until the default branch names one. |
+| `github.ignoreCancelledChecks` | Check names whose `CANCELLED` result is routine and not a failure, named as `requiredChecks` names them. |
+| `github.conditionalChecks` | Check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off, named as `requiredChecks` names them. A value here is the name of a skip the project accepts; the key names no value for "no check may skip", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |
 | `github.markReady` | Who marks a draft pull request ready. `"auto"`, the default: the `pr-review-loop` skill, or `autopilot` and the `orchestrator` when they run it, mark it ready once a review of the current head signs off with no blocked row and `aidrian pr checks` says ready. `"ask"`: its author, or the review loop when the Human asks in the session. Either way, nothing is pushed after it is marked ready. Marking it ready merges nothing: only the Human's request or [auto-merge](#auto-merge) does. The default was `"ask"` before; [Changed defaults](#changed-defaults) has the opt-out. |
 | `github.reviewLoop` | What follows the `pr-write` skill once it opens or updates a pull request. `"auto"`, the default: once `pr-write`, and any skill that ran it, such as a top-level `issue-implement` or `plan-implement`, has ended, the session starts the `pr-review-loop` skill on it right away, without asking. `"ask"`: the session offers the loop and runs it when the Human asks. Run inside a skill or agent that runs its own review loop, such as `autopilot` or the `orchestrator`, `pr-write` leaves the loop to it. |
 | `github.titleIssuePrefix` | `true` writes pull request titles as `[<issue key>] type(scope): subject`, or `[NOISSUE] type: subject`; `false`, the default, writes a plain Conventional Commits title. |
@@ -246,8 +246,8 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `tracker` | The workspace, team, and project MCP tracker writes belong to, off by default: [Tracker](#tracker). |
 | `projectRun` | The keys of a run that works through a tracker project, one issue or a few independent ones at a time: [Project run](#project-run). |
 <!-- aidrian:decision id=conditional-checks-closed status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=1281 -->
-<!-- aidrian:decision-old id=conditional-checks-closed text="| `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. |" -->
-<!-- aidrian:decision-new id=conditional-checks-closed text="| `github.conditionalChecks` | Parts of check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off. A value here is the name of a skip the project accepts; the key names no value for \"no check may skip\", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |" -->
+<!-- aidrian:decision-old id=conditional-checks-closed text="| `github.conditionalChecks` | Check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off, named as `requiredChecks` names them. |" -->
+<!-- aidrian:decision-new id=conditional-checks-closed text="| `github.conditionalChecks` | Check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off, named as `requiredChecks` names them. A value here is the name of a skip the project accepts; the key names no value for \"no check may skip\", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |" -->
 
 A path in `state.dir` or `git.worktrees.dir` may start with `~`, the home folder, or be relative to the repository root.
 A state folder inside the repository's checkouts keeps the plans, lessons, and audits, and `aidrian check` warns about it,
@@ -272,20 +272,44 @@ holds. With `--wait` the command polls while the verdict is pending, every `--in
 `--timeout-sec` (840 by default), and prints the pending verdict when that runs out: no skill writes that loop in shell.
 A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is refused with what to pass instead.
 
+### Naming a check
+
+An entry of `github.requiredChecks`, `github.conditionalChecks`, or `github.ignoreCancelledChecks` is a part of a check's
+name, so one entry covers every row a matrix reports: `Tests (Node 22,` covers each of its six shards, and `Vercel`
+covers the suffix a forge adds. An entry written with a leading `=` is the whole name instead: `=🎭 E2E` names that
+check and no other.
+
+Name an aggregate gate that way. A repository's always-run gate usually carries the name of the jobs it aggregates, as
+`🎭 E2E` does beside `🎭 E2E Shard 1/6` … `6/6` and `🎭 E2E Report`. As a part, the entry names all eight rows, which
+makes the gate unrequirable two ways at once: each shard becomes a required check, so a shard `conditionalChecks` allows
+to skip fails the head and no entry can exempt it, since a required check may never skip; and any one of the eight
+passing counts as the gate having passed, the report job included, so a draft reads `ready` on a shard alone. `=🎭 E2E`
+requires the gate, lets the shards skip by `conditionalChecks`, and is proven only by the gate's own `SUCCESS`. Either
+way every row on the head is still judged: a shard that is still running keeps the verdict `pending`, and a shard that
+fails fails it, required or not.
+
+A check whose own name starts with `=` is named by any part of it that does not. The runner check of a project run reads
+these entries the same way, so an aggregate gate keeps its offline-runner guard.
+
 Once `github.conditionalChecks` has an entry, `aidrian pr checks` fails on any other skip; `[]` lets every skip pass, named in the output.
 On a draft, a `SKIPPED` check that this rule or `github.requiredChecks` would fail reads as not run yet instead: it is
 named after "not run on the draft" and under `draft_skips` in `--json`, and does not fail the verdict, since a workflow
 may skip its jobs until the pull request is marked ready. Once it is ready, the same skip fails.
 
 A draft that no check `github.requiredChecks` names passed on is `unproven`, exit 4, never `ready`: nothing failed, and
-nothing was proven either. A workflow gated on the draft state reports no row at all for the jobs it holds back, so the
+nothing was proven either. A required check with no row on the draft counts with the draft's skips there, not as a
+pending check: a workflow gated on the draft state never reports it, so waiting for it on the draft would wait for good,
+while a check that is merely late costs the ready step one more read after it marks the draft ready. A row of the head
+that is still running keeps the verdict `pending` either way. A workflow gated on the draft state reports no row at all for the jobs it holds back, so the
 checks a draft gets can be a label sweep and a change detector while no test, lint, type check, build, or E2E has run,
 and a step that asked only whether the checks were failing would read that head as clean. The verdict names what passed,
 what the draft holds back, and the unmet entries of `requiredChecks`, or that the key names none, and it ends with what
 to do: marking the draft ready is what makes the gated jobs run, so the ready step marks it ready where its own
 conditions hold, judges the checks again on the pull request that is no longer a draft, and merges only on exit 0 there.
-A project whose config.json names no `requiredChecks` has every draft read `unproven` until that list names its test,
-lint, and build checks. Whether it is a draft comes from the same read as the head and the number, so the draft rules
+A project whose config.json names no `requiredChecks` has every draft read `unproven`, and so does a project whose
+proving checks are all gated on the draft state, whatever that list names: none of them can hold a `SUCCESS` row on a
+draft. A permanent `unproven` there is the correct reading of that setup, not a misconfiguration, and it is why the
+ready step acts on exit 4 instead of waiting. Whether it is a draft comes from the same read as the head and the number, so the draft rules
 cost no call of their own, and a read that gives no draft state is an unreadable head, never a verdict.
 Before any of these, `aidrian pr checks` leaves out two kinds of row gh still lists for the head: a row from an older
 run of the same workflow file and event than the newest one listed, such as the run started while the pull request was a

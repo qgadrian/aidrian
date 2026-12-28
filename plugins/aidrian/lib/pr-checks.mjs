@@ -10,8 +10,12 @@
 //   - SKIPPED or NEUTRAL: passes, and is named in the output so nothing skips silently. When `conditionalChecks` lists
 //     anything, only a check whose name contains an entry may skip (a job a path filter turns off, say); any other skip
 //     is an unexpected skip, listed under `unexpected_skips`, and failing.
-//   - `requiredChecks`: every check whose name contains an entry must be SUCCESS, and at least one must exist. Checks
-//     register over time, so a required entry with no check yet is pending, never ready.
+//   - `requiredChecks`: every check an entry names must be SUCCESS, and at least one must exist. Checks register over
+//     time, so a required entry with no check yet is pending, never ready; on a draft it is held back with the draft's
+//     skips instead, since a workflow gated on the draft state never reports it there.
+//   - An entry of any of these three lists is a part of a check's name, so one entry covers a matrix's rows; an entry
+//     written with a leading `=` is the whole name, which is how an aggregate gate is named apart from the shards whose
+//     names it is part of (check-names.mjs).
 //   - On a draft, a SKIPPED check that either rule above would fail is listed under `draft_skips` instead: a workflow may
 //     skip its jobs while the pull request is a draft, so they have not run yet, and the ready step must be able to mark
 //     the draft ready for them to run. Once it is ready, the rules above apply again.
@@ -28,6 +32,7 @@
 // config.json with errors, a head no read established, or a head that moved while the checks were read). The two head
 // reasons are worded apart, so a caller retries the moving branch and stops on the unreadable one.
 
+import { namesCheck } from './check-names.mjs';
 import { forgeFor, remoteIdentity, repoIdentity } from './forges/index.mjs';
 import { runGit } from './git.mjs';
 
@@ -62,7 +67,7 @@ export function currentRows(rows) {
 // Empty when every entry has a SUCCESS row; the whole list when there is none, an empty `requiredChecks` included, since
 // a policy that names no check to pass names nothing that proves a head either.
 export function unprovenRequired(rows, requiredChecks = []) {
-  const passed = (part) => rows.some((row) => row.name.includes(part) && String(row.state ?? '').toUpperCase() === 'SUCCESS');
+  const passed = (part) => rows.some((row) => namesCheck(row.name, part) && String(row.state ?? '').toUpperCase() === 'SUCCESS');
   return requiredChecks.filter((part) => !passed(part));
 }
 
@@ -80,26 +85,33 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
   const skipped = [];
   const unexpected = [];
   const notRun = [];
-  const required = (name) => requiredChecks.some((part) => name.includes(part));
-  const maySkip = (name) => !conditionalChecks.length || conditionalChecks.some((part) => name.includes(part));
+  const required = (name) => requiredChecks.some((part) => namesCheck(name, part));
+  const maySkip = (name) => !conditionalChecks.length || conditionalChecks.some((part) => namesCheck(name, part));
   for (const row of rows) {
     const state = String(row.state ?? '').toUpperCase();
     if (NON_TERMINAL.has(state)) pending.push(row.name);
     else if (HARD_FAIL.has(state)) failing.push(`${row.name}=${state}`);
-    else if (state === 'CANCELLED' && !required(row.name) && ignoreCancelledChecks.some((part) => row.name.includes(part))) skipped.push(`${row.name} (cancelled)`);
+    else if (state === 'CANCELLED' && !required(row.name) && ignoreCancelledChecks.some((part) => namesCheck(row.name, part))) skipped.push(`${row.name} (cancelled)`);
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name) && maySkip(row.name)) skipped.push(row.name);
     else if (state === 'SKIPPED' && draft) notRun.push(row.name);
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name)) unexpected.push(row.name);
     else if (state !== 'SUCCESS') failing.push(`${row.name}=${state || '?'}${required(row.name) ? ' (required)' : ''}`);
   }
+  // A required check that has not reported: pending, since checks register over time. On a draft it is held back the
+  // way a draft's skip is, and counted with those: a workflow gated on the draft state never reports it there, so
+  // waiting for it on the draft waits for good, while a check that is merely late costs the ready step one more read
+  // after it marks the draft ready. A row of this head that is still running keeps the verdict pending either way.
+  const reported = rows.length - skipped.length - notRun.length;
   for (const part of requiredChecks) {
-    if (!rows.some((row) => row.name.includes(part))) pending.push(`${part} (required, not reported yet)`);
+    if (rows.some((row) => namesCheck(row.name, part))) continue;
+    if (draft) notRun.push(`${part} (required, not reported on the draft)`);
+    else pending.push(`${part} (required, not reported yet)`);
   }
   const lists = { failing, pending, skipped, unexpected_skips: unexpected, draft_skips: notRun };
   const problems = [...failing, ...(unexpected.length ? [`unexpected skip: ${unexpected.join(', ')}`] : [])];
   if (problems.length) return { verdict: 'failing', reason: problems.join('; '), ...lists };
   if (pending.length) return { verdict: 'pending', reason: `${pending.length} not terminal: ${pending.join(', ')}`, ...lists };
-  const passed = rows.length - skipped.length - notRun.length;
+  const passed = reported;
   const notes = [
     ...(skipped.length ? [`skipped: ${skipped.join(', ')}`] : []),
     ...(notRun.length ? [`not run on the draft, judged once it is marked ready: ${notRun.join(', ')}`] : []),

@@ -9,14 +9,22 @@
 // the thing that defines the answer, and it is the same parser the checkout exporter reads with, so the two agree by
 // construction rather than by a corpus comparison.
 //
-// What this module decides is therefore **mapping policy alone**, never syntax: which keys the sync reads, and which
-// shapes of a read value it will carry into a role's permissions. Every refusal below is one of those policies.
+// **Two questions, kept apart.** Whether the document is *sound* -- whether a loader resolves the whole of it, and
+// nothing in it -- is asked of the whole document, before and independently of what any caller asked for; which keys
+// reach a caller as fields and which are recorded by name alone is *mapping policy*, and decides output only. Tying
+// the first to the second is the defect this module has now been fixed for twice: the first attempt tied soundness to
+// a byte range inside one mapped pair, and the second to *which keys the mapping reads*, so a dangling alias, a
+// doubled key or a collection key under a key the mapping ignores left `tools: [Read]` standing and wrote an OpenCode
+// `read` rule out of a document the checkout exporter -- and every host's own loader -- refuses. Soundness therefore
+// never asks where a fault sits or whose key it is, and a caller that needs nothing of a document still gets no field
+// from an unsound one.
 import { frontmatterBlock, unclosedFence } from './frontmatter.mjs';
-import { LineCounter, isMap, isScalar, parseDocument } from './yaml.mjs';
+import { LineCounter, isAlias, isMap, isScalar, parseDocument, visit } from './yaml.mjs';
 
 // The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
-// reads; every other key is recorded in `ignored` by **name alone** and its value is never read or judged, which is
-// what lets a definition carrying a nested block such as `mcpServers:` still be read for the keys that matter.
+// reads; every other key is recorded in `ignored` by **name alone**, and no mapping policy is applied to its value,
+// which is what lets a definition carrying a nested block such as `mcpServers:` still be read for the keys that
+// matter. That value is still held to being *sound*, because soundness is a fact about the document (`soundness`).
 // A needed key's value is a string scalar, however it is written, or a list of them; `tools: Read, Write` is the one
 // string it reads as, and the caller splits it. `problem`, one line naming the key and the line where that is known,
 // is the whole file's refusal: no caller receives a field from a file that has one.
@@ -27,8 +35,9 @@ export function definitionFields(text, { needed = [] } = {}) {
   const block = frontmatterBlock(whole);
   if (block === null) return { fields: {}, ignored: [], problem: unclosedFence(whole) };
   const counter = new LineCounter();
-  // `uniqueKeys` is off because this reader has its own words for a doubled key, and `merge` because a `<<` key is a
-  // key like any other here: the mapping never reads one, so it is recorded by name and its value left alone.
+  // `uniqueKeys` is off because this reader has its own words for a doubled key and applies them **at every depth**
+  // (`soundness` below), where the parser's own option reports only the message; `merge` is off because a `<<` key is a
+  // key like any other here, so the mapping records it by name instead of expanding it over the document.
   const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
   // Where a line of the block falls in the file: line 1 of the file is the opening `---`.
   const lineOf = (offset) => counter.linePos(offset).line + 1;
@@ -43,37 +52,24 @@ export function definitionFields(text, { needed = [] } = {}) {
     return { fields: {}, ignored: [], problem: `line ${lineOf(document.contents.range?.[0] ?? 0)}: this reader cannot read a frontmatter line that is no "key: value"` };
   }
 
+  // **Soundness first, and for the whole document.** Nothing below this line asks whether a fault sits on a key the
+  // mapping reads: an unsound document hands no field to anybody, whatever the caller asked for.
+  const unsound = soundness(document, lineOf);
+  if (unsound) return { fields: {}, ignored: [], problem: unsound };
+
   const fields = {};
   const ignored = [];
-  const seen = new Set();
-  const [warned] = document.warnings;
   for (const pair of document.contents.items) {
-    const at = lineOf(pair.key?.range?.[0] ?? 0);
-    if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {
-      return { fields, ignored, problem: `line ${at}: this reader cannot read a frontmatter line that is no "key: value"` };
+    // A root key that is no string is a line this mapping cannot name a field by, where a nested one may be any
+    // scalar: `soundness` has already held every key in the document to being a scalar at all.
+    if (typeof pair.key.value !== 'string') {
+      return { fields, ignored, problem: `line ${lineOf(pair.key.range[0])}: this reader cannot read a frontmatter line that is no "key: value"` };
     }
     const key = pair.key.value;
-    if (seen.has(key)) return { fields, ignored, problem: `\`${key}\` (line ${at}): the key appears twice` };
-    seen.add(key);
     if (!needed.includes(key)) {
       ignored.push(key);
       continue;
     }
-    // **A warning anywhere in the block refuses a value the mapping reads**, because the parser warns where it
-    // resolved something it could not vouch for and then fell back: `tools: !typo [Read]` warns about an unresolved
-    // tag and yields a plain list, which this command would have turned into an OpenCode `read` rule while the
-    // exporter refused the whole source -- a grant produced from a document no other reader accepts.
-    //
-    // **The warning's position is not asked about**, and that removal is the fix: asking whether a warning fell
-    // inside the pair's own span read `tools: *shared` against an anchor whose own tag is unresolved, and the root
-    // mapping's own tag, as warnings about something else, and granted `[Read]` out of a document the exporter
-    // refuses. A warning is a statement about the document, as it is for the exporter, which refuses the source
-    // whatever the warning sits on; the span was an attempt to be more precise than the parser is. So the first
-    // warning of the document refuses the first needed key the mapping reaches, and **names the warning's own line
-    // rather than that key**: the key is innocent, and a line reading "`name` (line 3): unresolved tag" sent a person
-    // to the wrong line of their own file. A document that carries a warning and **no** needed key at all is still
-    // read: it hands no field to any caller, so nothing of it reaches a role and there is nothing to refuse.
-    if (warned) return { fields, ignored, problem: `line ${lineOf(warned.pos[0])}: ${sentence(warned.message)}` };
     const read = valueOf(pair.value, document);
     if (read.problem) return { fields, ignored, problem: `\`${key}\` (line ${lineOf(pair.value?.range?.[0] ?? pair.key.range[0])}): ${read.problem}` };
     fields[key] = read.value;
@@ -81,13 +77,62 @@ export function definitionFields(text, { needed = [] } = {}) {
   return { fields, ignored, problem: null };
 }
 
+// Whether a loader would refuse this document, as the one line that says so, or null -- **asked of the document and
+// never of a key**. Each of the four faults below is one the checkout exporter refuses the same bytes for, and one
+// every host's own loader refuses too, so a document carrying one defines no role at all: reading a field out of it
+// and writing that field into a role's permissions grants what no loader ever granted.
+//
+//   a parse warning   the parser resolved something it could not vouch for and fell back to a plainer value, as
+//                     `tools: !typo [Read]` falls back to a plain list; **wherever in the document it sits**, since
+//                     an alias may carry an anchor's unresolved tag into a pair that looks clean, and a tag on the
+//                     root mapping stands above every pair there is.
+//   a dangling alias  `*absent` names an anchor the document does not define, at any depth.
+//   a doubled key     at any depth: the parser's own `uniqueKeys` is off so that these words are used at every one.
+//   a collection key  a key that is no scalar, which the exporter refuses by the same visit.
+//
+// The line named is the **fault's own**, never the key the mapping was about to read: that key is innocent, and a
+// refusal reading "`name` (line 3): unresolved tag" sent a person to the wrong line of their own file.
+function soundness(document, lineOf) {
+  const [warned] = document.warnings;
+  if (warned) return `line ${lineOf(warned.pos[0])}: ${sentence(warned.message)}`;
+  let problem = null;
+  const refuse = (line) => { problem ??= line; };
+  visit(document, {
+    Alias(_key, node) {
+      if (node.resolve(document) === undefined) refuse(`line ${lineOf(node.range?.[0] ?? 0)}: unresolved alias *${node.source}`);
+    },
+    Map(_key, node) {
+      const seen = new Set();
+      for (const pair of node.items) {
+        if (!isScalar(pair.key)) {
+          refuse(`line ${lineOf(pair.key?.range?.[0] ?? node.range?.[0] ?? 0)}: this reader cannot read a frontmatter line that is no "key: value"`);
+          continue;
+        }
+        // Compared by the key's own value, as the parser's `uniqueKeys` compares it, so that this reader and the
+        // exporter cannot differ on which pair of keys is one key written twice.
+        if (seen.has(pair.key.value)) refuse(`\`${pair.key.value}\` (line ${lineOf(pair.key.range[0])}): the key appears twice`);
+        seen.add(pair.key.value);
+      }
+    },
+  });
+  if (problem) return problem;
+  // The backstop: whatever else resolving the whole document raises, such as an alias count that indicates a resource
+  // exhaustion attack, said in the parser's own words at the document's own line.
+  try {
+    document.toJS({ maxAliasCount: 100 });
+  } catch (error) {
+    return `line ${lineOf(document.contents.range?.[0] ?? 0)}: ${sentence(String(error.message))}`;
+  }
+  return null;
+}
+
 // What a needed key's value is, or why the mapping will not carry it. The shapes it carries are a string and a list of
 // strings, which is every shape a role's fields take: a description, a name, a mode, and the tool and skill lists.
 //
 // **The value is resolved the way a loader resolves it**, by the parser's own `toJS`, so an anchor, an alias, a tag, a
 // folded or literal block and a quoted scalar are each the value the host reads from them and none of them is a form
-// this reader "does not read". What a loader refuses while resolving -- an alias to an anchor that is not there, a tag
-// it cannot apply -- it refuses here too, in the parser's own words, because this is the same call it makes.
+// this reader "does not read". What a loader refuses while resolving it has already refused above, for the document as
+// a whole; the catch here is what remains of that, kept so that no resolution of a value reaches a caller unguarded.
 function valueOf(node, document) {
   let value;
   try {

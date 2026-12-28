@@ -402,25 +402,24 @@ non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter no par
 carry, no `name` or one that is not the file name, no description, nothing below the frontmatter, a source that is not
 a readable regular file of at most 64 KiB, a generated definition that would be larger than that, since the render adds
 to what the source holds, or an ID OpenCode reserves.
-**A warning the parser gives anywhere in the block refuses a value the mapping reads.** The parser warns where it
-resolved something it could not vouch for and fell back to a plainer reading: `tools: !typo [Read]` warns about an
-unresolved tag and yields `[Read]`, which this command would otherwise turn into an OpenCode `read` rule for a document
-the checkout exporter refuses outright — a grant written out of a source no other reader accepts. **Where** the warning
-sits is not asked: an alias whose anchor carries the unresolved tag, and a tag on the root mapping itself, each warn
-outside the pair the mapping reads, and a rule that asked about the pair's own span granted both. So the refusal names
-the parser's line and no key, since the key the mapping was about to read is not what the parser could not vouch for.
-The cost is that an unresolved tag under a key the mapping does **not** read refuses the source too, where it once cost
-nothing; that is the same answer the exporter gives those bytes.
-**A key the mapping does not read is recorded by name, and its value is otherwise never resolved or judged**: the
-definition the sync generates carries the names of the dropped keys and none of their text, so nothing of such a value
-reaches a document any host parses. So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers, a nested
-`mcpServers:` block or an alias costs a source nothing. It is the one place the two readers of a definition still
-differ: the exporter resolves every value, so it refuses a few sources the sync registers, and its comparison says so
-for that role instead of leaving a missing comparison to read as a missing role. What they owe each other is the same
-**mapping** — for a definition both accept, the value each gives `name`, `description`, `tools`, `disallowedTools`,
-`permissionMode` and `skills`, and the set of key names each records as ignored, are equal, held over a corpus
-generated from YAML's own constructs. Of the 3,803 documents of that corpus a real loader reads, this reader now
-refuses **none**; the reader that shipped before this change refused 941 of them.
+**Whether the document is sound is asked of the whole document, before and independently of what the mapping reads.**
+A document a loader does not resolve defines no role, so reading a field out of one and writing it into a role's
+permissions grants what no loader granted. Four faults refuse a source wherever in the block they sit, each named at
+its own line rather than at a key: a parse **warning**, where the parser resolved something it could not vouch for and
+fell back to a plainer reading, as `tools: !typo [Read]` falls back to a plain `[Read]`; a **dangling alias**, naming
+an anchor the document does not define; a **doubled key**, at any depth; and a **key that is no scalar**. None of them
+asks whose key it is: an alias may carry an anchor's unresolved tag into a pair that looks clean, a tag on the root
+mapping stands above every pair there is, and a fault under `notes:` once left `tools: [Read]` standing beside it and
+wrote an OpenCode `read` rule out of a document the exporter — and the host's own loader — refuses.
+**A key the mapping does not read is recorded by name, and no mapping policy is applied to its value**: the definition
+the sync generates carries the names of the dropped keys and none of their text, so nothing of such a value reaches a
+document any host parses. So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers or a nested `mcpServers:`
+block costs a source nothing, where a `tools:` carrying any of those is refused.
+What the two readers of a definition owe each other is held over a corpus generated from YAML's own constructs: for a
+definition both accept, the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and
+`skills`, and the set of key names each records as ignored, are equal. Over that corpus neither accepts a document the
+other refuses, in either direction. Of its 3,803 documents a real loader reads, this reader refuses **none**; the
+reader that shipped before this change refused 941 of them.
 **A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
 project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
 be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync

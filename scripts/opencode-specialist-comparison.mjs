@@ -146,14 +146,13 @@ function main(project, ...ids) {
       // `opencode.jsonc` is what stopped it. Sync and export already name both. Every other failure stays generalized:
       // its message is not one this boundary can vouch for.
       if (error instanceof RuleRefusal) return `${id}: ${shownLine(error.message)}`;
-      // Both readers are the same parser now (lib/definition-fields.mjs carries it), so a document stands or falls the
-      // same way on each side. What is left between them is **resolution**, and only for a key the mapping does not
-      // read: the sync never resolves such a value, so a tag, an alias or a duplicate flow key in one refuses a source
-      // here that the sync registers. On a key the mapping does read, a parser warning anywhere in the block refuses
-      // it there too -- the sync asks whether the document warned, not where, which is the same question this reader
-      // asks -- so no role this exporter rejects for a warning was granted out of a value neither reader could vouch
-      // for. A registered role can therefore still have no exported counterpart, and the line says so rather than
-      // leaving a reader of this report to take a missing comparison for a missing role.
+      // Both readers are the same parser now (lib/definition-fields.mjs carries it), and both judge a document sound
+      // by the same four faults -- a warning, a dangling alias, a doubled key at any depth, a key that is no scalar --
+      // asked of the whole document rather than of one key, so over a corpus of 3,803 generated documents neither
+      // accepts one the other refuses. What is left between them is **mapping policy**, which refuses more here and
+      // nothing there: a key the mapping reads whose value is a nested map or a scalar that is no text. So this line
+      // is for the case that remains theoretically open rather than a class anyone has produced, and it says so rather
+      // than leaving a reader of this report to take a missing comparison for a missing role.
       if (error.message === 'Invalid project agent frontmatter') {
         return `${id}: this reader cannot read its frontmatter, and aidrian agents sync may have registered it all the same; compare that role by hand`;
       }

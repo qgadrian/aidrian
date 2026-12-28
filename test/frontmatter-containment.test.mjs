@@ -18,15 +18,21 @@
 // of the failure class five review rounds found, and it is why the refusal boundary below is measured separately --
 // and now asserted empty, which is the strongest form that measurement can take.
 //
-// Nothing here says the two accept the same documents, and they do not. The plugin accepts frontmatter this YAML
-// reader rejects, by design: a source lives in `.claude/agents`, every folder a host loads a role from is under
-// `.opencode/` (DISCOVERY_FOLDERS), and the definition the sync generates carries a JSON description, a literal
-// `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped -- never the text of an
-// ignored value. So no value of a key the mapping does not read is ever parsed by anything but these two readers, and
-// holding the plugin to this one's acceptance bought nothing while refusing sources that work: a refused source
-// retires the definition an earlier sync generated from it, so each false refusal took a role a project had running.
-// Three rounds of review found such refusals -- `model: sonnet # fallback: haiku` among them -- before the acceptance
-// contract was dropped for this one.
+// **And, since R1-1, the two accept the same documents.** The plugin used to accept frontmatter this YAML reader
+// rejects whenever the fault sat under a key the mapping does not read -- a dangling alias, a doubled key at depth, a
+// collection key -- on the argument that such a value reaches no host: the generated definition carries a JSON
+// description, a literal `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped,
+// never the text of an ignored value. The argument was about the wrong thing. A fault anywhere in the document is a
+// fact about the *document*, and a document no loader resolves defines no role, so reading `tools` out of one and
+// writing it into a role's permissions grants what no loader granted -- fail-open, from a source the exporter and
+// every host refuse. Soundness is therefore asked of the whole document and mapping policy decides output alone
+// (lib/definition-fields.mjs), and the acceptance sets met: over this corpus neither reader accepts a document the
+// other refuses, in either direction, which the last test below holds.
+//
+// What that cost is nothing, and the proof is the other direction's own number: the refusal boundary below still
+// reads zero. Three rounds of review once found false refusals here -- `model: sonnet # fallback: haiku` among them --
+// and each took a role a project had running, since a refused source retires the definition an earlier sync generated
+// from it. None of them comes back: they were a hand-rolled scanner mis-framing values, and the parser frames them.
 //
 // What is left is the risk that matters: that `tools`, `skills`, `description`, `name`, `disallowedTools` or
 // `permissionMode` means one thing to the sync and another to the exporter, which is how a block list whose second item
@@ -232,30 +238,38 @@ test('the refusal boundary is measured: what a real loader reads and this reader
 // are gone, and what replaced them is the boundary measurement above reading zero, which is the same fact stated as a
 // number: of 3,803 documents a real loader reads, this reader now refuses none.
 //
-// The direction the contract deliberately leaves open, held so that it is a fact of this suite rather than a claim in
-// a comment: the plugin reads sources this YAML reader refuses. What it reads them in spite of is now exactly one
-// thing -- the values of keys the mapping does not read, which it never resolves -- where it used to be that and
-// every shape a scanner mis-framed.
-test('the plugin reads documents the exporter`s YAML reader refuses, and they differ only in ignored values', () => {
+// **This test used to hold the opposite of what it holds now, and that is R1-1's fix.** It asserted that more than
+// twenty documents are read here and refused there, and its last row asserted by name that a dangling alias under an
+// ignored key is one of them. A fixture that asserts a discrepancy makes the discrepancy a contract: with that row
+// green, `name`, `description`, `tools: [Read]` and `notes: *absent` produced an OpenCode `read: ask` rule out of a
+// document the exporter -- and the host's own loader -- refuses, which is a permission granted from a source nothing
+// loads. The two sets are equal now, in both directions, and that is what is asserted.
+test('neither reader accepts a document the other refuses', () => {
   const onlyHere = [];
+  const onlyThere = [];
+  let both = 0;
   for (const [block, shown] of corpus()) {
-    if (builtInReads(block) !== null && yamlReads(block) === null) onlyHere.push(shown);
+    const here = builtInReads(block) !== null;
+    const there = yamlReads(block) !== null;
+    if (here && there) both += 1;
+    else if (here) onlyHere.push(shown);
+    else if (there) onlyThere.push(shown);
   }
-  assert.ok(onlyHere.length > 20, `only ${onlyHere.length} documents were read here and refused there`);
-  // Any line of the document, not only its first: a mapped key further down is the same drift.
-  const mapped = onlyHere.filter((shown) => shown.split('\n').some((line) => MAPPED_KEYS.some((key) => line.trimStart().startsWith(`${key}:`))));
-  assert.deepEqual(mapped, [], 'a key the mapping reads is accepted here and refused there: that is the drift this suite holds');
+  assert.ok(both > 500, `only ${both} documents were accepted by both readers, so the sets went uncompared`);
+  assert.deepEqual(onlyHere.slice(0, 20), [], `${onlyHere.length} documents are read here and refused there, which grants a role out of a source no loader reads`);
+  assert.deepEqual(onlyThere.slice(0, 20), [], `${onlyThere.length} documents are read there and refused here, which retires an installed role`);
 
-  // **The corpus builds no unresolved tags, so the one shape that produced this drift is put here by name.** A tag the
-  // parser cannot resolve makes it warn and fall back to a plainer value, which on a mapped key was a grant this
-  // command wrote out of a document the exporter refuses -- `tools: !typo [Read]` became an OpenCode `read` rule.
-  // Both readers must refuse it.
+  // **The corpus builds no unresolved tags, so the shapes that produced this drift are put here by name**, each under
+  // the key the mapping reads and each under one it ignores. A tag the parser cannot resolve makes it warn and fall
+  // back to a plainer value, and an alias to an anchor that is not there resolves to nothing at all; either one on a
+  // mapped key was a grant this command wrote out of a document the exporter refuses -- `tools: !typo [Read]` became
+  // an OpenCode `read` rule -- and either one under an ignored key left that grant standing just the same.
   //
   // **Each row carries the key under test once.** Prepending `name:` and `description:` unconditionally made the
   // `name` and `description` rows documents with that key twice, which both readers refuse as a doubled key, so those
   // two rows asserted a duplicate-key refusal and said nothing whatever about a warning: a regression in the warning
   // rule passed them. The head is built the way `one()` builds it, from the keys the row does not define itself.
-  for (const key of MAPPED_KEYS) {
+  for (const key of [...MAPPED_KEYS, 'notes']) {
     for (const value of ['!typo [Read]', '*nowhere']) {
       const block = `${rowFor(key, value)}\n`;
       assert.ok(builtInReads(block) === null, `${key}: ${value} is read here and refused there`);
@@ -264,15 +278,15 @@ test('the plugin reads documents the exporter`s YAML reader refuses, and they di
       assert.doesNotMatch(builtInRefusal(block) ?? '', /appears twice/u, `${key}: ${value} is refused as a doubled key, so this row proves nothing about a warning`);
     }
   }
-  // **A warning under a key the mapping does not read refuses the source too**, because the question asked is whether
-  // the document warned and not where the warning sits (R10-43): an alias to an anchor whose own tag is unresolved
-  // reads as a clean `[Read]` to a reader that only looks inside the pair, and as a refusal to the exporter. So the
-  // one difference left between the readers is a value the parser **resolves without warning** here and the exporter
-  // refuses while resolving: a dangling alias under an ignored key, which this reader never resolves at all.
-  const ignoredTag = 'name: local-reviewer\ndescription: Reviews.\nnotes: !typo [Read]\n';
-  assert.ok(builtInReads(ignoredTag) === null && yamlReads(ignoredTag) === null, 'a warning refuses the source on both sides, wherever it sits');
-  const ignoredAlias = 'name: local-reviewer\ndescription: Reviews.\nnotes: *nowhere\n';
-  assert.ok(builtInReads(ignoredAlias) !== null && yamlReads(ignoredAlias) === null, 'the accepted difference is an ignored value this reader never resolves');
+  // A key doubled **below the root mapping**, which the parser's own `uniqueKeys` option was switched off for and
+  // which no loop over the root's pairs can see, and a key that is a collection: both refuse the source on both sides.
+  for (const [what, block] of [
+    ['a doubled key at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  a: 1\n  a: 2\n'],
+    ['a collection key at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  ? [a, b]\n  : c\n'],
+  ]) {
+    assert.equal(builtInReads(block), null, `${what} is read here and refused there`);
+    assert.equal(yamlReads(block), null, `${what} is read there, so this row no longer measures the drift`);
+  }
 });
 
 // One row of the test above: the key under test, with the other keys every definition carries put above it, and never

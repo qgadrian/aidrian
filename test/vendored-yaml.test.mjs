@@ -13,6 +13,9 @@
 //      fixture, rather than passing or raising a stack trace;
 //   3. `npm run check:static`, which CI runs, calls `--check`;
 //   4. `plugins/aidrian/package.json` declares no `"type"`, which is what makes the carried `.js` CommonJS.
+//
+// And one thing the carry **brings with it**, which is held here for the same reason: the parser's own `LOG_TOKENS` and
+// `LOG_STREAM` switches print the document they are given to stdout, and the copy may not be edited to remove them.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -21,19 +24,29 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 // `lib/yaml.mjs` is loaded inside the case that needs it, not here: it loads the carried copy, so a manifest change
 // that breaks the copy would otherwise fail this whole file at its imports, and the case that names that manifest
 // would never run to say so.
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const VENDOR_PATH = path.join(ROOT, 'plugins/aidrian/lib/vendor/yaml');
+//
+// The root comes from `fileURLToPath` and never from `URL.pathname`, which leaves every filesystem character
+// percent-encoded: in a checkout whose path holds a space -- `Review Checkout`, as a reviewer's second clone of this
+// repository is called -- `pathname` reads `Review%20Checkout`, and this file then failed at its first `readFileSync`,
+// before any assertion ran. `scripts/vendor-yaml.mjs` already resolves its own root this way.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const VENDOR_RELATIVE = 'plugins/aidrian/lib/vendor/yaml';
+const VENDOR_PATH = path.join(ROOT, VENDOR_RELATIVE);
 const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).devDependencies.yaml;
 const SCRIPT = path.join(ROOT, 'scripts/vendor-yaml.mjs');
 
-// Every file under `dir`, by its path relative to it.
+// Every entry under `dir` that is not a directory, by its path relative to it, with whether it is a **regular** file.
+// A symbolic link is reported rather than followed: `readFileSync` follows one, so a carried file replaced by a link
+// to the installed package matches the pinned bytes exactly while carrying nothing, which is the one thing the copy
+// exists to do.
 const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name);
-  return entry.isDirectory() ? walk(full, base) : [path.relative(base, full)];
+  return entry.isDirectory() ? walk(full, base) : [{ relative: path.relative(base, full), regular: entry.isFile() }];
 });
 
 // What the installed `yaml` package holds, by Node's own resolution: the compiled CommonJS read path and the licence.
@@ -43,7 +56,7 @@ function packageFiles() {
   const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
   const from = path.dirname(manifest);
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
-  const kept = walk(from).filter((relative) => relative === 'LICENSE'
+  const kept = walk(from).map(({ relative }) => relative).filter((relative) => relative === 'LICENSE'
     || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !relative.endsWith('cli.mjs')));
   return { version, from, files: new Map(kept.map((relative) => [relative, readFileSync(path.join(from, relative))])) };
 }
@@ -58,7 +71,10 @@ test('the carried parser is the pinned yaml package, byte for byte, by this test
   const { YAML_VERSION } = await import('../plugins/aidrian/lib/yaml.mjs');
   assert.equal(YAML_VERSION, PINNED, 'lib/yaml.mjs names another version than package.json pins');
 
-  const here = new Map(walk(VENDOR_PATH).map((relative) => [relative, readFileSync(path.join(VENDOR_PATH, relative))]));
+  const carried = walk(VENDOR_PATH);
+  assert.deepEqual(carried.filter(({ regular }) => !regular).map(({ relative }) => relative), [],
+    'a carried path is no regular file: a link matches the pinned bytes while carrying none of them');
+  const here = new Map(carried.map(({ relative }) => [relative, readFileSync(path.join(VENDOR_PATH, relative))]));
   assert.deepEqual([...here.keys()].sort(), [...files.keys()].sort(),
     'the carried files are not the package\'s files: run node scripts/vendor-yaml.mjs and commit what changes');
   const differing = [...files].filter(([relative, bytes]) => !bytes.equals(here.get(relative))).map(([relative]) => relative);
@@ -73,10 +89,28 @@ test('the carried parser is the pinned yaml package, byte for byte, by this test
 // **And every file of it is tracked**, which a `dist/` line in .gitignore silently undid once: the copy was on disk and
 // absent from the commit, so the plugin every host installs could not read a frontmatter at all. Asked of git rather
 // than of the filesystem, since that is the difference the mistake turns on.
-test('every file of the carried parser is tracked, and no ignore rule still matches one', () => {
-  // process-proof: whether the carried files are in git's index is git's own state, which no filesystem read shows
-  const tracked = execFileSync('git', ['ls-files', VENDOR_PATH], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  assert.ok(tracked.length > 50, `only ${tracked.length} files of the carried parser are tracked`);
+//
+// **The index is compared with the package's own path set**, not counted (R1-5). A count of "more than 50" passed with
+// any one of the 75 required files dropped from the index while the local copy kept it: the byte comparison above
+// reads the working tree, so both witnesses stayed green and a clean checkout could not load the parser at all -- the
+// same failure the `.gitignore` line caused, by the same silence. The mode of each entry is read with it, so a file
+// committed as a symbolic link is named too: git stores `120000` for one, and the bytes it points at are not carried.
+test('the carried parser is tracked file for file, as regular files, and no ignore rule still matches one', () => {
+  const required = [...packageFiles().files.keys()]
+    .map((relative) => `${VENDOR_RELATIVE}/${relative.split(path.sep).join('/')}`).sort();
+  assert.ok(required.length > 50, `only ${required.length} files of the parser are wanted, which is no parser`);
+
+  // process-proof: whether the carried files are in git's index, and under which mode, is git's own state, which no filesystem read shows
+  const rows = execFileSync('git', ['ls-files', '-s', '-z', '--', VENDOR_RELATIVE], { cwd: ROOT, encoding: 'utf8' });
+  const indexed = new Map(rows.split('\0').filter(Boolean).map((row) => {
+    const [meta, file] = row.split('\t');
+    return [file, meta.split(' ')[0]];
+  }));
+  assert.deepEqual([...indexed.keys()].sort(), required,
+    'the index does not hold exactly the files of the pinned package: a clean checkout of this branch cannot load the parser');
+  assert.deepEqual([...indexed].filter(([, mode]) => mode !== '100644' && mode !== '100755').map(([file]) => file), [],
+    'a carried path is committed as something other than a regular file, so its bytes are not in this repository');
+  const tracked = [...indexed.keys()];
 
   // The ignore rules are asked directly, not whether these files happen to be staged already: `dist/` matches this
   // tree at any depth, so without the negation beside it a regenerated copy goes untracked again and the next commit
@@ -92,6 +126,68 @@ test('every file of the carried parser is tracked, and no ignore rule still matc
   }
   assert.deepEqual(matched.trim().split('\n').filter(Boolean).slice(0, 5), [],
     'an ignore rule matches files of the carried parser, so a regenerated copy would not be committed');
+});
+
+// What a call wrote to **stdout**, the stream itself rather than a console method, since that is where the exposure
+// lands: in a captured command output, and in the stdout a caller parses as this command's machine-readable answer.
+function stdoutOf(run) {
+  const written = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    written.push(String(chunk));
+    return true;
+  };
+  try {
+    run();
+  } finally {
+    process.stdout.write = original;
+  }
+  return written.join('');
+}
+
+// **R1-2: the parser's debug switches, which the carry brings and no edit to the copy may remove.** `LOG_TOKENS` makes
+// the carried parser `console.log` every lexical token of what it parses and `LOG_STREAM` makes the composer
+// `console.dir` the whole token tree, both to stdout and neither through this project's own escaping -- and what is
+// parsed here is a project agent's definition, an ignored key's value among it. Neither switch is anything a session
+// sets: both are inherited from an exported shell variable or a parent process, and **both count `0` as on**, because
+// `process.env` holds strings and `'0'` is truthy. The carried tree may not be edited, so the environment the parser
+// runs in is controlled at each entry point instead (lib/yaml.mjs withoutParserLogging).
+//
+// Each case first asserts that the **unguarded** copy does print under the same capture, so no row of this can pass by
+// capturing nothing, and so that `0` being on is a fact of this file rather than a claim about `process.env`.
+test('an inherited LOG_TOKENS or LOG_STREAM, including one set to 0, puts no definition on stdout', async (t) => {
+  const { definitionFields } = await import('../plugins/aidrian/lib/definition-fields.mjs');
+  const { projectMeta } = await import('../scripts/opencode-specialist-source.mjs');
+  const secret = 's3cr3t-private-setting';
+  const block = `name: local-reviewer\ndescription: Reviews.\ntools: [Read]\napiToken: ${secret}\n`;
+  const raw = createRequire(path.join(VENDOR_PATH, 'dist', 'index.js'))('./index.js');
+  const readers = [
+    ['the plugin', () => definitionFields(`---\n${block}---\n\nBody.\n`, { needed: ['name', 'tools'] })],
+    ['the checkout exporter', () => projectMeta(block)],
+  ];
+  const clear = () => {
+    delete process.env.LOG_TOKENS;
+    delete process.env.LOG_STREAM;
+  };
+  t.after(clear);
+
+  for (const name of ['LOG_TOKENS', 'LOG_STREAM']) {
+    for (const value of ['1', '0']) {
+      clear();
+      process.env[name] = value;
+      assert.ok(stdoutOf(() => raw.parseDocument(block)).includes(secret),
+        `${name}=${value}: the unguarded copy printed no definition, so the rows below capture nothing and prove nothing`);
+      for (const [who, read] of readers) {
+        assert.equal(stdoutOf(read), '', `${name}=${value}: ${who} put a definition on stdout`);
+      }
+      assert.equal(process.env[name], value, `${name} was not restored after the read, so a caller that wants it lost it`);
+    }
+  }
+
+  // A switch nobody set stays unset, so the guard puts nothing in the environment a child of this process inherits.
+  clear();
+  for (const [, read] of readers) read();
+  assert.deepEqual(['LOG_TOKENS', 'LOG_STREAM'].filter((name) => name in process.env), []);
 });
 
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
@@ -142,6 +238,23 @@ test('--check refuses a carried tree that was edited, dropped from or added to',
   assert.match(result.stderr, /missing: dist[/\\]public-api\.js/u, 'a dropped file must be named');
   assert.match(result.stderr, /not in the package: dist[/\\]extra\.js/u, 'a file that is no part of the package must be named');
   assert.match(result.stderr, /Run npm ci, then node scripts\/vendor-yaml\.mjs/u, 'the report must name what clears it');
+});
+
+// **A carried file replaced by a link to the installed package is refused** (R1-5). Both readers of the copy used
+// `readFileSync`, which follows a link, so such a file compared byte for byte with the pin while the repository
+// carried none of its bytes -- and the hosts the copy exists for install this plugin with no `node_modules` for the
+// link to reach. The copy must be self-contained, so the check asks what each path **is**, not only what it reads as.
+test('--check refuses a carried file that is a link to the installed package, however well its bytes match', (t) => {
+  const { root, vendor } = fixtureRoot(t);
+  const linked = path.join(vendor, 'dist/public-api.js');
+  const target = path.join(ROOT, 'node_modules/yaml/dist/public-api.js');
+  assert.ok(readFileSync(linked).equals(readFileSync(target)), 'the link must point at the very bytes the check compares');
+  rmSync(linked);
+  symlinkSync(target, linked, 'file');
+
+  const result = check(root);
+  assert.equal(result.status, 1, 'a linked carried file must fail the check, whatever it reads as');
+  assert.match(result.stderr, /not a regular file: dist[/\\]public-api\.js/u, 'the linked path must be named');
 });
 
 // **A pin raised without a re-vendor is reported, not raised.** It threw an uncaught stack trace, which says neither

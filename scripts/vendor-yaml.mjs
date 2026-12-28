@@ -27,9 +27,14 @@ const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 // under, which the copy must carry with it (ISC, attribution only).
 const wanted = (relative) => relative === 'LICENSE' || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !relative.endsWith('cli.mjs'));
 
+// Every entry under `dir` that is not a directory, with whether it is a **regular** file. A symbolic link is reported
+// rather than followed: `readFileSync` follows one, so a carried file replaced by a link to the installed package, or
+// to anything else on the machine, compares byte for byte with the pin while carrying none of those bytes -- and a
+// checkout of this repository on a host with no `node_modules`, which is the whole reason for the copy, then holds a
+// link to nothing.
 const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = path.join(dir, entry.name);
-  return entry.isDirectory() ? walk(full, base) : [path.relative(base, full)];
+  return entry.isDirectory() ? walk(full, base) : [{ relative: path.relative(base, full), regular: entry.isFile() }];
 });
 
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line
@@ -53,21 +58,27 @@ function source() {
   const { from, problem } = installed();
   if (problem) return { problem };
   const files = new Map();
-  for (const relative of walk(from).filter(wanted)) files.set(relative, readFileSync(path.join(from, relative)));
+  for (const { relative } of walk(from).filter(({ relative }) => wanted(relative))) {
+    files.set(relative, readFileSync(path.join(from, relative)));
+  }
   if (!files.has(path.join('dist', 'index.js'))) return { problem: `no dist/index.js in ${from}` };
   return { files };
 }
 
-// What the vendored tree holds now, by the same keys.
+// What the vendored tree holds now, by the same keys, and which of its paths are no regular file.
 function vendored() {
   const files = new Map();
+  const irregular = [];
   try {
     statSync(VENDOR);
   } catch {
-    return files;
+    return { files, irregular };
   }
-  for (const relative of walk(VENDOR)) files.set(relative, readFileSync(path.join(VENDOR, relative)));
-  return files;
+  for (const { relative, regular } of walk(VENDOR)) {
+    if (!regular) irregular.push(relative);
+    else files.set(relative, readFileSync(path.join(VENDOR, relative)));
+  }
+  return { files, irregular };
 }
 
 // Which vendored files differ from the installed package, in the order a report reads best, or the one line saying
@@ -77,8 +88,8 @@ export function drift() {
   const read = source();
   if (read.problem) return [read.problem];
   const from = read.files;
-  const here = vendored();
-  const problems = [];
+  const { files: here, irregular } = vendored();
+  const problems = irregular.map((relative) => `not a regular file: ${relative}`);
   for (const [relative, bytes] of from) {
     const mine = here.get(relative);
     if (mine === undefined) problems.push(`missing: ${relative}`);
@@ -114,7 +125,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error('Run npm ci, then node scripts/vendor-yaml.mjs, and commit what changes.');
       process.exit(1);
     }
-    console.log(`ok: the vendored yaml is the pinned ${PINNED}, in ${vendored().size} files`);
+    console.log(`ok: the vendored yaml is the pinned ${PINNED}, in ${vendored().files.size} files`);
   } else {
     const { count, problem } = write();
     if (problem) {

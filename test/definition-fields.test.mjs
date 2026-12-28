@@ -40,27 +40,49 @@ test('definitionFields records a key it does not need and never reads its nested
   assert.deepEqual(result.fields, { name: 'reviewer' });
 });
 
-// **An ignored key's value is never resolved**, which is the one place this reader still differs from a loader on a
-// document both frame: a tag it would apply, an alias it would follow, a merge key it would expand are all left as
-// text under a name. Nothing of that value reaches any document a host parses -- the generated definition carries a
-// JSON description, a literal mode, a JSON permission table and the **names** of the dropped keys -- so resolving one
-// would buy no parity and could only refuse a role for a value no host reads from this file.
-test('definitionFields leaves an ignored value unresolved, whatever it would resolve to', () => {
-  for (const line of ['notes: *nowhere', 'notes: &anchor', '<<: *base']) {
-    const result = read(`name: reviewer\n${line}`);
+// **No mapping policy is applied to an ignored key's value**, which is what lets a definition carrying `mcpServers:`
+// or a `model:` with a comment be read for the keys that matter: the value is recorded by name and never held to being
+// a scalar, a list, or text. A merge key is a key like any other here, since `merge` is off, so `<<` is recorded by
+// name rather than expanded over the document.
+test('definitionFields applies no mapping policy to an ignored value, whatever shape it has', () => {
+  for (const [line, value] of [['notes: &anchor', null], ['notes: {a: {b: c}}', null], ['<<: *base', 'base: &base [x]\n']]) {
+    const result = read(`name: reviewer\n${value ?? ''}${line}`);
     assert.equal(result.problem, null, line);
-    assert.deepEqual(result.ignored, [line.startsWith('<<') ? '<<' : 'notes'], line);
+    assert.deepEqual(result.ignored, line.startsWith('<<') ? ['base', '<<'] : ['notes'], line);
     assert.deepEqual(result.fields, { name: 'reviewer' }, line);
   }
-  // **A tag the parser could not resolve is the exception, and it is not about where the tag sits.** The parser warns
-  // about the document, so such a tag refuses the source wherever it stands -- which is R10-43's fix, and which is also
-  // what the checkout exporter does with the same bytes, so the two readers agree on it rather than one granting what
-  // the other rejects. The cost is a false refusal on an ignored value no host reads, stated as a residual.
-  for (const line of ['notes: !!seq', 'notes: !ruby/object:Thing {}']) {
-    const result = read(`name: reviewer\n${line}`);
-    assert.match(result.problem ?? '', /^line 3: unresolved tag: /u, line);
-    assert.deepEqual(result.fields, {}, line);
+});
+
+// **R1-1: soundness is a fact about the document, so an ignored key is no shelter for a fault.** Each line below was
+// read with `tools: [Read]` still standing beside it, which wrote an OpenCode `read: ask` rule out of a document the
+// checkout exporter -- and the host's own loader -- refuses: a permission granted from a source nothing loads. The
+// first attempt at this rule asked whether a warning fell inside the mapped pair's own byte range, the second asked
+// only about the keys the mapping reads, and this is the removal of the second: `soundness` runs over the whole
+// document, before any caller's `needed` list is consulted at all.
+test('definitionFields refuses an unsound document wherever the fault sits, and whatever the caller needs', () => {
+  const cases = [
+    ['a dangling alias under an ignored key', 'notes: *absent', /^line 4: unresolved alias \*absent$/],
+    ['a dangling alias inside an ignored collection', 'notes: [ok, *absent]', /^line 4: unresolved alias \*absent$/],
+    ['a key doubled below the root mapping', 'notes:\n  a: 1\n  a: 2', /^`a` \(line 6\): the key appears twice$/],
+    ['a collection key below the root mapping', 'notes:\n  ? [a, b]\n  : c', /^line 5: this reader cannot read a frontmatter line that is no "key: value"$/],
+    ['an unresolved tag under an ignored key', 'notes: !!seq', /^line 4: unresolved tag: /],
+    ['an unresolved tag on an ignored collection', 'notes: !ruby/object:Thing {}', /^line 4: unresolved tag: /],
+  ];
+  for (const [what, line, expected] of cases) {
+    const result = read(`name: reviewer\ntools: [Read]\n${line}`);
+    assert.match(result.problem ?? '', expected, what);
+    // The forbidden effect, which is the whole of this finding: no field of such a document reaches the caller that
+    // would have turned `tools` into a rule.
+    assert.deepEqual(result.fields, {}, `${what}: a field of an unsound document reached a caller`);
+    assert.deepEqual(result.ignored, [], what);
+    // And the same document is refused for a caller that needs nothing of it: `agent-registration.mjs` reads one for
+    // the identity keys alone, and a document with no `name` at all once passed that read while carrying the fault.
+    assert.ok(definitionFields(`---\nname: reviewer\ntools: [Read]\n${line}\n---\n\nThe body.\n`, { needed: [] }).problem,
+      `${what}: read as sound for a caller that needs no key of it`);
   }
+  // The same fault on the mapped key itself is the same refusal, named at the alias rather than at the key: a document
+  // the parser could not resolve is not a key the mapping would not carry, and the two say so differently on purpose.
+  assert.equal(read('name: reviewer\ntools: *nowhere').problem, 'line 3: unresolved alias *nowhere');
 });
 
 // Every shape the scanner refused and a real loader reads. Each line here deleted an installed role before the parser:
@@ -149,7 +171,6 @@ test('definitionFields refuses what the mapping cannot carry, naming the key and
     ['name: reviewer\ntools:\n  - Read\n  -', /^`tools` \(line 4\): an empty item in a list of scalars/],
     ['- Read', /^line 2: this reader cannot read a frontmatter line that is no "key: value"/],
     ['name: reviewer\ntools: [Read, [Grep]]', /^`tools` \(line 3\): a list item that reads as a collection rather than text/],
-    ['name: reviewer\ntools: *nowhere', /^`tools` \(line 3\): unresolved alias/],
   ];
   for (const [body, expected] of cases) {
     assert.match(read(body).problem ?? '', expected, body);
@@ -179,10 +200,12 @@ test('definitionFields refuses a warned document wherever the warning sits, at t
   }
   // A tag the parser does resolve is no warning at all.
   assert.deepEqual(read('name: reviewer\ntools: !!seq [Read]').fields.tools, ['Read']);
-  // And a document that warns while the caller needs nothing of it is read: no field of it reaches any caller.
+  // And a document that warns is refused whatever the caller asked of it (R1-1): `agent-registration.mjs` reads one
+  // for the identity keys alone, so a warned document carrying neither once passed that read and had its role
+  // registered from the file name, while the exporter refused the same bytes.
   const nothingNeeded = definitionFields('---\nnotes: !typo [x]\n---\n\nThe body.\n', { needed: [] });
-  assert.equal(nothingNeeded.problem, null);
-  assert.deepEqual(nothingNeeded.ignored, ['notes']);
+  assert.equal(nothingNeeded.problem, 'line 2: unresolved tag: !typo');
+  assert.deepEqual(nothingNeeded.ignored, []);
 });
 
 // **R10-43: the warning is a statement about the document, not about one pair's span.** The check that stood here
@@ -203,9 +226,10 @@ test('definitionFields refuses a warning raised outside the pair the mapping rea
   assert.equal(rooted.problem, 'line 2: unresolved tag: !typo', 'an unresolved tag on the root mapping must refuse the source');
   assert.deepEqual(rooted.fields, {}, 'no field of a document whose root the parser could not vouch for reaches a caller');
 
-  // The same document read for nothing the mapping needs is still read, which is what keeps this a mapping policy and
-  // not a second syntax judgement: the refusal is owed to the value a caller would have carried into a role.
-  assert.equal(definitionFields('---\n!typo\nname: reviewer\n---\n\nThe body.\n', { needed: [] }).problem, null);
+  // And the same document read for nothing at all is refused the same way: soundness is asked of the document, so no
+  // `needed` list -- not even an empty one -- can make an unsound document read as sound (R1-1).
+  assert.equal(definitionFields('---\n!typo\nname: reviewer\n---\n\nThe body.\n', { needed: [] }).problem,
+    'line 2: unresolved tag: !typo');
 });
 
 // A document the parser refuses is refused here, in the parser's own words and at the line it names, because this is

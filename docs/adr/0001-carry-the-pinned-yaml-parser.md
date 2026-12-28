@@ -44,14 +44,16 @@ of edge cases of one scanner is exactly the condition that rule names.
 
 The plugin **carries** the `yaml` package at `plugins/aidrian/lib/vendor/yaml/`, byte for byte, and reads a
 definition's frontmatter with it. `lib/yaml.mjs` is the only module that names that path; it reaches the copy through
-one `createRequire` and re-exports `parseDocument`, `LineCounter`, `isMap`, `isScalar` and `isSeq`.
+one `createRequire` and re-exports `LineCounter`, `isAlias`, `isMap`, `isScalar`, `isSeq` and `visit`, and wraps
+`parseDocument` so that no read of a definition can be made with the parser's own debug switches left on.
 
 - **The pin is `package.json`'s `devDependencies.yaml`.** The same pin serves the repository's own tooling, which
   imports `yaml` from `node_modules`, so the carried copy and the checkout's tooling agree by construction rather than
   by review. `YAML_VERSION` in `lib/yaml.mjs` repeats the pin and a test holds the two equal.
 - **`scripts/vendor-yaml.mjs` writes the copy and `--check` proves it.** `--check` compares every file byte for byte
-  with the installed package and reports a differing file, a missing file, an extra file, and a pin raised without a
-  re-vendor. It runs in `npm run check:static`, so a drifted copy fails the same check CI runs.
+  with the installed package and reports a differing file, a missing file, an extra file, a carried path that is no
+  regular file, and a pin raised without a re-vendor. It runs in `npm run check:static`, so a drifted copy fails the
+  same check CI runs.
 - **The copy is never hand-edited.** A diff inside `lib/vendor/` in a pull request that does not also raise the pin is
   a defect, not a change.
 - **The subset is the whole compiled CommonJS tree**, `dist/**/*.js`, plus the package's `LICENSE`; not the CLI
@@ -64,27 +66,34 @@ one `createRequire` and re-exports `parseDocument`, `LineCounter`, `isMap`, `isS
   the chain.
 - **The copy is committed.** `.gitignore`'s `dist/` line matches this tree at any depth, so a negation keeps it in the
   commit; without it the plugin every host clones carries no parser at all, and a hook that reads a frontmatter fails.
-  A test asks git, not the filesystem, whether every carried file is tracked and whether any ignore rule still matches
-  one.
+  A test asks git, not the filesystem, whether the index holds **exactly** the package's own file set, each as a regular
+  file, and whether any ignore rule still matches one.
 
 **Carry nothing else without the same proof** — that a dependency cannot serve all three hosts, that the package is
 permissively licensed with no dependencies of its own, and that a byte check holds the copy to a pin.
 
-## What this decision still owes
+## The controls on the copy
 
-The branch that carries the parser holds the copy, the script, the `.gitignore` negation, the `NOTICE` attribution and
-a test that fails on a hand edit, a dropped file, an added file and an unre-vendored pin — all four verified. Four
-controls the paragraphs above describe are **not** in it yet, and the slice that lands the carry lands them too:
+The branch that carries the parser holds the copy, the script, the `.gitignore` negation and the `NOTICE` attribution.
+Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, and each has a case of its own:
 
-1. `node scripts/vendor-yaml.mjs --check` is not yet called from `check:static`; today only a `test/` case runs it.
-   Both are wanted: the check gives the fast signal, the test gives the one CI cannot skip.
-2. The test asserts drift only by calling the script's own `drift()`, so one edit to `scripts/vendor-yaml.mjs` — an
-   unguarded root script, outside the workflow carve-out — silences the check and the test together. The test needs an
-   assertion that does not route through `drift()`: a known-bad fixture the script must reject.
-3. Nothing holds `plugins/aidrian/package.json` to declaring no `"type"`. A test must, with the failure named.
-4. `--check` throws an uncaught stack trace when `yaml` is not installed or the pin disagrees. The diagnosis is right
-   and names the command to run; it should be reported as a refusal, not raised, per the working agreement's rule that
-   a reader that cannot read says which read failed.
+1. `node scripts/vendor-yaml.mjs --check` runs from `check:static`, which CI's `Static checks (Node N)` job runs, **and**
+   from a `test/` case. Both are wanted: the check gives the fast signal, the test gives the one CI cannot skip.
+2. The byte comparison is made by the test itself and routes through none of the script's code, and the script's own
+   answer must then agree, so the two witnesses have to be broken separately. `scripts/vendor-yaml.mjs` is an unguarded
+   root script outside the workflow carve-out, so one edit returning `[]` would otherwise silence the check and the test
+   together; a known-bad fixture — a copy edited, dropped from, added to and linked — is run against the real script.
+3. `plugins/aidrian/package.json` is held to declaring no `"type"`, with the break reproduced on the copy itself.
+4. `--check` **reports** a pin the installed package does not match, and a missing package, rather than raising a stack
+   trace, per the working agreement's rule that a reader that cannot read says which read failed.
+5. Every carried path is in git's index, compared path for path against the package's own file set rather than counted,
+   and each is held to being a **regular file**: both readers of the copy follow a symbolic link, so a carried file
+   linked to the installed package matches the pin byte for byte while the repository carries none of those bytes.
+6. Neither `LOG_TOKENS` nor `LOG_STREAM`, the parser's own debug switches, can put a definition on stdout. The carried
+   parser prints every lexical token under the first and the whole token tree under the second, both to stdout and
+   both treating `0` as on, since `process.env` holds strings. The copy may not be edited, so the environment the
+   parser runs in is controlled at each entry point instead: `withoutParserLogging` in `lib/yaml.mjs`, through which
+   every read in the plugin goes, and the same guard around the checkout exporter's own parse.
 
 ## Raising the pin
 
@@ -95,10 +104,17 @@ controls the paragraphs above describe are **not** in it yet, and the slice that
 - **How.** `npm ci`, then `node scripts/vendor-yaml.mjs`, then commit what changes.
 - **Evidence in the pull request body.** The `yaml` changelog entry for every version between the old pin and the new,
   why the raise was needed, and `node scripts/vendor-yaml.mjs --check` exiting 0.
-- **How a reviewer confirms it.** Not by reading the vendored diff. By reading three things — the pin in
-  `package.json`, `YAML_VERSION` in `lib/yaml.mjs`, and a green `check:static` — and, where the diff's provenance is in
-  doubt, by reproducing it: `npm ci && node scripts/vendor-yaml.mjs && git diff --exit-code` leaves no change when the
-  committed copy is the pinned package.
+- **How a reviewer confirms the copy's provenance.** Reading the vendored diff cannot establish provenance: a diff of
+  8,224 lines read by hand shows what the bytes are, never that they are the published release's. What establishes it
+  is the pin in `package.json`, `YAML_VERSION` in `lib/yaml.mjs`, and a green `check:static`, reproducible with
+  `npm ci && node scripts/vendor-yaml.mjs && git diff --exit-code`, which leaves no change when the committed copy is
+  the pinned package.
+
+  **Provenance is all that establishes, and it narrows no other part of a review.** How the copy behaves *here* is in
+  scope and a reviewer should look: which of its surfaces this repository exposes, what it does with an input this
+  repository hands it, what it reads from the environment it is run in, and how every module that reads through it
+  treats what it returns. The `LOG_TOKENS` and `LOG_STREAM` exposure above was found that way, in a copy whose every
+  byte matched the pin — the check was green and the finding was real, which is the relationship between the two.
 
 ## Alternatives
 
@@ -125,16 +141,19 @@ controls the paragraphs above describe are **not** in it yet, and the slice that
 ## Consequences
 
 - 8,224 lines enter the repository that no reviewer reads line by line. Their defence is that they are not authored
-  here: the byte check makes the copy's identity, rather than its content, the reviewable fact, and that identity is
-  exact. This is adequate for an unmodified copy of a pinned release and would not be adequate for anything edited.
+  here: the byte check makes the copy's **provenance**, rather than its content, the reviewable fact, and that
+  provenance is exact. This is adequate for an unmodified copy of a pinned release and would not be adequate for
+  anything edited. It settles nothing about how the copy behaves in this repository, which is reviewed like any other
+  code here — see *How a reviewer confirms the copy's provenance* above.
 - `lib/vendor/` depends on `plugins/aidrian/package.json` declaring no `"type"`, which is what makes `.js` there
   CommonJS. Adding `"type": "module"` to that manifest breaks every carried file with
   `ReferenceError: require is not defined in ES module scope`, reproduced on the copy. A test holds the manifest to no
-  `"type"` (owed, above).
-- `scripts/vendor-yaml.mjs` is the only witness to the copy's identity, and it is neither a guarded path nor inside the
-  workflow carve-out, so a test must assert the drift on a known-bad fixture rather than only calling the script's own
-  `drift()` (owed, above). Guarding the script through `PLUGIN_REPOSITORY_PATHS`, as `scripts/version.mjs` is, is a
-  second belt and not a substitute: a guard asks a person, and the fixture asks a machine.
+  `"type"` (control 3 above).
+- `scripts/vendor-yaml.mjs` would otherwise be the only witness to the copy's provenance, and it is neither a guarded
+  path nor inside the workflow carve-out, so the test compares the bytes itself and asserts the refusal on a known-bad
+  fixture as well as calling the script's own `drift()` (control 2 above). Guarding the script through
+  `PLUGIN_REPOSITORY_PATHS`, as `scripts/version.mjs` is, is a second belt and not a substitute: a guard asks a person,
+  and the fixture asks a machine.
 - `--check` resolves the installed `yaml` through `createRequire`, so it needs `npm ci` and cannot run from the
   installed plugin. That is correct — it is a repository check, not a runtime one — and it means a contributor runs
   `npm ci` before `npm run check:static`.

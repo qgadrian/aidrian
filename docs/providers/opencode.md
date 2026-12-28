@@ -288,17 +288,16 @@ Duplicate IDs or any failed selection leave stdout empty.
 
 The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
 plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
-things to a registration and to this review. **Both now read with the same parser**, the copy the plugin carries, so
-they no longer differ in what they can read: what is left between them is that the registration never **resolves** the
-value of a key the mapping does not read, while this exporter resolves every value, so an alias it cannot follow or a
-duplicate flow key in such a value refuses a source here that the sync registers. On a value the mapping **does** read,
-a parser warning refuses the source on both sides — the sync asks whether the document warned, not where, which is the
-same question this reader asks — so no grant is written out of a document this exporter rejects for a warning.
+things to a registration and to this review. **Both read with the same parser**, the copy the plugin carries, and both
+judge a document sound by the same four faults — a parser warning, a dangling alias, a doubled key at any depth and a
+key that is no scalar — asked of the whole document and never of one key, so **neither accepts a document the other
+refuses**, in either direction, over a corpus of 3,803 generated documents. What is left between them is mapping
+policy, which decides output alone: the registration refuses a key the mapping reads whose value is a nested map or a
+scalar that is no text, where this exporter, which maps nothing, resolves it and moves on.
 Their equivalence test runs a table of fixtures through both, the refused forms as well as the accepted ones, and holds
 two rules: where both accept, the permissions and the warnings are equal, and whatever this reader refuses the built-in
-one refuses too, except for that one class, which the table marks and counts. A form newly accepted by either belongs in
-that table, by its convention rather than by a check: which inputs each reader accepts is a grammar, so what the table
-holds is checked and what it omits cannot be.
+one refuses too. A form newly accepted by either belongs in that table, by its convention rather than by a check: which
+inputs each reader accepts is a grammar, so what the table holds is checked and what it omits cannot be.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.

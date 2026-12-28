@@ -13,7 +13,37 @@ import { createRequire } from 'node:module';
 
 const vendored = createRequire(import.meta.url)('./vendor/yaml/dist/index.js');
 
-export const { LineCounter, parseDocument, isMap, isScalar, isSeq } = vendored;
+export const { LineCounter, isAlias, isMap, isScalar, isSeq, visit } = vendored;
+
+// **The parser's own debug switches, held off while it runs.** `LOG_TOKENS` makes it `console.log` every lexical token
+// of the source and `LOG_STREAM` makes the composer `console.dir` the whole token tree (vendor/yaml/dist/parse/parser.js
+// and dist/compose/composer.js), both straight to **stdout** and neither through this project's own escaping. What it
+// is handed is a project agent's frontmatter, so either switch puts the text of a definition -- an ignored key's value
+// among it, which nothing else here ever prints -- into whatever captured the command's output, and into the stdout a
+// caller is parsing as this command's machine-readable answer.
+//
+// Neither switch is anything a session sets on purpose: both are inherited, from an exported shell variable or from a
+// parent process, and **both count `0` as on**, since `process.env` holds strings and `'0'` is truthy. That is what
+// makes this a boundary and not a debug flag: nobody who sets `LOG_TOKENS=0` to turn logging off is asking for a
+// definition on stdout. The carried tree may not be edited -- the byte check against the pin is the carry's whole
+// defence (docs/adr/0001-carry-the-pinned-yaml-parser.md) -- so the environment the parser runs in is controlled here
+// instead, which is also the only place the vendored path is named. An unset variable is left unset, and one that was
+// set is restored, so nothing downstream of a caller that does want it loses it.
+const DEBUG_SWITCHES = ['LOG_TOKENS', 'LOG_STREAM'];
+
+export function withoutParserLogging(read) {
+  const held = DEBUG_SWITCHES.filter((name) => name in process.env).map((name) => [name, process.env[name]]);
+  if (held.length === 0) return read();
+  for (const [name] of held) delete process.env[name];
+  try {
+    return read();
+  } finally {
+    for (const [name, value] of held) process.env[name] = value;
+  }
+}
+
+// Every read of a definition in this plugin goes through here, so none of them can print one.
+export const parseDocument = (source, options) => withoutParserLogging(() => vendored.parseDocument(source, options));
 
 // The version the copy is of. `scripts/vendor-yaml.mjs --check` holds the tree to the version package.json pins, and a
 // test holds this constant to the same pin, so a raised pin that was not re-vendored cannot pass as this one.

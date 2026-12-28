@@ -704,6 +704,12 @@ node "$setup" sync --review-team
 node "$setup" remove --review-team
 ```
 
+On OpenCode 2.6.7, a `--review-team` install wrote six files, `aidrian-coordinator.md` with `mode: primary` and the
+other five with `mode: subagent`, which is the one role that joins Build and Plan as a primary agent; a subagent is
+reached by name and is not in that switcher. Whether a running host picks a new role up is not established here: the
+trial below checks fresh discovery, not refresh in a running host, so restart the service and open a session after
+it rather than expecting one already running to list a role the install has just written.
+
 `sync` previews updates after a plugin upgrade. `remove` previews deletion. Add `--apply`
 before either verb to proceed. Install adds missing files only; sync leaves missing files alone.
 Each file in `$XDG_CONFIG_HOME/opencode/agents` (default `~/.config/opencode/agents`)

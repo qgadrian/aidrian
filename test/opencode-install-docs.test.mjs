@@ -6,7 +6,7 @@
 // service restarts. Both are instruction defects, so the contract is on the instructions.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
@@ -17,11 +17,11 @@ const DOC = path.join(import.meta.dirname, '..', 'docs', 'providers', 'opencode.
 const text = readFileSync(DOC, 'utf8');
 
 // The body of one heading, up to the next heading of the same or a higher level.
-function section(title) {
+function section(title, from = text) {
   const level = title.replace(/[^#]/gu, '').length;
-  const start = text.indexOf(`\n${title}\n`);
+  const start = from.indexOf(`\n${title}\n`);
   assert.notEqual(start, -1, `missing section: ${title}`);
-  const body = text.slice(start + title.length + 2);
+  const body = from.slice(start + title.length + 2);
   const next = body.search(new RegExp(String.raw`^#{1,${level}} `, 'mu'));
   return (next === -1 ? body : body.slice(0, next)).replace(/^\n+/u, '');
 }
@@ -136,18 +136,14 @@ test('an install can be verified without a checkout of this repository', () => {
 
 // The README is the only install page a fresh machine reads, so its OpenCode section has to carry
 // every step, not a pointer alone: a reader who stops there got the plugin and no agents.
-const README = path.join(import.meta.dirname, '..', 'README.md');
-const readme = readFileSync(README, 'utf8');
-const readmeOpenCode = (() => {
-  const start = readme.indexOf('\n### OpenCode\n');
-  assert.notEqual(start, -1, 'the README has no OpenCode install section');
-  const body = readme.slice(start + '\n### OpenCode\n'.length);
-  const next = body.search(/^#{1,3} /mu);
-  return next === -1 ? body : body.slice(0, next);
-})();
+const ROOT = path.join(import.meta.dirname, '..');
+const readme = readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const openCode = () => section('### OpenCode', readme);
+// A fenced block of any language, for a snippet a reader pastes rather than runs.
+const fenced = (body) => [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/gu)].map(([, block]) => block);
 
 test('the README OpenCode section installs the agents, not the plugin alone', () => {
-  const lines = commands(readmeOpenCode);
+  const lines = commands(openCode());
   const preview = lines.findIndex((line) => /opencode-agent-setup\.mjs install /u.test(line));
   const apply = lines.findIndex((line) => /opencode-agent-setup\.mjs --apply install /u.test(line));
   assert.ok(preview !== -1, 'the README never installs the agents, so a reader gets the plugin and no agents');
@@ -158,14 +154,14 @@ test('the README OpenCode section installs the agents, not the plugin alone', ()
 test('the README agent install says where the checkout it runs from comes from', () => {
   // `opencode plugin add` makes no checkout, and the installed plugin puts `aidrian` on the PATH only inside an
   // OpenCode shell, so a bare relative path here leaves a reader in their own terminal with nothing to run.
-  const lines = commands(readmeOpenCode);
+  const lines = commands(openCode());
   const setup = lines.findIndex((line) => /opencode-agent-setup\.mjs/u.test(line));
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,
     'the agent install runs a path out of a checkout the README never tells the reader to make');
   assert.ok(lines.slice(setup).some((line) => /^opencode service restart$/u.test(line)),
     'nothing restarts the service, so the roles reach no session the reader then opens');
-  assert.match(readmeOpenCode, /started after/u,
+  assert.match(openCode(), /started after/u,
     'the README does not say that a session already open keeps the roles it started with');
 });
 
@@ -176,23 +172,45 @@ test('the README says which roles the selection it gives installs, and that it i
   const team = new Set([coordinator, ...[...Object.values(roles), judge].map(({ agent }) => `aidrian-${agent}`)]);
   assert.ok(team.size > 1, 'the product quorum resolved to no roles, so this check proves nothing');
   for (const id of team) {
-    assert.ok(readmeOpenCode.includes(id), `--review-team installs ${id}, and the README does not name it`);
+    assert.ok(openCode().includes(id), `--review-team installs ${id}, and the README does not name it`);
   }
-  assert.match(readmeOpenCode, /install aidrian-coordinator aidrian-explorer/u,
+  assert.match(openCode(), /install aidrian-coordinator aidrian-explorer/u,
     'the README gives no custom selection, so a reader needing another role has no form to copy');
 });
 
 test('the README OpenCode section names the option a coordinated launch needs', () => {
-  assert.match(readmeOpenCode, /orchestration/u,
-    'the README installs the coordinator and never names the option that launches it');
-  assert.match(readmeOpenCode, /#coordinated-sessions-and-personal-settings/u,
-    'the README does not link the coordinated-session reference for the rest of that setup');
+  // The option as a reader pastes it, not the word: prose about orchestration with no literal leaves nothing to copy.
+  assert.ok(fenced(openCode()).some((block) => block.includes('"orchestration": true')),
+    'no snippet in the section carries the option literal a coordinated launch needs');
+  assert.match(openCode(), /sessionGuards/u,
+    'the section edits the plugin entry without saying to keep the session guards option it may already hold');
 });
 
-test('the README OpenCode section claims no pending skill or agent', () => {
-  assert.doesNotMatch(readmeOpenCode, /are pending/u,
-    'the README calls the skills or agents pending, so a reader looks for nothing to install');
-  assert.match(readmeOpenCode, /subagent/u,
+test('the README OpenCode section says the roles other than the coordinator are not primary agents', () => {
+  const body = openCode();
+  assert.ok(!/pending/u.test(body),
+    'the README calls something pending, so a reader looks for nothing to install');
+  assert.match(body, /subagent/u,
     'the README does not say that the installed roles other than the coordinator are subagents, '
     + 'so a reader looks for them in the agent switcher');
+  assert.match(body, /primary/u, 'the README does not say which installed role is a primary agent');
+});
+
+test("every provider-doc anchor the README's OpenCode section links resolves to a heading there", () => {
+  const anchors = [...openCode().matchAll(/\(docs\/providers\/opencode\.md#([a-z0-9-]+)\)/gu)].map(([, id]) => id);
+  assert.ok(anchors.length, 'the section links the provider doc nowhere, so a reader has no detail to go to');
+  const headings = new Set([...text.matchAll(/^#{2,4} (.+)$/gmu)]
+    .map(([, title]) => title.toLowerCase().replaceAll(/[^a-z0-9 -]/gu, '').replaceAll(' ', '-')));
+  for (const id of new Set(anchors)) {
+    assert.ok(headings.has(id), `the README links docs/providers/opencode.md#${id}, which is no heading there`);
+  }
+});
+
+test('every script the README tells a reader to run is in this repository', () => {
+  const paths = [...readme.matchAll(/node "?\$?\{?[a-z_]*\}?\/?((?:plugins|scripts)\/[\w./-]+\.mjs)/gu)]
+    .map(([, file]) => file);
+  assert.ok(paths.length >= 2, 'the README runs no repository script, so this check reads nothing');
+  for (const file of new Set(paths)) {
+    assert.ok(existsSync(path.join(ROOT, file)), `the README tells a reader to run ${file}, which is not there`);
+  }
 });

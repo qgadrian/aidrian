@@ -110,11 +110,11 @@ Run this in a terminal:
 opencode plugin add 'github:qgadrian/aidrian#main::path:plugins/aidrian'
 ```
 
-The skills arrive with the plugin: mention `@knowledge` to load the project's rules. The agents do not. Each user
-installs them once per machine, as managed Markdown in the global agents folder, and the install needs a checkout
-of this repository at the ref the plugin runs, because the role prompts come from the checkout and not from the
-installed plugin. Check each action, then repeat with `--apply`, then restart the service
-([managed global setup](docs/providers/opencode.md#managed-global-setup)):
+The skills arrive with the plugin: on OpenCode 2.6.4, mention `@knowledge` to load the project's rules. The agents do
+not. Each user installs them once per machine, as managed Markdown in the global agents folder. The installed plugin
+runs the install too, from its own package root, but it puts `aidrian` on the `PATH` of an OpenCode shell alone, so a
+reader at their own prompt starts from a clone instead, at the ref the plugin runs. Check each action, then repeat
+with `--apply`, then restart the service ([managed global setup](docs/providers/opencode.md#managed-global-setup)):
 
 ```sh
 git clone --depth 1 --branch main https://github.com/qgadrian/aidrian.git && cd aidrian
@@ -123,11 +123,11 @@ node plugins/aidrian/scripts/opencode-agent-setup.mjs --apply install --review-t
 opencode service restart
 ```
 
-The roles reach the sessions started after that restart, not the ones already open. An action other than `install`
+A session started after that restart lists the roles; a host already running is not known to pick one up.
+An action other than `install`
 is a role the setup leaves alone, with the reason beside it, and [managed global setup](docs/providers/opencode.md#managed-global-setup)
-says what each reason asks of the reader. That section also resolves the installed package's own root, which every
-verb runs from with no checkout and no ref to match, inside an OpenCode shell where the plugin puts `aidrian` on the
-`PATH`.
+says what each reason asks of the reader. That section also resolves the installed package's root, for the reader who
+runs the same commands from an OpenCode shell with no clone and no ref to match.
 
 `--review-team` installs six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
 `aidrian-product-manager`, `aidrian-ux-researcher`, `aidrian-ux-specialist` and `aidrian-architect`. It sets no model.
@@ -136,16 +136,17 @@ for roles that are installed, so name the ones a project needs instead, as `inst
 
 For coordinated launch, add `"orchestration": true` to the plugin's `options` in the global
 `$XDG_CONFIG_HOME/opencode/opencode.json` (by default `~/.config/opencode/opencode.json`), which turns the entry
-`plugin add` wrote there from a string into an object. Change that entry in place, keeping its ref: a second entry
-of this plugin fails as `Duplicate plugin ID: aidrian`
+`plugin add` wrote there from a string into an object. Change that entry in place, keeping its ref and any
+`sessionGuards` already in its `options`: a second entry of this plugin fails as `Duplicate plugin ID: aidrian`
 ([coordinated sessions](docs/providers/opencode.md#coordinated-sessions-and-personal-settings)).
 
 ```jsonc
 { "package": "github:qgadrian/aidrian#main::path:plugins/aidrian", "options": { "orchestration": true } }
 ```
 
-On OpenCode 2.6.7, of the installed roles only `aidrian-coordinator` is a primary agent, beside Build and Plan; every
-other role is a subagent, which the agent switcher never lists and a session reaches by name.
+The setup writes `aidrian-coordinator` as a primary agent, beside Build and Plan, and every other role as a subagent,
+which a session reaches by name rather than from the agent switcher
+([what the install wrote](docs/providers/opencode.md#managed-global-setup)).
 The hooks need Node 22 on the PATH of OpenCode's background service. Pinning a release, a project entry, and what
 runs there: [OpenCode](docs/providers/opencode.md).
 

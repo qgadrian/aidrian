@@ -483,6 +483,69 @@ test('an over-budget run retires an installed table it cannot read back, whateve
   assert.throws(() => get(target('edited-reviewer')), { code: 'ENOENT' }, 'the rules it carried are not left installed');
 });
 
+// The other half of the rule above, which the docs promise an operator can predict: a **successful rewrite** is the
+// path that keeps the file. With a source that still carries over, a plan the folders take, and an edit that leaves
+// the role's identity alone, the same hand edit -- the same unreadable block-list table, the same deny-only example in
+// the body -- is out of sync, not retired, and the sync writes this command's own table over it in place. Read as an
+// unconditional retirement, the docs told an operator their edited role would be removed on the first sync, while the
+// sync rewrote it.
+//
+// **This case is the rewrite, and claims nothing about the runs that do not reach it.** Those are a precondition list
+// the guide owns, not a catalogue here
+// (docs/project-folder.md#what-replaces-a-hand-edited-generated-definition); sibling cases hold the ones that have
+// been reached, each named for its own condition, and a reader after the next one finds it by that list rather than by
+// a comment here that would have to be updated to stay true.
+test('a hand edit the sync can rewrite is out of sync, and is rewritten in place rather than retired', async (t) => {
+  const { get, run, put, source } = fixture(t);
+  source('edited-reviewer', { extra: ['tools: Read'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const generated = get(target('edited-reviewer'));
+  // The same file the over-budget case uses: the marker untouched, so it is still this command's own, a table written
+  // as a YAML block list, which this reader cannot read back, and a deny-only example at the start of a body line.
+  put(target('edited-reviewer'), [
+    '---', GENERATED_MARKER, 'description: "Reviews a change."', 'mode: subagent', 'permissions:',
+    '  - action: "*"', '    resource: "*"', '    effect: deny', '  - action: shell', '    resource: "*"',
+    '    effect: ask', '---', '', 'Review the change. Write its table as', 'permissions: [{"action":"*","resource":"*","effect":"deny"}]', '',
+  ].join('\n'));
+  const checked = await run('sync', '--opencode', '--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stdout, /edited-reviewer: out of sync \(\.opencode\/agents\/edited-reviewer\.md\)/, checked.stdout);
+  assert.doesNotMatch(checked.stdout, /edited-reviewer: (removed|would remove)/, checked.stdout);
+  const dry = await run('sync', '--opencode', '--dry-run');
+  assert.match(dry.stdout, /edited-reviewer: would rewrite \.opencode\/agents\/edited-reviewer\.md/, dry.stdout);
+  assert.doesNotMatch(dry.stdout, /edited-reviewer: would remove/, dry.stdout);
+  const written = await run('sync', '--opencode');
+  assert.equal(written.status, 0, `${written.stdout}${written.stderr}`);
+  assert.match(written.stdout, /edited-reviewer: rewrote \.opencode\/agents\/edited-reviewer\.md/, written.stdout);
+  assert.doesNotMatch(written.stdout, /edited-reviewer: removed/, written.stdout);
+  // In place, and nothing of the edit survives: the file is what the source makes now, shell grant and all gone.
+  assert.equal(get(target('edited-reviewer')), generated);
+  assert.doesNotMatch(get(target('edited-reviewer')), /"action":"shell"/);
+});
+
+// The third answer a hand edit can get, which neither page admitted: an edit that changes which role the file claims.
+// The marker is kept, so the file is still this command's own, and the source still carries over -- but a frontmatter
+// `name` other than the file stem makes discovery ambiguous for every role, and the run stops before any role is
+// judged. Documented as rewrite-in-place, this read as a promise the command keeps for every edit under a fitting
+// plan, while all four modes refuse and leave the edit exactly where it is.
+test('a hand edit that claims another role stops every mode, and leaves the edit where it is', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('edited-reviewer', { extra: ['tools: Read'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  // The generated file with one line added: the marker untouched, and a `name` that is not its stem.
+  const claiming = get(target('edited-reviewer')).replace(`${GENERATED_MARKER}\n`, `${GENERATED_MARKER}\nname: other-reviewer\n`);
+  put(target('edited-reviewer'), claiming);
+  const stop = /\.opencode\/agents\/edited-reviewer\.md: its frontmatter claims the role "other-reviewer", not "edited-reviewer", its file name, so discovery is ambiguous for every role; rename or move it, then run again/u;
+  for (const args of [['preview'], ['sync', '--opencode', '--check'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode']]) {
+    const result = await run(...args);
+    assert.equal(result.status, 1, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(`${result.stdout}${result.stderr}`, stop, args.join(' '));
+    // No role is judged at all: nothing is reported out of sync, written, rewritten or removed.
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /out of sync|would rewrite|rewrote|removed/u, args.join(' '));
+    assert.equal(get(target('edited-reviewer')), claiming, `${args.join(' ')}: the edit is left exactly where it is`);
+  }
+});
+
 // A key the mapping does not read is recorded by name, and its value is neither read nor judged. No host ever loads a
 // source -- the folders a host reads roles from are all under `.opencode/`, and the sources are in `.claude/agents` --
 // and the definition this command generates carries the names of the dropped keys and none of their text, so there is

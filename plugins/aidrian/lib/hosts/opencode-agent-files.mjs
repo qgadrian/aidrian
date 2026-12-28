@@ -583,7 +583,34 @@ export function askedPairs(permissions) {
 // instructions as readily as the field, so a definition whose real table this reader cannot read -- a hand edit to a
 // YAML block list, say -- could have a deny-only example in its body answer for what it grants, and a run that then
 // asked `grantsMoreThan` would leave the wider installed policy in place. A table whose shape is anything but the one
-// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider and so retires.
+// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider.
+//
+// **That is the whole of what this function says, and it deliberately says no more.** Which runs reach this
+// comparison, what each reports, and what becomes of a file a rewrite did not replace are one statement, in
+// docs/project-folder.md#what-replaces-a-hand-edited-generated-definition, and it is **not restated here**. Three
+// copies of it stood in this file and the two guides; review found all three wrong, in the same way twice -- each
+// named the triggers it knew and read as a promise about the ones it did not. The callers own that question
+// (lib/agent-registration.mjs budgetAnswer and retirement, lib/agents-cli.mjs publish and staleGrant); this answers
+// only what the file carries, and that an unreadable table is unknown rather than empty.
+//
+// **Why a line reader and not the parser, settled rather than left open.** A file of lib/hosts/ imports Node's
+// built-ins and leaf modules of Node's built-ins alone (test/host-coupling.test.mjs), so the carried `yaml` parser
+// cannot be reached from here; the mapping that writes this line (renderDefinition) and the read of it stay in one
+// file instead. A review asked for the parsed top-level key to be located first, because the multiline `^` of a
+// JavaScript regex also anchors after U+2028 and U+2029 and a parser keeps those as scalar content. **Neither anchor
+// exists here**: there is no `m` flag, and the block is split on `\n` alone, so a line separator inside a quoted
+// scalar makes no element for `^` to match at. Putting a counterfeit `permissions:` at column 0 inside a scalar needs
+// a continuation line at column 0, which YAML indents past its mapping; the parser this plugin carries refuses such a
+// document, and this read answers null for it, the fail-closed answer. Held by a case, not by this paragraph
+// (test/opencode-agent-files.test.mjs, `a Unicode line separator inside a quoted scalar forges no permissions line`).
+//
+// **What that case does not establish.** It asserts this read against the parser **this plugin** carries, which is the
+// only parser it exercises. OpenCode loads these folders with `gray-matter` and retries some failed parses
+// (docs/providers/opencode.md#register-project-roles), so what the host makes of either shape is unmeasured here and
+// no claim about it is made. Nothing in this decision needs one: the hazard would be this read answering **narrower**
+// than the rules the host has installed, and in each shape above it answers either the file's own wider table or null,
+// which counts as wider. A host that read the counterfeit instead would hold narrower rules than this reader credits
+// the file with, which retires more readily and never less.
 export function carriedPermissions(text) {
   const block = frontmatterBlock(String(text).replaceAll('\r\n', '\n'));
   if (block === null) return null;

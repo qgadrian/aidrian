@@ -837,13 +837,19 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);
-  // The glyph and the title on one line, then the state word and the duration together on the next: the duration says
-  // how long this state has held, so a row that lost it, or placed it elsewhere, says something else.
-  assert.match(row, /\$\{state\(\)\.glyph\} \$\{state\(\)\.reason \? `\$\{state\(\)\.reason\} · ` : ""\}\$\{session\(\)\?\.title \|\| "Agent"\}/u);
-  assert.match(row, new RegExp(['<text fg=\\{shade\\(\\)\\}>\\{state\\(\\)\\.word\\}</text>',
+  // The glyph and the title on one line, then the state word and the duration together on the next, in that order and
+  // side by side: the duration says how long this state has held, so a row that loses it, stacks it under the word, or
+  // puts the state above the title says something else. The memo is pinned too, so a duration that is always absent is
+  // a change to this case rather than a silent one. What this cannot read is the rendering, which this repository does
+  // not check live for any row.
+  assert.match(row, new RegExp([
+    '<text fg=\\{shade\\(\\)\\}>\\{`\\$\\{state\\(\\)\\.glyph\\} \\$\\{state\\(\\)\\.reason \\? `\\$\\{state\\(\\)\\.reason\\} · ` : ""\\}\\$\\{session\\(\\)\\?\\.title \\|\\| "Agent"\\}`\\}</text>',
+    '<box flexDirection="row" flexWrap="wrap">',
+    '<text fg=\\{shade\\(\\)\\}>\\{state\\(\\)\\.word\\}</text>',
     '<Show when=\\{elapsed\\(\\)\\}>\\{label => <text fg=\\{context\\.theme\\.text\\.muted\\}>\\{` · \\$\\{label\\(\\)\\}`\\}</text>\\}</Show>',
+    '</box>',
   ].join('\\s*'), 'u'));
-  assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
+  assert.match(row, /const elapsed = createMemo\(\(\) => props\.state === "idle" \? null : elapsedLabel\(runStart\(messages\(\), queued\(\)\), now\(\)\)\)/u);
   assert.match(source, /<RunningAgents id=\{props\.sessionID\} \/>/u);
   assert.match(source, /<RunningAgents id=\{panel\.sessionID\} detail \/>/u);
 });

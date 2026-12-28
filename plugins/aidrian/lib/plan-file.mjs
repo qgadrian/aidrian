@@ -183,8 +183,11 @@ export function planStatus(text) {
 
 // Which count a slice's status belongs to. The four `aidrian plan` writes have their own; any other word, such as the
 // `done` and `skipped` real plans hold, counts in `other` and never in `complete`, since reading `done` as complete
-// would be a guess about a word no command writes.
+// would be a guess about a word no command writes. Looked up with Object.hasOwn: a slice marked `constructor` or
+// `toString` names a property every object inherits, which a plain lookup would answer with, and the count of a word no
+// command writes would land somewhere no reader of these counts names.
 const COUNTED = { pending: 'pending', in_progress: 'inProgress', complete: 'complete', blocked: 'blocked' };
+const countOf = (value) => (Object.hasOwn(COUNTED, value) ? COUNTED[value] : 'other');
 
 // How a plan's slices are marked: { total, complete, inProgress, blocked, pending, other }. `total` counts every
 // `### Slice <id>` section the parser finds, the `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is
@@ -197,7 +200,7 @@ export function sliceCounts(text) {
   for (const slice of slices(plan)) {
     const { value } = statusOf(plan, ownBlock(plan, slice), sliceName(slice));
     counts.total += 1;
-    counts[COUNTED[value] ?? 'other'] += 1;
+    counts[countOf(value)] += 1;
   }
   return counts;
 }

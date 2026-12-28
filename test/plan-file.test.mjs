@@ -107,6 +107,12 @@ test('sliceCounts counts every slice by its mark, with a word no command writes 
     const one = sliceCounts(planText('status: "in-progress"', slice('S1', status)));
     assert.deepEqual([one.total, one.other], [1, 0], `${status} is a status aidrian plan writes, so it counts in its own, never in other`);
   }
+  // A word that names a property every object inherits is a word no command writes, so it counts in `other` like any
+  // other: a plain lookup would answer with the inherited property and raise a count no reader of these names.
+  for (const inherited of ['constructor', 'toString', 'valueOf', '__proto__']) {
+    const one = sliceCounts(planText('status: "in-progress"', slice('S1', inherited)));
+    assert.deepEqual(one, { ...none, total: 1, other: 1 }, inherited);
+  }
 });
 
 test('a plan with no slice counts as none, a fenced example is no slice, and a slice holding two status: lines refuses the count', () => {

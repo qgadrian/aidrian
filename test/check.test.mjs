@@ -232,12 +232,14 @@ test('an entry of a check list that names no check is refused where it is writte
   // entry passed the schema and the verdict then held the head on a required check that printed as nothing, with
   // neither the line nor `--json` naming anything to look for. An empty entry was already refused here, and would be
   // the mirror of it: `name.includes('')` once made every row required, and the whole-name reading makes it none.
-  const phrase = 'must be a list of check names, each a part of a check\'s name or, with a leading "=", a whole name, so "=" alone names nothing';
+  const phrase = 'must be a list of check names, each a non-empty part of a check\'s name or, with a leading "=", a whole name, so neither "" nor "=" alone names a check';
   for (const key of ['requiredChecks', 'conditionalChecks', 'ignoreCancelledChecks']) {
     const refused = await check({ github: { [key]: ['=🎭 E2E', '='] } });
     assert.deepEqual([refused.status, refused.stdout], [1, ''], key);
     assert.equal(refused.stderr, `.aidrian/config.json: "github.${key}" ${phrase}\n`, key);
-    for (const bad of [[''], ['  ']]) {
+    // A whole name of whitespace alone is the same nameless entry with a space after the `=`, and the message says the
+    // non-empty rule it has always enforced, so `[""]` is not answered with a sentence about `=` and nothing else.
+    for (const bad of [[''], ['  '], ['\t'], ['= '], ['=  '], ['=\t']]) {
       assert.match((await check({ github: { [key]: bad } })).stderr, new RegExp(`"github\\.${key}" ${phrase.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'), `${key} ${JSON.stringify(bad)}`);
     }
     const taken = await check({ github: { [key]: ['=🎭 E2E', 'Tests (Node 22,'] } });
@@ -245,9 +247,15 @@ test('an entry of a check list that names no check is refused where it is writte
   }
   // A flow's own `checks` reach the same matcher through the evidence step, so they are held to the same rule.
   const flow = (checks) => ({ review: { flows: { booking: { files: ['src/**'], checks, invariants: [{ id: 'one', text: 'it holds' }] } } } });
-  const flowed = await check(flow(['=']));
-  assert.equal(flowed.status, 1);
-  assert.match(flowed.stderr, /"review\.flows\.booking\.checks" has "=", which names no check: write the whole name after it, such as "=🎭 E2E"/u, flowed.stderr);
+  // It asks the shared predicate, so a blank entry and a blank whole name are refused here as well: the local list
+  // check in review/config.mjs refuses an empty entry but not one of whitespace, which would match every row as a part.
+  for (const entry of ['=', '= ', '  ', '\t']) {
+    const flowed = await check(flow([entry]));
+    assert.equal(flowed.status, 1, `flow check ${JSON.stringify(entry)}`);
+    assert.match(flowed.stderr,
+      new RegExp(`"review\\.flows\\.booking\\.checks" has ${JSON.stringify(entry).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}, which names no check: write a part of a check's name, or a whole name after a leading "="`, 'u'),
+      flowed.stderr);
+  }
   assert.equal((await check(flow(['=🎭 E2E']))).status, 0, 'a whole name is a flow check like any other');
 });
 

@@ -3,7 +3,7 @@
 import path from 'node:path';
 
 import { agentNameProblem, ALL, MAIN } from './agent-gates.mjs';
-import { wholeName } from './check-names.mjs';
+import { namesNothing } from './check-names.mjs';
 import { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, CONTINUE_ROUTES, HANDOFF_MODES, MAX_PLAN_OBJECTIONS, PR_FIELDS } from './config-schema.mjs';
 import { CLASS_MAX, DECISION_MODES, decisionClasses, isClassName, isDate, SAFE_DEFAULTS } from './decisions.mjs';
 import { loadTable as dispositionTable } from './finding-disposition.mjs';
@@ -53,8 +53,8 @@ export const TYPES = {
   // written with a leading `=`. `texts` already refuses an empty entry, which once matched every check and now matches
   // none; `=` alone passes that check and names the empty name, so it matches no row either, and the verdict then
   // reports an entry that prints as nothing - a head held for good with nothing in the output to read it by.
-  checkNames: [(value) => isTexts(value) && value.every((entry) => wholeName(entry) !== ''),
-    'a list of check names, each a part of a check\'s name or, with a leading "=", a whole name, so "=" alone names nothing'],
+  checkNames: [(value) => Array.isArray(value) && value.every((entry) => !namesNothing(entry)),
+    'a list of check names, each a non-empty part of a check\'s name or, with a leading "=", a whole name, so neither "" nor "=" alone names a check'],
   // Path globs as review globs take them (review/plan.mjs pathPattern), checked by review/config.mjs pathsProblem, which
   // also refuses an empty `re:`, since it would match every path.
   globs: [(value) => isTexts(value) && !pathsProblem(value), (value) => `a list of globs${isTexts(value) ? `, and it ${pathsProblem(value)}` : ''}`],

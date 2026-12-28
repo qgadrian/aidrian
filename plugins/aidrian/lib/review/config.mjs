@@ -4,6 +4,7 @@
 // rule or flow only makes the review ask for less than the project wrote, so the command that plans a review refuses
 // to run on a config with errors (config.mjs commandConfig).
 
+import { namesNothing } from '../check-names.mjs';
 import { isObject, knownFields, quoteName } from '../fs.mjs';
 import { DEFAULT_IGNORE, DEFAULT_NON_BEHAVIOUR, DEPTHS, HARNESS_FLOW } from './plan.mjs';
 import { SPLIT_DEFAULTS } from './split.mjs';
@@ -374,9 +375,12 @@ function checkFlows(flows, bad) {
     else if (pathsProblem(flow.files)) problems.push(`"${at}.files" ${pathsProblem(flow.files)}`);
     if (texts(flow.tests ?? []) && pathsProblem(flow.tests ?? [])) problems.push(`"${at}.tests" ${pathsProblem(flow.tests)}`);
     for (const key of ['tests', 'checks']) if (flow[key] !== undefined && !texts(flow[key])) problems.push(`"${at}.${key}" must be a list`);
-    // A flow's checks name a head's rows the way the `github` lists do (check-names.mjs), read by the evidence step
-    // (review/stages.mjs), so `=` alone names the empty name here too and would hold the flow on a check with no name.
-    if (Array.isArray(flow.checks) && flow.checks.includes('=')) problems.push(`"${at}.checks" has "=", which names no check: write the whole name after it, such as "=\u{1F3AD} E2E"`);
+    // A flow's checks name a head's rows the way the `github` lists do, read by the evidence step (review/stages.mjs),
+    // so they ask the same predicate rather than matching a spelling by hand: an entry that names no check would hold
+    // the flow on a check with no name, and the local `texts` above refuses an empty entry but not a blank one.
+    for (const entry of Array.isArray(flow.checks) ? flow.checks : []) {
+      if (namesNothing(entry)) problems.push(`"${at}.checks" has ${JSON.stringify(entry)}, which names no check: write a part of a check's name, or a whole name after a leading "="`);
+    }
     if (flow.added !== undefined) {
       if (!texts(flow.added)) problems.push(`"${at}.added" must be a list of regular expressions`);
       else for (const source of flow.added) if (regexProblem(source)) problems.push(`"${at}.added" has /${source}/: ${regexProblem(source)}`);

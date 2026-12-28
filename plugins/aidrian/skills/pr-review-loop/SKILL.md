@@ -5,7 +5,7 @@ description: Answer every review comment on a GitHub pull request with a verifie
 
 # pr-review-loop
 
-Use the pull request number or URL, defaulting to `gh pr view --json number,url`.
+The pull request number or URL, defaulting to `gh pr view --json number,url`.
 
 Before you start, follow the `knowledge` skill. Load your `testing` docs for the commands that verify a fix,
 and `product_sensitive` docs when a comment touches what users see, money, or data.
@@ -23,7 +23,7 @@ and `product_sensitive` docs when a comment touches what users see, money, or da
 ## 1. Run the review plan
 
 ```bash
-aidrian pr review <n>    # one step of the review plan; give the shell call a 15-minute timeout
+aidrian pr review <n>    # one step of the review plan; give the call a 15-minute timeout
 ```
 
 Act on `status` and repeat until the review stops:
@@ -50,10 +50,10 @@ Paginate everything.
 gh api --paginate repos/{owner}/{repo}/pulls/<n>/comments    # inline
 gh api --paginate repos/{owner}/{repo}/pulls/<n>/reviews     # summaries
 gh api --paginate repos/{owner}/{repo}/issues/<n>/comments   # conversation
-aidrian pr checks <n>                                        # one line: the check verdict
+aidrian pr checks <n>                                        # one line: the head's check verdict
 ```
 
-For thread state, query `reviewThreads` with `isResolved` and `isOutdated` through `gh api graphql`, and skip
+For thread state, query `reviewThreads` with `isResolved` and `isOutdated` through `gh api graphql`, skipping
 resolved ones. A failing check is a review item too. Skip the gh user's `aidrian-product-feedback` comment:
 `aidrian pr product-feedback answer` answers it. For engine posts, see `references/review-plan.md`.
 
@@ -66,7 +66,7 @@ One row per item:
 ```
 
 - **Source**: `inline`, `review-summary`, `comment`, or `check`, and its author: the bot, the default branch's config.json `github.reviewer`, or a person.
-  A person's comment weighs more than a bot's; validate every bot comment before you act.
+  A person's comment weighs more than a bot's; validate every bot comment before acting.
 - **Verdict**: `applies`, `partly applies`, `does not apply`, `already handled`, or `needs evidence`.
   An inline comment whose code changed since it was posted (`git log <commit_id>..@{u} -- <path>`) may be
   `already handled`: read the code at `@{u}` first.
@@ -95,7 +95,7 @@ Fix the root cause, not the comment's wording; nothing unrelated.
 
 ## 5. Verify and commit
 
-The agent that made the fix verifies, commits, and pushes it, then returns the SHAs:
+The agent that made the fix verifies, commits and pushes it, then returns the SHAs:
 
 - Run the checks your `testing` knowledge names for the touched files, and a new or updated test for each
   behaviour change: without one it is not done.

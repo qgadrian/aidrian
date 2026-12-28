@@ -1,0 +1,97 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+// A sentence in the plugin's text that asserts a hook or a guard is load-bearing in a way an instruction is not: an agent
+// that believes the machine refuses a call stops testing the claim, and reports a hold that does not exist. Two such
+// sentences cost a session hours: `pr-product-feedback`'s flow reference said "A hook holds marking ready while `status`
+// says owed. Never work around it", and `gh pr ready` on a pull request with nine owed items went through at once, because
+// the ready hold runs only where the host routes a blocking tool hook and the project runs product feedback
+// (docs/hooks.md § Where the ready hold is verified). These pins hold the text to what the repository installs.
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PLUGIN = path.join(ROOT, 'plugins/aidrian');
+const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
+const flat = (rel) => read(rel).replace(/\s+/gu, ' ');
+
+// Every Markdown file the plugin ships to a session: the skills both hosts read as they are, and the agent sources and
+// their per-host addons, whose text the build copies into each host's agents.
+function pluginText() {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.md')) found.push([path.relative(ROOT, full), readFileSync(full, 'utf8')]);
+    }
+  };
+  for (const folder of ['skills', 'agents-src', 'agent-addons']) walk(path.join(PLUGIN, folder));
+  return found;
+}
+
+test('no shipped plugin text states flatly that a hook holds something', () => {
+  // The flat form is the trap: it reads as a fact about the machine, so a session relies on it instead of keeping the
+  // rule itself. A claim about a hook names where it runs, or the sentence tells the session what to do and owns it.
+  const files = pluginText();
+  assert.ok(files.length > 100, `the walk found only ${files.length} files`);
+  const offenders = [];
+  for (const [file, text] of files) {
+    for (const line of text.split('\n')) {
+      if (/\b(?:a|the|one)\s+hook\s+(?:holds|stops|prevents|blocks|enforces)\b/iu.test(line)) offenders.push(`${file}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('the pr-product-feedback flow owns the ready rule itself and claims no hook for it', () => {
+  const flow = flat('plugins/aidrian/skills/pr-product-feedback/references/in-a-flow.md');
+  // The instruction, addressed to the session, with no mechanism asserted.
+  assert.match(flow, /Never mark a draft ready while `status` says owed: answer the item, or leave the draft\. That is this step's rule, and the session keeps it\./u);
+  // Where the hold does run is named by the doc that tracks it, never by the skill, and a ready that goes through is not evidence.
+  assert.match(flow, /docs\/hooks\.md § Where the ready hold is verified/u);
+  assert.match(flow, /So a `gh pr ready` that goes through proves nothing/u);
+  assert.doesNotMatch(flow, /Never work around it/u);
+  // The issue-session section ends on the same rule, not on a hold.
+  assert.match(flow, /Never mark it ready while `status` says owed, whatever a ready call does here/u);
+  // The doc the skill sends the reader to exists, with that heading and the host table.
+  const hooks = read('docs/hooks.md');
+  assert.match(hooks, /\n### Where the ready hold is verified\n/u);
+  assert.match(flat('docs/hooks.md'), /### Where the ready hold is verified \| On \| Verified \| Not verified \|/u);
+});
+
+test('the ready hold the docs point at is the rule this plugin registers', () => {
+  // The other half of the pin: the instruction may claim no hook, but the doc it points at claims one, so that one exists
+  // and is registered. A hold deleted or unregistered without the text changing fails here.
+  const hold = read('plugins/aidrian/lib/rules/github/ready-hold.mjs');
+  assert.match(hold, /no draft is marked ready while its\n\/\/ product feedback is owed/u);
+  const bash = read('plugins/aidrian/scripts/hook-bash.mjs');
+  assert.match(bash, /rules\/github\/ready-hold\.mjs/u, 'the Bash hook runs the ready hold');
+  const mcp = read('plugins/aidrian/scripts/hook-mcp-github.mjs');
+  assert.match(mcp, /rules\/github\/ready-hold\.mjs/u, 'the GitHub MCP hook runs it too');
+  // Registered for both routes, in the manifest both Claude Code and Codex read, and in OpenCode's generated routes.
+  const hooks = JSON.parse(read('plugins/aidrian/hooks/hooks.json'));
+  const pre = hooks.hooks.PreToolUse.flatMap((entry) => entry.hooks.map((each) => [entry.matcher ?? null, each.command]));
+  assert.ok(pre.some(([matcher, command]) => matcher === 'Bash' && command.includes('hook-bash.mjs')), 'the Bash hook is registered');
+  assert.ok(pre.some(([, command]) => command.includes('hook-mcp-github.mjs')), 'the GitHub MCP hook is registered');
+  const routes = JSON.parse(read('plugins/aidrian/opencode/routes.generated.json'));
+  assert.ok(routes.some((route) => route.event === 'PreToolUse' && route.script === 'hook-bash.mjs'), 'OpenCode routes the Bash hook');
+});
+
+test('the verified-question path runs through human_answer, which a session can read', () => {
+  // Defect two: the skill described asking with a verified question tool "where a hook verifies answers", a condition no
+  // session could check, while the CLI refused `--by human` outright on this host. `human_answer` is the readable fact.
+  const flow = flat('plugins/aidrian/skills/pr-product-feedback/references/in-a-flow.md');
+  const skill = flat('plugins/aidrian/skills/pr-product-feedback/SKILL.md');
+  const post = flat('plugins/aidrian/skills/pr-product-feedback/references/post-and-ask.md');
+  for (const [name, text] of [['in-a-flow.md', flow], ['SKILL.md', skill], ['post-and-ask.md', post]]) {
+    assert.match(text, /`human_answer`/u, `${name} names the field`);
+    // No unreadable condition stands in for it.
+    assert.doesNotMatch(text, /(?:a|an active|no) hook (?:that |can )?verif/iu, `${name} asks for no hook the session cannot see`);
+    assert.doesNotMatch(text, /(?:On )?hosts? with verified answers/iu, `${name} names no host class`);
+  }
+  assert.match(flow, /`own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here/u);
+  assert.match(flow, /Asking it again records nothing either\./u);
+  assert.match(skill, /Never guess it, and never test it by running a command to see whether it is refused\./u);
+});

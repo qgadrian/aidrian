@@ -40,7 +40,7 @@ import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, rep
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
 import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
-import { feedbackOwnShell } from './hosts/index.mjs';
+import { feedbackOwnShell, feedbackOwnShellHost } from './hosts/index.mjs';
 import { shellQuote } from './review/dispatch.mjs';
 import { checkHandOver, FEEDBACK_DROP, FEEDBACK_RECEIPT, handOverId, receiptOf } from './feedback-handover.mjs';
 import { forgeFor } from './forges/index.mjs';
@@ -377,7 +377,8 @@ export function feedbackOwed(forge, project, { number, repo, host, view = null, 
 // In an issue session it takes the strict reads (issueReads).
 function status({ argv: [value], values, project, forge, remotes, env }) {
   const { exit, result } = feedbackStatus(value, project, { forge, remotes, ...(inIssueSession(env) ? issueReads() : {}) });
-  if (values.json) console.log(JSON.stringify(result));
+  const route = humanAnswerRoute(env);
+  if (values.json) console.log(JSON.stringify({ ...result, human_answer: route }));
   else {
     console.log(`product feedback ${result.state} for #${result.pr}: ${result.why}`);
     for (const each of result.owed) {
@@ -385,6 +386,7 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
       const values = placeholderValues(each);
       if (values) console.log(`  ${values}`);
     }
+    if (route === 'own-shell') console.log(OWN_SHELL_LINE);
   }
   return exit;
 }
@@ -397,6 +399,21 @@ export const choiceDecisions = () => CHOICE_DECISIONS.map((decision) => ({ decis
 
 // Each decision, with what it needs in parentheses.
 export const decisionsText = (decisions) => decisions.map(({ decision, needs }) => (needs ? `${decision} (${needs})` : decision)).join(', ');
+
+// Where a decision this pull request owes the Human can be recorded from, which `status` and `items` both report as
+// `human_answer`, so a session reads it instead of guessing whether its host verifies an answer: `session`, where the
+// answer rule can read a verified question answer from the transcript and `--by human` may run in this session, and
+// `own-shell`, where this setup's host writes no such answer (feedbackOwnShell) and the CLI refuses `--by human` from
+// every session, answered question or not. It says nothing about whether a hook is installed to hold a session that
+// ignores it: docs/hooks.md § Where the ready hold is verified says where one runs.
+export const humanAnswerRoute = (env = process.env) => (feedbackOwnShell(env) ? 'own-shell' : 'session');
+
+// One word of a command the Human is handed, quoted only where a shell would read it as more than the word itself, so
+// the line reads as the command they type (shell-lex PLAIN_WORD is the same set).
+const asWord = (value) => (/^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : shellQuote(value));
+
+// The one line `status` and `items` print for a person where `human_answer` is `own-shell`.
+const OWN_SHELL_LINE = 'human_answer own-shell: no session records a decision --by human here; the Human runs each command in their own shell.';
 
 // What an owed item's command placeholder takes, as `status` prints it under the command and the ready hold's deny
 // beside it: `<decision>: ...` for a choice, `<outcome>: confirmed, reopened` for a fix to re-check, else null.
@@ -970,7 +987,7 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
 // item, each stands as `status` counts it, by the team's decidedBy on GitHub (teamDecider): one it cannot read exits 3.
 // `stale_read` says the record's read is one `status` owes again (staleRead). `ask` is how to ask the Human about an
 // unanswered item (askFor), null on any other.
-function items({ argv: [value], values, project, forge, remotes }) {
+function items({ argv: [value], values, project, forge, remotes, env }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = stateDir(project, { config: commandConfig(project, { exitCode: 3 }) });
   const found = readRecord(recordPath(state, pr.repo, pr.number), pr);
@@ -987,13 +1004,17 @@ function items({ argv: [value], values, project, forge, remotes }) {
       ask: where === 'unanswered' ? askFor(pr, item, entry) : null,
     };
   });
+  const route = humanAnswerRoute(env);
   const result = {
     pr: pr.number, repo: pr.repo, head: pr.head, recorded: Boolean(found), recorded_head: found?.head ?? null, stale_read: found?.read_via === HANDED && !handed, limited: found ? found.limited ?? null : null,
-    report: found?.report ?? null, comment_id: found?.comment_id ?? null, items: listed,
+    report: found?.report ?? null, comment_id: found?.comment_id ?? null, human_answer: route, items: listed,
   };
   if (values.json) console.log(JSON.stringify(result));
   else if (!found) console.log(`no product feedback recorded for #${pr.number}`);
-  else for (const each of listed) console.log(`- ${JSON.stringify(each.title)}, ${each.kind}: ${each.state}`);
+  else {
+    for (const each of listed) console.log(`- ${JSON.stringify(each.title)}, ${each.kind}: ${each.state}`);
+    if (route === 'own-shell') console.log(OWN_SHELL_LINE);
+  }
   return 0;
 }
 
@@ -1079,7 +1100,14 @@ export function runProductFeedback(argv, project, {
     return fail(issueRefusal(target.refusal ? null : target.number));
   }
   if (name === 'answer' && parsed.values.by === 'human' && feedbackOwnShell(env)) {
-    return fail('Nothing was recorded. The Human must run answer in their own shell.');
+    // What is missing, not a blanket refusal: this host writes no question answer the answer rule can read, so no
+    // question asked in this session can authorize the record, however the Human answered it. Asking again changes
+    // nothing; the command below does. `status --json` says the same up front, as `human_answer` `own-shell`.
+    const host = feedbackOwnShellHost(env) ?? 'this host';
+    return fail(`Nothing was recorded. ${host} writes no question answer the answer rule can verify, so no session here records a decision ` +
+      '--by human, whatever question it asked and whatever the Human picked: asking again records nothing either. ' +
+      `\`aidrian pr product-feedback status <PR> --json\` says so up front, as \`human_answer\` \`own-shell\`. ` +
+      `The Human runs this in their own shell from this checkout:\naidrian pr product-feedback ${['answer', ...rest].map(asWord).join(' ')}`);
   }
   const body = name === 'record' && inIssueSession(env) ? handOver : run;
   try {

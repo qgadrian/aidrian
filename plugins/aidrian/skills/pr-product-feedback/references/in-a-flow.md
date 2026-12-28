@@ -49,16 +49,24 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
 
 A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says.
-With the Human present and a hook that verifies answers, use the verified question tool
-(such as `AskUserQuestion`) as the `pr-product-feedback` skill's step 5 says.
-Without an active hook that verifies the Human's answer, follow the unattended rule for Human decisions and
-leave limited posting to the Human's own shell, even in an attended run.
+`status --json` says where that decision can be recorded from, as `human_answer`, so no session has to guess:
+
+- `session`: the answer rule can read a verified question answer here. With the Human present, ask with the verified
+  question tool (such as `AskUserQuestion`), as the `pr-product-feedback` skill's step 5 says.
+- `own-shell`: this host writes no answer that rule can read, and the CLI refuses `--by human` from every session here,
+  whatever question was asked and whatever the Human picked. Asking it again records nothing either. Hand the Human the
+  command the refusal prints, for their own shell, and leave the draft until they run it. Leave limited posting there too,
+  even in an attended run.
+
 In an unattended run, ask nothing: the draft stays a draft, and the report lists each question with its command and
 each decision with the value it `needs`, as a decision for the Human. When `reason` is `opted_out`, say in the report that this machine opted out.
 
 In a project run's issue session, mark it ready only on exit 0, by § In a project run's issue session.
 
-A hook holds marking ready while `status` says owed. Never work around it: answer the item, or leave the draft.
+Never mark a draft ready while `status` says owed: answer the item, or leave the draft. That is this step's rule, and the
+session keeps it. Where the ready hold runs, a hook refuses the call as well, and where it does not, this rule is all there
+is: docs/hooks.md § Where the ready hold is verified says which hosts and projects it covers. So a `gh pr ready` that goes
+through proves nothing, and testing the hold is never the way to find out what is owed: `status` already said.
 
 ## In a project run's issue session
 
@@ -125,4 +133,4 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
 4. Exit 3: leave the draft and report the line.
 
 `answer`, `recheck`, and `post` exit 3 in an issue session, and say so: never work around that.
-A hook holds marking ready while `status` says owed.
+Never mark it ready while `status` says owed, whatever a ready call does here: record the stop instead, as step 3 says.

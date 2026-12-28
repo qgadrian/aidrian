@@ -95,6 +95,10 @@ export function isSideAgentStop(input, { env = process.env, hosts = HOSTS } = {}
 // An inherited marker for another host must not suppress a restriction on this shell.
 export const feedbackOwnShell = (env = process.env) => HOSTS.some(host => host.capabilities.feedbackOwnShell?.(env));
 
+// The name of the first host whose marker reserves feedback decisions for the Human's own shell, or null: what the
+// refusal of `--by human` names, so the message says which setup it is of rather than claiming it of every one.
+export const feedbackOwnShellHost = (env = process.env) => HOSTS.find(host => host.capabilities.feedbackOwnShell?.(env))?.name ?? null;
+
 // The commands the Human ran in a session's own prompt, as a shell line the host ran for them (`!` in Claude Code), from
 // the transcript's `text`, by an adapter's `humanShellRuns`: [{ command, at, line, stdout }], oldest first, `stdout`
 // what the run printed to its standard output when it exited 0, and '' when it did not. A host whose adapter has none

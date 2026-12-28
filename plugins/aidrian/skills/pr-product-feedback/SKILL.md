@@ -87,11 +87,14 @@ For both a full run and a re-check, read `aidrian pr product-feedback items '<pr
 If the record is missing, the head changed during this run, or `limited` is unknown, stop without posting.
 Apply this authority check before the steps below:
 
-- Unless an active hook can verify the Human's exact answer, never run `--by human` or post a limited comment.
-  A question tool, a chat reply or silence gives no such authority. For a limited comment, leave it in `tmp`,
-  show it and give the Human the `post` command for their own shell. For every Human decision, list the
+`human_answer` in `items --json`, and in `status --json`, says which of the two holds here. Never guess it, and never
+test it by running a command to see whether it is refused.
+
+- `own-shell`: never run `--by human` or post a limited comment. This host writes no answer the answer rule can read, so
+  a question tool, a chat reply or silence gives no authority, and asking again records nothing. For a limited comment,
+  leave it in `tmp`, show it and give the Human the `post` command for their own shell. For every Human decision, list the
   question and commands of the item's `ask` in `items --json` for that shell. Skip those questions and commands even in an attended session.
-- Where a hook verifies answers, ask with the verified question tool (such as `AskUserQuestion`).
+- `session`: ask with the verified question tool (such as `AskUserQuestion`).
   For outside contributions, only an explicit verified `Post` permits a limited post. A refusal ends posting.
 
 Read and follow [references/post-and-ask.md](references/post-and-ask.md) before posting or answering.

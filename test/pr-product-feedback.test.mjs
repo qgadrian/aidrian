@@ -1493,7 +1493,7 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   const r = repo(t, { config: configText({ auto: false }) });
   const none = run(t, r, ['items', '7', '--json']);
   assert.equal(none.code, 0, none.err.join('\n'));
-  assert.deepEqual(JSON.parse(none.out.join('\n')), { pr: 7, repo: 'acme/notes', head: HEAD, recorded: false, recorded_head: null, stale_read: false, limited: null, report: null, comment_id: null, items: [] });
+  assert.deepEqual(JSON.parse(none.out.join('\n')), { pr: 7, repo: 'acme/notes', head: HEAD, recorded: false, recorded_head: null, stale_read: false, limited: null, report: null, comment_id: null, human_answer: 'session', items: [] });
   recorded(t, r, [finding('F1', 'Something is broken'), finding('F2', 'A rule to decide', { owner: 'product-manager' })],
     { extra: [{ source: 'product-manager', title: 'The guest is told nothing', kind: 'minor' }] });
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now']).code, 0);
@@ -1667,6 +1667,40 @@ test('OpenCode reserves human answers and outside posts for an independent shell
   assert.deepEqual(moved.writes, []);
   assert.equal(run(t, r, post, {}, shell).writes.length, 1);
   assert.equal(run(t, r, answer, {}, { env: {} }).code, 0);
+});
+
+test('status and items say where a Human decision can be recorded from, and the refusal names what is missing', t => {
+  // The skill documented a verified-question path the CLI refuses on this host, and the blanket refusal named nothing a
+  // session could act on, so one session asked the same question four times. `human_answer` is that fact, read up front.
+  const r = repo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items], {}, { env: {} }).code, 0);
+  const owned = { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_probe' };
+  for (const [env, route] of [[{}, 'session'], [{ CLAUDECODE: '1' }, 'session'], [owned, 'own-shell'],
+    [{ ...owned, CLAUDECODE: '1' }, 'own-shell'], [{ OPENCODE: '1' }, 'own-shell']]) {
+    const where = JSON.stringify(env);
+    assert.equal(status(t, r, {}, { env }).json.human_answer, route, `status: ${where}`);
+    assert.equal(JSON.parse(run(t, r, ['items', '7', '--json'], {}, { env }).out.join('\n')).human_answer, route, `items: ${where}`);
+    // The text output of each says it too, for a person, and only where it holds.
+    for (const argv of [['status', '7'], ['items', '7']]) {
+      const lines = run(t, r, argv, {}, { env }).out;
+      assert.equal(lines.filter(line => line.startsWith('human_answer own-shell:')).length, route === 'own-shell' ? 1 : 0, `${argv[0]} text: ${where}`);
+    }
+  }
+  // `human_answer` is of the host alone: it is the same whatever the pull request owes, so a clear status carries it too.
+  const off = { files: { [MAIN_FILE]: configText({ auto: false }) } };
+  assert.equal(status(t, r, off, { env: owned }).json.state, 'clear');
+  assert.equal(status(t, r, off, { env: owned }).json.human_answer, 'own-shell');
+  // The refusal names the host, says another ask records nothing, points at human_answer, and ends with the command to hand over.
+  const before = recordOf(r);
+  const refused = run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', "it's fine"], {}, { env: owned });
+  assert.equal(refused.code, 3);
+  assert.match(refused.err[0], /^aidrian pr product-feedback: Nothing was recorded\. OpenCode writes no question answer the answer rule can verify/u);
+  assert.match(refused.err[0], /whatever question it asked and whatever the Human picked: asking again records nothing either/u);
+  assert.match(refused.err[0], /`human_answer` `own-shell`/u);
+  assert.ok(refused.err[0].endsWith(`\naidrian pr product-feedback answer 7 PF1 drop --by human --reason 'it'\\''s fine'`), refused.err[0]);
+  assert.deepEqual(recordOf(r), before);
+  assert.deepEqual(refused.writes, []);
 });
 
 test('record stores whether the pull request comes from outside, by the reads and rule of pr resolve, and refuses when gh does not say', (t) => {

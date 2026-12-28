@@ -82,8 +82,8 @@ function advice(root) {
   // Both through the same resolver: git answers with the real path, and a project root may reach the same folder
   // through a link, as every temporary folder on macOS does.
   // The command names the checkout even where the project is its top: `aidrian agents` resolves git from the folder it
-  // runs in, so a check pointed at another checkout (`--project`) that printed a bare command would have whoever ran it
-  // register the roles of their own shell's checkout instead of these.
+  // is run in, not from the project this check was pointed at, so a bare command after `--project` would register the
+  // roles of whichever checkout it was later run from, and not these.
   return real(top) === real(root)
     ? `Run aidrian agents sync --opencode in ${shownLine(top)}, the checkout these definitions live in, to bring them in line`
     : `This project is not the top of its checkout (${shownLine(top)}), which is the only folder aidrian agents reads, so that command would register another set of roles and not these: move the project to the top of a checkout of its own, or register them by hand`;

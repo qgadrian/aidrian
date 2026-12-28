@@ -35,8 +35,9 @@ export const rows = 42;
 export const columns = 140;
 
 // The panel lists every idle descendant, so a family of empty child sessions is what makes it longer than the window.
-// Each row is three lines of cells, its title, its context and cache line, and the blank between rows, so this many is
-// about three windows of content in a window that holds the first thirteen rows.
+// Each row is four lines of cells — the glyph and title, the state word with its duration, the context and cache line,
+// and the blank between rows — so a 42-row window holds about ten of them. This many is therefore about two and a half
+// windows of content, which leaves the last row well below the fold whatever the chrome around the panel takes.
 export const children = 24;
 export const title = index => `ScrollRow${String(index).padStart(2, '0')}`;
 export const first = title(1);

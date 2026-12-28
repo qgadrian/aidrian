@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
 import { compareProject } from '../scripts/opencode-specialist-comparison.mjs';
 
@@ -128,6 +129,50 @@ test('both commands reject unsafe YAML without echoing parser or conversion diag
     rejected(exported);
     assert.doesNotMatch(exported.stdout + exported.stderr, /private|Warning|YAML/);
   }
+});
+
+// **R2-7: the whole of the project's root `opencode.json` goes through a parser, so an inherited debug switch puts
+// that file on this command's stdout.** `LOG_TOKENS` makes the parser `console.log` every lexical token of what it is
+// handed and `LOG_STREAM` makes the composer `console.dir` the token tree, both to stdout; neither is anything a
+// session sets, both are inherited from an exported shell variable or a parent process, and **both count `0` as on**,
+// because `process.env` holds strings and `'0'` is truthy. `logLevel: 'error'` holds the parser's *warnings* and says
+// nothing about either switch. What this parse is handed is not a definition but the config file whole -- an MCP
+// server's environment among it, which can hold a credential -- and the stdout it would land in is the JSON report a
+// caller parses, on a run that refuses the selected role as much as on one that passes it. The guard the readers of a
+// definition use is applied there too (lib/yaml.mjs withoutParserLogging).
+//
+// The command's **own** stdout is read, from a real run with the switches in its environment, and the control below is
+// the same parse of the same text without the guard: a row that captured nothing fails on the control first.
+test('an inherited LOG_TOKENS or LOG_STREAM puts no project configuration on the comparison`s stdout', t => {
+  const { run, project, file, agents } = fixture(t);
+  const secret = 's3cr3t-vault-token';
+  const raw = JSON.stringify({ agents, mcp: { servers: { vault: { type: 'local', command: ['vault'], environment: { TOKEN: secret } } } } });
+  assert.equal(run(raw).status, 0, 'the fixture must compare cleanly, or the rows below say nothing about its stdout');
+
+  for (const name of ['LOG_TOKENS', 'LOG_STREAM']) {
+    for (const value of ['1', '0']) {
+      // process-proof: what this command writes to stdout under a switch in its environment is the exposure, and only running it shows it.
+      const cli = spawnSync(process.execPath, ['scripts/opencode-project-compare.mjs', project, 'local-reviewer'],
+        { encoding: 'utf8', env: { ...process.env, [name]: value } });
+      assert.equal(cli.status, 0, cli.stderr);
+      assert.doesNotMatch(cli.stdout + cli.stderr, new RegExp(`${secret}|private|vault`, 'u'), `${name}=${value}: the comparison printed the project's configuration`);
+      assert.deepEqual(JSON.parse(cli.stdout).reports.map(role => role.id), ['local-reviewer'], `${name}=${value}: its report is no longer the JSON a caller parses`);
+    }
+  }
+
+  // The control: the same text, the same options, the same switch, without the guard.
+  const written = [];
+  const original = process.stdout.write;
+  process.env.LOG_TOKENS = '0';
+  t.after(() => delete process.env.LOG_TOKENS);
+  process.stdout.write = chunk => (written.push(String(chunk)), true);
+  try {
+    parse(readFileSync(file, 'utf8'), { schema: 'json', logLevel: 'error' });
+  } finally {
+    process.stdout.write = original;
+  }
+  assert.match(written.join(''), new RegExp(secret, 'u'),
+    'the unguarded parse printed no configuration, so the rows above capture nothing and prove nothing');
 });
 
 test('ambiguous, unsupported or mismatched native definitions fail closed', t => {

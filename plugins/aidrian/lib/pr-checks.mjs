@@ -10,31 +10,46 @@
 //   - SKIPPED or NEUTRAL: passes, and is named in the output so nothing skips silently. When `conditionalChecks` lists
 //     anything, only a check whose name contains an entry may skip (a job a path filter turns off, say); any other skip
 //     is an unexpected skip, listed under `unexpected_skips`, and failing.
-//   - `requiredChecks`: every check whose name contains an entry must be SUCCESS, and at least one must exist. Checks
-//     register over time, so a required entry with no check yet is pending, never ready.
+//   - `requiredChecks`: every check an entry names must be SUCCESS, and at least one must exist. Checks register over
+//     time, so a required entry with no check yet is pending, never ready; on a draft it is held back with the draft's
+//     skips instead, since a workflow gated on the draft state never reports it there.
+//   - An entry of any of these three lists is a part of a check's name, so one entry covers a matrix's rows; an entry
+//     written with a leading `=` is the whole name, which is how an aggregate gate is named apart from the shards whose
+//     names it is part of (check-names.mjs).
 //   - On a draft, a SKIPPED check that either rule above would fail is listed under `draft_skips` instead: a workflow may
 //     skip its jobs while the pull request is a draft, so they have not run yet, and the ready step must be able to mark
-//     the draft ready for them to run. Once it is ready, the rules above apply again. Draft is read only when a row skipped.
+//     the draft ready for them to run. Once it is ready, the rules above apply again.
+//   - On a draft no `requiredChecks` entry passed on, the verdict is `unproven`, never `ready`: a workflow gated on the
+//     draft state runs no job there, so nothing that failed is no evidence that anything ran. `unproven` is the ready
+//     step's cue to mark the draft ready, so those checks run, and judge them again after; it is never a pass, and no
+//     flow reports a head it covers as checked. A draft is `unproven` too when a row a required entry names was held
+//     back there: one entry covers a matrix, so a shard that passed proves the entry while its siblings never ran, and
+//     off the draft those siblings fail as required checks that skipped. A draft every required row ran and passed on
+//     is `ready` as before.
 // A row from a superseded run of the same workflow file on the same head, and a skipped matrix template row (`${{ ... }}`
 // in its name), are left out before any of these (currentRows).
 // The policy is this checkout's, so `-R` may name only a repository that is a remote of this checkout, by its host and
 // full path (namesRemote; a bare `owner/repo`, an SSH alias remote, or a local remote compares the path alone): for a
 // pull request in another repository, run the command from that repository's checkout.
-// Exit 0 ready, 1 failing, 2 pending, 3 error (gh missing, no pull request, unreadable output, another repository, a
+// Exit 0 ready, 1 failing, 2 pending, 4 unproven, 3 error (gh missing, no pull request, unreadable output, another repository, a
 // config.json with errors, a head no read established, or a head that moved while the checks were read). The two head
 // reasons are worded apart, so a caller retries the moving branch and stops on the unreadable one.
 
+import { namesCheck } from './check-names.mjs';
 import { forgeFor, remoteIdentity, repoIdentity } from './forges/index.mjs';
 import { runGit } from './git.mjs';
 
 const NON_TERMINAL = new Set(['IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED']);
 const HARD_FAIL = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-const EXIT_BY_VERDICT = { ready: 0, failing: 1, pending: 2 };
+// Exported so a skill's table of these exits is held against them rather than against a list written by hand: a skill
+// that reads the verdict and has no row for an exit leaves that case to the model (`3` is the error exit, no verdict).
+export const EXIT_BY_VERDICT = { ready: 0, failing: 1, pending: 2, unproven: 4 };
 const SHA = /^[0-9a-f]{40}$/u;
 // A foreground Claude Code Bash call stops at 900 s, as `aidrian pr ready-wait` reads it; the poll matches the 30 s the
 // merge steps polled by hand.
 export const WAIT_DEFAULTS = Object.freeze({ timeoutSec: 840, intervalSec: 30 });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MARK_READY = 'mark it ready for the checks a draft holds back to run, then judge them again';
 
 // The rows that still speak for the head, before any policy: a row from an older run of the same workflow file and event
 // than the newest one listed is from a superseded run, such as the run started while the pull request was a draft, and a
@@ -53,6 +68,19 @@ export function currentRows(rows) {
   return rows.filter((row) => !template(row) && !(known(row) && row.run < newest.get(group(row))));
 }
 
+// The `requiredChecks` entries no row of `rows` passed on: what a verdict over these rows has no positive evidence for.
+// Empty when every entry has a SUCCESS row; the whole list when there is none, an empty `requiredChecks` included, since
+// a policy that names no check to pass names nothing that proves a head either.
+export function unprovenRequired(rows, requiredChecks = []) {
+  const passed = (part) => rows.some((row) => namesCheck(row.name, part) && String(row.state ?? '').toUpperCase() === 'SUCCESS');
+  return requiredChecks.filter((part) => !passed(part));
+}
+
+// Whether the check rows `rows` prove the head they are of, by the policy `requiredChecks`: at least one check the
+// policy names must pass must have passed, and every one of them must have. Nothing else is evidence a head was built
+// or tested: a check name says nothing about what the job ran, so only the policy says which check proves anything.
+export const proves = (rows, requiredChecks = []) => requiredChecks.length > 0 && unprovenRequired(rows, requiredChecks).length === 0;
+
 // The verdict over the check rows (forge.checks: `name`, `state`, and the run fields currentRows reads):
 // { verdict, reason, failing, pending, skipped, unexpected_skips, draft_skips }. `draft`: the pull request is a draft.
 export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChecks = [], conditionalChecks = [] } = {}, { draft = false } = {}) {
@@ -62,30 +90,63 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
   const skipped = [];
   const unexpected = [];
   const notRun = [];
-  const required = (name) => requiredChecks.some((part) => name.includes(part));
-  const maySkip = (name) => !conditionalChecks.length || conditionalChecks.some((part) => name.includes(part));
+  // The rows of `notRun` a `requiredChecks` entry names: held back on the draft, and off the draft each would fail as a
+  // required check that skipped. One entry covers a whole matrix, so without these a sibling that passed would prove
+  // the entry while the rest never ran.
+  const heldRequired = [];
+  const required = (name) => requiredChecks.some((part) => namesCheck(name, part));
+  const maySkip = (name) => !conditionalChecks.length || conditionalChecks.some((part) => namesCheck(name, part));
   for (const row of rows) {
     const state = String(row.state ?? '').toUpperCase();
     if (NON_TERMINAL.has(state)) pending.push(row.name);
     else if (HARD_FAIL.has(state)) failing.push(`${row.name}=${state}`);
-    else if (state === 'CANCELLED' && !required(row.name) && ignoreCancelledChecks.some((part) => row.name.includes(part))) skipped.push(`${row.name} (cancelled)`);
+    else if (state === 'CANCELLED' && !required(row.name) && ignoreCancelledChecks.some((part) => namesCheck(row.name, part))) skipped.push(`${row.name} (cancelled)`);
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name) && maySkip(row.name)) skipped.push(row.name);
-    else if (state === 'SKIPPED' && draft) notRun.push(row.name);
+    else if (state === 'SKIPPED' && draft) { notRun.push(row.name); if (required(row.name)) heldRequired.push(row.name); }
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name)) unexpected.push(row.name);
     else if (state !== 'SUCCESS') failing.push(`${row.name}=${state || '?'}${required(row.name) ? ' (required)' : ''}`);
   }
+  // A required check that has not reported: pending, since checks register over time. On a draft it is held back the
+  // way a draft's skip is, and counted with those: a workflow gated on the draft state never reports it there, so
+  // waiting for it on the draft waits for good, while a check that is merely late costs the ready step one more read
+  // after it marks the draft ready. A row of this head that is still running keeps the verdict pending either way.
+  const reported = rows.length - skipped.length - notRun.length;
   for (const part of requiredChecks) {
-    if (!rows.some((row) => row.name.includes(part))) pending.push(`${part} (required, not reported yet)`);
+    if (rows.some((row) => namesCheck(row.name, part))) continue;
+    if (draft) notRun.push(`${part} (required, not reported on the draft)`);
+    else pending.push(`${part} (required, not reported yet)`);
   }
   const lists = { failing, pending, skipped, unexpected_skips: unexpected, draft_skips: notRun };
   const problems = [...failing, ...(unexpected.length ? [`unexpected skip: ${unexpected.join(', ')}`] : [])];
   if (problems.length) return { verdict: 'failing', reason: problems.join('; '), ...lists };
   if (pending.length) return { verdict: 'pending', reason: `${pending.length} not terminal: ${pending.join(', ')}`, ...lists };
-  const passed = rows.length - skipped.length - notRun.length;
+  const passed = reported;
   const notes = [
     ...(skipped.length ? [`skipped: ${skipped.join(', ')}`] : []),
     ...(notRun.length ? [`not run on the draft, judged once it is marked ready: ${notRun.join(', ')}`] : []),
   ];
+  // Nothing failed, and on a draft that is no evidence: a workflow gated on the draft state reports no row at all for
+  // the jobs it holds back, so the checks here can be a label sweep and a change detector while no test, lint, type
+  // check, or build has run. Only a check `requiredChecks` names and that passed proves this head (proves), and every
+  // row such an entry names must have run: one entry covers a whole matrix, so a draft where one shard passed and the
+  // rest were held back is proven by nothing the other shards would have shown, and off the draft those same rows fail.
+  const unproven = !proves(rows, requiredChecks);
+  if (draft && (unproven || heldRequired.length)) {
+    const unmet = unprovenRequired(rows, requiredChecks);
+    // A row held back by an entry that nothing passed on is already named as unmet, so only the rows of an entry some
+    // other row did pass on are named here: the two clauses never say the same check twice.
+    const held = heldRequired.filter((name) => !unmet.some((part) => namesCheck(name, part)));
+    const why = [
+      ...(unproven
+        ? [requiredChecks.length
+          ? `no check that must pass has passed here (${unmet.join(', ')})`
+          : 'config.json github.requiredChecks names no check that must pass, so no check here proves anything ran']
+        : []),
+      ...(held.length ? [`a check that must pass did not run here (${held.join(', ')})`] : []),
+    ];
+    const lead = unproven ? `${passed} pass, and none proves this draft` : `${passed} pass, and they do not prove this draft`;
+    return { verdict: 'unproven', reason: [lead, ...notes, ...why, MARK_READY].join('; '), ...lists };
+  }
   return { verdict: 'ready', reason: [`${passed} pass`, ...notes].join('; '), ...lists };
 }
 
@@ -123,27 +184,35 @@ export function parseCliArgs(argv) {
   return { ...options, asJson: rest.includes('--json'), prNumber: rest.find((arg) => /^#?\d+$/.test(arg))?.replace('#', '') ?? null, unknown: other };
 }
 
-// The pull request's number and head as `{ number, sha }`, or `{ error }` saying which read failed and what it lacked:
-// gh's own first line, or the field it did not give. A head the read did not return is no head (docs/review.md#merge-trust),
-// so nothing downstream may read an empty value as an answer.
+// The pull request's number, head, and draft state as `{ number, sha, draft }`, or `{ error }` saying which read failed
+// and what it lacked: gh's own first line, or the field it did not give. A head the read did not return is no head
+// (docs/review.md#merge-trust), so nothing downstream may read an empty value as an answer. The draft state comes from
+// this same read, never a second one: it decides a skip and whether a head with nothing failing is proven at all, so a
+// verdict is never given with it unknown, and a read that did not give it is an error like a head that is missing.
 export function headReader(forge, prNumber, repo) {
   return () => {
     let view;
     try {
-      view = forge.change(prNumber ?? undefined, 'number,headRefOid', { repo });
+      view = forge.change(prNumber ?? undefined, 'number,headRefOid,isDraft', { repo });
     } catch (error) {
       return { error: String(error?.message ?? error).split('\n')[0] };
     }
     const sha = String(view?.headRefOid ?? '').toLowerCase();
     if (!SHA.test(sha)) return { error: 'gh gave no 40-character commit SHA' };
     if (!Number.isInteger(view?.number)) return { error: 'gh gave no pull request number' };
-    return { number: view.number, sha };
+    if (typeof view?.isDraft !== 'boolean') return { error: 'gh gave no draft state' };
+    return { number: view.number, sha, draft: view.isDraft };
   };
 }
 
-// The verdict over the pull request's check rows as `{ result }`, or `{ error }`. Only a skip can read differently on a
-// draft, so the pull request is read only then. A view that fails reads as not a draft: the strict rules.
-export function verdictNow(forge, prNumber, repo, github) {
+// The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
+// which every call makes before the rows, so the draft rules cost no gh call of their own. It has no default: the
+// permissive answer is `false`, which judges a draft by the rules of a pull request that is no longer one and so can
+// read `ready` where the truth is `unproven`, and a caller that never read the draft state has no head either
+// (headNow errors on a missing `isDraft`), so there is no case where falling back to a value beats saying which read
+// failed (docs/working-agreement.md).
+export function verdictNow(forge, prNumber, repo, github, { draft } = {}) {
+  if (typeof draft !== 'boolean') return { error: 'the draft state was not read, so no verdict is given' };
   let rows;
   try {
     rows = forge.checks(prNumber, { repo });
@@ -151,14 +220,6 @@ export function verdictNow(forge, prNumber, repo, github) {
     return { error: `could not read the checks with gh (${String(error?.message ?? error).split('\n')[0]})` };
   }
   if (!Array.isArray(rows) || rows.length === 0) return { error: 'gh returned no checks for this pull request' };
-  let draft = false;
-  if (rows.some((row) => String(row.state ?? '').toUpperCase() === 'SKIPPED')) {
-    try {
-      draft = forge.change(prNumber ?? undefined, 'isDraft', { repo })?.isDraft === true;
-    } catch {
-      draft = false;
-    }
-  }
   return { result: computeVerdict(rows, github, { draft }) };
 }
 
@@ -251,12 +312,18 @@ export async function runChecks(
   if (first.error) return fail(`the head could not be read (${first.error})`);
   if (options.head && options.head !== first.sha) return moved(options.head, first.sha);
   const deadline = now() + options.timeoutSec * 1000;
+  let latest = first;
   for (;;) {
-    const read = verdictNow(forge, prNumber, repo, config.github);
+    const read = verdictNow(forge, prNumber, repo, config.github, { draft: latest.draft });
     if (read.error) return fail(read.error);
     const { result } = read;
     if (result.verdict === 'pending' && options.wait && deadline - now() > options.intervalSec * 1000) {
       await sleep(options.intervalSec * 1000);
+      // The head read again: a draft marked ready, or a head pushed, during the wait would leave the next poll judging
+      // this head's rows by the state it had when the wait began.
+      latest = head();
+      if (latest.error) return fail(`the head could not be read (${latest.error})`);
+      if (latest.sha !== first.sha) return moved(first.sha, latest.sha);
       continue;
     }
     if (result.verdict === 'ready') {

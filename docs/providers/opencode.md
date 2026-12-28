@@ -218,8 +218,10 @@ and affect ignored files. Keep this path out of unattended workflows.
 with no JSON pasted in by hand. `aidrian agents preview` reports each source's state and everything it loses on
 the way, `--dry-run` writes nothing, and `--check` exits nonzero on drift. The command, its refusals, and what it
 never overwrites are in [A project's own agents](../project-folder.md#a-projects-own-agents). It runs from an
-installed plugin, with no `npm ci`: it reads the frontmatter with Node built-ins alone
-([Agents](../agent-sources.md)). The exporter below stays the review and comparison tool.
+installed plugin, with no `npm ci`: the `yaml` parser it reads the frontmatter with is carried in the plugin itself
+(`lib/vendor/yaml`, [adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), because two of the three hosts install the
+plugin as a Git checkout with no `node_modules` beside it ([Agents](../agent-sources.md)). The exporter below stays the
+review and comparison tool.
 
 What the host does with such a file was read on 2026-12-26 from the scan patterns of the config-agent plugin
 (`opencode.config.agent`) of the installed OpenCode 2.6.7 binary, not from a live dispatch, and nothing in that
@@ -237,6 +239,39 @@ a role from this folder, on 2.6.6 and 2.6.7:
 Which layer wins between a project Markdown definition and a project `agents` config entry for one ID is proven by
 nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
+A hand-written definition in those folders whose frontmatter `name` claims another role stops the run and names the
+file, in every spelling of that key and of its value: the plugin carries the `yaml` parser and reads the name the host
+reads. `id` claims nothing — `theirs.md` holding `id: reviewer` loads here as `theirs`. A definition this reader cannot
+parse, or cannot frame, is the open case: OpenCode reads these folders with `gray-matter`, which frames a fence this
+reader refuses — a trailing space after the opening `---`, a byte-order mark, a `---x` closing fence, a block with no
+closing fence whose lines are all YAML — and retries a failed parse with recoverable values rewritten as block scalars,
+so it may still load that file under a `name` this reader never saw (measured on the installed 2.6.7 with
+`opencode debug agents`, one definition per shape). While such a file stands, no definition is written for a role that
+is not installed here yet, and the run names it; every role already installed is still synced, so a revocation lands.
+
+**Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
+are only installed while the file is: what could not be read decides it, and the full table with every refusal in each
+class is in [A project's own agents](../project-folder.md#a-projects-own-agents).
+
+- A source that was **read and refused** — no `name` or one that is not the file name, no description, no
+  instructions, a mapped key with nothing after it, a value the mapping cannot carry into a role, an unsupported
+  `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past
+  the per-file cap — loses the definition an earlier sync generated for it. That file holds rules this mapping would
+  not write now.
+- A source whose frontmatter **this reader cannot establish** — one no parser reads, or one whose fence it will not
+  frame — loses it too, unless the installed table
+  demonstrably grants nothing past the `*`/`*` deny. The bytes were read and this reader is what failed, so the
+  installed grant would otherwise stand on an untrusted reader's say-so: a source narrowing a shell to a read-only
+  role must not keep the shell because the reader could not parse the file around it. The run says so in its own
+  words — that whatever the source now grants, a revocation included, is **not** installed, and that the fix is the
+  frontmatter at the line its refusal names — because that is a different claim from the row above.
+- A source whose **bytes** are unavailable — unreadable, a link, no regular file, larger than the cap — keeps its
+  installed definition exactly as it stands. The source is what could not be read there, nothing says its content
+  changed, and the file came from a source that was readable when it was written; retiring on this would make one
+  symlink in a checkout a denial of every role in the project.
+
+So an edit that leaves a source unreadable to this reader removes that role until the source is fixed, and
+`--dry-run` names the reason for every removal it would make before any of it happens.
 
 Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
 four modes ends with the same three lines the exporter below warns with, and a fourth where a role was granted a shell:
@@ -299,19 +334,57 @@ Duplicate IDs or any failed selection leave stdout empty.
 
 The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
 plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
-things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
-registration reads frontmatter with Node built-ins — and the verdict on a source is shared too, so what they can differ
-in is what each reader can read at all. Their equivalence test runs a table of fixtures through both, the refused forms
-as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
-whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
-anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
-newly accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader
-accepts is a grammar, so what the table holds is checked and what it omits cannot be. A key the mapping does not read is still a key the host parses, so a
-value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
-host all reject.
+things to a registration and to this review. **Both read with the same parser**, the copy the plugin carries, and both
+judge a document sound by the same four faults — a parser warning, a dangling alias, a doubled key at any depth and a
+key that is no scalar — asked of the whole document and never of one key, so **neither accepts a document the other
+refuses**, in either direction, over a corpus of 3,803 generated documents and the shapes their test names by hand.
+That corpus is a measurement over a bounded set of documents, not a proof over YAML's grammar.
+
+**One known difference sits outside that corpus**, and it is about which keys a *root* mapping may have, not about
+soundness: a root key YAML resolves to something other than text — `5: note`, `true: note` — is a key the exporter
+names and ignores, and a refusal at the registration's read. Export a source carrying one and the comparison below will
+show a role the sync will not keep. Quote such a key (`"5": note`) and both read it. Whether the registration should
+read a key by the exporter's own stringification is an open mapping-policy question
+([adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), not a defect of either reader.
+
+**And for nine of those spellings the refusal is new, so a sync retires a role it generated before.** The reader the
+plugin used before it carried this parser read a bare root key spelled `true`, `True`, `TRUE`, `false`, `False`,
+`FALSE`, `null`, `Null` or `NULL` as an ordinary ignored key, and registered the definition around it. Those nine
+resolve to a boolean or to null, so the same bytes are refused now, and the next `aidrian agents sync`
+**retires the role the earlier one generated** — no edit by anyone, and the source still exports. Quote the key,
+`"true": note`, and the role registers again. `aidrian agents sync --opencode --check` names such a retirement, writes
+nothing and exits 1, so run it before the first sync after upgrading. A root key that is a number, a timestamp or `~`
+is not in that set: the earlier reader refused those too, so for them nothing was generated and nothing is retired.
+Measured end to end over one source carrying `true: note`, against the reader of **v0.188.5** (`7480ee721`), the last
+release before the parser was carried, and this one in turn: that reader wrote `.opencode/agents/local-reviewer.md`,
+this one removed it naming `this reader could not establish its source`, and the quoted key registered it again. The
+baseline is named by version and commit on purpose: every release from v0.188.6 on refuses those keys as this one does,
+so a reader comparing against a branch tip would reproduce nothing.
+
+**What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
+A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot
+carry what it decoded to, and that is where the registration and this exporter read differently: the registration
+refuses a key the mapping reads whose value is a nested map or a scalar that is no text **at the read**, naming the key
+and its line, while this exporter's reader resolves such a value and hands it to the same shared mapping and the same
+shared validator, which refuse it there instead. `tools: {read: true}`, which is OpenCode's own native spelling for a
+permission and so the form most likely to be carried across by hand, decodes in both and exports from neither: here as
+`a needed key cannot carry a nested map`, there as `Expected plain tool names`. A boolean `description` decodes in both
+too, and is refused here by its own line and there by the shared validator, as `no description in its frontmatter`.
+So over every form their equivalence table holds the two commands accept the same sources and differ in **which stage
+refuses and in the words it uses**, never in whether a source exports. Outside that table the root-key difference
+named above does change whether a source exports, in the one direction stated there. Read the message rather than inferring the
+stage from it: a refusal from either command names what in the file it is about.
+Their equivalence test runs a table of fixtures through both, the refused forms as well as the accepted ones, and holds
+two rules: where both accept, the permissions and the warnings are equal, and whatever this reader refuses the built-in
+one refuses too. A form newly accepted by either belongs in that table, by its convention rather than by a check: which
+inputs each reader accepts is a grammar, so what the table holds is checked and what it omits cannot be.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
-without printing parser excerpts. Only exporter stdout contains definitions.
+without printing parser excerpts. Only exporter stdout contains definitions — including under an inherited `LOG_TOKENS`
+or `LOG_STREAM`, which make the parser print what it is handed to stdout and which both count `0` as on: every read of
+a definition and the parse of the project's own root `opencode.json` run with those switches held off
+(`lib/yaml.mjs` `withoutParserLogging`), and its warnings, which carry a decoded key to stderr, run at `logLevel`
+`error`.
 Review stderr for omitted tools, model settings, MCP servers a project does not declare
 and skills (listed in the prompt, not preloaded). The exporter preserves the instruction body,
 registers nothing and writes no files. For the comparison below, manually add reviewed entries
@@ -1757,14 +1830,18 @@ provider had no matching replies. Account limits are separate. For example, Deep
 reported cost without reading an API key or querying a prepaid balance. Every count behind those
 figures, including the five token counters, stays in the totals for the profile outcomes that read them.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
-`options` alongside `binary`. This example pins three providers and hides empty usage labels:
+`options` alongside `binary`. This example pins three providers, hides empty usage labels, and turns on
+`claudeLimits`, the one setting here that spends: with it the cockpit asks Claude for a reading when the row
+has aged out, at most one short reply per poll. Leave that line out to keep every reading mirrored from
+another client.
 
 ```json
 {
   "providerUsage": {
     "enabled": true,
     "alwaysShowProviders": ["openai", "anthropic", "deepseek"],
-    "showNoSessionUsage": false
+    "showNoSessionUsage": false,
+    "claudeLimits": true
   }
 }
 ```
@@ -1774,7 +1851,8 @@ subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pin
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
 default in either direction for totals, pins and all limit reads. Go checks for available limits
-even before the first model reply; Codex and Claude need a used or pinned provider.
+even before the first model reply; Codex and Claude need a used or pinned provider, except that
+`claudeLimits` pins the Anthropic row itself, so that row needs no entry of its own in the list.
 
 Each mounted sidebar reads limits only when the selected session's directory matches the launch
 directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the
@@ -1799,6 +1877,25 @@ Subscription meters are independent of the Context meter:
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.
+- `claudeLimits`, inside `providerUsage` as above: `true` has this cockpit take a Claude reading of its own when the one on display has aged
+  out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
+  OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
+  without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it
+  current. It needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
+  `shareLimits` on, since that mod is what publishes a measurement; without it a reading costs a reply and
+  writes nothing. It is off by default, because taking a reading costs one short reply: the poll takes one
+  only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
+  the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
+  the row shows what is on disk now and the next poll shows what arrived. One terminal takes one reading at
+  a time, however many cockpits are open in it. A reply that published nothing buys half an hour's quiet
+  rather than another reply on the next poll, and so does a run that left no answer to read, since a run
+  killed after its reply and before its answer spent one all the same; a command that never started, or that
+  reports spending nothing, buys no quiet, so repairing what stopped it and asking again works at once.
+  The row is pinned by this setting on its own, with no `alwaysShowProviders` entry, and reads
+  `No account limit reading` until the first one lands. The row appears for this on its own,
+  without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
+  while its sidebar is mounted in the launch directory, so readings are taken while someone is looking at
+  them and not otherwise.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
   only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
@@ -1855,8 +1952,8 @@ session of that mod, its desktop app, or a `-p` run.
 Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources ""` writes no reading
 and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
 
-To keep the row current while the work happens in OpenCode, take the reading from outside such a
-session:
+To keep the row current while the work happens in OpenCode, let the cockpit take the reading itself with
+`claudeLimits: true` above, or take one by hand from outside such a session:
 
 ```sh
 aidrian limits show                      # the reading on disk, and its age
@@ -1913,6 +2010,17 @@ the snapshot's forge cache still applies. If a refresh fails, the mounted view k
 muted and marked `Snapshot stale` until a successful read. Changing root session, directory or snapshot
 settings clears them, as does losing local access. A mounted view refreshes every minute by default.
 Partial and stale results are marked. Remove the entry to uninstall.
+
+One row shows the session's own [local plan](../handoff.md#plan-progress): the phase word the plan's own fields give,
+then how its slices are marked, as `📋 Plan: implementing · 50% (2 of 4 slices marked complete)`. It counts the slices
+**marked** complete, never work left or an estimate of it, since what a slice holds is what the session that marked it
+declared. The percentage never shows without the phase word, and a plan whose own status is already `complete` shows
+`📋 Plan: done · 4 of 4 slices marked complete`, with no percentage anywhere: finished plans are kept as the durable
+record, so a `100%` of one would read as a live task that has just finished. A plan with no slice shows the phase word
+alone, and a phase the snapshot could not name shows no row at all, so no fraction ever stands by itself. The panel
+adds the plan's own file name below the row. No row appears when no plan resolved, which is most sessions, and that is
+no failure; a plan that is there but could not be read names `progress` in `Unavailable or partial` instead. Turn the
+row off with **Plan progress** in **Aidrian: Configure cockpit**, where it is on until a person turns it off.
 
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
 cannot distinguish a remote directory without a workspace ID from a local one with the same path.
@@ -1982,7 +2090,7 @@ The criterion's remaining clauses, beside those terminal widths and the concurre
 
 | Clause | Where the plugin holds it |
 |---|---|
-| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one. Reading the cells closes that gap only where the paint arrives as sequences the reader models, and whether the panel's scrolling does has never been recorded — the resize reading above settles nothing about it, since a resize and a scrollbox are different paint paths. That reading needs a recording of its own, or a person at the terminal. |
+| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel **is read**, by `node scripts/opencode-cockpit-scroll-proof.mjs`, and what it reads is that no key scrolls it. On OpenCode 2.6.7, in a disposable 42-row 140-column standalone terminal with one empty root, 24 empty children and the panel open, the panel painted its first rows beneath its own `Agents · 24` heading, and then `pane.focus.right` (`ctrl+x` then `right`), `pagedown`, `j` and `end` each wrote no byte at all and painted no frame, while `ScrollRow24` never reached a cell. `ctrl+p` painted the palette's `Search commands` before those keys and again after them, so the keys were reaching a live program; `command.palette.show` is a global binding that fires whatever the panel is doing, so it is dismissing that last palette that reads the panel itself, still open, still on its first rows, with the last row still off screen. The reader needed no extension for this reading: every byte of the recorded paint is a sequence it already models. Why nothing moved is not read, but the host's own code names the two routes a change could take, and this plugin takes neither today: OpenCode's scrollbar binds `left`/`h`, `right`/`l`, `up`/`k`, `down`/`j`, `pageup`, `pagedown`, `home` and `end`, and its `scrollbox` delegates to that handler, but a renderable answers a key only while it is the focused renderable — and `pane.focus.right` focuses the host's own `session-panel` box, not the plugin's `scrollbox`, which sets no `focused` prop where OpenCode's own diff-help scrollbox sets `focused={true}`. OpenCode's diff panel does not focus its scrollbox at all: it registers a keymap layer whose `diff.page.down` (`pagedown`, `ctrl+f`), `diff.first` and `diff.last` call `scrollTo` on a ref. Focusing this scrollbox, or registering a keymap layer for it, is therefore a change of its own, and this reading is what such a change would have to move. |
 | Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
 | Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
 | Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
@@ -4344,22 +4452,29 @@ deliberate, and smaller than a command printed without the checks that would jus
   It cannot merge, because the gate refuses here; it waits for nothing, because it runs no loop and no command,
   the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
   and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
-  and reads nothing, though the command it names can now answer `ready` while required checks were skipped on a
-  draft and never ran. Since #1201 and #1202 the wait and the head tie are the command's: `aidrian pr checks
-  --wait` waits for the checks, and its verdict names the pull request and the head it was read for, refusing
-  rather than answering for a head it could not read. So the body leads with the
+  and reads nothing. Since #1201, #1202 and #1336 the wait, the head tie and the draft reading are the command's:
+  `aidrian pr checks --wait` waits for the checks, its verdict names the pull request and the head it was read
+  for, refusing rather than answering for a head it could not read, and on a draft it answers `unproven`, exit 4,
+  never `ready`, when no row passed on a required entry or a row one names was held back there. What no command
+  closes is that this body reads nothing, so it hands over no verdict of its own. So the body leads with the
   person's next step — a merge needs a host that delivers the merge guard, Claude Code or Codex, so it happens
   in a session there — then gives those three facts as the reason, and stops. It names the condition rather than
   a session: for a pull request opened from OpenCode, where `issue-implement` can publish the draft itself, the
   opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
-  matters. Where the body names a command a person may run, the caveats travel with it: `aidrian pr checks` can
-  answer `ready` while required checks were skipped on a draft, and what a skip means is the project's
+  matters. Where the body names a command a person may run, the caveats travel with it: a draft whose proving
+  checks a workflow holds back answers `unproven`, exit 4, which is no pass and may not be reported as one, while
+  a `ready` verdict says every row the forge reported passed, which in a project whose `requiredChecks` names no
+  check is no evidence that any test, lint, type check or build ran at all; and what a skip means is the project's
   own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
   unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not
   assert. Run bare the command also performs its own selection through `gh`'s default repository, so its verdict
   may be about another pull request of the same branch name; it names the pull request and the head its verdict
   is about, which is what the reader checks against the pull request in hand.
-  `pr-auto-merge` carries that same disclosure where it names the command.
+  `pr-auto-merge` carries that same disclosure where it names the command, the draft verdict `unproven`, exit 4
+  included. That clause is pinned as text nowhere: `test/opencode-merge-bodies.test.mjs` runs the held-back draft
+  through `computeVerdict` and requires the verdict it answers, with the exit `EXIT_BY_VERDICT` gives that verdict,
+  of every delivered body naming the command and of this section. A change to the function therefore fails every
+  text still stating its old answer, which a digest over those texts cannot see.
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
   "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
@@ -4597,9 +4712,9 @@ double-width glyph shifts the rest of its own run as far as the next cursor move
 because a box narrower than the window wraps its own prose.
 
 This is the reader the hand readings elsewhere on this page ask for, where accumulated output could not tell a
-section that did not return from one redrawn in part. One of them is now read with it: the cockpit's sidebar
-section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`. Scrolling
-the panel still needs a recording of its own.
+section that did not return from one redrawn in part. Two of them are now read with it: the cockpit's sidebar
+section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`, and the
+cockpit panel's `scrollbox` under the keys, by `node scripts/opencode-cockpit-scroll-proof.mjs`.
 
 **A resize is not a scroll**, so reading one needs no extension of this reader. The repaint a `SIGWINCH` brings is
 cursor moves, erases and text, every one of them already modelled: on OpenCode 2.6.7 a 140 → 100 → 140 recording
@@ -4614,7 +4729,25 @@ reason the run is cut at each resize and read once per width. Per-width reads ar
 correctness, since the grid wraps text at its own `columns`: a 100-column segment read on a 140-wide grid puts its
 own text in other cells, and a column the narrow window does not have is clamped into the last one it does.
 
-On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrides read back as rendered.`
+**The scrollbox recording needed no extension either, because nothing scrolled.** The risk it was taken for was that
+the panel's scroll paints with sequences this reader refuses by name; on OpenCode 2.6.7 the recording holds none,
+since every key pressed on the open panel wrote no byte at all ([the reading](#context-meter-and-provider-usage)). A
+key that no view takes is still a reading of what a person can do, which is why that run reads the palette opening
+before the scroll keys and again after them, and the panel itself once those keys are done: a step that paints nothing
+says nothing by itself. Such a step is read for **both** emptiness, no frame and no byte, because they are different
+claims — this reader starts a frame only for a painted or erased cell, so a block of cursor moves or colour changes
+alone would read as no frame from a program that was plainly answering the key.
+
+What makes the per-step cut necessary is **frame accumulation**: a recording read whole is one list of frames, and a
+row is looked for in every frame of that list, so a row an earlier step painted answers for a later step as though
+that step's key had brought it there. `test/opencode-cockpit-scroll-proof.test.mjs` reproduces that against the reader
+with a fixture whose `pagedown` does move the view: read whole, the row the scroll took off screen still reads as on
+screen, from a frame painted before the key; read per step, the scrolled segment holds the row the scroll brought in
+and not the one it took away. That test also fails a release whose keys do paint, rather than letting a changed host
+pass as this one.
+
+On OpenCode 2.6.7 the skill description run printed
+`4 replaced descriptions and 4 project overrides read back as rendered.`
 
 #### Workflow probes
 

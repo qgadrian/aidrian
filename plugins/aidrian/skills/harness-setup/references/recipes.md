@@ -35,6 +35,10 @@ also run whole tracker projects with no one watching? Two choices, in this order
 - Merge the recipe into `.aidrian/config.json`, key by key; a key the project already sets keeps its value,
   and the proposal names each kept key. Leave out `git.mainCheckout`: Q5 writes the guard, last.
 - `github.requiredChecks`: put the names of the CI checks the project's workflows run on a pull request in place of `"test"`.
+  Each name is a part of a check's name, so one entry covers every row of a matrix it names. Name an always-run
+  aggregate gate with a leading `=`, the whole name, such as `=🎭 E2E` beside the shards `🎭 E2E Shard 1/6` … `6/6`:
+  as a part it would require each shard too, which no `conditionalChecks` entry can then let skip (docs/config.md
+  § Naming a check).
   With none found, leave the key out, and the report says auto-merge stays off until it names one.
 - `github.conditionalChecks`: put the checks a path filter may turn off in place of the angle-bracket placeholder,
   such as a job that runs only on a change to its own paths. With none, leave the placeholder as it is: no check may

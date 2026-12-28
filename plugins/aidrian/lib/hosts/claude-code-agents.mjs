@@ -3,8 +3,12 @@
 // gives it (scripts/hook-session-start.mjs effortLine). The hint only saves a commit's first try: the attribution rule
 // (lib/rules/attribution.mjs) reads the effort from the subagent's own transcript at commit time, and stays the authority.
 
+import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
+
+// What identifies a definition's bytes, for a reader that has to recognise the very same file later.
+export const fileDigest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // This plugin's generated Claude Code agents (scripts/build.mjs), and the project folder the host reads agents from.
 const PLUGIN_AGENTS = path.resolve(import.meta.dirname, '../../agents');
@@ -50,7 +54,7 @@ function frontmatterValue(text, key) {
 // `bytes` the count readSync returned, at most the lower of DEFINITION_CAP and `allowance`. { over: true }, with nothing
 // read, for a regular file it opened of at most DEFINITION_CAP bytes past `allowance`; null for any other file, and for
 // one it cannot open.
-export function readDefinition(file, allowance = DEFINITION_CAP) {
+export function readDefinition(file, allowance = DEFINITION_CAP, { digest = false } = {}) {
   let fd;
   const most = Math.min(DEFINITION_CAP, allowance);
   try {
@@ -64,7 +68,11 @@ export function readDefinition(file, allowance = DEFINITION_CAP) {
     if (opened.size > most) return { over: true };
     const buffer = Buffer.alloc(opened.size);
     const bytes = readSync(fd, buffer, 0, opened.size, 0);
-    return { text: buffer.subarray(0, bytes).toString('utf8'), bytes };
+    const read = buffer.subarray(0, bytes);
+    // `digest` is asked for only where the bytes themselves have to be identified again later, such as before a file is
+    // removed: decoded text cannot tell two byte sequences apart that decode to the same replacement character. Every
+    // other reader pays nothing for it, including the hooks that scan a project's definitions on every dispatch.
+    return { text: read.toString('utf8'), bytes, ...(digest ? { digest: fileDigest(read) } : {}) };
   } catch {
     return null;
   } finally {

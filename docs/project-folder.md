@@ -362,28 +362,136 @@ An ID that an `agents` entry in `opencode.json`, `opencode.jsonc`, `.opencode/op
 nothing here, so the command neither writes nor retires that ID and never guesses. With no generated definition there,
 that is the project's own answer for the ID and every mode exits 0 on it; where a Markdown definition for the same ID
 still stands, generated here or written by hand, two layers claim the role, which is a conflict: the file is left
-exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two. A definition whose frontmatter `name` claims a role other
+exactly as it is, both `sync` and `--check` exit 1, and the fix is to remove one of the two.
+That holds whether or not the ID still has a source, and whatever wrote the Markdown definition.
+A project that removed the source in the same change that added the ID to config gets the conflict and keeps
+the file, not the retirement a generated definition with no source left would otherwise get, and a hand-written
+definition with a config entry and no source is reported the same way.
+Only a generated definition at this command's own target is ever retired. A definition whose frontmatter `name` claims a role other
 than its own file name stops the whole run and writes nothing, because OpenCode takes a role's ID from that field, so
-one such file makes discovery ambiguous for every role. A `name` is read the way YAML reads it, quoted key and all.
-A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run for the same
-reason, naming the file and the line: such a value may carry on to the next line and swallow the `name:` below it, so
-what role the file claims is unknown, and an unknown claim leaves every role's state unknown. The line ends with what
-clears it — put the value on one line, or remove the anchor, alias or tag — and this is about the definitions
-`.opencode/` already holds, not about a source, which is refused by itself.
+one such file makes discovery ambiguous for every role. A `name` is read in every spelling of the key and of its value
+the host reads: the parser resolves `"na\x6de":` and an explicit `? name` to the same key, and reads a folded, quoted,
+aliased or flow-mapped value to the same string.
+**A definition's role is its file name.** Discovery keys every definition in those folders by its path stem and reads
+no frontmatter to decide it, so a definition this reader cannot read claims its stem like any other, stops nothing, and
+is kept and reported with the reading that failed — with a source of the same ID, with a config entry claiming it, and
+with neither, where it is the only thing the run has to say. Everything else the sync needs of such a file is settled
+without reading its fields: the ownership marker on its first line, a byte comparison against the render for drift, and
+its measured size.
+
+**What a file name does not settle.** OpenCode takes a role's ID from a frontmatter `name` where it holds a string, so
+a definition whose `name` differs from its file name is one the host gives another ID than this does, and a second
+definition written for that role collides on the **role**, not on a path: no write refuses it and the host chooses
+between them, with different instructions and different permissions. Keep a definition's file name and its `name`
+equal. That mismatch stops the run, in every spelling of the key and of its value: the parser resolves `"na\x6de":`
+and an explicit `? name` to the same key, and reads a folded, quoted, aliased or flow-mapped value to the same string
+the host reads. **`id` is not one of those keys**: OpenCode gives `theirs.md` holding `id: reviewer` the role `theirs`,
+so reading `id` as an identity field stopped a project for a collision the host does not have. A `name` that is not a
+string is no claim either; the host falls back to the stem for it, as it does for a document with no mapping at all.
+
+**What the host does that a strict parser does not.** OpenCode reads these folders with `gray-matter` and **retries a
+failed parse with recoverable values rewritten as block scalars**, so a document this reader refuses can still be
+loaded there with its `name` intact. Measured on the installed 2.6.7 with `opencode debug agents`: a `theirs.md` whose
+`description` holds `Review: carefully` loads as `reviewer`, and so does one with a tab in its indentation, while an
+unterminated quote, an unclosed flow collection, an invalid escape and a second document in the block are each loaded
+as nothing at all. Which class a given failure falls in cannot be told without reimplementing that retry.
+
+**Its framing is wider than this reader's too**, so a fence this reader will not frame is no answer about the file
+either. Measured the same way: a trailing space after the opening `---` loads under its `name`, so does a leading
+byte-order mark, so does a block whose closing fence is written `---x`, and so does a block with no closing fence at
+all whose every line below the fence is YAML. Four or more dashes on line 1 is the one shape that reader reads no
+frontmatter from, and it gives such a file its own stem, as this reader does.
+
+So **a definition this reader cannot parse, or cannot frame, holds back every role that is not installed yet**: that is
+the only way one run could add a second file for a role the host already loads. What is installed keeps being checked,
+rewritten and retired, so a revocation still reaches the host, and the run names the file to fix. The hold fires where
+a document reached a parser — this reader's, or the wider one's — and failed there, and nowhere else: a `name:` written
+in a prompt below a block that framed and read cleanly holds nothing back, and neither does a file neither reader
+frames.
+
+**The residual that leaves.** A file whose **bytes** this run never read — over the 64 KiB cap, or unreadable — may
+carry a `name` the host reads and this reader never saw: an 80 KB definition loads under its `name` there. Nothing here
+can know what it says, and nothing it says reaches a generated definition.
+
+**The reader is the parser, and the parser is the host's.** `plugins/aidrian/lib/` carries the `yaml` package
+(`lib/vendor/yaml`), because two of the three hosts install the plugin as a Git checkout with no `node_modules`
+([the working agreement](working-agreement.md), [adr/0001](adr/0001-carry-the-pinned-yaml-parser.md)). What it reads is
+therefore what any host reads, and the two readers of a definition — this one and the checkout exporter below — agree
+by construction rather than by comparison. What stood here before was a reader written by hand against Node's
+built-ins, and nine rounds of review found the same three defects in it: a shape a real loader reads refused, which
+deletes an installed role, and a value left open read as closed, which let a source grant permissions from lines that
+are no fields. **A source must now be YAML**: a document a parser refuses is refused here, where it used to be read for
+the keys the mapping needs. An anchor, an alias, a folded or literal block, a tag the parser resolves and a flow
+mapping are each read as the host reads them, and none of them refuses a role any more.
+What this reader decides is **mapping policy**, which is a different question from syntax: a key it reads may carry
+text or a list of text, so a nested map under `tools`, a scalar that reads as a number or a boolean, and a list item
+that is a collection are each refused by name and line. **OpenCode's own native `tools: {read: true}` form is such a
+map**, so a definition written in it is refused — `tools` (line N): a needed key cannot carry a nested map — and a
+definition an earlier sync generated for that role is retired with it. That is a mapping policy and no longer a
+reader's limit; whether the mapping should read the map belongs with what the sync does with a read value.
+Every spelling of nothing is one verdict — `tools:`,
+`tools: # cleared`, `tools: null`, `tools: ~` and `tools: ""` all leave the key without a value, and clearing a tool
+list revokes a grant whichever way it is written, so none of them may preserve what another takes away. Write
+`tools: []` for an empty list, and leave a key out to inherit.
+
+**Whether the document is sound is asked of the whole document, before and independently of what the mapping reads.**
+A document a loader does not resolve defines no role, so reading a field out of one and writing it into a role's
+permissions grants what no loader granted. Four faults refuse a source wherever in the block they sit, each named at
+its own line rather than at a key: a parse **warning**, where the parser resolved something it could not vouch for and
+fell back to a plainer reading, as `tools: !typo [Read]` falls back to a plain `[Read]`; a **dangling alias**, naming
+an anchor the document does not define; a **doubled key**, at any depth; and a **key that is no scalar**. None of them
+asks whose key it is: an alias may carry an anchor's unresolved tag into a pair that looks clean, a tag on the root
+mapping stands above every pair there is, and a fault under `notes:` once left `tools: [Read]` standing beside it and
+wrote an OpenCode `read` rule out of a document the exporter — and the host's own loader — refuses.
+**A key the mapping does not read is recorded by name, and no mapping policy is applied to its value**: the definition
+the sync generates carries the names of the dropped keys and none of their text, so nothing of such a value reaches a
+document any host parses. So a `model: sonnet # fallback: haiku`, a flow map keyed by numbers or a nested `mcpServers:`
+block costs a source nothing, where a `tools:` carrying any of those is refused.
+**A source refused loses the definition an earlier sync generated**, by the rule below: the bytes were read and this
+reader is what could not read them, so the installed grant goes rather than standing on the reader's say-so.
+A frontmatter block opened by `---` and closed by no `---` line of its own is a file this reader could not frame, and
+so is one opened by a `---` line that carries anything else, a byte-order mark included; a block opened and closed
+with nothing between the fences is a definition with no fields, which is read and judged like any other. The closing
+fence is the **next** `---`, never a later one, so a `---` thematic break in the Markdown below is body and not a fence:
+taking one for the fence read a role's own instructions as its fields.
 
 A role is refused, with no file written and its reason printed, when the translation cannot carry it whole: a
-non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter this reader refuses, no `name` or one that is
-not the file name, no description, nothing below the frontmatter, a source that is not a readable regular file of at
-most 64 KiB, a generated definition that would be larger than that, since the render adds to what the source holds, or
-an ID OpenCode reserves. A key the mapping reads with nothing after it is refused too, in one verdict for both readers:
-write `tools: []` for an empty list, and leave a key out to inherit. A key the mapping does not read is still a key the
-host has to parse, so a value neither reader can vouch for, such as an unterminated `[` or quote or a YAML tag, refuses
-the role as well. The verdict on a source is one verdict: the exporter below reads YAML and the
-sync reads the frontmatter with Node built-ins alone, and a definition one of them refuses is refused by the other.
+non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter no parser reads, a value the mapping cannot
+carry, no `name` or one that is not the file name, no description, nothing below the frontmatter, a source that is not
+a readable regular file of at most 64 KiB, a generated definition that would be larger than that, since the render adds
+to what the source holds, or an ID OpenCode reserves.
+What the two readers of a definition owe each other is held over a corpus generated from YAML's own constructs: for a
+definition both accept, the value each gives `name`, `description`, `tools`, `disallowedTools`, `permissionMode` and
+`skills`, and the set of key names each records as ignored, are equal. Over that corpus neither accepts a document the
+other refuses, in either direction. Of its 3,803 documents a real loader reads, this reader refuses **none**.
+
+Which refusals retire the definition an earlier sync generated, and which leave it exactly as it stands:
+
+| The refusal | The generated definition |
+| --- | --- |
+| The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, a value the mapping cannot carry, an unsupported `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
+| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a warning on a value the mapping reads | Retired, unless its own table demonstrably grants nothing past the deny-all |
+| The source's bytes could not be read at all: unreadable, past the 64 KiB cap, a link, a folder or no regular file | Left exactly as it stands, byte for byte |
+| The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
+
+**What cannot be read decides which way a refusal fails, and the two unreadables are not one rule.** Where the
+source's **bytes** are unavailable, the source is what cannot be read: nothing says its content changed, the installed
+file came from a source that was readable when it was written, and it stands — retiring there would make one symlink in
+a checkout a denial of every role in the project. Where the bytes **were** read and this reader could not establish
+them, the content is in hand and the reader is what failed, so the installed grant stands on an untrusted reader's
+say-so and the grant goes: a source narrowing a shell to a read-only role must not keep the shell because the reader
+could not parse the file around it. Its partial fields are no help in deciding — in one such source this reader refuses
+four lines above `tools` and holds nothing about tools at all, and in another it holds `tools` and holds it wrong,
+empty where YAML reads `[Read]` — so there is nothing to compare and nothing to narrow the rule with.
+
+That retirement says so in its own words, in every mode and in `aidrian check`, because it makes a different claim from
+a source the translation read and refused: **whatever the source now grants, a revocation included, is not installed**,
+and the fix is the frontmatter at the line the role's own refusal names. A run that said `the translation no longer
+carries over` for both asserted a reading that never happened.
 **A source that was read and becomes refused retires the definition an earlier sync generated for it**, so a grant the
 project has since narrowed, such as a `Bash` tightened to a scoped rule, does not stay installed as the rule it used to
-be. A source that could **not** be read retires nothing: it is refused by itself, and the definition an earlier sync
-wrote from it is left exactly as it stands, because a read that failed says nothing about what that source grants.
+be. A source whose **bytes** could not be read retires nothing: it is refused by itself, and the definition an earlier
+sync wrote from it is left exactly as it stands, because the source is what could not be read there.
 A role that only loses tools **is** written, and the loss is named both in the output and inside the role's own prompt,
 so a session that dispatches it is told by the role itself. An MCP tool a source grants **does** carry: it becomes the
 `ask` rule for that one tool, under the action OpenCode asks that tool by, `<server>_<tool>` with the resource `*`, so
@@ -456,26 +564,53 @@ source resolves outside the project. Each of those refuses that role by itself a
 an unreadable source retires nothing. A link in a folder the host reads is refused by name and stops the whole run,
 not that role alone: such a link can claim any ID through its own frontmatter `name`, and learning which would mean
 reading through it, which nothing here does, so no refusal could be held to one ID. A folder whose name ends `.md`
-claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition. A run whose writes would leave the folders
+claims no role at all and is passed over, because the host's own scan is a file glob and loads no folder as a definition.
+A run whose writes would leave the folders
 OpenCode reads larger than one scan reads is refused whole, before anything is written, because a folder the next run
-cannot read holds no check, no update and no retirement of any role. Such a run still retires the generated file of a
+cannot read holds no check, no update and no retirement of any role. **A limit it finds already broken refuses nothing**:
+the whole plan is held to the rule each write is held to below, so a run that leaves a folder worse than it found it is
+refused and one that brings it closer is not, whether or not the shrink clears the whole excess. A checkout written
+under an earlier sizing policy sits past the projection above while a scan still reads it, and the only way back under
+it is the rewrites that shrink it; refusing them for the excess they reduce wedged every rerun, and the rule that
+retires a role whose grants narrowed then took a role whose rewrite would have fitted.
+Every generated definition is measured at the size a CRLF checkout gives it, against the per-file cap and that folder
+budget alike, and whether this run writes it or keeps one an earlier run wrote: the scan that reads one back reads the
+file as the checkout holds it, not as the write left it, so a definition sized at its own line endings alone could pass
+both on the way out and be rejected on the way back, and reserving that allowance only for the files of one invocation
+let each run of LF syncs accept a little more than the next CRLF checkout can read. Every other definition in those
+folders counts at the bytes the scan measured, and a file a run replaces or retires gives back the very number it was
+charged, so no operation credits a byte the folder never held.
+Each write is also held against what the run has already **completed**, not against the plan: a removal or a shrink
+that fails frees nothing, so the write that counted on it is refused by name and the rest of the run still stands.
+A write that is refused that way, or that fails outright, still retires the definition it was to replace where that
+file grants something its source no longer yields, by the rule a run refused whole already follows: a role narrowed
+from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
+Before a definition is removed it is read again and matched against the file the scan read, byte for byte, so a
+definition changed before this run reached it is never the one a run takes away, and the lock in the git folder keeps
+two runs of this command apart. **Neither closes the window between the comparison and the removal.** There is no
+compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
+descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its
+replacement removed. No ordering of those calls prevents it, and the guarantee stops there.
+The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
+larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
 cannot replace them; a role that is merely out of sync, by a changed description or a reordered tool list, keeps the
 definition it has and is reported as refused. Where the installed file's own `permissions:` line cannot be read back,
 its grants are unknown and it is retired: an installed file that cannot be read says nothing about what it already
-grants, which is the opposite case from a **source** that cannot be read, where nothing is known about what to install
-and the installed role is therefore left exactly as it stands.
+grants, which is the same answer reached for a source this reader could not establish. Only a source whose **bytes**
+are unavailable leaves the installed role exactly as it stands.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
-about it at check time instead of mid-task. It ends with the one command that fixes it, unless the project sits below
-the top of its checkout: `aidrian agents` reads the whole checkout from that top level, so there it would register
-another set of roles and leave these untouched, and the warning says that instead of offering it. It asks for the
-inventory by name alone, rendering no definition, so it judges the folder budget on each source's own size, a floor for
-what its render would be. That floor is short by more than what a render adds: with nothing rendered there is nothing
-to compare a generated file against, so every role already registered reads as up to date and counts as unchanged, and
-the projection can be short by the whole growth of every registered source. It is short in one direction only, which is
-why it stands: the check names a budget it is sure of and says nothing where it cannot be, so it may stay silent about
-a run the sync still refuses, and never the other way round. The gap stays a warning: a read of the
+about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those
+definitions live in, since `aidrian agents` reads the checkout it is run in and a bare command would register whatever
+checkout the shell that runs it stands in; where the project sits below the top of its checkout, that command would
+register another set of roles and leave these untouched, and the warning says that instead of offering it, as it does
+where git could not establish a checkout at all. It asks for the inventory by name alone, which hands on no definition,
+and judges the folder budget on the same projection the writing run takes: both measure each role by the definition it
+renders to, so a check never claims a refusal the sync does not reach and never misses one it does. A source's own size
+is no stand-in for that render in either direction — translation drops the value of every key the mapping does not read,
+so a source can be larger than what it renders to, and a generated file already installed may be one the run would
+rewrite smaller or retire. The gap stays a warning: a read of the
 inventory that fails is reported with the path and the check's exit code is unchanged.
 
 Two ownership markers for OpenCode roles exist on a machine that runs both tools, and neither reads the other's:
@@ -951,6 +1086,11 @@ A decision that changes what any slice must do is content, so it never goes in a
   and the file out in full, with no variable, glob, or `~`. The hold has that guard's limits: what a script or another program runs is not read,
   nor what a program or script built at run time runs, and a host with no guard holds nothing.
 - `--by` is the caller's word: no record and no note is a gate's approval, whatever handoff file it names.
+- These marks are what `aidrian session snapshot` counts in its `progress` section, and so what a status line and the
+  [Claude mod's band](claude-mod.md#what-it-shows) show for the plan whose own `workspace_decision` names this checkout
+  ([Plan progress](handoff.md#plan-progress)). Since the command asks nothing about who runs it, the count is of the
+  slices a caller **declared** complete, which is how every surface words it; nothing there checks a slice's own marker,
+  and nothing in the snapshot writes one.
 - Exit 2 says why it refused, and wrote nothing. Besides the rules above: a slice the plan lacks or holds twice, one with no fenced block of its own
   or no `status:` line it can read, a notes field whose end it cannot tell, `--plan complete` with a slice not complete or with no slice, an empty record,
   two `## Revision history` sections, or a code fence left open before the entry. Exit 1 is an unknown option, an

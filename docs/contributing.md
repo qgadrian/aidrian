@@ -169,6 +169,8 @@ A test that does not test the deadline itself gives the code the time the test s
   "at once" is no wait at all.
 - A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
   `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
+  Over a large fixture that bound is wide and belongs to the runners, not to one machine: derive its constant, and
+  count what can be counted beside it, as [Where a case bounds processor time](test-processes.md#where-a-case-bounds-processor-time) does.
 - A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
   Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
   and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails

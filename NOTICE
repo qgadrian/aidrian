@@ -5,3 +5,8 @@ Licensed under the Apache License, Version 2.0. See LICENSE.
 
 The sounds in plugins/aidrian-claude-mod/sounds/ are CC0 1.0 samples from Freesound pack 44741
 (https://freesound.org), in the public domain. See plugins/aidrian-claude-mod/sounds/CREDITS.md.
+
+The YAML parser in plugins/aidrian/lib/vendor/yaml/ is an unmodified copy of the `yaml` package
+(https://github.com/eemeli/yaml), under the ISC licence, carried because the plugin runs from an installed
+checkout with no node_modules beside it. Its copyright notice and licence terms are retained with the copy,
+in plugins/aidrian/lib/vendor/yaml/LICENSE; scripts/vendor-yaml.mjs writes and checks it.

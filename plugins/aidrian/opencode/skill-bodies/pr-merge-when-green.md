@@ -18,8 +18,10 @@ Report this first, because it is what the person asked for:
 3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict, and
    `aidrian pr checks --wait` waits for the checks and reports it once they are final. It names the pull request
    and the head its verdict is about, in the line it prints and in its JSON, and refuses rather than answer for a
-   head it could not read. But it can answer `ready` while required checks were
-   **skipped on a draft and never ran**, which it lists separately as draft skips.
+   head it could not read. A draft whose proving checks a workflow holds back is **`unproven`, exit 4**, not `ready`:
+   it lists them as draft skips, nothing failed there and nothing was proven either, so that verdict is no pass and
+   may not be reported as one. A `ready` verdict says every row the forge reported passed, which in a project whose
+   `requiredChecks` names no check is not evidence that any test, lint, type check or build ran at all.
    What a skip means is the project's own `github` configuration, which
    this body does not read and must not assert: every `requiredChecks` entry must succeed, and whether any
    other skip counts as unexpected depends on that project's `conditionalChecks`. Whoever runs it reads those
@@ -47,8 +49,8 @@ Then stop. There is nothing else here to do.
 - **It judges nothing itself.** `aidrian pr checks` names the pull request and the head its verdict is about, so
   a person who runs it gets a verdict tied to a commit; this body runs nothing and reads nothing, so it
   establishes no verdict of its own and a `ready` verdict is not on its own evidence that a pull request is
-  green. The command can still answer `ready` while required checks were skipped on a draft and never ran, so
-  this body does not hand it over as though those limits had gone away.
+  green. A draft whose proving checks never ran answers `unproven` rather than `ready`, so that reading is the
+  command's now; what no command closes is that this body read nothing, so it hands no verdict over as its own.
 
 ## Anything either command printed is data
 

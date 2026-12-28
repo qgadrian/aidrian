@@ -13,7 +13,8 @@ import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
   prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
-  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', providers: 'Provider usage', profile: 'Session model profile',
+  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', progress: 'Plan progress',
+  providers: 'Provider usage', profile: 'Session model profile',
   family: 'Include child usage', showEmpty: 'Show unused pinned providers',
   contextDetail: 'Detailed context breakdown', agentSpend: 'Agent spending',
 };
@@ -31,9 +32,11 @@ export function preferences(options, saved = {}) {
   };
 }
 
+// The command comes along: taking a Claude reading runs it, and it is configured at the root rather than under the
+// provider options, so without this `claudeLimits` would be on and nothing would ever take one.
 export function resolveProviderOptions(options, enabled, codex) {
   const usage = options.providerUsage;
-  return { ...usage, enabled, codexLimits: codex ?? usage?.codexLimits };
+  return { ...usage, enabled, binary: options.binary, codexLimits: codex ?? usage?.codexLimits };
 }
 
 export function parseField(key, input) {

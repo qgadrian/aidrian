@@ -182,7 +182,7 @@ export function changesHeading(prs) {
 
 // How many sections a snapshot holds: the length of the plugin's `SECTIONS` in its lib/session-snapshot.mjs. A mod
 // cannot import across plugins, so this is its copy, and test/claude-mod-format.test.mjs holds it to that list.
-export const SECTION_COUNT = 8;
+export const SECTION_COUNT = 9;
 
 // The sections `errors` names, as the band's first segment, in the words of the line's own first segment
 // (session-snapshot.mjs, unavailableSegment). Without it a section whose read was refused draws the same as one that
@@ -211,6 +211,24 @@ export function harnessParts({ lessons, decisions, worktrees, audits }) {
   return shown.flatMap(([n, words, color], index) => [...(index ? [part(SEPARATOR, COLORS.muted)] : []), part(words(n), color)]);
 }
 
+// The resolved plan's progress: the phase word, then the whole-number floor of its slices marked complete with the
+// fraction behind it, `📋 implementing · 50% (2/4 marked complete)`. A plan whose frontmatter is already complete draws
+// `📋 done · 4/4 marked complete`, with no percentage: finished plans are kept as the durable record, so a `100%` of one
+// would draw as a live task that has just finished. The fraction never draws without the phase word, and with no slice
+// the word stands alone; nothing draws for a phase the snapshot could not name, so no fraction draws by itself.
+// The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would floor to 57
+// beside a fraction every reader sees as 58%.
+export function progressParts(progress) {
+  if (!isObject(progress)) return [];
+  const phase = textOf(progress.phase, DISPLAY_CAPS.name);
+  if (phase === '') return [];
+  const { total, complete } = isObject(progress.slices) ? progress.slices : {};
+  if (!isCount(total) || !isCount(complete) || total === 0) return [part(`📋 ${phase}`)];
+  const marked = `${complete}/${total} marked complete`;
+  const words = phase === 'done' ? `done · ${marked}` : `${phase} · ${Math.floor((complete * 100) / total)}% (${marked})`;
+  return [part(`📋 ${words}`)];
+}
+
 // The band's segments, in the line's order, each `{ id, parts }`, only those that hold something.
 export function bandSegments(snapshot) {
   const snap = isObject(snapshot) ? snapshot : {};
@@ -219,6 +237,7 @@ export function bandSegments(snapshot) {
     { id: 'handoff', parts: handoffParts(snap.handoff) },
     { id: 'changes', parts: changesParts(snap.prs) },
     { id: 'harness', parts: harnessParts(snap) },
+    { id: 'progress', parts: progressParts(snap.progress) },
   ].filter((segment) => segment.parts.length > 0);
 }
 

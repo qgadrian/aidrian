@@ -222,6 +222,43 @@ test('check says what the two check lists permit while github.conditionalChecks 
   }
 });
 
+test('an entry of a check list that names no check is refused where it is written, not where the verdict holds a head', async (t) => {
+  const dir = exampleRepo(t);
+  const check = async (value) => {
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...value }));
+    return run(['check'], dir);
+  };
+  // `=` alone names the empty name (check-names.mjs), so it matches no row the forge reports: before this type the
+  // entry passed the schema and the verdict then held the head on a required check that printed as nothing, with
+  // neither the line nor `--json` naming anything to look for. An empty entry was already refused here, and would be
+  // the mirror of it: `name.includes('')` once made every row required, and the whole-name reading makes it none.
+  const phrase = 'must be a list of check names, each a non-empty part of a check\'s name or, with a leading "=", a whole name, so neither "" nor "=" alone names a check';
+  for (const key of ['requiredChecks', 'conditionalChecks', 'ignoreCancelledChecks']) {
+    const refused = await check({ github: { [key]: ['=🎭 E2E', '='] } });
+    assert.deepEqual([refused.status, refused.stdout], [1, ''], key);
+    assert.equal(refused.stderr, `.aidrian/config.json: "github.${key}" ${phrase}\n`, key);
+    // A whole name of whitespace alone is the same nameless entry with a space after the `=`, and the message says the
+    // non-empty rule it has always enforced, so `[""]` is not answered with a sentence about `=` and nothing else.
+    for (const bad of [[''], ['  '], ['\t'], ['= '], ['=  '], ['=\t']]) {
+      assert.match((await check({ github: { [key]: bad } })).stderr, new RegExp(`"github\\.${key}" ${phrase.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'), `${key} ${JSON.stringify(bad)}`);
+    }
+    const taken = await check({ github: { [key]: ['=🎭 E2E', 'Tests (Node 22,'] } });
+    assert.equal(taken.status, 0, `${key} takes a whole name beside a part of one: ${taken.stderr}`);
+  }
+  // A flow's own `checks` reach the same matcher through the evidence step, so they are held to the same rule.
+  const flow = (checks) => ({ review: { flows: { booking: { files: ['src/**'], checks, invariants: [{ id: 'one', text: 'it holds' }] } } } });
+  // It asks the shared predicate, so a blank entry and a blank whole name are refused here as well: the local list
+  // check in review/config.mjs refuses an empty entry but not one of whitespace, which would match every row as a part.
+  for (const entry of ['=', '= ', '  ', '\t']) {
+    const flowed = await check(flow([entry]));
+    assert.equal(flowed.status, 1, `flow check ${JSON.stringify(entry)}`);
+    assert.match(flowed.stderr,
+      new RegExp(`"review\\.flows\\.booking\\.checks" has ${JSON.stringify(entry).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}, which names no check: write a part of a check's name, or a whole name after a leading "="`, 'u'),
+      flowed.stderr);
+  }
+  assert.equal((await check(flow(['=🎭 E2E']))).status, 0, 'a whole name is a flow check like any other');
+});
+
 test('check flags each write tool no read can clear, and only while the read rule applies', async (t) => {
   const dir = exampleRepo(t);
   const check = async (tracker) => {
@@ -316,7 +353,7 @@ test('check names the project agents a host it is set up for cannot dispatch', a
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', / Refused: local-editor \(permissionMode "acceptEdits" has no OpenCode equivalent\)\./u);
   assert.ok((line ?? '').includes(` ${PERMISSION_CAVEAT} ${PRECEDENCE_CAVEAT} ${ATTENDED_CAVEAT}`), line);
-  assert.match(line ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+  assert.match(line ?? '', new RegExp(` Run aidrian agents sync --opencode in ${dir}, the checkout these definitions live in, to bring them in line$`, 'u'));
 
   const synced = await run(['agents', 'sync', '--opencode'], dir);
   assert.equal(synced.status, 1, synced.stderr);
@@ -355,13 +392,48 @@ test('check does not offer the sync command where it would act on another set of
   assert.match(line ?? '', / Not registered: local-reviewer\./u);
   assert.match(line ?? '', /This project is not the top of its checkout \(.*\), which is the only folder aidrian agents reads, so that command would register another set of roles and not these/u);
   assert.doesNotMatch(line ?? '', /Run aidrian agents sync/u);
-  // At the top of its own checkout the same project gets the command.
+  // At the top of its own checkout the same project gets the command, and the command names that checkout. A check
+  // pointed at another checkout is answered from the shell that ran it, and `aidrian agents` resolves git from the
+  // folder it runs in: a bare command there would register the roles of the caller's own checkout and not these.
   const own = exampleRepo(t);
   mkdirSync(path.join(own, '.claude/agents'), { recursive: true });
   writeFileSync(path.join(own, '.claude/agents/local-reviewer.md'), '---\nname: local-reviewer\ndescription: Reviews a change.\n---\n\nReview it.\n');
   writeFileSync(path.join(own, 'opencode.json'), JSON.stringify({ plugins: ['github:acme/aidrian#main::path:plugins/aidrian'] }));
+  const elsewhere = await run(['check', '--project', own], repo);
+  const offered = elsewhere.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '';
+  assert.match(offered, new RegExp(` Run aidrian agents sync --opencode in ${own}, the checkout these definitions live in, to bring them in line$`, 'u'));
+  assert.doesNotMatch(offered, /Run aidrian agents sync --opencode to bring/u, 'no bare command the caller`s own checkout would answer');
   const top = await run(['check'], own);
-  assert.match(top.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '', / Run aidrian agents sync --opencode to bring them in line$/u);
+  assert.match(top.stderr.split('\n').find((each) => each.includes('Not registered:')) ?? '', new RegExp(` in ${own}, the checkout these definitions live in,`, 'u'));
+});
+
+// Where git could not establish a checkout at all, no command is offered: `aidrian agents` refuses to run outside one,
+// and which checkout it would read is precisely what the failed read did not say, so a command printed there is a
+// command for whatever checkout the shell that runs it stands in.
+test('check offers no sync command where git could not establish the checkout', () => {
+  const host = { name: 'OpenCode', projectFolders: { agents: TARGET_FOLDER }, capabilities: { setUp: () => true } };
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-outside-')));
+  const read = () => ({ stop: null, removals: [], roles: [{ id: 'local-reviewer', state: 'unregistered', warnings: [] }] });
+  const [line] = projectAgentWarnings({ env: {}, hosts: [host], root: outside, read });
+  assert.match(line, / The checkout these definitions live in could not be read, so no sync command is offered for them: register them by hand, or run aidrian check again where git can read it$/u);
+  assert.doesNotMatch(line, /Run aidrian agents sync/u);
+  rmSync(outside, { force: true, recursive: true });
+});
+
+// The inventory's refusals leave through the same escape as its gap lines: a `stop` carries a repository-controlled
+// path, and the check prints what this returns verbatim. A link in a folder the host reads is the discovery refusal
+// that names a file, so a path with a newline in it reaches this line as the project wrote it.
+test('a discovery refusal with a newline in its path is reported as one escaped line', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-check-stop-')));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  mkdirSync(path.join(dir, '.opencode/agents'), { recursive: true });
+  writeFileSync(path.join(dir, 'elsewhere.md'), '---\ndescription: "Theirs."\nmode: subagent\n---\n\nTheirs.\n');
+  symlinkSync(path.join(dir, 'elsewhere.md'), path.join(dir, '.opencode/agents/we\nird\u001b[31m.md'));
+  const host = { name: 'OpenCode', projectFolders: { agents: TARGET_FOLDER }, capabilities: { setUp: () => true } };
+  const lines = projectAgentWarnings({ env: {}, hosts: [host], root: dir });
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.equal(lines[0].includes('\n'), false, JSON.stringify(lines[0]));
+  assert.match(lines[0], /no agent of this project can be registered for it: \.opencode\/agents\/we\\u000aird\\u001b\[31m\.md: a link, where an unlinked regular file is expected/u);
 });
 
 // The inventory's own fallback line leaves through the same escape as every other line this check returns. No project

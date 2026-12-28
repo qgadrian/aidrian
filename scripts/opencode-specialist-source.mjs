@@ -4,6 +4,7 @@ import { isScalar, parseDocument, visit } from 'yaml';
 import { configAgents } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { MAPPED_KEYS, RuleRefusal, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { sameKey, withoutParserLogging } from '../plugins/aidrian/lib/yaml.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -48,10 +49,18 @@ export function unlinkedText(file, id) {
   return source.text;
 }
 
-function projectMeta(input) {
+// Exported for the containment test (test/frontmatter-containment.test.mjs), which holds the plugin's own reader
+// against this one over a generated corpus: a test that rebuilt these steps itself would hold a copy, not this reader.
+// `withoutParserLogging` wraps the parse for the reason it wraps the plugin's own (lib/yaml.mjs): an inherited
+// `LOG_TOKENS` or `LOG_STREAM`, either of which counts `0` as on, makes this parser print the frontmatter it is given
+// to stdout, and this reader is handed a project's own agent definitions.
+export function projectMeta(input) {
   // Conversion can warn independently of parsing and quote collection keys from the source.
   try {
-    const doc = parseDocument(input, { logLevel: 'error' });
+    // `uniqueKeys` is passed the comparator the parser uses by default, as the plugin's reader passes it to its own
+    // check (lib/yaml.mjs sameKey): one key written twice then means one thing to both commands by construction,
+    // rather than by the default here happening to agree with a rule written there (R2-9).
+    const doc = withoutParserLogging(() => parseDocument(input, { logLevel: 'error', uniqueKeys: sameKey }));
     if (doc.errors.length || doc.warnings.length) throw new Error();
     visit(doc, {
       Pair(_, pair) {
@@ -75,8 +84,15 @@ export function specialist({ project, directory, files }, id, mcpServers = () =>
   const { meta, body } = parseAgentSource(text.replaceAll('\r\n', '\n'), id, projectMeta);
   const { skills = [] } = meta;
   const ignored = Object.keys(meta).filter(key => !MAPPED_KEYS.includes(key));
-  // The verdict on a source is the plugin's own (acceptDefinition), so this reader and the plugin's built-in one cannot
-  // accept or refuse different definitions: only the reader differs between them, never the answer.
+  // The verdict on a source is the plugin's own (acceptDefinition), so a document **both readers decode** is accepted
+  // or refused by one judgement rather than by two, and the stage that refuses it is the only thing that differs.
+  //
+  // What the two do not share is which documents they decode. `toJS` above stringifies a root key YAML resolves to
+  // something other than text, so `5: note` and `true: note` are an ignored key named `5` or `true` to this exporter
+  // and a refusal at the read to `aidrian agents sync`, which **retires the role an earlier sync generated** from the
+  // same bytes. Closing that means deciding whether the mapping reads a key by this reader's own stringification, which
+  // is the mapping-policy question `docs/adr/0001-carry-the-pinned-yaml-parser.md` leaves to the slice that owns what
+  // the sync does with a read value; it is not something this file can settle by itself.
   const refused = acceptDefinition({ fields: meta, ignored, body, id });
   if (refused) throw new Error(`${id}: ${refused}`);
   const warnings = ignored.map(key => `ignored: ${shownValue(key)}`);

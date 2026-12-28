@@ -9,7 +9,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { computeVerdict, EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
+import { titleSection } from './doc-sections.mjs';
 import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
 // The readers over a delivered body, shared with test/opencode-lesson-triage-body.test.mjs. A second test file
 // importing this one would have registered every case here twice, so they live in a module of their own; the cases
@@ -301,7 +303,7 @@ const INVARIANTS = {
   'the wait and the verdict are the command`s, not this body`s': { why: 'the body itself runs nothing and judges nothing, and says where the wait and the head tie do live', in: 'body',
     phrases: { 'pr-merge-when-green': ['This body waits for nothing', 'runs no loop and no command',
       'It judges nothing itself', 'names the pull request and the head its verdict is about',
-      'skipped on a draft and never ran'] } },
+      '`unproven` rather than `ready`'] } },
   // R9-27: the body asserted this project's configuration without reading any, and had the empty-list meaning backwards.
   // It now says what the verdict means in terms of the consuming project's own configuration. R8-22 holds in both
   // bodies: the sibling told a person the command reads the head they are about to merge, which it does not.
@@ -310,14 +312,14 @@ const INVARIANTS = {
   // lives in one place is the guarantee. CHECKS_CAVEAT below is required of every body that names `aidrian pr checks`,
   // so a third body cannot be written without it rather than needing it added a third time.
   'the caveat travels with the command': { why: 'a command the body disqualifies is not handed to a person as though its limits had gone', in: 'body',
-    phrases: { 'pr-merge-when-green': ['skipped on a draft and never ran**, which it lists',
+    phrases: { 'pr-merge-when-green': ['nothing failed there and nothing was proven either',
       "the project's own `github` configuration, which", 'this body does not read and must not assert',
       'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
       'run bare it resolves through `gh`\'s default',
       'names the pull request and the head its verdict is about',
       'check both against the pull request in hand',
       'never report the command as the way to find out whether a pull request is green',
-      'does not hand it over as though those limits had gone away'],
+      'hands no verdict over as its own'],
       // The clauses both bodies must carry live in CHECKS_CAVEAT, asserted by the case above for every body that names
       // the command; what stays here is each body's own framing of the handover.
       'pr-auto-merge': ['Say what the first does not establish', 'performs its own selection through `gh`\'s default'] } },
@@ -329,7 +331,34 @@ const INVARIANTS = {
 // The caveat `aidrian pr checks` must carry wherever a delivered body names it, in one place rather than per body.
 // The two last clauses changed with #1202: the command names the pull request and the head its verdict is about, so the
 // caveat is no longer "it tells you neither" but "it tells you both, and they are what you check it against".
-const CHECKS_CAVEAT = ['skipped on a draft and never ran', "the project's own `github` configuration",
+// The first clause took two commits to become false, and naming only the first would misattribute it. 2022b3f3e closed
+// the case where no check that must pass had passed at all; a draft with `Tests 1/6=SUCCESS` and `2/6` … `6/6=SKIPPED`
+// still answered `ready` there, because one entry covers a matrix and one green row satisfied it, so the old wording
+// stayed true for a matrix entry. 274234fbe closed that case too, and only then did the clause become false: the
+// command no longer answers `ready` while the checks that must pass were held back on a draft, so a body warning of
+// that warns of a case the command has closed and says nothing of the one it leaves. These phrases are retargeted at
+// the current rule, not relaxed: every body that names the command still carries the caveat, and the list is one clause
+// longer than it was. What a body must now carry is the verdict for that draft, `unproven`, and the limit that remains:
+// off the draft `ready` means the reported rows passed, which with `requiredChecks` naming nothing proves no job ran.
+// Neither commit touched the shared skill or a body, so no digest here moved and the pinned text went on stating a rule
+// the code had left; it surfaced only when an unrelated finding forced an edit to the shared file. A pin on text cannot
+// see behaviour drifting away from it. So the clause that drifted is no longer written here as text: the draft those
+// commits were about is run through `computeVerdict`, and the clause is built from the verdict it answers and the exit
+// `EXIT_BY_VERDICT` gives that verdict. When the function's answer for this draft changes, the required phrase changes
+// with it, and every delivered text naming the command fails until it is corrected. test/plugin.test.mjs derives the
+// merge step's exit rows from the same table, for this same skill.
+
+// The incident's rows: one shard of a matrix `requiredChecks` entry passed on the draft while its siblings were held
+// back there, which is the case 274234fbe closed. A required entry names a part of a check's name, so `Tests` covers
+// all six rows (check-names.mjs), and nothing here needs a repository, a forge or a config file.
+const HELD_BACK_DRAFT = [{ name: 'Tests 1/6', state: 'SUCCESS' },
+  ...[2, 3, 4, 5, 6].map((shard) => ({ name: `Tests ${shard}/6`, state: 'SKIPPED' }))];
+const verdictFor = (rows, draft) => computeVerdict(rows, { requiredChecks: ['Tests'] }, { draft }).verdict;
+// What a text must say about that draft, as the function answers it rather than as a phrase someone wrote once.
+const clauseFor = (verdict) => `\`${verdict}\`, exit ${EXIT_BY_VERDICT[verdict]}`;
+const DRAFT_CLAUSE = clauseFor(verdictFor(HELD_BACK_DRAFT, true));
+
+const CHECKS_CAVEAT = [DRAFT_CLAUSE, 'is not evidence that any test', "the project's own `github` configuration",
   'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
   'must not assert', 'names the pull request and the head its verdict is about',
   'check both against the pull request in hand'];
@@ -349,6 +378,41 @@ test('every delivered body that names the checks command carries its caveat, whi
       'A `ready` verdict is not on its own evidence that a pull request is green'].some((clause) => body.includes(clause)),
     `${id}: the body does not say a ready verdict alone is no evidence that a pull request is green`);
   }
+});
+
+// The guide carries the same handover on the page a person reads before any body, and that is the surface the drift
+// actually survived on: #1336 changed what the function answers for this draft, no digest here moved, and
+// § Attended skills went on saying the command could answer `ready` for it. So the derived clause is required there
+// too, found by the heading rather than by a line number, and on the same trigger as a body's: the section names
+// `aidrian pr checks`, so it is governed.
+const GUIDE = path.join(import.meta.dirname, '../docs/providers/opencode.md');
+// `titleSection` reads a heading of any level outside fenced code (./doc-sections.mjs), which
+// test/opencode-capability-guide.test.mjs reads this same page with. Null for a heading the guide no longer has, so a
+// renamed section fails the case instead of passing it on an empty section.
+const guideSection = (title) => titleSection(read(GUIDE), title)?.join('\n') ?? null;
+
+test('the draft clause every text carrying the command must state is the verdict the function gives', () => {
+  const verdict = verdictFor(HELD_BACK_DRAFT, true);
+  // A verdict the exit table does not name would build a clause holding `undefined` and still read as a phrase, so the
+  // pair is checked before anything is required of a text.
+  assert.ok(verdict in EXIT_BY_VERDICT, `computeVerdict answers ${verdict} here, which EXIT_BY_VERDICT does not name`);
+  assert.equal(CHECKS_CAVEAT[0], DRAFT_CLAUSE, 'the caveat requires the derived clause, not one written in this file');
+  // The guide's own section, which names the command and so carries the caveat for the same reason a body does. It is
+  // asserted before the two controls below, which are illustrations and not requirements over any text: on a real
+  // drift the all-SUCCESS control collides with the function's new answer, so leaving it first made the first message
+  // a reader saw the wrong one, while the failure to diagnose is the stale text named here.
+  const section = guideSection('Attended skills');
+  assert.ok(section, `${path.basename(GUIDE)} has no Attended skills section: the case reads the guide by that heading`);
+  assert.ok(section.includes('`aidrian pr checks`'), 'the section does name the command, so it is governed too');
+  assert.ok(section.includes(DRAFT_CLAUSE),
+    `docs/providers/opencode.md § Attended skills states no verdict for a draft whose proving checks were held back. ` +
+    `computeVerdict answers \`${verdict}\` there, so the section must say ${JSON.stringify(DRAFT_CLAUSE)}`);
+  // Derived and not constant: the same rows off the draft, and a draft every required row passed on, each give another
+  // clause. So a change in what the function answers for the incident's draft changes what every text must say, which
+  // is the whole of the mechanism - a digest over the texts cannot see the function move.
+  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT, false)), DRAFT_CLAUSE, 'off the draft the same rows answer otherwise');
+  assert.notEqual(clauseFor(verdictFor(HELD_BACK_DRAFT.map((row) => ({ ...row, state: 'SUCCESS' })), true)), DRAFT_CLAUSE,
+    'and a draft whose required rows all ran answers otherwise again');
 });
 
 // R9-26 landed in the body and the notice kept the claim it contradicted, because the invariant governing it is

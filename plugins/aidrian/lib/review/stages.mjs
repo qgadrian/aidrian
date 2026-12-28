@@ -6,6 +6,7 @@ import { markerFor } from '../review-gate.mjs';
 import { ANSWERED, keepsRecordedCap } from '../pr-await-review.mjs';
 import { sameCommit } from './state.mjs';
 import { computeVerdict } from '../pr-checks.mjs';
+import { namesCheck } from '../check-names.mjs';
 import { isClean, resolve } from './diff.mjs';
 import { blocks, execReading, recordFindings, repeatStands, rereadAt } from './findings.mjs';
 import { withEndedWaivers } from './settled.mjs';
@@ -329,7 +330,10 @@ export async function runStages(s) {
   if (unaccepted.length) return lastRound ? capReached({ stage: 'evidence', tests_removed: unaccepted }) : finish('fix_required', { stage: 'evidence', tests_removed: unaccepted });
   const wanted = [...new Set(plan.flows.flatMap((flow) => review.flows[flow.id]?.checks ?? []))];
   if (wanted.length) {
-    const rows = checkRows(forge.checkRuns(repo, head)).filter((row) => wanted.some((part) => row.name.includes(part)));
+    // A flow's `checks` entries are read by check-names.mjs here too, the same as the verdict reads them below: a part
+    // of a name filters the matrix's rows in, and a `=` entry filters in the one row it names. Raw `includes` filtered
+    // every row out for a `=` entry and the verdict then read it as never reported, so the evidence step pended for good.
+    const rows = checkRows(forge.checkRuns(repo, head)).filter((row) => wanted.some((part) => namesCheck(row.name, part)));
     const verdict = computeVerdict(rows, { requiredChecks: wanted });
     if (verdict.verdict === 'pending') return finish('checks_pending', { checks: verdict.pending });
     if (verdict.verdict === 'failing') {

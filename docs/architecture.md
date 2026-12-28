@@ -27,6 +27,8 @@ plugins/aidrian/
 │   │                               and each host's model prices as data, which model-prices.mjs reads
 │   ├── review/                     aidrian pr review: run.mjs, the entry and the step's outcome; step.mjs plans, stages.mjs runs the stages, record.mjs the attest and signoff writes
 │   ├── trackers/                   one adapter per tracker and their registry; what expands the short tracker key
+│   ├── vendor/yaml/                the `yaml` package, carried byte for byte: two hosts install the plugin with no node_modules,
+│   │                               so a dependency cannot serve all three (scripts/vendor-yaml.mjs writes and checks it; adr/0001)
 │   └── rules/                      the rules the Bash and write hooks run; rules/github/ holds those that read only gh,
 │                                   and rules/main-checkout/ the parts of main-checkout.mjs, the rule's entry
 ├── codex/
@@ -104,3 +106,9 @@ test/                               node --test suites
   the hooks after a tool call, and a root session's Stop and end hooks. `GUARDS` in `opencode/routes.mjs` admits
   root Stop alone, so no tool guard runs by default; the plugin option `sessionGuards: true` admits its `SESSION_GUARDS`,
   the `PreToolUse` scripts and child Stop ([limits](providers/opencode.md#limits)).
+
+- **The carried parser**: `lib/vendor/yaml` is the `yaml` package, carried byte for byte because two of the three
+  hosts install the plugin as a Git clone with no `node_modules`. `lib/yaml.mjs` is the only module that names that path,
+  and `scripts/vendor-yaml.mjs --check`, in `npm run check:static`, holds every byte to the version `package.json` pins.
+  Why it is carried rather than depended on or hand-rolled, what the copy holds, and how the pin is raised:
+  [adr/0001-carry-the-pinned-yaml-parser.md](adr/0001-carry-the-pinned-yaml-parser.md).

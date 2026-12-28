@@ -7,6 +7,8 @@ So run this skill from a checkout of the pull request's repository: `aidrian pr 
 not a remote of the current checkout.
 A host-qualified `-R`, such as `github.com/acme/notes`, must match the remote's host; an SSH alias remote or a local remote matches by path, and a bare `owner/repo` matches any host.
 Each entry is part of a check name and matches any check whose name contains it, so pick parts that match only the checks meant.
+An entry written with a leading `=`, such as `=🎭 E2E`, is the whole name instead: that is how an always-run aggregate
+gate is required apart from the shards whose names it is a part of (docs/config.md § Naming a check).
 
 - `requiredChecks`: put the end-to-end check family here (`["e2e"]`, say).
   Every matching check must exist and be `SUCCESS`: a skipped, neutral, or cancelled one fails, and a missing one keeps the

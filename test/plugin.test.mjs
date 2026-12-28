@@ -13,6 +13,7 @@ import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/ha
 import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
@@ -495,6 +496,94 @@ test('pr-merge-when-green step 1 reports the command exit code, and stops on a h
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the rule for a draft and the rule off the draft are each stated once, so no doc parks what another marks ready', () => {
+  const flat = (text) => text.replace(/\s+/gu, ' ');
+  const config = readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8');
+  assert.ok(config.includes('### An unproven draft'), 'the draft verdict has a heading of its own for another rule to point at');
+  // § Limits opens "Two residual cases sit in the verdict", so it describes the verdict, not auto-merge's coverage, and
+  // its clause about the caller's ready step is about `github.markReady`, which runs only on a draft. Unqualified, its
+  // "a named entry with no row pends" contradicted the draft rule, where such an entry is held back and the verdict is
+  // `unproven`: a session reading § Limits parked a draft the other rule says to mark ready, the over-refusal the
+  // draft rules exist to remove.
+  const limits = flat(config.slice(config.indexOf('- Two residual cases sit in the verdict')).split('\n- ')[0]);
+  assert.match(limits, /Off the draft, a check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it/u, limits);
+  assert.match(limits, /On a draft the same named entry with no row is held back with the draft's skips instead and the verdict is `unproven`/u, limits);
+  assert.match(limits, /\[An unproven draft\]\(#an-unproven-draft\)/u, 'it points at the rule for the other state');
+  // The exit table a review loop reads states proof per state too: with `requiredChecks` empty, a non-draft reaches
+  // exit 0 on a label sweep, which the same section calls a repository that declares nothing that proves a head.
+  const rules = readFileSync(path.join(PLUGIN, 'skills/orchestration/references/review-rules.md'), 'utf8');
+  assert.doesNotMatch(rules, /only exit 0 says that head was proven/u, 'the unqualified claim contradicted the empty-requiredChecks case');
+  assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 says every check that must pass ran and passed/u);
+  assert.match(flat(rules), /Off the draft it says every row the forge reported passed, which is not the same claim/u);
+  assert.match(flat(rules), /names no `github\.requiredChecks` can reach exit 0 on a label sweep alone/u);
+  // The `github.markReady` row is the key those skills read, so it states the same two exits they act on. It said the
+  // ready step runs when the checks "say ready", which on a draft whose proving checks a workflow holds back is a
+  // verdict that never comes: a reader following config.md alone reinstated the parked draft, in the file that defines
+  // the key. The row is read by name, so a rename fails here with a message instead of throwing further down, and the
+  // claims are what it must say: the absence of any one phrasing is not asserted, since a row that named the verdict
+  // correctly ("exits 0, where the verdict says ready") would fail that and state the right rule.
+  const line = config.split('\n').find((each) => each.startsWith('| `github.markReady` |'));
+  assert.ok(line, 'docs/config.md has a `github.markReady` row for the skills that mark a draft ready to agree with');
+  const row = flat(line);
+  assert.match(row, /`aidrian pr checks` exits 0, or 4 on a draft whose proving checks a workflow holds back/u, row);
+  assert.match(row, /\[An unproven draft\]\(#an-unproven-draft\)/u, 'it points at the rule that defines exit 4');
+  assert.match(row, /after a 4 they judge the checks again/u, 'and at what the ready step owes after it marks one ready');
+  // And `pr-merge-when-green`, which reads the same key on a predicate of its own: its step 0 marks a signed-off draft
+  // ready before it waits for any verdict, so a row that named only the exits would leave that reader out.
+  assert.match(row, /`pr-merge-when-green` skill reads this key too, on a predicate of its own/u, row);
+  // Each skill is held to the pair in the sentence that reads the key, not anywhere in its file: a file-wide match was
+  // satisfied by an `exits 0 or 4` under any other step, and a window measured in characters alone ran past the end of
+  // a file whose ready step is its last, so a decoy after it passed while the step itself said "says ready".
+  for (const file of ['skills/orchestration/SKILL.md', 'skills/pr-review-loop/SKILL.md', 'skills/autopilot/references/phases.md']) {
+    const text = readFileSync(path.join(PLUGIN, file), 'utf8');
+    const at = text.indexOf('github.markReady');
+    assert.ok(at > -1, `${file} reads github.markReady`);
+    // The sentence the key sits in: to the next blank line or heading at the latest, and never more than 400 characters.
+    const after = text.slice(at, at + 400).split(/\n\n|\n#{1,6} /u)[0];
+    assert.match(flat(after), /exits 0 or 4|exits 0, or 4/u, `${file} acts on the pair the markReady row names, where it reads the key: ${flat(after)}`);
+  }
+  // The two sentences this pull request added, each where its own skill says it. They are what #1336 merged without,
+  // and the pair above cannot stand in for them: every one of these files already carried "exits 0 or 4" at that merge.
+  const loop = flat(readFileSync(path.join(PLUGIN, 'skills/pr-review-loop/SKILL.md'), 'utf8'));
+  assert.match(loop, /mark it ready with `gh pr ready <n>`, and after a 4 judge its checks again there/u,
+    'pr-review-loop says what it owes after marking an unproven draft ready, as autopilot does');
+  const briefs = flat(readFileSync(path.join(PLUGIN, 'skills/orchestration/references/briefs.md'), 'utf8'));
+  assert.match(briefs, /A draft reads pending only while a row of its head is unfinished; once every row it got is terminal the verdict is `unproven`, exit 4/u,
+    'the conflict diagnosis says which state it answers on a draft');
+  assert.match(briefs, /make it on exit 4 as well, before the draft is marked ready/u, 'and that the mergeable read is still owed there');
+});
+
+test('every doc that tells a project how to name its checks names the whole-name form, where a gate gets mis-named', () => {
+  for (const file of ['skills/pr-merge-when-green/references/project-setup.md', 'skills/harness-setup/references/recipes.md']) {
+    const text = readFileSync(path.join(PLUGIN, file), 'utf8').replace(/\s+/gu, ' ');
+    assert.match(text, /leading `=`/u, `${file} names the whole-name form`);
+    assert.match(text, /Naming a check/u, `${file} points at the rule that defines it`);
+  }
+  // The setup recipe is where a new project's lists are written, so it says which check takes that form.
+  const recipes = readFileSync(path.join(PLUGIN, 'skills/harness-setup/references/recipes.md'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(recipes, /always-run aggregate gate with a leading `=`/u, recipes.slice(recipes.indexOf('github.requiredChecks'), 600));
+  // A flow's own `checks` are read the same way, which is why review.md may not promise a part-only reading.
+  assert.match(readFileSync(path.join(ROOT, 'docs/review.md'), 'utf8').replace(/\s+/gu, ' '),
+    /Each entry names a check the way the `github` lists do, a part of a name or a whole one with a leading `=`/u);
+});
+
+test('pr-merge-when-green step 1 has a row for every exit the verdict gives, and merges on none but 0', () => {
+  const step = step1Of(mergeSkill());
+  const rows = Object.fromEntries(step.split('\n').filter((line) => /^\| \d \|/u.test(line)).map((line) => [line[2], line]));
+  // This table is the merge step's whole instruction for reading the verdict, so an exit with no row is a case the
+  // model decides for itself, and a missing stop row reads there as the gate failing open rather than shut. Exit 4
+  // arrived with the draft rules, which the loop, autopilot and orchestration steps took and this one, on the merge
+  // path, did not: step 0 marks a signed-off draft ready before step 1, so a 4 here is that `gh pr ready` not landing.
+  const expected = [...new Set([...Object.values(EXIT_BY_VERDICT), 3])].map(String).sort();
+  assert.deepEqual(Object.keys(rows).sort(), expected, 'a row for each exit aidrian pr checks gives, and its error exit');
+  for (const [verdict, exit] of Object.entries(EXIT_BY_VERDICT)) {
+    assert.match(rows[String(exit)], new RegExp('`' + verdict + '`', 'u'), `exit ${exit} names its verdict`);
+  }
+  assert.match(rows['4'], /`gh pr ready` has not landed: re-read its `gh pr view` and stop\. Never merge on 4/u, rows['4']);
+  // Only the ready row sends the run on to the merge; every other row ends it where it stands.
+  for (const exit of expected.filter((each) => each !== '0')) assert.doesNotMatch(rows[exit], /step 2/u, `exit ${exit} does not reach the merge`);
 });
 
 test('pr-merge-when-green step 1 tells a moved head from a head it could not read', () => {

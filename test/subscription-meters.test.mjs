@@ -381,6 +381,9 @@ test('refreshClaude reads the command`s own answer for whether a reply was spent
   // A command that never started spent nothing, and an operator who repairs what stopped it asks again at once.
   const broken = () => { const l = {}; queueMicrotask(() => l.error?.(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))); return { stdout: null, kill() {}, once: (n, f) => { l[n] = f; } }; };
   await assert.rejects(refreshClaude('/bin/aidrian', broken), error => error.spent === false && error.code === 'ENOENT');
+  const refused = () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); };
+  await assert.rejects(refreshClaude('/bin/aidrian', refused), error => error.spent === false && error.code === 'EACCES',
+    'a start refused outright spends nothing either');
   await assert.rejects(refreshClaude('relative/aidrian', child(0, '')), /No aidrian command/u);
 });
 

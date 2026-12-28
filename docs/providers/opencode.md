@@ -1751,7 +1751,10 @@ provider had no matching replies. Account limits are separate. For example, Deep
 reported cost without reading an API key or querying a prepaid balance. Every count behind those
 figures, including the five token counters, stays in the totals for the profile outcomes that read them.
 In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cockpit plugin's
-`options` alongside `binary`. This example pins three providers and hides empty usage labels:
+`options` alongside `binary`. This example pins three providers, hides empty usage labels, and turns on
+`claudeLimits`, the one setting here that spends: with it the cockpit asks Claude for a reading when the row
+has aged out, at most one short reply per poll. Leave that line out to keep every reading mirrored from
+another client.
 
 ```json
 {
@@ -1764,16 +1767,13 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
 }
 ```
 
-`claudeLimits` above is the one setting here that spends: it has the cockpit ask Claude for a reading when
-the row has aged out, at most one short reply per poll. Leave it out to keep every reading mirrored from
-another client.
-
 Omit `alwaysShowProviders` for session providers only, or set it to `true` to pin all enabled
 subscription sources. `showNoSessionUsage` defaults to `true`. When false, a pinned provider with
 no session usage shows its account status if the source is enabled. Set `enabled` to
 `false` to hide the section and stop requests. A saved **Provider usage** choice overrides this
 default in either direction for totals, pins and all limit reads. Go checks for available limits
-even before the first model reply; Codex and Claude need a used or pinned provider.
+even before the first model reply; Codex and Claude need a used or pinned provider, except that
+`claudeLimits` pins the Anthropic row itself, so that row needs no entry of its own in the list.
 
 Each mounted sidebar reads limits only when the selected session's directory matches the launch
 directory. **Refresh cockpit** starts one new read per eligible source, as does a change to the

@@ -283,7 +283,13 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 export function refreshClaude(binary, run = spawn) {
   return new Promise((resolve, reject) => {
     if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
-    const child = run(binary, ['limits', 'refresh'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 150000 });
+    let child;
+    try {
+      child = run(binary, ['limits', 'refresh'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 150000 });
+    } catch (error) {
+      // Thrown where the start is refused outright, which spends nothing either.
+      return reject(Object.assign(error, { spent: false }));
+    }
     let answer = '';
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', chunk => {

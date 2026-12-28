@@ -65,9 +65,9 @@ test('decide spends a turn only on a reading that is missing or past the age ask
   assert.deepEqual(decide({ reading: { at: 0 }, now: maxAgeMs, maxAgeMs }), { action: 'refresh', ageMs: maxAgeMs });
 });
 
-// The turn can run and still write nothing, which is exactly the state on a host whose sessions carry no mod: the
-// command must not report that as a refresh, since the reading on display is as old as it was.
-test('outcome calls a reading the turn did not replace unwritten, not refreshed', () => {
+// What the shared file shows, and no more: a reading no newer than the one before means no newer usable reading was
+// found, whether nothing was published, something replaced it with an older measurement, or it expired meanwhile.
+test('outcome calls a reading no newer than the one before unwritten, not refreshed', () => {
   assert.equal(outcome({ before: { at: 1 }, after: { at: 2 } }), 'refreshed');
   assert.equal(outcome({ before: null, after: { at: 2 } }), 'refreshed');
   assert.equal(outcome({ before: { at: 1 }, after: { at: 1 } }), 'unwritten');
@@ -246,7 +246,7 @@ test('a record that is not a reading is unreadable, whatever parses', async (t) 
   const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
   await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
 
-  for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
+  for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: 1, limits: [{}] }), JSON.stringify({ at: 1, limits: [[]] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 'high', resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'monthly', percent: 1, resetsAt: 2 }] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
     await writeFile(path, record);
     const answer = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
     assert.equal(answer.status, 'unreadable', record);

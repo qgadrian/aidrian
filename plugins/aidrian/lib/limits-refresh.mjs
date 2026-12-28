@@ -27,6 +27,12 @@ const DEFAULT_MODEL = 'haiku';
 const PROMPT = 'Reply with: ok';
 const TIMEOUT_MS = 120000;
 const UNITS = { '': 1000, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+const WINDOW_KINDS = new Set(['five_hour', 'seven_day']);
+
+// A window of the exchange's own shape, which is a separate question from whether it has reset: a record holding
+// something else is a record this cannot read, where one whose windows have all reset is simply no reading any more.
+const isWindow = (item) => item !== null && typeof item === 'object' && !Array.isArray(item)
+  && WINDOW_KINDS.has(item.kind) && Number.isFinite(item.percent) && Number.isSafeInteger(item.resetsAt);
 
 export function parseAge(text, flag = '--max-age') {
   const match = /^(\d+)([smhd]?)$/u.exec(String(text).trim());
@@ -53,9 +59,8 @@ export function decide({ reading, now, maxAgeMs }) {
 }
 
 // What the exchange holds afterwards, which is all this can establish: the file is shared, so a session of this account
-// can write it while the run is in flight. `refreshed` therefore says a newer reading is there, not who took it. A
-// reading no newer than the one before means nothing landed: the run published nothing, or something replaced it with an
-// older measurement, and either way what is on display is no fresher than it was.
+// can write it, or remove it, while a run is in flight. `refreshed` says a newer reading is there, not who took it, and
+// anything else says only that no newer usable reading was found. Why is not a question the file answers.
 export function outcome({ before, after }) {
   if (after === null || after === undefined) return 'unwritten';
   if (before !== null && before !== undefined && !(after.at > before.at)) return 'unwritten';
@@ -125,30 +130,32 @@ export async function safePath(pathValue = process.env.PATH ?? '', directory = p
 // there and cannot be used. The last is not the same as nothing there, and a schedule that cannot tell them apart keeps
 // buying runs that can never land. The windows are judged by the exchange's own validation, so a window that has reset
 // since the reading was taken is gone and an expired reading reads as none, while a record that is not a reading at all,
-// or holds something that is not a window, is unreadable.
-async function readingOf(now, home = homedir()) {
+// or holds something that is not a window, is unreadable. The clock comes back with it, read after the file rather than
+// before: a reading published while this read was in flight is not one from the future.
+async function readingOf(home = homedir()) {
   let text;
+  let now = Date.now();
   try {
     text = await readFile(file('anthropic', home), 'utf8');
+    now = Date.now();
   } catch (error) {
-    if (error.code === 'ENOENT') return { reading: null, readable: true };
-    return { reading: null, readable: false, reason: `the reading cannot be read: ${error.code}` };
+    now = Date.now();
+    if (error.code === 'ENOENT') return { reading: null, readable: true, now };
+    return { reading: null, readable: false, reason: `the reading cannot be read: ${error.code}`, now };
   }
   let record;
   try {
     record = JSON.parse(text);
   } catch {
-    return { reading: null, readable: false, reason: 'the reading cannot be read: invalid JSON' };
+    return { reading: null, readable: false, reason: 'the reading cannot be read: invalid JSON', now };
   }
   if (record === null || typeof record !== 'object' || !Number.isSafeInteger(record.at) || !Array.isArray(record.limits)) {
-    return { reading: null, readable: false, reason: 'the reading cannot be read: not a reading' };
+    return { reading: null, readable: false, reason: 'the reading cannot be read: not a reading', now };
   }
-  if (record.limits.some((item) => item === null || typeof item !== 'object')) {
-    return { reading: null, readable: false, reason: 'the reading cannot be read: not a window' };
-  }
-  if (record.at > now) return { reading: null, readable: false, reason: 'the reading cannot be read: taken in the future' };
+  if (!record.limits.every(isWindow)) return { reading: null, readable: false, reason: 'the reading cannot be read: not a window', now };
+  if (record.at > now) return { reading: null, readable: false, reason: 'the reading cannot be read: taken in the future', now };
   const live = windows(record.limits, now);
-  return { reading: live.length ? { at: record.at, windows: live } : null, readable: true };
+  return { reading: live.length ? { at: record.at, windows: live } : null, readable: true, now };
 }
 
 // A reading is shown with the windows that still stand at the moment of showing: one that reset while a run was in
@@ -209,8 +216,7 @@ async function run(args, { exec = promisify(execFile) } = {}) {
     return 1;
   }
 
-  const now = Date.now();
-  const { reading: before, readable, reason } = await readingOf(now);
+  const { reading: before, readable, reason, now } = await readingOf();
   if (!readable) return print({ status: 'unreadable', spent: false, reason, ...shown(null, now) });
   if (action === 'show') return print({ status: before ? 'read' : 'none', spent: false, ...shown(before, now) });
   if (decide({ reading: before, now, maxAgeMs }).action === 'skip') return print({ status: 'fresh', spent: false, ...shown(before, now) });
@@ -236,13 +242,13 @@ async function run(args, { exec = promisify(execFile) } = {}) {
       maxBuffer: 1048576,
     });
   } catch (error) {
-    return print({ status: 'failed', spent: true, reason: error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed', ...shown(before, now) });
+    // The clock of this moment, not of before the run: a window that reset while it ran is no percentage to report.
+    return print({ status: 'failed', spent: true, reason: error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed', ...shown(before, Date.now()) });
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
 
-  const done = Date.now();
-  const { reading: after, readable: stillReadable, reason: unreadable } = await readingOf(done);
+  const { reading: after, readable: stillReadable, reason: unreadable, now: done } = await readingOf();
   if (!stillReadable) return print({ status: 'unreadable', spent: true, reason: unreadable, ...shown(null, done) });
   const status = outcome({ before, after });
   return print({

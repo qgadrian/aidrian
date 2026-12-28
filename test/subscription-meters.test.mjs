@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeEnabled, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -257,6 +257,54 @@ test('a provider with neither spending, a window nor an age leaves the sidebar',
     groups: [{ id: 'opencode-go', name: 'OpenCode Go', limits: [live] }] }),
   [{ name: 'OpenCode Go', usage: '', limits: [live], unavailable: false, stale: false, age: undefined }]);
   assert.deepEqual(providerGroups({ ...quiet, usage: [], showEmpty: true, options: { goLimits: false } }), []);
+});
+
+// No session of this host can write the Claude reading — the provider starts Claude Code with its hooks off — so without
+// a reading of its own the row only ages. With `claudeLimits` the poll takes one when the reading has gone stale, and
+// leaves it running: the row shows what is on disk now, and the next poll shows what arrived.
+test('claudeLimits takes a reading when the mirrored one has aged out, and never while it is fresh', async () => {
+  const at = Date.now();
+  const live = [{ kind: 'seven_day', percent: 40, resetsAt: at + 86400000, at }];
+  const taken = [];
+  const sources = {
+    findCodex: async () => undefined,
+    readCodex: async () => [],
+    publish: async () => {},
+    last: async () => reading,
+    refresh: async binary => { taken.push(binary); },
+  };
+  let reading = live;
+  const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
+  const run = () => subscriptions(options, async () => undefined, new AbortController().signal, ['anthropic'], sources);
+
+  assert.equal((await run())[0].name, 'Anthropic · Claude', 'the row is there without shareLimits');
+  assert.deepEqual(taken, [], 'a fresh reading buys nothing');
+
+  reading = [{ ...live[0], at: at - 600000 }];
+  await run();
+  assert.deepEqual(taken, ['/bin/aidrian'], 'a reading at the stale line is taken again');
+
+  reading = [];
+  await run();
+  assert.deepEqual(taken.length, 2, 'and so is no reading at all');
+
+  taken.length = 0;
+  await subscriptions({ ...options, claudeLimits: false }, async () => undefined, new AbortController().signal, ['anthropic'], sources);
+  assert.deepEqual(taken, [], 'off unless asked for');
+  await subscriptions({ claudeLimits: true }, async () => undefined, new AbortController().signal, ['anthropic'], sources);
+  assert.deepEqual(taken, [], 'and never without the command to take it with');
+});
+
+// The line the row itself is dated by: a reading is due again where the row starts calling it stale.
+test('refreshDue follows the staleness line the row is dated by', () => {
+  const at = 10_000_000;
+  assert.equal(refreshDue([{ at }], at), false);
+  assert.equal(refreshDue([{ at }], at + 599_999), false);
+  assert.equal(refreshDue([{ at }], at + 600_000), true);
+  assert.equal(refreshDue([{ at: at - 900_000 }, { at }], at + 1000), false, 'the newest window dates the reading');
+  assert.equal(refreshDue([], at), true);
+  assert.equal(refreshDue(undefined, at), true);
+  assert.equal(refreshDue([{ at: 'soon' }], at), true, 'a reading with no time is no reading');
 });
 
 test('local exchange returns only recent windows and strips unrelated data in both directions', async t => {

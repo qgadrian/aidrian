@@ -1793,6 +1793,17 @@ Subscription meters are independent of the Context meter:
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.
+- `claudeLimits`: `true` has this cockpit take a Claude reading of its own when the one on display has aged
+  out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
+  OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
+  without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it
+  current. It is off by default, because taking a reading costs one short reply: the poll takes one only
+  when there is no reading or the one there has reached the same ten-minute line the row is dated by, the
+  command itself refuses to spend on a reading that is already fresh, and the taking is left running so the
+  row shows what is on disk now and the next poll shows what arrived. The row appears for this on its own,
+  without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
+  while its sidebar is mounted in the launch directory, so readings are taken while someone is looking at
+  them and not otherwise.
 - `shareLimits`: `true` reads the Claude measurement the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
   only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
@@ -1849,8 +1860,8 @@ session of that mod, its desktop app, or a `-p` run.
 Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources ""` writes no reading
 and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
 
-To keep the row current while the work happens in OpenCode, take the reading from outside such a
-session:
+To keep the row current while the work happens in OpenCode, let the cockpit take the reading itself with
+`claudeLimits: true` above, or take one by hand from outside such a session:
 
 ```sh
 aidrian limits show                      # the reading on disk, and its age

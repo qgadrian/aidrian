@@ -14,6 +14,21 @@ export function codexEnabled(options) {
   return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
 }
 
+// Whether this cockpit takes a Claude reading of its own, rather than only mirroring one another client left. Off unless
+// asked for: taking one costs a reply, which is a thing to opt into once rather than to discover.
+export function claudeEnabled(options) {
+  return options.claudeLimits === true && typeof options.binary === 'string';
+}
+
+// Whether to take one now. The reading on display is mirrored from the exchange, and no session of this host can write
+// it — the provider starts Claude Code with its hooks off — so without this the row only ever ages. One is taken when
+// there is no reading or the one there has gone stale, which is the line the row itself is dated by, and the command
+// asked refuses to spend when the reading is fresher than it was told, so a poll that races one wastes nothing.
+export function refreshDue(limits, now) {
+  const taken = (limits ?? []).map(item => item.at).filter(Number.isFinite);
+  return taken.length === 0 || now - Math.max(...taken) >= 600000;
+}
+
 export function sessionUsage(sessions, id, options, family) {
   if (options.enabled === false) return [];
   const root = sessions.root(id);
@@ -72,7 +87,7 @@ function providerRows(totals, options) {
   if (options.codexLimits === true) pins.add('openai');
   if (always === true) {
     if (codexEnabled(options)) pins.add('openai');
-    if (options.shareLimits === true) pins.add('anthropic');
+    if (options.shareLimits === true || claudeEnabled(options)) pins.add('anthropic');
     if (options.goLimits !== false) pins.add('opencode-go');
   }
   for (const id of pins) {
@@ -150,7 +165,7 @@ export function providerGroups({ usage, groups, providers, options, showEmpty, l
     const provider = providers?.find(item => item.id === row.id);
     const name = group ? group.name : provider?.name;
     const configured = row.id === 'openai' && codexEnabled(options)
-      || row.id === 'anthropic' && options.shareLimits
+      || row.id === 'anthropic' && (options.shareLimits || claudeEnabled(options))
       || row.id === 'opencode-go' && options.goLimits !== false;
     return {
       name: name ?? row.id,
@@ -253,7 +268,18 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
   }
 }
 
-const localSources = { findCodex, readCodex, last, publish };
+// One reading taken, through the installed command, which finds a checked `claude` and refuses to spend on a reading
+// that is already fresh. Nothing of its output is read: the reading lands in the exchange, where the next poll finds it.
+function refreshClaude(binary) {
+  return new Promise((resolve, reject) => {
+    if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
+    const child = spawn(binary, ['limits', 'refresh'], { stdio: 'ignore', timeout: 150000 });
+    child.once('error', reject);
+    child.once('close', () => resolve());
+  });
+}
+
+const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude };
 
 // The sources a refresh would read for these ids and settings. A reading from a source that is no
 // longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
@@ -262,7 +288,7 @@ export function eligibleSources(options, ids) {
   const eligible = new Set();
   if (options.enabled === false) return eligible;
   if (ids.includes('openai') && codexEnabled(options)) eligible.add('openai');
-  if (ids.includes('anthropic') && options.shareLimits === true) eligible.add('anthropic');
+  if (ids.includes('anthropic') && (options.shareLimits === true || claudeEnabled(options))) eligible.add('anthropic');
   if (options.goLimits !== false) eligible.add('opencode-go');
   return eligible;
 }
@@ -280,10 +306,13 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing.
+  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing. With `claudeLimits`
+  // this also takes one when that reading has aged out, since no session of this host can write it; the taking is left
+  // running rather than awaited, so the row shows what is there now and the next poll shows what arrives.
   if (eligible.has('anthropic')) jobs.push(async () => {
     const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
+    if (claudeEnabled(options) && refreshDue(limits, Date.now())) void sources.refresh(options.binary).catch(() => {});
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
   if (eligible.has('opencode-go')) jobs.push(async () => {
@@ -319,7 +348,8 @@ export function limitRefresh(show, go, sources) {
     // they all go. The explicit refresh and the provider list restart a refresh without that: a
     // manual refresh whose read then fails must not empty the sidebar, and a reordered list answers
     // for the same accounts. Only a provider that left the list loses its own reading, below.
-    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true];
+    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true,
+      claudeEnabled(options), options.binary];
     const inputs = [identity, revision, [...ids]];
     if (isDeepStrictEqual(previous, inputs)) return;
     const invalidated = !isDeepStrictEqual(previous?.[0], identity);

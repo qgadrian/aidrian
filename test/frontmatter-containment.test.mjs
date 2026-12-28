@@ -126,7 +126,7 @@ function* one(lines, seen) {
 
 // What each reader makes of one block: its fields and the names it ignored, or null where it refuses.
 function builtInReads(block) {
-  const { fields, ignored, problem } = definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS, spans: true });
+  const { fields, ignored, problem } = definitionFields(`---\n${block}---\n\nBody.\n`, { needed: MAPPED_KEYS });
   return problem ? null : { fields, ignored: [...ignored].sort() };
 }
 
@@ -242,6 +242,22 @@ test('the plugin reads documents the exporter`s YAML reader refuses, and they di
     if (builtInReads(block) !== null && yamlReads(block) === null) onlyHere.push(shown);
   }
   assert.ok(onlyHere.length > 20, `only ${onlyHere.length} documents were read here and refused there`);
-  const mapped = onlyHere.filter((shown) => MAPPED_KEYS.some((key) => shown.startsWith(`${key}:`)));
+  // Any line of the document, not only its first: a mapped key further down is the same drift.
+  const mapped = onlyHere.filter((shown) => shown.split('\n').some((line) => MAPPED_KEYS.some((key) => line.trimStart().startsWith(`${key}:`))));
   assert.deepEqual(mapped, [], 'a key the mapping reads is accepted here and refused there: that is the drift this suite holds');
+
+  // **The corpus builds no tags and no dangling aliases, so the one shape that produced this drift is put here by
+  // name.** A tag the parser cannot resolve makes it warn and fall back to a plainer value: on an ignored key that is
+  // the accepted difference above, and on a mapped key it was a grant this command wrote out of a document the
+  // exporter refuses -- `tools: !typo [Read]` became an OpenCode `read` rule. Both readers must refuse it on a mapped
+  // key, and only the exporter on an ignored one.
+  for (const key of MAPPED_KEYS) {
+    for (const value of ['!typo [Read]', '*nowhere']) {
+      const block = `name: local-reviewer\ndescription: Reviews.\n${key}: ${value}\n`;
+      assert.ok(builtInReads(block) === null, `${key}: ${value} is read here and refused there`);
+      assert.ok(yamlReads(block) === null, `${key}: ${value} is read there, so this row no longer measures the drift`);
+    }
+  }
+  const ignoredTag = 'name: local-reviewer\ndescription: Reviews.\nnotes: !typo [Read]\n';
+  assert.ok(builtInReads(ignoredTag) !== null && yamlReads(ignoredTag) === null, 'the accepted difference is an ignored value alone');
 });

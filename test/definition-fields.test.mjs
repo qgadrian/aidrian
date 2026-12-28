@@ -154,6 +154,28 @@ test('definitionFields refuses what the mapping cannot carry, naming the key and
   }
 });
 
+// **A warning is not nothing when it lands on a value the mapping reads.** The parser warns where it resolved
+// something it could not vouch for and fell back to a plainer reading: `tools: !typo [Read]` warns about an unresolved
+// tag and yields `['Read']`, which this command would have turned into an OpenCode `read` rule while the exporter
+// refused the whole source -- a grant produced from a document no other reader accepts, which is the class that once
+// granted a shell a source never carried. A warning inside an **ignored** value stays ignored, since nothing of that
+// value reaches a role.
+test('definitionFields refuses a warning on a value the mapping reads, and keeps ignoring one that is not', () => {
+  for (const key of ['tools', 'disallowedTools', 'skills', 'description', 'name']) {
+    const body = key === 'name' ? `name: !typo reviewer\ntools: Read` : `name: reviewer\n${key}: !typo [Read]`;
+    const result = read(body);
+    assert.equal(result.problem?.replace(/line \d+/u, 'line N'), `\`${key}\` (line N): unresolved tag: !typo`, body);
+    assert.equal(result.fields[key], undefined, `${body}: the warned value must not reach a caller as a field`);
+  }
+  // The same warning under a key the mapping does not read costs the source nothing.
+  const ignored = read('name: reviewer\nnotes: !typo [x]\ntools: Read');
+  assert.equal(ignored.problem, null);
+  assert.deepEqual(ignored.ignored, ['notes']);
+  assert.equal(ignored.fields.tools, 'Read');
+  // And a tag the parser does resolve is no warning at all.
+  assert.deepEqual(read('name: reviewer\ntools: !!seq [Read]').fields.tools, ['Read']);
+});
+
 // A document the parser refuses is refused here, in the parser's own words and at the line it names, because this is
 // the parser every host reads these folders with: a document it will not read is one no host loads a role from.
 test('definitionFields hands a parse failure on in the parser`s own words, at its line', () => {

@@ -225,7 +225,11 @@ nothing here, so an ID both define stops that ID alone and names the file; where
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
 A hand-written definition in those folders whose frontmatter `name` claims another role stops the run and names the
 file, in every spelling of that key and of its value: the plugin carries the `yaml` parser and reads the name the host
-reads. A document no parser reads claims no role on either side, so it stops nothing.
+reads. `id` claims nothing — `theirs.md` holding `id: reviewer` loads here as `theirs`. A definition this reader cannot
+parse is the open case: OpenCode reads these folders with `gray-matter` and retries a failed parse with recoverable
+values rewritten as block scalars, so it may still load that file under a `name` this reader never saw (measured on the
+installed 2.6.7 with `opencode debug agents`). While such a file stands, no definition is written for a role that is
+not installed here yet, and the run names it; every role already installed is still synced, so a revocation lands.
 
 **Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
 are only installed while the file is: what could not be read decides it, and the full table with every refusal in each
@@ -314,7 +318,8 @@ plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports
 things to a registration and to this review. Both now read with the same parser, so they no longer differ in what they can read: what is
 left between them is that the registration never **resolves** the value of a key the mapping does not read, while this
 exporter resolves every value, so a tag, an alias or a duplicate flow key in an ignored value refuses a source here
-that the sync registers. Their equivalence test runs a table of fixtures through both, the refused forms as well as the
+that the sync registers. On a value the mapping **does** read, a parser warning refuses the source on both sides, so no
+grant is written out of a document this exporter rejects. Their equivalence test runs a table of fixtures through both, the refused forms as well as the
 accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and whatever this
 reader refuses the built-in one refuses too, except for that one class, which the table marks and counts. A form newly
 accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader accepts is

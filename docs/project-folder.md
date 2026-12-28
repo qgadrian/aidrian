@@ -383,14 +383,23 @@ definition written for that role collides on the **role**, not on a path: no wri
 between them, with different instructions and different permissions. Keep a definition's file name and its `name`
 equal. That mismatch stops the run, in every spelling of the key and of its value: the parser resolves `"na\x6de":`
 and an explicit `? name` to the same key, and reads a folded, quoted, aliased or flow-mapped value to the same string
-the host reads.
-Where the frontmatter cannot be parsed at all, nothing stops and nothing is held back. Every folder a host loads a role
-from is read with a real YAML parser, so a document this one refuses is one no host reads a role from, and a file that
-claims no role there can collide with none here.
+the host reads. **`id` is not one of those keys**: OpenCode gives `theirs.md` holding `id: reviewer` the role `theirs`,
+so reading `id` as an identity field stopped a project for a collision the host does not have. A `name` that is not a
+string is no claim either; the host falls back to the stem for it, as it does for a document with no mapping at all.
+
+**What the host does that a strict parser does not.** OpenCode reads these folders with `gray-matter` and **retries a
+failed parse with recoverable values rewritten as block scalars**, so a document this reader refuses can still be
+loaded there with its `name` intact. Measured on the installed 2.6.7 with `opencode debug agents`: a `theirs.md` whose
+`description` holds `Review: carefully` loads as `reviewer`, and so does one with a tab in its indentation, while an
+unterminated quote, an unclosed flow collection, an invalid escape, a second document in the block and a fence that
+never closes are each loaded as nothing at all. Which class a given failure falls in cannot be told without
+reimplementing that retry, so **a definition this reader cannot parse holds back every role that is not installed
+yet**: that is the only way one run could add a second file for a role the host already loads. What is installed keeps
+being checked, rewritten and retired, so a revocation still reaches the host, and the run names the file to fix.
 
 **The residual that leaves.** A file whose **bytes** this run never read — over the 64 KiB cap, or unreadable — may
-carry a `name` the host reads and this reader never saw. It is bounded by what such a file can do: it claims no role
-here, so nothing is written for it, and nothing it says reaches a generated definition.
+carry a `name` the host reads and this reader never saw: an 80 KB definition loads under its `name` there. Nothing here
+can know what it says, and nothing it says reaches a generated definition.
 
 **The reader is the parser, and the parser is the host's.** `plugins/aidrian/lib/` carries the `yaml` package
 (`lib/vendor/`), because two of the three hosts install the plugin as a Git checkout with no `node_modules`
@@ -419,6 +428,10 @@ non-default `permissionMode`, a scoped or wildcard tool rule, frontmatter no par
 carry, no `name` or one that is not the file name, no description, nothing below the frontmatter, a source that is not
 a readable regular file of at most 64 KiB, a generated definition that would be larger than that, since the render adds
 to what the source holds, or an ID OpenCode reserves.
+**A warning the parser gives on a value the mapping reads refuses the source.** The parser warns where it resolved
+something it could not vouch for and fell back to a plainer reading: `tools: !typo [Read]` warns about an unresolved tag
+and yields `[Read]`, which this command would otherwise turn into an OpenCode `read` rule for a document the checkout
+exporter refuses outright — a grant written out of a source no other reader accepts.
 **A key the mapping does not read is recorded by name, and its value is never resolved or judged**, whatever it holds:
 the definition the sync generates carries the names of the dropped keys and none of their text, so nothing of such a
 value reaches a document any host parses, and resolving one could only refuse a role for a value no host reads from
@@ -436,8 +449,8 @@ Which refusals retire the definition an earlier sync generated, and which leave 
 | The refusal | The generated definition |
 | --- | --- |
 | The source was read and does not carry over: no `name` or one that is not the file name, no description, no instructions, a mapped key with nothing after it, a value the mapping cannot carry, an unsupported `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past the per-file cap | Retired, because it holds rules this mapping would not write now |
-| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a file past the 64 KiB cap | Retired, unless its own table demonstrably grants nothing past the deny-all |
-| The source's bytes could not be read at all, or it is a link, a folder or no regular file | Left exactly as it stands, byte for byte |
+| The frontmatter could not be established: a document the parser refuses, at the line it names, a key twice, a root that is no mapping, a block never closed, a warning on a value the mapping reads | Retired, unless its own table demonstrably grants nothing past the deny-all |
+| The source's bytes could not be read at all: unreadable, past the 64 KiB cap, a link, a folder or no regular file | Left exactly as it stands, byte for byte |
 | The run's writes would leave the folders past what one scan reads, and this role's grant narrowed | Retired, since the run cannot replace the wider rules it carries |
 
 **What cannot be read decides which way a refusal fails, and the two unreadables are not one rule.** Where the

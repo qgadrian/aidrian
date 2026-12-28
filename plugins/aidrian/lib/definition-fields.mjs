@@ -46,6 +46,7 @@ export function definitionFields(text, { needed = [] } = {}) {
   const fields = {};
   const ignored = [];
   const seen = new Set();
+  const warnings = document.warnings;
   for (const pair of document.contents.items) {
     const at = lineOf(pair.key?.range?.[0] ?? 0);
     if (!isScalar(pair.key) || typeof pair.key.value !== 'string') {
@@ -58,6 +59,17 @@ export function definitionFields(text, { needed = [] } = {}) {
       ignored.push(key);
       continue;
     }
+    // **A warning on a value the mapping reads refuses it**, because the parser warns where it resolved something it
+    // could not vouch for and then fell back: `tools: !typo [Read]` warns about an unresolved tag and yields a plain
+    // list, which this command would have turned into an OpenCode `read` rule while the exporter refused the source --
+    // a grant produced from a document no other reader accepts. A warning inside an **ignored** value is still left
+    // alone, since nothing of that value reaches a role.
+    // The span asked about is the **pair's**, from its key to the end of its value, because a warning sits on the
+    // token it is about: an unresolved tag warns at the tag, which stands between the key and the value it decorates.
+    const from = pair.key.range[0];
+    const to = pair.value?.range?.[2] ?? pair.key.range[2];
+    const warned = warnings.find(({ pos }) => pos[0] >= from && pos[0] < to);
+    if (warned) return { fields, ignored, problem: `\`${key}\` (line ${lineOf(warned.pos[0])}): ${sentence(warned.message)}` };
     const read = valueOf(pair.value, document);
     if (read.problem) return { fields, ignored, problem: `\`${key}\` (line ${lineOf(pair.value?.range?.[0] ?? pair.key.range[0])}): ${read.problem}` };
     fields[key] = read.value;
@@ -107,6 +119,49 @@ const named = (value) => {
   if (value && typeof value === 'object') return 'a collection';
   return 'null, a boolean, a number, or a date';
 };
+
+// **The role ID a host would give this definition, or null for its file name**, with a `problem` only where the
+// document could not be parsed at all: { claimed, problem }.
+//
+// This is a different question from the fields above and is asked separately, because the host asks it separately.
+// Read on 2026-12-28 from the installed OpenCode 2.6.7 with `opencode debug agents`, over a `theirs.md` holding each
+// shape, never from a source listing:
+//
+//   - the ID is the frontmatter `name` where it holds a **string**, and the file's stem otherwise, so `name: 42` and a
+//     document with no mapping at all both load under the stem;
+//   - **`id` is not an identity field for an agent definition**: `id: reviewer` in `theirs.md` loads as `theirs`.
+//     Reading it as one made this command stop a whole project for a collision the host does not have;
+//   - a value problem on another key costs the name nothing: `name: reviewer` beside `id: 42` loads as `reviewer`,
+//     while a reader that discarded every field on the first value error threw the name away and wrote `reviewer.md`
+//     as a second file for the role the host already loads.
+export function claimedRole(text) {
+  const whole = String(text);
+  const block = frontmatterBlock(whole);
+  // A file whose fence never closes is one the host does not load at all, so it claims no role and risks no collision:
+  // `theirs.md` opening `---` with no closing fence appears in no agent list. `framed` is what separates that from a
+  // block the host will hand to its own parser.
+  if (block === null) return { claimed: null, framed: false, problem: unclosedFence(whole) };
+  const counter = new LineCounter();
+  const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
+  if (document.errors.length) {
+    const [error] = document.errors;
+    return { claimed: null, framed: true, problem: `line ${counter.linePos(error.pos[0]).line + 1}: ${sentence(error.message)}` };
+  }
+  if (!isMap(document.contents)) return { claimed: null, framed: true, problem: null };
+  for (const pair of document.contents.items) {
+    if (!isScalar(pair.key) || pair.key.value !== 'name') continue;
+    // Resolved the way the host resolves it, so an alias to an anchor above it claims the role it resolves to rather
+    // than reading as no claim at all; a value that cannot be resolved claims nothing, as a non-string name does.
+    let value = null;
+    try {
+      value = pair.value === null || pair.value === undefined ? null : pair.value.toJS(document, { maxAliasCount: 100 });
+    } catch {
+      value = null;
+    }
+    return { claimed: typeof value === 'string' && value !== '' ? value : null, framed: true, problem: null };
+  }
+  return { claimed: null, framed: true, problem: null };
+}
 
 // The parser's own message, as a line of this reader's report: its first letter lowered, since it follows a colon here,
 // and its trailing full stop dropped. The text is the parser's, because it names the construct it refused better than

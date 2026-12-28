@@ -147,9 +147,10 @@ function main(project, ...ids) {
       // its message is not one this boundary can vouch for.
       if (error instanceof RuleRefusal) return `${id}: ${shownLine(error.message)}`;
       // Both readers are the same parser now (lib/definition-fields.mjs carries it), so a document stands or falls the
-      // same way on each side. What is left is resolution: this reader resolves every value, while the sync never
-      // resolves the value of a key the mapping does not read, so a tag, an alias or a duplicate flow key in an
-      // ignored value refuses a source here that the sync registers. A registered role can therefore have no exported
+      // same way on each side. What is left is resolution, and only for a key the mapping does not read: the sync
+      // never resolves such a value, so a tag, an alias or a duplicate flow key in one refuses a source here that the
+      // sync registers. On a key the mapping does read, a parser warning refuses it there too, so no role this
+      // exporter rejects was granted out of a value neither reader could vouch for. A registered role can therefore have no exported
       // counterpart, and the line says so rather than leaving a reader of this report to take a missing comparison for
       // a missing role.
       if (error.message === 'Invalid project agent frontmatter') {

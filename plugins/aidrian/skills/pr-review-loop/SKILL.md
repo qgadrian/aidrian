@@ -5,14 +5,14 @@ description: Answer every review comment on a GitHub pull request with a verifie
 
 # pr-review-loop
 
-Use the pull request number or URL, defaulting to `gh pr view --json number,url`.
+The pull request number or URL, defaulting to `gh pr view --json number,url`.
 
 Before you start, follow the `knowledge` skill. Load your `testing` docs for the commands that verify a fix,
 and `product_sensitive` docs when a comment touches what users see, money, or data.
 
 ## 0. Preflight
 
-- `git rev-parse --is-inside-work-tree` and `gh auth status` must pass; otherwise stop and say which.
+- `git rev-parse --is-inside-work-tree` and `gh auth status` must pass; else stop and say which.
 - Run the branch preflight in `../orchestration/references/review-rules.md` relative to this skill.
   Follow it whole: its § A ready pull request says when one stops after step 3's triage.
 - The Human asks for a bot review: run `aidrian pr request <n>` at once (`references/review-plan.md`).
@@ -23,7 +23,7 @@ and `product_sensitive` docs when a comment touches what users see, money, or da
 ## 1. Run the review plan
 
 ```bash
-aidrian pr review <n>    # one step of the review plan; give the shell call a 15-minute timeout
+aidrian pr review <n>    # one step of the review plan; give the call a 15-minute timeout
 ```
 
 Act on `status` and repeat until the review stops:
@@ -32,7 +32,7 @@ Act on `status` and repeat until the review stops:
 | --- | --- |
 | `dispatch` | run each `dispatch[]` entry as its read-only `agent`, briefed with the entry as `references/review-plan.md` says; record each with its `record` command |
 | `fix_required` | triage `open`, `flows`, `tests_removed`, and `checks_failing` in step 3, fix, push |
-| `running`, `checks_pending` | run it again; `incomplete`, `timed_out`: as `references/review-plan.md` says |
+| `running`, `checks_pending` | run it again. `incomplete`, `timed_out`: as `references/review-plan.md` says |
 | `received`, `none_needed` | copy `residuals` to the body's Accepted residuals; step 2 for comments people or the bot left, then step 7 |
 | any with `human_merge` | also report that line |
 | `received` with `replies.unanswered` | run it once more; report what is left |
@@ -47,13 +47,13 @@ With `--await-codex`, run `aidrian pr review <n> --with-bot`: the bot reviews ea
 Paginate everything.
 
 ```bash
-gh api --paginate repos/{owner}/{repo}/pulls/<n>/comments    # inline comments
-gh api --paginate repos/{owner}/{repo}/pulls/<n>/reviews     # review summaries
-gh api --paginate repos/{owner}/{repo}/issues/<n>/comments   # conversation comments
+gh api --paginate repos/{owner}/{repo}/pulls/<n>/comments    # inline
+gh api --paginate repos/{owner}/{repo}/pulls/<n>/reviews     # summaries
+gh api --paginate repos/{owner}/{repo}/issues/<n>/comments   # conversation
 aidrian pr checks <n>                                        # one line: the head's check verdict
 ```
 
-For thread state, query `reviewThreads` with `isResolved` and `isOutdated` through `gh api graphql`, and skip
+For thread state, query `reviewThreads` with `isResolved` and `isOutdated` through `gh api graphql`, skipping
 resolved ones. A failing check is a review item too. Skip the gh user's `aidrian-product-feedback` comment:
 `aidrian pr product-feedback answer` answers it. For engine posts, see `references/review-plan.md`.
 
@@ -66,7 +66,7 @@ One row per item:
 ```
 
 - **Source**: `inline`, `review-summary`, `comment`, or `check`, and its author: the bot, the default branch's config.json `github.reviewer`, or a person.
-  A person's comment weighs more than a bot's; validate every bot comment before you act.
+  A person's comment weighs more than a bot's; validate every bot comment before acting.
 - **Verdict**: `applies`, `partly applies`, `does not apply`, `already handled`, or `needs evidence`.
   An inline comment whose code changed since it was posted (`git log <commit_id>..@{u} -- <path>`) may be
   `already handled`: read the code at `@{u}` first.
@@ -95,7 +95,7 @@ Fix the root cause, not the comment's wording; nothing unrelated.
 
 ## 5. Verify and commit
 
-The agent that made the fix verifies, commits, and pushes it, then returns the SHAs:
+The agent that made the fix verifies, commits and pushes it, then returns the SHAs:
 
 - Run the checks your `testing` knowledge names for the touched files, and a new or updated test for each
   behaviour change: without one it is not done.
@@ -104,7 +104,7 @@ The agent that made the fix verifies, commits, and pushes it, then returns the S
 
 ## 6. Reply
 
-- Before the first post, read `references/replies.md`: one shape per verdict, and where each reply goes.
+- Before the first post read `references/replies.md`: one shape per verdict, and where each goes.
 - Resolve a bot's thread the fix addressed. A person's thread gets the reply and stays open: its author resolves it.
 - Check each post's response: a failed post leaves its thread unaddressed.
 
@@ -116,7 +116,7 @@ not applicable, accepted, and blocked rows, the residual risks, and whether the 
 On a draft, when config.json `github.markReady` is `"auto"`, the default, or the Human asked in this session,
 once a review of the current head signed off with no blocked row and `aidrian pr checks <n>` exits 0 or 4, run
 `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by step 0's file
-§ Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`. With `"ask"` and no such request, report convergence; the author marks it ready.
+§ Before `gh pr ready`; on exit 0, mark it ready with `gh pr ready <n>`, and after a 4 judge its checks again there. With `"ask"` and no such request, report convergence; the author marks it ready.
 A fix pushed after that review sends the loop back to step 1. Pending, failing, or feedback owed: leave it a draft and say why.
 After `gh pr ready`, push nothing more. If the host forbids merging or lacks `pr-auto-merge`, report the
 reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill.

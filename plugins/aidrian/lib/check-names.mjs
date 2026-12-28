@@ -21,7 +21,13 @@ export const wholeName = (entry) => (typeof entry === 'string' && entry.startsWi
 
 // Whether the check name `name` is the one `entry` names.
 export function namesCheck(name, entry) {
-  if (typeof entry !== 'string' || entry === '') return false;
+  if (namesNothing(entry)) return false;
   const whole = wholeName(entry);
   return whole === null ? String(name).includes(entry) : String(name) === whole;
 }
+
+// Whether `entry` names no check at all, so every reader refuses it in the same place and by the same rule: anything
+// that is not a string, a part that is empty or whitespace (which once matched every check and now matches none), and a
+// whole name that is empty or whitespace, `=` and `= ` alike. A name is matched as written; only this check trims, so
+// an entry is refused for naming nothing rather than quietly turned into another name.
+export const namesNothing = (entry) => typeof entry !== 'string' || entry.trim() === '' || (wholeName(entry) ?? 'x').trim() === '';

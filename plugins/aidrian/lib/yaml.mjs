@@ -29,17 +29,40 @@ export const { LineCounter, isAlias, isMap, isScalar, isSeq, visit } = vendored;
 // defence (docs/adr/0001-carry-the-pinned-yaml-parser.md) -- so the environment the parser runs in is controlled here
 // instead, which is also the only place the vendored path is named. An unset variable is left unset, and one that was
 // set is restored, so nothing downstream of a caller that does want it loses it.
+//
+// **The read it wraps has to be synchronous**, and one that is not is refused by name rather than run unguarded: see
+// `synchronous` below for why that is the limit and not a missing feature.
 const DEBUG_SWITCHES = ['LOG_TOKENS', 'LOG_STREAM'];
 
 export function withoutParserLogging(read) {
   const held = DEBUG_SWITCHES.filter((name) => name in process.env).map((name) => [name, process.env[name]]);
-  if (held.length === 0) return read();
+  if (held.length === 0) return synchronous(read());
   for (const [name] of held) delete process.env[name];
   try {
-    return read();
+    return synchronous(read());
   } finally {
     for (const [name, value] of held) process.env[name] = value;
   }
+}
+
+// **A read this cannot guard, refused by name.** The switches go back in a `finally` that runs when `read` *returns*,
+// so a `read` that returns a thenable has them back on while the parse they were held off for is still running: the
+// guard would report success and the parser would print the definition anyway -- the one thing it exists to stop.
+// Every read here is synchronous (`parseDocument` below, `lib/definition-fields.mjs`, and the checkout exporter's two
+// parses), so no caller is in that state and none is meant to be. An asynchronous one is refused in the way the rest
+// of this code refuses what it does not model, rather than being given support that would widen a boundary whose
+// point is to be narrow. The refusal does not wait for a switch to be set: one that did would let such a caller pass
+// on every machine where neither is and throw only on the one where one is, which is the shape of a latent hole and
+// not of a guard. A caller that really needs an asynchronous read holds the switches around the whole of it itself.
+const ASYNCHRONOUS_READ = [
+  'withoutParserLogging cannot guard an asynchronous read: it restores LOG_TOKENS and LOG_STREAM when the read returns,',
+  'which for a thenable is before the parse has finished, so the parser would print what it was handed after all.',
+  'Pass a synchronous read, or hold the switches around the whole asynchronous read in the caller.',
+].join(' ');
+
+function synchronous(result) {
+  if (typeof result?.then !== 'function') return result;
+  throw new Error(ASYNCHRONOUS_READ);
 }
 
 // **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default, and a warning

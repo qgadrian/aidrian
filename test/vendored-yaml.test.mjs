@@ -244,6 +244,84 @@ test('an inherited LOG_TOKENS or LOG_STREAM, including one set to 0, puts no def
   assert.deepEqual(['LOG_TOKENS', 'LOG_STREAM'].filter((name) => name in process.env), []);
 });
 
+// **The guard's own contract, held at the guard and not only through a reader.** The two rows above establish what the
+// plugin's readers put on stdout; this one holds `withoutParserLogging` itself to what it does with the environment
+// while a read runs and after it, and to the one read it will not take.
+//
+// The limit is that the read has to be **synchronous**. The switches go back in a `finally` that runs when `read`
+// returns, so a `read` that returns a thenable had them restored while the parse they were held off for was still
+// running, and the parser then printed the definition out of a guarded call that reported success. No caller is in
+// that state -- every read of a definition here is synchronous -- so this is refused by name rather than supported:
+// a guard that silently runs unguarded is worse than one that says it cannot take the read. The refusal is asserted
+// with a switch set and with neither set, because the early return for "nothing to hold" is the second path through
+// this function: a refusal that only the first path made would let an asynchronous caller pass on every machine where
+// neither switch is set, and throw on the one developer's machine that exports one.
+test('the guard hides the switches for a synchronous read, puts back exactly what was set, and refuses a read it cannot hide them for', async (t) => {
+  const { withoutParserLogging } = await import('../plugins/aidrian/lib/yaml.mjs');
+  const names = ['LOG_TOKENS', 'LOG_STREAM'];
+  const clear = () => {
+    for (const name of names) delete process.env[name];
+  };
+  t.after(clear);
+  const set = (values) => {
+    clear();
+    for (const [name, value] of Object.entries(values)) process.env[name] = value;
+  };
+  // What the parser reads from the environment, with `null` for a switch that is not there at all: the difference
+  // between absent and `''` is the whole of two of the rows below, since `''` is a value the parser counts as on and
+  // `process.env.LOG_TOKENS = undefined` writes the string `'undefined'`, which is on as well.
+  const reads = () => names.map((name) => (name in process.env ? process.env[name] : null));
+  const hidden = [null, null];
+
+  // Both set, one of them to `''`, which has to come back as `''` and not as absent.
+  set({ LOG_TOKENS: '1', LOG_STREAM: '' });
+  assert.deepEqual(withoutParserLogging(reads), hidden, 'a read ran with a debug switch still set');
+  assert.deepEqual(reads(), ['1', ''], 'the guard did not put back exactly what was set, down to an empty value');
+
+  // One set and one not: the one nobody set stays absent rather than coming back as `''`, which would be on.
+  set({ LOG_STREAM: '0' });
+  assert.deepEqual(withoutParserLogging(reads), hidden);
+  assert.deepEqual(reads(), [null, '0'], 'a switch nobody set is in the environment after the read, and every child of this process inherits it');
+
+  // Neither set: the guard adds nothing of its own.
+  clear();
+  assert.deepEqual(withoutParserLogging(reads), hidden);
+  assert.deepEqual(reads(), hidden);
+
+  // A read that throws restores them too, and raises its own error: everything after a failed read runs guarded again,
+  // and nothing after it reads the switches as off.
+  set({ LOG_TOKENS: 'x' });
+  assert.throws(() => withoutParserLogging(() => {
+    throw new Error('the read failed');
+  }), { message: 'the read failed' });
+  assert.deepEqual(reads(), ['x', null], 'a read that threw left the switches off, so a later caller that wants one lost it');
+
+  // A nested read puts nothing back while the outer read is still running, and the outer read restores its own value.
+  set({ LOG_TOKENS: 'outer' });
+  const nested = withoutParserLogging(() => [withoutParserLogging(reads), reads()]);
+  assert.deepEqual(nested, [hidden, hidden], 'a nested read put a switch back while the outer read was still running');
+  assert.deepEqual(reads(), ['outer', null], 'the outer read`s own value was not put back after a nested read');
+
+  // **And the read it will not take**, in both shapes a caller would hand it and from both paths through the guard.
+  const shapes = [
+    ['the promise an async read returns', () => Promise.resolve('parsed')],
+    ['a bare thenable', () => ({ then: () => {} })],
+  ];
+  for (const [shape, read] of shapes) {
+    for (const [state, before, after] of [['a switch set', { LOG_TOKENS: '1' }, ['1', null]], ['neither set', {}, hidden]]) {
+      const where = `${shape}, with ${state}`;
+      set(before);
+      assert.throws(() => withoutParserLogging(read), (error) => {
+        assert.match(error.message, /cannot guard an asynchronous read/u, `${where}: the refusal does not name the problem`);
+        assert.match(error.message, /hold the switches around the whole asynchronous read/u,
+          `${where}: the refusal says what went wrong and not what a caller that needs one does instead`);
+        return true;
+      }, `${where}: the guard took a read it cannot hide the switches for, and the parse runs with them back on`);
+      assert.deepEqual(reads(), after, `${where}: the switches were not put back when the read was refused`);
+    }
+  }
+});
+
 // **R2-8: and what the parser writes to stderr about what it was handed, which the row above does not see.** A warning
 // the parser raises goes out through `process.emitWarning`, and the construct it warns about is in the text: a key
 // whose resolved value is no string -- a scalar tagged `!!binary`, a timestamp -- is stringified for a JS object key

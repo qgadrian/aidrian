@@ -98,7 +98,9 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
    needs no switch and raises no fault. The copy may not be edited, so what the parser may print is controlled where it
    is run instead, and in one place: `lib/yaml.mjs` holds the switches off and `logLevel` at `'error'` for every read
    in the plugin, and the checkout exporter's two parses — a definition's frontmatter and the project's own
-   `opencode.json` — pass through the same guard at the same level.
+   `opencode.json` — pass through the same guard at the same level. That guard restores the switches when the read it
+   wraps **returns**, so it can only hold them off for a **synchronous** read: one that returns a thenable is refused
+   by name, whether or not a switch was set, rather than parsed with them back on out of a call that reported success.
 
 ## Raising the pin
 

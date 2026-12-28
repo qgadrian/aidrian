@@ -1515,6 +1515,29 @@ test('review: a record file that cannot be read names review in errors; one that
   assert.equal(env.calls().length, 1, 'no read above started a forge call');
 });
 
+// The old file name, `pr-<N>-review.json`, is read beside the keyed one, and is this machine's record of the row's
+// pull request only where it **names that repository itself**. One that names no repository belongs to whichever
+// repository that folder's origin was, and this section may start no git call to find out, so it is read for nobody
+// here rather than for whichever repository the selected row happened to name: in a checkout with a fork and an
+// upstream, an old origin record for #7 would otherwise be shown as upstream #7.
+test('review: an old-name record is read only where it names the row`s own repository', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  const rounds = [{ head: HEAD, at: AT, open: 3 }];
+  const old = 'pr-7-review.json';
+  const { repo, ...unscoped } = record({ rounds });
+  assert.equal(repo, 'acme/notes', 'the record this machine keeps names its repository; the one below does not');
+  writeRecord(env, unscoped, old);
+  assert.deepEqual(reviewOf(env), { review: null, errors: [] },
+    'a record naming no repository establishes no ownership, and an unreadable owner is no failed read');
+  writeRecord(env, record({ rounds, repo: 'other/fork' }), old);
+  assert.deepEqual(reviewOf(env), { review: null, errors: [] }, 'one naming another repository is that repository`s');
+  writeRecord(env, record({ rounds }), old);
+  assert.deepEqual([reviewOf(env).review.stage, reviewOf(env).review.open], ['open', 3], 'one naming this row`s repository is read');
+  rmSync(path.join(recordsOf(env), old));
+  assert.equal(reviewOf(env).review, null);
+  assert.equal(env.calls().length, 1, 'every read above took the warm prs cache, and none asked git for origin');
+});
+
 // The two sections composed at the render layer, end to end: the phase from the plan of this checkout, the measure
 // behind it from the record of the pull request the session's ledger names (docs/handoff.md#the-plan-row).
 test('the line draws the review record behind the phase word, and falls back to the fraction once the record is gone', { skip: WITHOUT_POSIX }, (t) => {

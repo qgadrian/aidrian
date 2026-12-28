@@ -1817,6 +1817,12 @@ machine ever reviewed, plus its lock and backup entries, and a listing of it per
 section is shaped to avoid. Each file is read no-follow, non-blocking, and only as a regular file this user owns with
 one hard link and at most 2 MiB, the review engine's own per-file bound.
 
+A record under that old name counts here only where it **names the entry's repository itself**. One that names no
+repository belongs to whichever repository that folder's origin was, and the engine's own reader serves such a record
+to a reader of origin's repository; this section may start no git call, so it can establish no origin and passes none,
+and such a record is then read for nobody rather than for whichever repository the entry happened to name. Without
+that, in a checkout with a fork and an upstream, an old origin record for #7 would show as upstream #7.
+
 | Key | What it holds |
 | --- | --- |
 | `pr` | The pull request's number. |

@@ -72,7 +72,13 @@ export function reviewSection(ctx, rows) {
   // The records folder is resolved again and must lie inside no checkout, as every folder this snapshot reads below
   // the state folder is; the reader builds the one file name under the state folder it is given.
   ownPath(ctx, recordsFolder(ownState(ctx)));
-  const state = readLocalState(foreignRecords(ownState(ctx), row.repo), row.number, row.repo, { strict: true, snapshot: false });
+  // The reader is given **no** origin repository (foreignRecords' null), so the record of this row's repository is the
+  // one keyed `pr-<N>-review-<owner>--<name>.json`, plus an old-name record that names that repository itself. An
+  // old-name record that names *no* repository is read for nobody here: it belongs to whichever repository that folder's
+  // origin was, this section may start no git call to find out, and passing the row's own repository in origin's place
+  // would make legacyFor's ownership check pass for whichever repository the row happened to name — in a checkout with
+  // a fork and an upstream, an old origin record for #7 shown as upstream #7.
+  const state = readLocalState(foreignRecords(ownState(ctx), null), row.number, row.repo, { strict: true, snapshot: false });
   if (state === null) return null;
   const facts = {
     pr: row.number, round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,

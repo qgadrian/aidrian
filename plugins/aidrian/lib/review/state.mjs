@@ -265,6 +265,12 @@ const folder = (project) => recordsFolder(project.recordsAt ? project.recordsAt.
 // The records of repository `repo` kept in the state folder `state`, as a reader takes a project: no checkout behind it,
 // so no git read, and that one folder alone (recordFolders). A merge from another project reads that repository's
 // records this way (review/from-projects.mjs), never the merging session's own folder.
+// `repo` is what a record that names none counts as here (recordsOrigin), so it must be a repository the caller knows
+// this folder's origin to be, never one it merely selected. A caller that cannot establish origin — one that may not
+// read git at all, as lib/session-snapshot-review.mjs may not — passes **null**, and then no record naming no
+// repository is anybody's here: `legacyFor` serves such a record to a reader of origin's own repository, and a `repo`
+// chosen by the reader would make that check pass for whichever repository it asked about, so in a checkout with a
+// fork and an upstream an old origin record for #7 could be served as upstream #7.
 export const foreignRecords = (state, repo) => Object.freeze({ recordsAt: Object.freeze({ state, repo: repoName(repo) }) });
 
 // The repository a record that names none is for: origin's, or a foreign folder's own (foreignRecords).

@@ -153,13 +153,15 @@ function requiredSetup() {
   return body.slice(0, optional);
 }
 
-// The block of required setup that installs the roles: the one that both previews and applies. A further block
-// showing another selection is left alone, since a reader who runs the one found here has the roles either way.
+// The block of required setup that installs the roles: the one that previews and applies the selection this section
+// tells a reader to install. A further block showing a custom selection is left alone, and cannot stand in for this
+// one, since a reader who follows the section runs this selection and no other.
 function installBlock() {
   const block = fenced(requiredSetup()).find((text) =>
-    /opencode-agent-setup\.mjs install /u.test(text) && /opencode-agent-setup\.mjs --apply install /u.test(text));
-  assert.ok(block, 'no block of required setup both previews and applies the agent install, so a reader who skips '
-    + 'the optional steps installs no roles');
+    /opencode-agent-setup\.mjs install --review-team\b/u.test(text)
+    && /opencode-agent-setup\.mjs --apply install --review-team\b/u.test(text));
+  assert.ok(block, 'no block of required setup previews and applies the install of --review-team, the selection the '
+    + 'section gives, so a reader who follows it installs no roles');
   return block.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 

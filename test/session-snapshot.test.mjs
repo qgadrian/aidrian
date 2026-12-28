@@ -1531,19 +1531,23 @@ test('the session`s checkout is the folder git named for it where the worktree l
     { path: meta, main: true, head: 'a', branch: 'main', locked: false, prunable: false },
     { path: tree, main: false, head: 'b', branch: 'feat/task', locked: false, prunable: false },
   ];
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main), { path: main, branch: 'main' },
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main, main), { path: main, branch: 'main' },
     'the folder git reported as this checkout`s top, with the branch the metadata entry carries');
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main, base), { path: main, branch: null },
+    'a list read somewhere else describes another repository, whose metadata entry carries no branch of this checkout');
   assert.deepEqual(sessionCheckout(tree, separate, tree), { path: tree, branch: 'feat/task' }, 'a linked worktree of such a repository is listed as itself');
-  assert.equal(sessionCheckout(base, separate, main), null, 'a folder that checkout does not hold either');
-  assert.equal(sessionCheckout(path.join(main, 'src'), separate, null), null, 'and with no folder from git there is nothing to fall back to');
+  assert.equal(sessionCheckout(base, separate, main, main), null, 'a folder that checkout does not hold either');
+  assert.equal(sessionCheckout(path.join(main, 'src'), separate, null, null), null, 'and with no folder from git there is nothing to fall back to');
   // A project run's attempt clone: mainRoot sends the list to the run's source repository, which names no folder of
-  // the clone. Its main entry holds a checkout of its own, so it carries no branch for the clone.
+  // the clone and carries no branch of it either, whatever its own main entry is.
   const clone = path.join(base, 'runs', 'r1', 'work');
   mkdirSync(path.join(clone, '.git'), { recursive: true });
   const source = [{ path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false }];
-  assert.deepEqual(sessionCheckout(clone, source, clone), { path: clone, branch: null },
+  assert.deepEqual(sessionCheckout(clone, source, clone, main), { path: clone, branch: null },
     'the clone`s own path, and no branch: a plan`s worktree_path can name it, a branch of the source repository never could');
-  assert.deepEqual(sessionCheckout(path.join(main, 'src'), source, main), { path: main, branch: 'main' }, 'the entry that holds the folder still decides where there is one');
+  assert.deepEqual(sessionCheckout(clone, separate, clone, main), { path: clone, branch: null },
+    'nor where that source keeps its own metadata apart, whose branch is another task`s');
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), source, main, main), { path: main, branch: 'main' }, 'the entry that holds the folder still decides where there is one');
 });
 
 test('progress resolves the one plan of this checkout, counts the slices it marks complete, and names its phase', (t) => {
@@ -1759,6 +1763,82 @@ test('a checkout whose git folder is separate resolves its own plan, though git 
     'the checkout git named with no work tree is still the session`s own');
   assert.ok(!run.json.errors.includes('progress'), `nothing was refused: ${run.json.errors.join(', ')}`);
   assert.equal(env.run(['--line'], { cwd: work }).stdout, '📋 implementing · 50% (1/2 marked complete)\n');
+});
+
+// A repository whose metadata directory stands apart, in the folder `holder`, with a linked worktree of it on
+// `feat/task` and the project folder committed on the main branch. From that worktree the main checkout git records is
+// the metadata directory's parent, which is the folder the snapshot reads its one worktree list from, so `holder` is
+// that folder. Returns the main checkout, the linked worktree, and `holder` as a path.
+function separateWorktree(env, holder) {
+  const work = path.join(env.base, 'separate');
+  const kept = path.join(env.base, holder);
+  mkdirSync(kept, { recursive: true });
+  mkdirSync(path.join(work, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  // process-proof: only git itself puts a repository's metadata directory outside the checkout and links a worktree to it
+  git(env.base, 'init', '-q', '-b', 'main', `--separate-git-dir=${path.join(kept, 'separate.git')}`, work);
+  // process-proof: the project folder must be on the branch git checks out for the worktree, which only a real commit puts there
+  git(work, 'add', '.');
+  // process-proof: and only a committed history lets git add a worktree of this repository at all
+  git(work, 'commit', '-q', '-m', 'start');
+  const tree = path.join(env.base, 'task');
+  // process-proof: only a worktree git itself links to a metadata directory outside the checkout records the common folder these cases turn on
+  git(work, 'worktree', 'add', '-q', '-b', 'feat/task', tree);
+  // process-proof: that the common folder's parent, not the checkout, is what git records as the main checkout here is the premise of these cases
+  assert.equal(path.dirname(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir')), kept,
+    'the folder the snapshot reads the list from is the metadata directory`s parent, never this worktree');
+  return { work, tree, holder: kept };
+}
+
+// The plans folder of the project the folder `cwd` is in, emptied.
+const plansOf = (env, cwd) => plansFolder(commandCall(['state'], { cwd, env: env.env }).stdout.trim());
+
+test('a linked worktree of such a repository resolves its own plan where the one worktree list cannot be read at all', (t) => {
+  const env = setup(t);
+  const { tree, holder } = separateWorktree(env, 'meta');
+  const plans = plansOf(env, tree);
+  // process-proof: that this folder holds no repository, so the one list the snapshot reads fails, is the premise of this case
+  const listed = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd: holder, encoding: 'utf8', env: { ...process.env, ...GIT_CONFIG_NONE } });
+  assert.notEqual(listed.status, 0, `the metadata directory's parent holds no repository: ${listed.stdout}`);
+  writeFileSync(path.join(plans, 'task-plan.md'), planText({ worktree: tree, slices: ['complete', 'pending'] }));
+  const run = env.run([], { cwd: tree });
+  assert.deepEqual(run.json.progress, { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
+    'the folder git named for this one names the checkout by path, with no entry of a list to go by');
+  assert.ok(!run.json.errors.includes('progress'), `the plan resolved, so nothing was refused: ${run.json.errors.join(', ')}`);
+  assert.ok(run.json.errors.includes('worktrees'), 'the list itself still failed, which every section that needs it says');
+  assert.equal(env.run(['--line'], { cwd: tree }).stdout, '⚠️ unavailable: worktrees · 📋 implementing · 50% (1/2 marked complete)\n',
+    'the line says the list failed and still shows the plan it did not need it for');
+  // The branch is the identifier only the list could give, so a plan that names one alone is a read that failed, never "no plan".
+  rmSync(path.join(plans, 'task-plan.md'));
+  writeFileSync(path.join(plans, 'branch-plan.md'), planText({ branch: 'feat/task', slices: ['pending'] }));
+  const byBranch = env.run([], { cwd: tree });
+  assert.equal(byBranch.json.progress, null);
+  assert.ok(byBranch.json.errors.includes('progress'), 'a list that could not be read leaves no answer about a plan that names only a branch');
+});
+
+test('a linked worktree of such a repository never borrows the branch of the repository the list describes', (t) => {
+  const env = setup(t);
+  const { tree, holder } = separateWorktree(env, 'nest');
+  // The metadata directory's parent is a repository of its own here, whose own metadata stands apart too: the list the
+  // snapshot reads succeeds, names that repository's one checkout, and carries its branch, which is another task's.
+  // process-proof: only git itself lists a metadata directory as the main checkout, which is what makes that branch borrowable
+  git(env.base, 'init', '-q', '-b', 'other/branch', `--separate-git-dir=${holder}.git`, holder);
+  writeFileSync(path.join(holder, 'outer.txt'), 'x');
+  // process-proof: git names a branch on its main entry only once that branch points at a commit, which only a real commit does
+  git(holder, 'add', 'outer.txt');
+  // process-proof: and the branch this session must not borrow is the one that commit leaves on that entry
+  git(holder, 'commit', '-q', '-m', 'outer');
+  // process-proof: what git lists for that repository is the premise of this case, and no fixture may stand in for it
+  assert.match(git(holder, 'worktree', 'list', '--porcelain'), /^branch refs\/heads\/other\/branch$/mu,
+    'the list read from that folder carries the other repository`s branch on its main entry');
+  const plans = plansOf(env, tree);
+  writeFileSync(path.join(plans, 'outer-plan.md'), planText({ branch: 'other/branch', slices: ['complete', 'pending'] }));
+  const borrowed = env.run([], { cwd: tree });
+  assert.deepEqual([borrowed.json.progress, borrowed.json.errors.includes('progress')], [null, false],
+    'the plan of another repository`s branch is another task`s: unsupported, not failed, and never counted as this session`s');
+  writeFileSync(path.join(plans, 'own-plan.md'), planText({ worktree: tree, slices: ['complete', 'pending'] }));
+  assert.deepEqual(env.run([], { cwd: tree }).json.progress, { plan: 'own-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
+    'and the plan that names this checkout by path still resolves beside it');
 });
 
 test('the line pairs the fraction with the phase word, and shows neither without it', () => {

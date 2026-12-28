@@ -25,7 +25,7 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { changesSummary, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
-import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, sessionCheckout, snapshotContext } from './session-snapshot-state.mjs';
+import { auditsSection, KILL, lessonsSection, originOf, ownState, planCheckout, progressSection, snapshotContext } from './session-snapshot-state.mjs';
 import { handoffStatus, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
@@ -158,13 +158,13 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   if (changes) section('prs', () => changes().map(shownChange));
   section('lessons', () => lessonsSection(ctx));
   // The worktree list, read once a snapshot for the worktrees and links sections; a failed read fails each that asks.
-  const worktrees = once(() => listWorktrees(needed(mainRoot(project.root, KILL)), { timeoutMs: GIT_TIMEOUT_MS, ...KILL }));
+  const listRoot = once(() => needed(mainRoot(project.root, KILL)));
+  const worktrees = once(() => listWorktrees(listRoot(), { timeoutMs: GIT_TIMEOUT_MS, ...KILL }));
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
-  // Inside the worktree thunk's scope: the section shares that one read, and `project.top`, git's own answer for this
-  // folder (sessionCheckout), so it starts no git call; a plan belongs to a checkout and its branch, not to a session.
-  section('progress', () => shownProgress(progressSection(ctx, sessionCheckout(cwd, worktrees(), project.top), errors)));
+  // Inside the worktree thunk's scope: the section shares that one read, the folder it was read from, and `project.top`, git's own answer for this folder (planCheckout), so it starts no git call and a failed list still leaves a checkout.
+  section('progress', () => shownProgress(progressSection(ctx, planCheckout(cwd, project.top, worktrees, listRoot), errors)));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));

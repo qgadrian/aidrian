@@ -1297,7 +1297,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | --- | --- |
 | `session` | `{ id, transcript, cwd }`: the id when it passes `SESSION_ID`, else null, and the two paths. |
 | `handoff` | `{ ratio, breakEven, level, nextRatio, context, ceiling, resume, chain, maxChain, continueArmed, lastBrief }`, below. |
-| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
+| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
 | `lessons` | `{ open, byTier: { P1, P2, P3 } }`: the open [lessons](lessons.md) of the project's inbox; null, and in `errors`, when the state folder is inside a checkout, or is not the user's own. |
 | `worktrees` | `{ owned, mergedNotCleaned }`, and `stale: true` when the merged count is a cached value past its minute. |
 | `decisions` | `{ provisional }`: the decision markers with status `unconfirmed` in the indexed docs, as `aidrian decisions list` reads them. |
@@ -1427,7 +1427,12 @@ boolean, `mergeable` true, false, or null while the forge has not worked it out,
 `changes_requested`, `review_required`, or null, `unresolvedThreads` the unresolved among the first 100 review threads,
 `checks` `{ passed, failed, pending, skipped }` counted over every check of the head commit with no check-name rule, and `url` the pull request's link on
 github.com, or null when the forge answered any other; a cached `url` shows only when it is the link the adapter's
-`changeUrl` builds for the entry's forge, repository, and number, else null. A row on a host no adapter declares, such as gitlab.com, passes
+`changeUrl` builds for the entry's forge, repository, and number, else null.
+`head` is the pull request's head commit, 40 hex characters, read in the same call and null when the forge gives no
+string for it. An entry a cache an older plugin wrote has no `head` at all, and so shows none; one whose cached `head`
+is neither null nor a full commit is no entry, as a cached `closes` of another shape is. Like every other number the
+section reads, it is as fresh as the cache's own minute, so it can be one push behind.
+A row on a host no adapter declares, such as gitlab.com, passes
 the snapshot's own checks (a host name, an absolute folder, a positive number, a branch git takes) and shows with
 `unsupported: true`, no `forge`, and null for what the forge would answer; it starts no forge call. The ledger hook
 records rows only on a declared host, so such a row appears only from a ledger written another way, such as by a later

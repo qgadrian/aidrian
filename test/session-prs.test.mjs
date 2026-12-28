@@ -150,7 +150,7 @@ test('a row on gitlab.com or a made-up host is unsupported, with no forge, only 
   ];
   const { refs, unsupported } = sessionRefs(rows, forge);
   assert.deepEqual(refs, []);
-  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, unsupported: true };
+  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, unsupported: true };
   assert.deepEqual(unsupported, [
     { host: 'git.example.test', repo: 'team/sub/notes', number: null, ...unknown },
     { host: 'gitlab.com', repo: 'acme/notes', number: 3, ...unknown },
@@ -179,11 +179,14 @@ test('resolveChanges sends the refs in one batched read, and rows of one pull re
   assert.deepEqual(resolveChanges(createGithubForge({ cwd: ROOT, run: () => '{"data":{"r0":{"pullRequests":{"nodes":[]},"parent":null}}}' }), refs.slice(2)), [], 'a branch with none: no row');
 });
 
+// A forge-neutral row with neither of its two optional keys, `closes` and `head`, as a cache an older plugin wrote holds it.
+const CHANGE_BASE = Object.freeze({
+  forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Add notes', url: null, isDraft: false, state: 'open', mergeable: null,
+  reviewDecision: null, unresolvedThreads: 0, checks: { passed: 0, failed: 0, pending: 0, skipped: 0 },
+});
+
 test('isChangeRow takes a row with no closes or a valid one, and refuses any other', () => {
-  const base = {
-    forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Add notes', url: null, isDraft: false, state: 'open', mergeable: null,
-    reviewDecision: null, unresolvedThreads: 0, checks: { passed: 0, failed: 0, pending: 0, skipped: 0 },
-  };
+  const base = CHANGE_BASE;
   assert.ok(isChangeRow(base), 'no closes: a cache an older plugin wrote');
   assert.ok(isChangeRow({ ...base, closes: [] }));
   assert.ok(isChangeRow({ ...base, closes: ['#12', 'ABC-12'] }));
@@ -193,6 +196,23 @@ test('isChangeRow takes a row with no closes or a valid one, and refuses any oth
     ['1BC-1'], ['ABC12'], ['abc-'], [''], [42], [null], [['ABC-1']], 42, 'ABC-12', null, { 0: 'ABC-12', length: 1 },
   ];
   for (const closes of refused) assert.equal(isChangeRow({ ...base, closes }), false, JSON.stringify(closes));
+});
+
+// `head` is the change request's head commit, which a later reader compares with the commit a review was recorded
+// against. Three values and no fourth: absent, as a cache an older plugin wrote holds it; null, which the adapter
+// writes when the forge gives no string; or the commit itself, in the full 40-hex shape the review record is read by.
+test('isChangeRow takes a head absent, null, or a full commit, and refuses any other', () => {
+  const head = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+  assert.ok(isChangeRow(CHANGE_BASE), 'no head: a cache an older plugin wrote');
+  assert.ok(isChangeRow({ ...CHANGE_BASE, head: null }), 'null: what the adapter writes when the forge gives no string');
+  assert.ok(isChangeRow({ ...CHANGE_BASE, head }));
+  assert.ok(isChangeRow({ ...CHANGE_BASE, head: head.toUpperCase() }), 'the commit in either letter case');
+  const refused = [
+    head.slice(0, 39), head.slice(0, 7), `${head}9`, ` ${head}`, `${head}\n`, head.replace('a', 'g'), head.replace('1', '‮'),
+    '', 'nope', 0, 7, true, false, [head], { oid: head }, { toString: () => head },
+  ];
+  for (const given of refused) assert.equal(isChangeRow({ ...CHANGE_BASE, head: given }), false, JSON.stringify(given) ?? String(given));
+  assert.equal(isChangeRow({ ...CHANGE_BASE, head: undefined }), false, 'an explicit undefined is a key with no head, not an absent one');
 });
 
 test('a reused branch resolves as its newest row`s call did: a touched one to the open pull request, as gh looks it up; a pushed one to the user`s own', () => {

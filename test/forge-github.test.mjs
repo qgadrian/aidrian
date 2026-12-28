@@ -1507,15 +1507,17 @@ test('changesState on recorded answers: a branch with none gives no row, a numbe
   assert.equal(rows[4], null, 'a null alias gives no row; the others still come');
   assert.ok(RECORDED.answer.errors.length > 0 && RECORDED.status !== 0, 'gh exited non-zero on an answer that holds errors');
   for (const each of rows.filter(Boolean)) {
-    assert.deepEqual(Object.keys(each), ['forge', 'host', 'repo', 'number', 'title', 'url', 'isDraft', 'state', 'mergeable', 'reviewDecision', 'unresolvedThreads', 'checks', 'closes']);
-    assert.deepEqual(each.closes, [], 'the recorded answer predates bodyText and closingIssuesReferences');
+    assert.deepEqual(Object.keys(each), ['forge', 'host', 'repo', 'number', 'title', 'url', 'isDraft', 'state', 'mergeable', 'reviewDecision', 'unresolvedThreads', 'checks', 'head', 'closes']);
+    assert.deepEqual([each.closes, each.head], [[], null], 'the recorded answer predates bodyText, closingIssuesReferences, and headRefOid');
     assert.ok(!JSON.stringify(each).includes('Could not resolve'), 'no error text');
   }
 });
 
+// The head commit GitHub answers for PR_NODE: a GitObjectID, 40 hex.
+const PR_HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const PR_NODE = {
   number: 7, title: 'Add notes', url: 'https://github.com/acme/notes/pull/7', isDraft: true, state: 'OPEN', mergeable: 'CONFLICTING', reviewDecision: 'CHANGES_REQUESTED',
-  createdAt: '2026-11-18T00:00:00Z', headRefName: 'feat/x', headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
+  createdAt: '2026-11-18T00:00:00Z', headRefName: 'feat/x', headRefOid: PR_HEAD, headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
   reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }, { isResolved: false }] },
   commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { checkRunCountsByState: [], statusContextCountsByState: [] } } } }] },
 };
@@ -1633,7 +1635,7 @@ test('changesState fills the forge-neutral row: its values, and every check coun
   const row = one({ ...PR_NODE, repository: { name: 'notes', owner: { login: 'Acme' } }, url: 'https://github.com/Acme/notes/pull/7', commits: { nodes: [{ commit: { statusCheckRollup: { contexts: rollup } } }] } });
   assert.deepEqual(row, {
     forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Add notes', url: 'https://github.com/Acme/notes/pull/7', isDraft: true,
-    state: 'open', mergeable: false, reviewDecision: 'changes_requested', unresolvedThreads: 2, checks: { passed: 121, failed: 5, pending: 18, skipped: 7 }, closes: [],
+    state: 'open', mergeable: false, reviewDecision: 'changes_requested', unresolvedThreads: 2, checks: { passed: 121, failed: 5, pending: 18, skipped: 7 }, head: PR_HEAD, closes: [],
   });
   assert.equal(Object.values(row.checks).reduce((sum, n) => sum + n, 0), 151, 'a pull request with more than 100 checks is counted whole');
   const states = [['MERGED', 'MERGEABLE', 'APPROVED'], ['CLOSED', 'UNKNOWN', 'REVIEW_REQUIRED'], ['OPEN', null, null]];
@@ -1642,6 +1644,17 @@ test('changesState fills the forge-neutral row: its values, and every check coun
     const each = one({ ...PR_NODE, state, mergeable, reviewDecision, commits: { nodes: [] } });
     return [each.state, each.mergeable, each.reviewDecision, each.checks];
   }), [['merged', true, 'approved', none], ['closed', null, 'review_required', none], ['open', null, null, none]]);
+});
+
+test('changesState reads the head commit from headRefOid, and nulls only what GitHub gives as no string', () => {
+  const head = (headRefOid) => one({ ...PR_NODE, headRefOid }).head;
+  assert.equal(head(PR_HEAD), PR_HEAD);
+  assert.equal(head(PR_HEAD.toUpperCase()), PR_HEAD.toUpperCase(), 'the commit as GitHub wrote it, in its own letter case');
+  for (const given of [null, undefined, 7, true, { oid: PR_HEAD }, [PR_HEAD]]) assert.equal(head(given), null, `${JSON.stringify(given) ?? 'undefined'} is no string`);
+  // Any other text is passed on, not nulled: isChangeRow (lib/session-prs.mjs) is the one shape check, and makes such a
+  // row no row, so no reader takes a head of an unknown shape for a known one, nor a null for one it could not read.
+  for (const given of ['nope', `${PR_HEAD}9`, PR_HEAD.slice(0, 7)]) assert.equal(head(given), given);
+  assert.equal(one({ ...PR_NODE, headRefName: 'feat/y' }).head, PR_HEAD, 'the branch name is no part of it');
 });
 
 test('changesState omits a cancellation replaced by a later success of the same Actions job', () => {

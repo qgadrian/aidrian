@@ -333,12 +333,17 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   `MEMBER`, or `COLLABORATOR`; any other is an outsider's), then an open one, then the newest, never one from a fork
   with a branch of the same name. The read names no field of the signed-in user at the query's root, which a token
   that cannot resolve it, such as an app's installation token, would turn into no answer at all. The row is
-  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, closes }`:
+  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, closes }`:
   `forge` the adapter's `id`; `host` and `repo` the repository as `repoIdentity` reads it, `repo` its path; `state`
   `open`, `closed`, or `merged`; `isDraft` a boolean; `mergeable` true, false, or null while the forge has not worked it
   out; `reviewDecision` `approved`, `changes_requested`, `review_required`, or null; `unresolvedThreads` a count;
   `checks` `{ passed, failed, pending, skipped }`, counts of every check of the head, with no check-name rule; and `url`
-  the change request's link, built by the adapter from the owner, name, and number the forge answered, or null; and
+  the change request's link, built by the adapter from the owner, name, and number the forge answered, or null;
+  `head` the change request's head commit, 40 hex characters, or null when the forge gives no string for it (GitHub's
+  `headRefOid`, one more field on the fragment the one batched read already sends, so it costs no further call; the
+  branch a ref resolves by stays `headRefName`). A row with no `head`, as a cache an older plugin wrote, reads as none,
+  and one whose `head` is neither null nor a full commit is no row (`isChangeRow` in `lib/session-prs.mjs`), so a reader
+  that compares it with the commit a review was recorded against never takes text of an unknown shape for the head; and
   `closes` the issue references the change request says it closes, at most 10 distinct, `[]` when none: first `#<n>`
   for each issue of the change request's own repository the forge itself links as closed by it, whoever wrote the
   change request (GitHub's `closingIssuesReferences`, which a token that may not read issues answers as null, giving

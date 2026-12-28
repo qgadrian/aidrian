@@ -1088,14 +1088,16 @@ const ledgerRow = (dir, fields, minute = 0) => ({
   at: new Date(Date.UTC(2026, 10, 18, 10, minute)).toISOString(), agentId: null, kind: 'pushed', forge: 'github', host: 'github.com',
   path: 'acme/notes', number: null, branch: null, cwd: dir, ...fields,
 });
+// The head commit GitHub answers for prNode, as its GitObjectID: 40 hex, the shape the row's `head` keeps.
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const prNode = (number, fields = {}) => ({
   number, title: `Change ${number}`, url: `https://github.com/acme/notes/pull/${number}`, isDraft: false, state: 'OPEN', mergeable: 'MERGEABLE', reviewDecision: 'APPROVED',
-  createdAt: '2026-11-18T09:00:00Z', headRefName: 'feat/x', headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
+  createdAt: '2026-11-18T09:00:00Z', headRefName: 'feat/x', headRefOid: HEAD, headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
   reviewThreads: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { checkRunCountsByState: [{ state: 'SUCCESS', count: 2 }], statusContextCountsByState: [] } } } }] },
   ...fields,
 });
 const PR_ROW = { forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Change 7', url: 'https://github.com/acme/notes/pull/7', isDraft: false, state: 'open',
-  mergeable: true, reviewDecision: 'approved', unresolvedThreads: 0, checks: { passed: 2, failed: 0, pending: 0, skipped: 0 }, inherited: false };
+  mergeable: true, reviewDecision: 'approved', unresolvedThreads: 0, checks: { passed: 2, failed: 0, pending: 0, skipped: 0 }, head: HEAD, inherited: false };
 
 test('prs: a pushed and a created row of one pull request give one entry and 1 PR; three touched rows of one branch send one ref', { skip: WITHOUT_POSIX }, (t) => {
   const env = withLedger(t);
@@ -1153,7 +1155,7 @@ test('prs: rows on gitlab.com or a made-up host show as unsupported, with no gh 
     ledgerRow(env.dir, { host: 'gitlab.com', branch: 'a..b' }, 5),
   ]);
   const { json } = env.run(['--session', ID]);
-  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, unsupported: true, inherited: false };
+  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, unsupported: true, inherited: false };
   assert.deepEqual(json.prs, [{ host: 'git.example.test', repo: 'team/sub/notes', number: null, ...unknown }, { host: 'gitlab.com', repo: 'acme/notes', number: 3, ...unknown }]);
   assert.deepEqual([json.errors, env.calls()], [[], []]);
   assert.equal(env.run(['--session', ID, '--line']).stdout, 'PRs ✓0 ✗0 ⏳0 · #3, +1\n');
@@ -1189,6 +1191,44 @@ test('prs: a cached row`s key the docs do not name, at the top or inside checks,
   assert.deepEqual(json.prs, [{ ...PR_ROW, stale: false, unsupported: false }], 'the documented keys alone, checks its four counts, and each flag a boolean');
   assert.equal(env.calls().length, 1, 'the cached row was read, with no new forge call');
   assert.ok(!stdout.includes('smuggled') && !/[\u202e\u009b]/u.test(stdout), 'neither key nor its text shows');
+});
+
+// The row's `head`, the pull request's head commit: asked for on the fragment the one batched read already sends, kept
+// in the one full-commit shape a review record is read by, and absent from a cache an older plugin wrote. A reader
+// tells a stale review from a current one by it, so text of any other shape makes the row no row rather than pass on.
+test('prs: the pull request`s head commit shows as head, in its one shape alone, and a cache without it still reads', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withLedger(t);
+  env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
+  env.answer({ data: { r0: { pullRequest: prNode(7) } } });
+  assert.deepEqual(env.run(['--session', ID]).json.prs, [PR_ROW], 'the head commit reaches --json as `head`');
+  assert.match(JSON.parse(env.calls().at(-1).input).query, /headRefOid/u, 'one more field on the fragment, not a second read');
+  assert.equal(env.calls().length, 1);
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  const stored = JSON.parse(readFileSync(cache, 'utf8'));
+  assert.equal(stored.value.rows[0].head, HEAD, 'the cache holds the commit the forge answered');
+  const cachedHead = (head) => {
+    const row = { ...stored.value.rows[0] };
+    if (head === undefined) delete row.head;
+    else row.head = head;
+    writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [row] } }), { mode: 0o600 });
+    return env.run(['--session', ID]).json;
+  };
+  const older = cachedHead(undefined);
+  assert.deepEqual(older.prs, [Object.fromEntries(Object.entries(PR_ROW).filter(([key]) => key !== 'head'))],
+    'a cache an older plugin wrote holds no head: the entry still reads, and shows none');
+  assert.deepEqual(older.errors, []);
+  const nulled = cachedHead(null);
+  assert.deepEqual([nulled.prs, nulled.errors], [[{ ...PR_ROW, head: null }], []], 'null, which the adapter writes when the forge gives no string, the entry keeps');
+  for (const junk of ['nope', `${HEAD}9`, HEAD.slice(0, 7), ` ${HEAD}`, HEAD.replace('a', 'g'), 7, true, { oid: HEAD }, [HEAD]]) {
+    const bad = cachedHead(junk);
+    assert.deepEqual([bad.prs, bad.errors], [null, ['prs']], `${JSON.stringify(junk)} is no head, so no row, and the cache answers none of the refs`);
+  }
+  assert.equal(env.calls().length, 1, 'every read above took the cache, inside the minute');
+  writeFileSync(cache, JSON.stringify({ ...stored, attemptAt: Date.now() - 120_000 }), { mode: 0o600 });
+  env.answer({ data: { r0: { pullRequest: prNode(7, { headRefOid: null }) } } });
+  const answered = env.run(['--session', ID]).json;
+  assert.deepEqual([answered.prs, answered.errors], [[{ ...PR_ROW, head: null }], []], 'a forge answer with no string for the head gives null, and the row still shows');
+  assert.equal(env.calls().length, 2);
 });
 
 test('prs: a warm cache shows its rows only for refs the ledger still selects, stale when one has no answer, and 25 entries at most', { skip: WITHOUT_POSIX }, (t) => {

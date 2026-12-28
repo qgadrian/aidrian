@@ -1586,6 +1586,9 @@ test('two plans of one branch resolve to the live one, and two live ones leave t
   const single = read({ 'only-finished.md': done });
   assert.deepEqual(single.progress, { plan: 'only-finished.md', phase: 'done', slices: counts({ total: 1, complete: 1 }) }, 'one plan is not dropped for being finished');
   assert.deepEqual(single.errors, []);
+  const finished = read({ 'a-finished.md': done, 'b-finished.md': planText({ status: 'complete', branch: checkout.branch, slices: ['complete', 'complete'] }) });
+  assert.deepEqual(finished, { progress: null, errors: [] },
+    'every matching plan already complete leaves no live plan to count, which is unsupported, not failed: nothing was refused');
 });
 
 test('a plan that cannot be read names progress in errors; a file that is no plan of this shape does not', (t) => {

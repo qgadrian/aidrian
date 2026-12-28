@@ -1,0 +1,152 @@
+// `aidrian limits`: what it decides before it spends a turn, the turn it runs, and what it makes of the reading after.
+// A host whose Claude Code sessions run with hooks off, or without the user settings that enable the mod, publishes no
+// reading of its own; this command takes one from outside such a session, and costs tokens doing it, so the cases below
+// pin both halves: a reading fresh enough is left alone, and a turn that published nothing is reported as a failure
+// rather than a refresh.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { decide, outcome, parseAge, refreshArgs } from '../plugins/aidrian/lib/limits-refresh.mjs';
+import { publish } from '../plugins/aidrian/lib/subscription-cache.mjs';
+import { cliCall } from './cli-call.mjs';
+
+// The call runs in this process, so the variables it reads are set around it and put back after. A test file's tests run
+// one at a time, so nothing else reads them meanwhile.
+const withEnv = async (vars, body) => {
+  const before = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
+  Object.assign(process.env, vars);
+  try {
+    return await body();
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+};
+
+test('parseAge takes seconds and a unit, and names the flag it refuses', () => {
+  assert.equal(parseAge('30'), 30000);
+  assert.equal(parseAge('45s'), 45000);
+  assert.equal(parseAge('10m'), 600000);
+  assert.equal(parseAge('2h'), 7200000);
+  assert.equal(parseAge('1d'), 86400000);
+  assert.throws(() => parseAge('soon'), /invalid --max-age: soon/u);
+  assert.throws(() => parseAge('5w'), /invalid --max-age: 5w/u);
+  assert.throws(() => parseAge('-1m', '--min-age'), /invalid --min-age/u);
+});
+
+// Without the user settings the mod is not enabled for the turn, so it would publish nothing: the flag is the command.
+test('the turn asks for the user settings, prints nothing of the reply, and names a model', () => {
+  const args = refreshArgs();
+  assert.deepEqual(args.slice(0, 4), ['-p', '--setting-sources', 'user', '--model']);
+  assert.equal(args.length, 6);
+  assert.deepEqual(refreshArgs({ model: 'sonnet' })[4], 'sonnet');
+  assert.deepEqual(refreshArgs({ prompt: 'hello' })[5], 'hello');
+});
+
+// A turn costs tokens, so one that would say what the disk already says is not run. This is what lets a schedule run
+// every few minutes and spend only when the reading has actually aged out.
+test('decide spends a turn only on a reading that is missing or past the age asked for', () => {
+  const maxAgeMs = 600000;
+  assert.deepEqual(decide({ reading: null, now: 1000, maxAgeMs }), { action: 'refresh', ageMs: null });
+  assert.deepEqual(decide({ reading: undefined, now: 1000, maxAgeMs }), { action: 'refresh', ageMs: null });
+  assert.deepEqual(decide({ reading: { at: 1000 }, now: 1000, maxAgeMs }), { action: 'skip', ageMs: 0 });
+  assert.deepEqual(decide({ reading: { at: 0 }, now: maxAgeMs - 1, maxAgeMs }), { action: 'skip', ageMs: maxAgeMs - 1 });
+  assert.deepEqual(decide({ reading: { at: 0 }, now: maxAgeMs, maxAgeMs }), { action: 'refresh', ageMs: maxAgeMs });
+});
+
+// The turn can run and still write nothing, which is exactly the state on a host whose sessions carry no mod: the
+// command must not report that as a refresh, since the reading on display is as old as it was.
+test('outcome calls a reading the turn did not replace unwritten, not refreshed', () => {
+  assert.equal(outcome({ before: { at: 1 }, after: { at: 2 } }), 'refreshed');
+  assert.equal(outcome({ before: null, after: { at: 2 } }), 'refreshed');
+  assert.equal(outcome({ before: { at: 1 }, after: { at: 1 } }), 'unwritten');
+  assert.equal(outcome({ before: { at: 1 }, after: null }), 'unwritten');
+  assert.equal(outcome({ before: null, after: null }), 'unwritten');
+});
+
+test('limits show reads the exchange, dates it, and says when there is nothing to show', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const empty = await cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } });
+  assert.equal(empty.status, 0);
+  assert.deepEqual(JSON.parse(empty.stdout), { status: 'none', spent: false, at: null, age_sec: null, windows: [] });
+
+  const at = Date.now() - 120000;
+  await publish('anthropic', [{ kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 }], at, home);
+  const found = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } })).stdout);
+  assert.equal(found.status, 'read');
+  assert.equal(found.spent, false);
+  assert.equal(found.at, at);
+  assert.equal(found.age_sec, 120);
+  assert.deepEqual(found.windows, [{ kind: 'seven_day', percent: 40 }]);
+});
+
+// A reading young enough is left where it is: no turn, nothing spent, and the file is untouched.
+test('limits refresh spends nothing on a reading inside the age asked for', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const at = Date.now() - 60000;
+  await publish('anthropic', [{ kind: 'five_hour', percent: 10, resetsAt: Date.now() + 3600000 }], at, home);
+  const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  const before = await readFile(file, 'utf8');
+
+  const result = await cliCall(['limits', 'refresh', '--max-age', '10m'], { env: { ...process.env, HOME: home } });
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).status, 'fresh');
+  assert.equal(JSON.parse(result.stdout).spent, false);
+  assert.equal(await readFile(file, 'utf8'), before);
+});
+
+// The mod publishes through a runner that refuses any PATH entry inside the session's own folder, so a turn run in the
+// home folder cannot see a node installed under it, as a version manager installs one, and publishes nothing. The turn
+// therefore runs in a folder of its own, above nothing. Before this the command ran it in the home folder and answered
+// `unwritten` on a machine whose node lives there.
+test('the turn runs in a folder of its own, not the home folder, and the publication it makes is reported', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(join(bin, 'claude'), '', { mode: 0o755 });
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+
+  const calls = [];
+  const exec = async (file, args, options) => {
+    calls.push({ file, args, options });
+    // The turn's own reply is what the mod publishes; here the write stands for it.
+    await publish('anthropic', [{ kind: 'seven_day', percent: 21, resetsAt: Date.now() + 86400000 }], Date.now(), home);
+    return { stdout: '', stderr: '' };
+  };
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  const answer = await withEnv({ HOME: home, PATH: bin }, () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+
+  assert.equal(answer, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].file, join(bin, 'claude'));
+  assert.notEqual(calls[0].options.cwd, home, 'the home folder can hold the node the publication needs');
+  assert.ok(calls[0].options.cwd.startsWith(await realpath(tmpdir())) || calls[0].options.cwd.startsWith(tmpdir()), 'a folder of its own');
+  assert.ok(calls[0].options.timeout > 0, 'a turn that never answers does not hang the schedule');
+  assert.equal(existsSync(calls[0].options.cwd), false, 'and it is removed again');
+});
+
+// With no `claude` to run, the command says so rather than reporting the old reading as current.
+test('limits refresh without claude on PATH reports it, and spends nothing', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+
+  const result = await cliCall(['limits', 'refresh'], { env: { ...process.env, HOME: home, PATH: bin } });
+  assert.equal(result.status, 1);
+  const answer = JSON.parse(result.stdout);
+  assert.equal(answer.status, 'unavailable');
+  assert.equal(answer.spent, false);
+  assert.match(answer.reason, /no claude on PATH/u);
+});

@@ -1760,8 +1760,8 @@ Subscription meters are independent of the Context meter:
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
   only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
   subscription window of its own, so this row is only ever as current as that mod's last measurement.
-  Every session of that mod shares one, whatever its surface, so a client driving Claude Code through the
-  SDK keeps this row current while it spends the account.
+  No session OpenCode starts takes one, however much of that account it spends ([The shared Claude
+  reading](#the-shared-claude-reading)).
   It also shares Codex readings with that pane.
   Enable `shareLimits` in that mod as well and update the installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
   Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
@@ -1798,6 +1798,36 @@ window has since reset keeps its age line instead, since it did answer. A retain
 account identity, so it can predate a change of signed-in account: the next answer replaces it, and
 **Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
 differ from the selected model.
+
+### The shared Claude reading
+
+OpenCode reads no Anthropic account, and no Claude Code session it starts takes a reading either. Its
+`claude-agent` provider starts Claude Code with `settingSources: []` and `settings: { disableAllHooks: true }`,
+passed on as `--setting-sources=`: the user settings that enable the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
+are never read, and every hook is off, so the `session.measure` hook that holds a measurement never runs.
+A session driving Claude Code through that provider therefore publishes nothing, however much of the
+account it spends, and the `Anthropic · Claude` row mirrors whatever some other session left: a terminal
+session of that mod, its desktop app, or a `-p` run.
+
+Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources ""` writes no reading
+and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
+
+To keep the row current while the work happens in OpenCode, take the reading from outside such a
+session:
+
+```sh
+aidrian limits show                      # the reading on disk, and its age
+aidrian limits refresh --max-age 10m     # one short turn, and only when the reading is older than that
+```
+
+`refresh` runs one `claude -p` turn with the user settings loaded, whose reply carries the account's
+windows for the mod to publish. That turn costs tokens, so a reading younger than `--max-age` is left
+alone, with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the
+reading has actually aged out. `--model` picks the model the turn uses, the cheapest that answers by
+default, since the windows are the account's and not the model's. A turn that runs and publishes
+nothing answers `unwritten`, which says the mod was not enabled for it rather than that the account is
+quiet. Schedule it with whatever this machine already uses for timers; the command keeps no schedule of
+its own.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

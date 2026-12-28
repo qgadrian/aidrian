@@ -1,5 +1,9 @@
 # Codex
 
+Attempt checkpoint advisories never claim their one-shot marker on PreCompact: neither plain stdout nor
+structured additional context provides that delivery path. A later existing delivery-capable hook may warn.
+This changes no hook registration or compaction parser behavior; see [attempt advisories](../hooks.md).
+
 How the plugin installs and runs in Codex.
 The install commands are in the [README](../../README.md#codex).
 

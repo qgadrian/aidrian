@@ -3046,7 +3046,9 @@ them as unreviewed data: the new session reviews any changes before applying the
 through its normal guards. No deletion, rename, index-only contents, symlink, hardlink, special file, protected
 instruction/config/policy file or workflow is replayed. An untracked ignored file is excluded; index or HEAD
 membership keeps an ignored tracked file tracked. Comparison is of raw bytes and executable mode, not exact Git
-status: normalization-only differences can be offered conservatively.
+status: normalization-only differences can be offered conservatively. A move's existing regular-file destination
+can be offered as a content snapshot, staged or unstaged; no rename operation, source deletion or replay instruction
+is produced. Neither the retained source nor the fresh checkout is changed.
 
 The driver runs no Git in the retained checkout. A private classifier imports only validated HEAD/ref data,
 complete v2/v3 index data and verified loose commit/tree objects, plus necessary ignore files. Missing objects may
@@ -3057,7 +3059,14 @@ configuration or network, and is removed before launch.
 One shared budget bounds discovery, metadata, classification and publication: 2,000 inspected entries (including
 directories, refusals, repeated parent checks and scratch entries), 8 MiB per file/object encoded and expanded,
 64 MiB total material read/generated/written, and a 20-second overall deadline. Metadata and subprocess input/output
-spend that budget too. Individual ineligible files can be left out; exhaustion, unavailable classification or staging
+spend that budget too. Paths support at most 4,096 encoded bytes and 128 components; composed paths have the same
+limits. Decoding and normalized prefix representation are conservatively charged before allocation against the
+same byte budget. Filename decoding preserves exact UTF-8 bytes, including a leading BOM.
+Each read checks its relevant trusted-root-to-parent chain, retaining the original pins; final publication checks
+all pinned parents and captured files. Every actual inspection is charged. A positive repository ignore match
+can prune a directory only when validated HEAD/index membership proves it contains no tracked descendants.
+This proof does not infer absence of external exclusions. Gitlinks are refused without descending into them or
+discarding eligible regular siblings. Individual ineligible files can be left out; exhaustion, unavailable classification or staging
 failure abandons the whole offer. No partial manifest is published. A staging collision never overwrites existing
 content, and failed cleanup blocks the new session's launch. The source remains intact.
 Output uses `unfinished files ISSUE attempt N:` so file diagnostics cannot be mistaken for committed offers.

@@ -3,7 +3,7 @@
 import path from 'node:path';
 
 import { agentNameProblem, ALL, MAIN } from './agent-gates.mjs';
-import { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, CONTINUE_ROUTES, HANDOFF_MODES, MAX_PLAN_OBJECTIONS, PR_FIELDS } from './config-schema.mjs';
+import { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, CONTINUE_ROUTES, HANDOFF_MODES, ISSUE_HOURS_MIN, ISSUE_HOURS_MAX, MAX_PLAN_OBJECTIONS, PR_FIELDS } from './config-schema.mjs';
 import { CLASS_MAX, DECISION_MODES, decisionClasses, isClassName, isDate, SAFE_DEFAULTS } from './decisions.mjs';
 import { loadTable as dispositionTable } from './finding-disposition.mjs';
 import { isObject } from './fs.mjs';
@@ -91,7 +91,7 @@ export const TYPES = {
   // A project run's bounds (docs/config.md#project-run): how many issues run at once, sessions one run starts, and hours one issue runs.
   parallelCap: [(value) => Number.isInteger(value) && value >= 1 && value <= 4, 'a whole number from 1 to 4'],
   startCap: [(value) => Number.isInteger(value) && value >= 1 && value <= 1000, 'a whole number from 1 to 1000'],
-  hourCap: [(value) => Number.isInteger(value) && value >= 1 && value <= 24, 'a whole number from 1 to 24'],
+  hourCap: [(value) => Number.isInteger(value) && value >= ISSUE_HOURS_MIN && value <= ISSUE_HOURS_MAX, `a whole number from ${ISSUE_HOURS_MIN} to ${ISSUE_HOURS_MAX}`],
   // The MCP servers a confined project session loads, as the host's `mcpServers` object takes them: each name a word,
   // each definition an object (docs/config.md#project-run).
   mcpServers: [

@@ -1,5 +1,6 @@
 // Shared read-only policy and active-time rules for the driver and checkpoint hooks.
 import { DEFAULTS } from './config-defaults.mjs';
+import { ISSUE_HOURS_MIN, ISSUE_HOURS_MAX } from './config-schema.mjs';
 import { knownPrefix } from './git.mjs';
 import { baseBranchConfig } from './handoff-continue.mjs';
 import { branchPolicies, soloOn } from './pr-auto-merge.mjs';
@@ -11,7 +12,7 @@ import { safely } from './session-start-gate.mjs';
 export const PROJECT_STARTS = 1000;
 export const PROJECT_PARALLEL = 4;
 // The highest value of each projectRun key a read keeps, whatever the config read says.
-export const CEILINGS = Object.freeze({ maxParallel: PROJECT_PARALLEL, maxStarts: PROJECT_STARTS, issueHours: 24 });
+export const CEILINGS = Object.freeze({ maxParallel: PROJECT_PARALLEL, maxStarts: PROJECT_STARTS, issueHours: ISSUE_HOURS_MAX });
 const HOUR = 60 * 60 * 1000;
 
 // The team's projectRun for `project`, as the base branch commits it: through this checkout's git, which only refuses,
@@ -109,5 +110,24 @@ export const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' 
 export function attemptTiming(policy, start, found, now) {
   const limit = hoursOf(policy, start) * HOUR;
   const active = now - timeOf(start) - pausedTime(found, timeOf(start), now);
-  return { limit, remaining: limit - active, overdue: active > limit };
+  return { limit, active, remaining: limit - active, overdue: active > limit };
+}
+
+export const warningWindow = (limit) => Math.min(15 * 60 * 1000, limit / 10);
+
+// Only a necessary condition, never policy authority. Every current whole-hour limit and every
+// legacy/default outage candidate is considered; no policy or result persists between invocations.
+export function possibleCheckpoint(start, found, now, remainingPreparationMs) {
+  const { active } = attemptTiming({ issueHours: ISSUE_HOURS_MIN }, start, found, now);
+  if (!Number.isFinite(active) || !Number.isFinite(remainingPreparationMs) || remainingPreparationMs < 0) return false;
+  const candidates = new Set();
+  for (let hours = ISSUE_HOURS_MIN; hours <= ISSUE_HOURS_MAX; hours += 1) candidates.add(hours);
+  for (const hours of [start?.issueHours, DEFAULTS.projectRun.issueHours]) {
+    if (Number.isFinite(hours) && hours > 0) candidates.add(Math.min(hours, CEILINGS.issueHours));
+  }
+  for (const hours of candidates) {
+    const limit = hours * HOUR;
+    if (active < limit && active + remainingPreparationMs >= limit - warningWindow(limit)) return true;
+  }
+  return false;
 }

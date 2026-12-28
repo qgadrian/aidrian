@@ -55,20 +55,24 @@ export function stableReader(root, budget) {
   const pins = pinnedFolders();
   const parents = new Set();
   const captured = new Map();
-  const whole = () => {
-    for (const dir of parents) {
+  const whole = (dirs = parents) => {
+    for (const dir of dirs) {
       budget.entry();
       if (!pins.whole([dir])) throw new Error('recovery parent changed');
     }
   };
   const inside = (file) => file === root || file.startsWith(path.join(root, path.sep));
-  const pin = (dir, optional = false) => {
+  const chainOf = (dir) => {
     if (!inside(dir)) throw new Error('recovery path outside trusted root');
     const chain = [];
     for (let at = dir; ; at = path.dirname(at)) {
       chain.unshift(at);
       if (at === root) break;
     }
+    return chain;
+  };
+  const pin = (dir, optional = false) => {
+    const chain = chainOf(dir);
     for (const at of chain) {
       if (!parents.has(at)) {
         budget.entry();
@@ -87,11 +91,12 @@ export function stableReader(root, budget) {
         parents.add(at);
       }
     }
-    whole();
-    return true;
+    whole(chain);
+    return chain;
   };
   const read = (file, { optional = false, before = () => {} } = {}) => {
-    if (!pin(path.dirname(file), optional)) {
+    const chain = pin(path.dirname(file), optional);
+    if (!chain) {
       budget.entry();
       return null;
     }
@@ -100,7 +105,7 @@ export function stableReader(root, budget) {
     try {
       before(file);
       fd = openSync(file, flags);
-      whole();
+      whole(chain);
       budget.entry();
       const start = fstatSync(fd, { bigint: true });
       if (!start.isFile() || start.nlink !== 1n) throw new Error('recovery requires a regular single-link file');
@@ -117,7 +122,7 @@ export function stableReader(root, budget) {
       }
       budget.entry();
       if (identity(start) !== identity(fstatSync(fd, { bigint: true }))) throw new Error('recovery file changed during full read');
-      whole();
+      whole(chain);
       const previous = captured.get(file);
       if (previous !== undefined && previous !== identity(start)) throw new Error('recovery captured file changed');
       captured.set(file, identity(start));
@@ -133,9 +138,9 @@ export function stableReader(root, budget) {
   return {
     pin,
     read,
-    whole() {
+    whole(dir) {
       budget.time();
-      whole();
+      whole(dir === undefined ? parents : chainOf(dir));
     },
     verify() {
       budget.time();

@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { attemptOf } from './attempt-clone.mjs';
 import { captureHookOutput, exitHook, HookExit } from './hook-io.mjs';
+import { attemptWarningDelivery } from './hosts/index.mjs';
 
 const CONTEXT = new Set(['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'PreCompact']);
 const PLAIN = new Set(['UserPromptSubmit', 'SessionStart', 'PreCompact']);
@@ -74,6 +75,7 @@ export function withAttemptWarning(event, body) {
       const code = capture.exitCode ?? 0;
       const text = capture.output();
       if (text !== null && warningOutput(event, text, code) && inTime()
+        && attemptWarningDelivery(input, event, code)
         && !input.agent_id && typeof input.cwd === 'string' && attemptOf(input.cwd)) {
         try {
           const { checkpointAttempt } = await import('./project-checkpoint.mjs');

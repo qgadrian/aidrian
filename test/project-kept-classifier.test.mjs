@@ -10,8 +10,8 @@ import test from 'node:test';
 import zlib, { deflateSync } from 'node:zlib';
 
 import { recoveryBudget, stableReader, RECOVERY_CAPS } from '../plugins/aidrian/lib/project-kept-budget.mjs';
-import { classifyKept, recoveryEnvironment, recoveryIndex, recoveryPath } from '../plugins/aidrian/lib/project-kept-classifier.mjs';
-import { takeKeptFiles } from '../plugins/aidrian/lib/project-kept-files.mjs';
+import { classifyKept, recoveryEnvironment, recoveryIndex, recoveryPath, RECOVERY_PATH } from '../plugins/aidrian/lib/project-kept-classifier.mjs';
+import { takeKeptFiles, fileOfferPrompt } from '../plugins/aidrian/lib/project-kept-files.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 
 test('one recovery budget charges repeated reads and writes and stops at the common boundaries', () => {
@@ -63,7 +63,7 @@ function indexBytes(entries, version = 2, format = 'sha1') {
     const record = Buffer.alloc(Math.ceil((offset + name.length + 1) / 8) * 8);
     record.writeUInt32BE(mode, 24);
     objectId('blob', Buffer.from(body), format).copy(record, 40);
-    record.writeUInt16BE(name.length | flags, 40 + width);
+    record.writeUInt16BE(Math.min(name.length, 0xfff) | flags, 40 + width);
     if (flags & 0x4000) record.writeUInt16BE(extended, 42 + width);
     name.copy(record, offset);
     return record;
@@ -84,6 +84,117 @@ test('index framing refuses unsupported versions, stages, extensions, checksum a
     assert.throws(() => recoveryIndex(body, 'sha1', recoveryBudget()));
   }
   for (const file of ['/x', '../x', 'a/../x', 'a/.git/x', 'a\\x', Buffer.from([255])]) assert.throws(() => recoveryPath(file));
+});
+
+test('path length, depth and cumulative representation refuse before expansive prefix work', () => {
+  for (const file of ['x'.repeat(RECOVERY_PATH.bytes + 1), `${'a/'.repeat(RECOVERY_PATH.depth)}z`]) {
+    assert.throws(() => recoveryPath(Buffer.from(file)), /path .* limit/u);
+    assert.throws(() => recoveryIndex(indexBytes([{ file }]), 'sha1', recoveryBudget()), /path .* limit/u);
+  }
+  const file = `${'a/'.repeat(RECOVERY_PATH.depth - 1)}z`;
+  const body = indexBytes([{ file }]);
+  const budget = recoveryBudget(() => 0);
+  budget.bytes(RECOVERY_CAPS.bytes - 100_000);
+  assert.throws(() => recoveryIndex(body, 'sha1', budget), /byte budget/u);
+  assert.equal(recoveryPath(Buffer.from('é/normal.js')), 'é/normal.js');
+  assert.equal(recoveryPath('a/'.repeat(RECOVERY_PATH.depth - 1) + 'z'), file);
+});
+
+test('filename bytes preserve leading BOMs and reject invalid UTF-8 rather than reading a sibling', (t) => {
+  assert.equal(recoveryPath(Buffer.from('\ufeffname.js')), '\ufeffname.js');
+  assert.throws(() => recoveryPath(Buffer.from([0xc0, 0xaf])), /encoded data/u);
+  const fx = offerFixture(t);
+  writeFileSync(path.join(fx.work, '\ufeffname.js'), 'BOM-named content');
+  writeFileSync(path.join(fx.work, 'name.js'), 'ordinary content');
+  writeFileSync(path.join(fx.work, '.gitignore'), '*.ignored\n\ufeffomit.js\n');
+  writeFileSync(path.join(fx.work, '\ufeffomit.js'), 'excluded content');
+  const before = dataTree(fx.folder);
+  const offered = takeKeptFiles(fx.options);
+  assert.ok(offered.manifest, JSON.stringify(offered));
+  const manifest = JSON.parse(readFileSync(offered.manifest));
+  for (const [name, content] of [['\ufeffname.js', 'BOM-named content'], ['name.js', 'ordinary content']]) {
+    const entry = manifest.files.find(file => file.path === name);
+    assert.ok(entry, name);
+    assert.equal(readFileSync(path.join(path.dirname(offered.manifest), entry.payload), 'utf8'), content);
+  }
+  assert.ok(manifest.refused.some(file => file.path === '\ufeffomit.js' && file.why === 'untracked ignored file'));
+  assert.deepEqual(dataTree(fx.folder), before);
+});
+
+test('a checked-out index gitlink is refused without losing ordinary siblings or traversing it', (t) => {
+  const fx = offerFixture(t);
+  writeFileSync(path.join(fx.git, 'index'), indexBytes([
+    { file: '.gitignore', body: '*.ignored\n' },
+    { file: 'staged.ignored', body: 'added' },
+    { file: 'sub', mode: 0o160000 },
+    { file: 'tracked.ignored', body: 'base' },
+  ]));
+  mkdirSync(path.join(fx.work, 'sub'));
+  writeFileSync(path.join(fx.work, 'sub', 'private'), 'not a payload');
+  const open = fs.opendirSync;
+  t.mock.method(fs, 'opendirSync', (dir, ...args) => {
+    assert.notEqual(dir, path.join(fx.work, 'sub'));
+    return open(dir, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const offered = takeKeptFiles(fx.options);
+  assert.ok(offered.manifest, JSON.stringify(offered));
+  const manifest = JSON.parse(readFileSync(offered.manifest));
+  assert.ok(manifest.files.some(file => file.path === 'new.js'));
+  assert.ok(manifest.refused.some(file => file.path === 'sub' && file.why === 'tracked link or submodule'));
+  assert.ok(!manifest.files.some(file => file.path.startsWith('sub/')));
+});
+
+test('positive repository ignores prune untracked trees but never tracked descendants', (t) => {
+  const fx = offerFixture(t);
+  writeFileSync(path.join(fx.work, '.gitignore'), 'deps/\ntracked-dir/\n*.ignored\n');
+  mkdirSync(path.join(fx.work, 'deps'));
+  for (let n = 0; n < 150; n += 1) writeFileSync(path.join(fx.work, 'deps', `${n}.js`), 'ignored');
+  mkdirSync(path.join(fx.work, 'tracked-dir'));
+  writeFileSync(path.join(fx.work, 'tracked-dir', 'added.js'), 'tracked addition');
+  writeFileSync(path.join(fx.git, 'index'), indexBytes([
+    { file: '.gitignore', body: '*.ignored\n' }, { file: 'staged.ignored', body: 'added' },
+    { file: 'tracked-dir/added.js', body: 'tracked addition' }, { file: 'tracked.ignored', body: 'base' },
+  ]));
+  const open = fs.opendirSync;
+  t.mock.method(fs, 'opendirSync', (dir, ...args) => {
+    assert.notEqual(dir, path.join(fx.work, 'deps'), 'ignored directory is never enumerated');
+    return open(dir, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const budget = recoveryBudget();
+  const offered = takeKeptFiles({ ...fx.options, budget });
+  assert.ok(offered.manifest, JSON.stringify(offered));
+  const manifest = JSON.parse(readFileSync(offered.manifest));
+  assert.ok(manifest.files.some(file => file.path === 'tracked-dir/added.js'));
+  assert.ok(manifest.files.some(file => file.path === 'new.js'));
+  assert.ok(manifest.refused.some(file => file.path === 'deps' && file.why === 'untracked ignored directory'));
+  assert.ok(budget.counts().entries < RECOVERY_CAPS.entries);
+});
+
+test('per-read checks use the relevant ancestor chain but publication rechecks earlier siblings', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'recovery-chains-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['a', 'b', 'c']) {
+    mkdirSync(path.join(root, dir));
+    writeFileSync(path.join(root, dir, 'file'), 'content');
+  }
+  const budget = recoveryBudget(() => 0), reader = stableReader(root, budget);
+  reader.read(path.join(root, 'a', 'file'));
+  let before = budget.counts().entries;
+  reader.read(path.join(root, 'a', 'file'));
+  const one = budget.counts().entries - before;
+  reader.pin(path.join(root, 'b'));
+  reader.pin(path.join(root, 'c'));
+  before = budget.counts().entries;
+  reader.read(path.join(root, 'a', 'file'));
+  assert.equal(budget.counts().entries - before, one);
+  assert.equal(one, 9, 'three two-parent checks and open/two descriptor inspections are charged');
+  writeFileSync(path.join(root, 'a', 'file'), 'changed');
+  reader.read(path.join(root, 'b', 'file'));
+  assert.throws(() => reader.verify(), /captured file changed/u);
 });
 
 function classifierFixture(t, format = 'sha1') {
@@ -292,6 +403,28 @@ function offerFixture(t, format = 'sha1') {
     options: { candidate: { folder: fx.folder, branch: 'task', trustedRoot: fx.root, attempt: 1 }, cache, baselineGit: fx.baselineGit, guards: (file) => ['AGENTS.md', '.gitattributes'].includes(file) },
   };
 }
+
+for (const staged of [false, true]) test(`${staged ? 'staged' : 'unstaged'} move offers destination snapshot only, without replay or mutation`, (t) => {
+  const fx = offerFixture(t);
+  renameSync(path.join(fx.work, 'tracked.ignored'), path.join(fx.work, 'moved.js'));
+  if (staged) writeFileSync(path.join(fx.git, 'index'), indexBytes([
+    { file: '.gitignore', body: '*.ignored\n' }, { file: 'moved.js', body: 'changed' },
+    { file: 'staged.ignored', body: 'added' },
+  ]));
+  const before = dataTree(fx.folder), baseline = dataTree(fx.baselineGit);
+  const offer = takeKeptFiles(fx.options);
+  assert.ok(offer.manifest, JSON.stringify(offer));
+  const manifest = JSON.parse(readFileSync(offer.manifest));
+  const destination = manifest.files.find(file => file.path === 'moved.js');
+  assert.ok(destination);
+  assert.equal(readFileSync(path.join(path.dirname(offer.manifest), destination.payload), 'utf8'), 'changed');
+  assert.ok(!manifest.files.some(file => file.path === 'tracked.ignored'));
+  assert.doesNotMatch(JSON.stringify(manifest), /"rename"|"delete"|"from"|"operation"/u);
+  assert.doesNotMatch(fileOfferPrompt(offer).join('\n'), /\bgit (mv|rm)\b|\b(rename|delete) tracked/u);
+  assert.match(fileOfferPrompt(offer).join('\n'), /do not replay deletions or renames/u);
+  assert.deepEqual(dataTree(fx.folder), before);
+  assert.deepEqual(dataTree(fx.baselineGit), baseline);
+});
 
 function dataTree(root) {
   const result = [];

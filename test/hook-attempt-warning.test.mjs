@@ -17,6 +17,41 @@ import { attemptFolder } from '../plugins/aidrian/lib/project-start.mjs';
 import { dropPending, markPending } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { hookCall } from './hook-call.mjs';
 import { runFixture, STARTED } from './project-start-fixture.mjs';
+import { possibleCheckpoint, warningWindow } from '../plugins/aidrian/lib/project-run-policy.mjs';
+import { ISSUE_HOURS_MIN, ISSUE_HOURS_MAX } from '../plugins/aidrian/lib/config-schema.mjs';
+import { attemptWarningDelivery } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { transform, appendContext } from '../plugins/aidrian/opencode/output.mjs';
+
+test('checkpoint preflight covers every current and legacy window without polling between windows', () => {
+  const at = Date.parse('2026-01-01T00:00:00Z');
+  for (const hours of [0.5, 1.5, ...Array.from({ length: ISSUE_HOURS_MAX - ISSUE_HOURS_MIN + 1 }, (_, n) => n + ISSUE_HOURS_MIN)]) {
+    const start = { at: new Date(at).toISOString(), issueHours: hours };
+    const limit = hours * 3_600_000, threshold = limit - warningWindow(limit);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + threshold, 0), true);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + threshold - 1, 1), true);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + threshold - 1, 0), false);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + limit, 0), false);
+  }
+  for (const hours of [undefined, null, NaN, -1, 6]) {
+    const start = { at: new Date(at).toISOString(), issueHours: hours };
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + 54 * 60_000, 0), true);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + 150 * 60_000, 4000), false);
+    assert.equal(possibleCheckpoint(start, { rows: [] }, at + 60_000, 4000), false);
+  }
+});
+
+test('warning delivery is affirmative and payload-selected with unknown hosts excluded', () => {
+  const open = { opencode: {} };
+  for (const [event, code, expected] of [['PreToolUse', 0, false], ['PreToolUse', 2, true],
+    ['PostToolUse', 0, true], ['PostToolUse', 2, true], ['SessionStart', 0, true],
+    ['Stop', 0, false], ['Stop', 2, true], ['PreCompact', 0, false], ['UserPromptSubmit', 0, false]]) {
+    assert.equal(attemptWarningDelivery(open, event, code, { env: {} }), expected, `${event}/${code}`);
+  }
+  assert.equal(attemptWarningDelivery({}, 'SessionStart', 0, { env: {}, hosts: [] }), false);
+  assert.equal(attemptWarningDelivery({}, 'SessionStart', 0, { env: {}, hosts: [
+    { payloadMark: () => true, capabilities: { attemptWarningDelivery: () => { throw new Error('unavailable'); } } },
+  ] }), false);
+});
 
 test('warning composition retains original decisions and refuses conflicting output and successful Stop', () => {
   const original = { decision: 'block', reason: 'original', extra: 7, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', additionalContext: 'prior' } };
@@ -88,6 +123,17 @@ test('authenticated checkpoint and every fixed handler preserve verdicts, share 
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   const prepare = (extra = {}) => checkpointAttempt(input, { env, home: fx.home, cutoff: 5000, monotonic: () => mono, clock: () => now, ...extra });
+  for (const minutes of [1, 150]) {
+    now = at + minutes * 60_000;
+    for (let n = 0; n < 3; n += 1) {
+      assert.equal(prepare(), null);
+      const answer = await callHook(withAttemptWarning('PostToolUse', () => {}), input, { cwd, env });
+      assert.deepEqual(answer, { status: 0, stdout: '', stderr: '' });
+    }
+    assert.equal(calls.length, 0, 'early and between-window hooks perform no remote reads');
+    assert.equal(existsSync(marker), false);
+  }
+  now = at + 54 * 60_000;
   const ready = prepare();
   assert.ok(ready, 'real root authenticates at the exact ten-percent threshold');
   assert.equal(existsSync(marker), false, 'preparation never claims');
@@ -174,6 +220,51 @@ test('authenticated checkpoint and every fixed handler preserve verdicts, share 
   syncBuiltinESMExports();
   mono = 1000;
 
+  const openInput = { ...input, opencode: {} };
+  const beforeUnsafe = calls.length;
+  const safePre = await callHook(withAttemptWarning('PreToolUse', () => {}), openInput, { cwd, env });
+  assert.equal(existsSync(marker), false);
+  assert.equal(calls.length, beforeUnsafe);
+  const merge = (event, first, peer, apply) => transform(event === 'PreToolUse' ? 'execute.before' : 'execute.after', {
+    select: () => ({ routes: [{ event, script: 'first' }, { event, script: 'peer' }] }),
+    call: () => ({ base: cwd, agent: null }),
+    run: route => {
+      const answer = route.script === 'first' ? first : peer;
+      return { exit: answer.status, stdout: answer.stdout, stderr: answer.stderr };
+    },
+    apply,
+  });
+  const peer = { status: 2, stdout: '', stderr: 'peer guard denied' };
+  await assert.rejects(merge('PreToolUse', safePre, peer, () => assert.fail('denied context delivered'))({}), /peer guard denied/u);
+  assert.equal(existsSync(marker), false);
+  const rewrite = command => ({ status: 0, stderr: '', stdout: JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { command } },
+  }) });
+  const rewritten = await callHook(withAttemptWarning('PreToolUse', () => print(rewrite('first').stdout)), openInput, { cwd, env });
+  await assert.rejects(merge('PreToolUse', rewritten, rewrite('second'), () => assert.fail('conflicting rewrite delivered'))({}));
+  assert.equal(existsSync(marker), false);
+  assert.equal(calls.length, beforeUnsafe);
+  const deniedPre = await callHook(withAttemptWarning('PreToolUse', () => deny('original guard denied')), openInput, { cwd, env });
+  await assert.rejects(merge('PreToolUse', deniedPre, peer, () => assert.fail('denied context applied'))({}),
+    error => /peer guard denied/u.test(error.message) && /original guard denied/u.test(error.message) && /Attempt checkpoint/u.test(error.message));
+  assert.equal(existsSync(marker), true);
+  rmSync(marker);
+  const post = await callHook(withAttemptWarning('PostToolUse', () => {}), openInput, { cwd, env });
+  const completed = { result: { output: 'tool output' } };
+  await merge('PostToolUse', post, { status: 0, stdout: '', stderr: '' },
+    (event, verdict) => appendContext(event, [verdict.context]))(completed);
+  assert.match(JSON.stringify(completed.result), /Attempt checkpoint/u);
+  rmSync(marker);
+  for (const text of ['original compaction text', JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreCompact', additionalContext: 'prior' } })]) {
+    const before = calls.length;
+    const compact = await callHook(withAttemptWarning('PreCompact', () => print(text)), { ...input, turn_id: 'turn' }, { cwd, env });
+    assert.equal(compact.stdout, `${text}\n`);
+    assert.equal(calls.length, before);
+    assert.equal(existsSync(marker), false);
+  }
+  const afterCompact = await callHook(withAttemptWarning('PostToolUse', () => {}), { ...input, turn_id: 'turn' }, { cwd, env });
+  assert.match(afterCompact.stdout, /Attempt checkpoint/u);
+  rmSync(marker);
   const handlers = {
     PreToolUse: ['agent-gates', 'enter-worktree', 'bash', 'write', 'mcp-github', 'tracker-pre', 'ask', 'agent-pre'],
     PostToolUse: ['markdown-wrap', 'agent-post', 'plan-exit', 'tracker-post', 'bash-post'],

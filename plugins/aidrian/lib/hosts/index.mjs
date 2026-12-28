@@ -58,6 +58,15 @@ export const detectHost = ({ env = process.env, input = {} } = {}, hosts = HOSTS
   ?? hosts.find((host) => host.detect({ env, input }))
   ?? UNKNOWN_HOST;
 
+// Affirmative delivery only: unsupported/unknown hosts cannot consume the attempt's one warning.
+export function attemptWarningDelivery(input, event, code, { env = process.env, hosts = HOSTS } = {}) {
+  try {
+    return detectHost({ input, env }, hosts).capabilities?.attemptWarningDelivery?.({ event, code }) === true;
+  } catch {
+    return false;
+  }
+}
+
 // The session and agent a command runs under, from its environment, each null when the host does not tell.
 export function sessionIdentity(env = process.env) {
   const host = detectHost({ env });

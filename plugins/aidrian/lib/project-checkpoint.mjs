@@ -12,7 +12,7 @@ import { projectAt } from './project.mjs';
 import { pinnedFolders } from './project-kept.mjs';
 import { readRun, runPlace } from './project-run.mjs';
 import { latestStart } from './project-run-guard.mjs';
-import { attemptTiming, settlePolicy, teamPolicy } from './project-run-policy.mjs';
+import { attemptTiming, possibleCheckpoint, settlePolicy, teamPolicy, warningWindow } from './project-run-policy.mjs';
 import { boundedReads } from './review/in-force.mjs';
 import { budgetedForge } from './review/waiver.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -67,6 +67,8 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
     if (!held) return null;
     const marker = path.join(at.folder, 'checkpoint-warning.sent');
     if (existsSync(marker)) return null;
+    time();
+    if (!possibleCheckpoint(held.start, held.found, clock(), Math.max(0, cutoff - monotonic()))) return null;
     let timedOut = false;
     const bounded = budgetedForge((options) => {
       const source = forge ? forge(options) : forgeFor(project.root, options);
@@ -91,7 +93,7 @@ function prepareCheckpoint(input, { env, home, forge, clock, cutoff, monotonic, 
       if (!next || JSON.stringify([next.found.init, next.start]) !== identity) return false;
       const { limit, remaining } = attemptTiming(policy, next.start, next.found, clock());
       time();
-      return Number.isFinite(limit) && limit > 0 && remaining > 0 && remaining <= Math.min(15 * 60 * 1000, limit / 10);
+      return Number.isFinite(limit) && limit > 0 && remaining > 0 && remaining <= warningWindow(limit);
     };
     return current() ? { folder: at.folder, current } : null;
   } catch {

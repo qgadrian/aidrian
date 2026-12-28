@@ -6,6 +6,12 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+Attempt checkpoint advisories defer successful PreToolUse: peer refusals, rewrite conflicts or tool failure
+can discard that context, so no policy read or marker claim occurs there. Existing SessionStart, completed
+PostToolUse and already-refusing PreToolUse/Stop paths can deliver the advisory. Successful Stop, prompt
+and compaction are not claim opportunities. No bridge ordering, route or delivery receipt changes are involved;
+this matrix is covered by adapter and merged-result tests, not a new live-host verification.
+
 ## Check readiness before dispatch
 
 What a session has before work starts comes from two places. The plugin copy's own readiness, the specialists it ships,

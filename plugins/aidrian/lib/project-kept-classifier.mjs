@@ -10,35 +10,69 @@ import { workflowPaths } from './issue-push-checkout.mjs';
 import { foldPath } from './project.mjs';
 import { RECOVERY_CAPS, stableReader } from './project-kept-budget.mjs';
 
-const decode = new TextDecoder('utf-8', { fatal: true });
+const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export const RECOVERY_PATH = Object.freeze({ bytes: 4096, depth: 128 });
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const SETTINGS = ['core.attributesFile=/dev/null', 'core.excludesFile=/dev/null', 'core.autocrlf=false', 'gc.auto=0', 'maintenance.auto=false', 'protocol.allow=never'];
 const digest = (body, format) => createHash(format).update(body).digest();
 const framed = (type, body) => Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
 
-export function recoveryPath(bytes) {
-  const file = typeof bytes === 'string' ? bytes : decode.decode(bytes);
+function pathDepth(value) {
+  let depth = 1;
+  for (let at = 0; at < value.length; at += 1) {
+    if ((typeof value === 'string' ? value.charCodeAt(at) : value[at]) === 47) depth += 1;
+    if (depth > RECOVERY_PATH.depth) throw new Error('recovery path depth limit exceeded');
+  }
+  return depth;
+}
+
+function pathText(bytes, budget) {
+  const string = typeof bytes === 'string';
+  const size = string ? Buffer.byteLength(bytes) : bytes.length;
+  if (size > RECOVERY_PATH.bytes) throw new Error('recovery path length limit exceeded');
+  pathDepth(bytes);
+  // Conservatively account bounded decoding, validation and component folding before allocating them.
+  budget?.bytes(64 * size);
+  const file = string ? bytes : decode.decode(bytes);
+  if (!string && !Buffer.from(file).equals(bytes)) throw new Error('ambiguous recovery path encoding');
+  return file;
+}
+
+export function recoveryPath(bytes, budget) {
+  const file = pathText(bytes, budget);
   if (!file || file.includes('\\') || file.includes('\0') || file.startsWith('/') || /^[a-z]:/iu.test(file)
     || file.split('/').some((part) => !part || part === '.' || part === '..' || foldPath(part) === '.git')) throw new Error('unsafe recovery path');
   if (Buffer.from(file).toString() !== file) throw new Error('ambiguous recovery path encoding');
   return file;
 }
 
-function uniquePaths() {
+function uniquePaths(budget) {
   const names = new Map();
   const kinds = new Map();
   return (file, directory = false) => {
-    const parts = file.split('/');
-    for (let n = 1; n <= parts.length; n += 1) {
-      const prefix = parts.slice(0, n).join('/');
+    recoveryPath(file, budget);
+    for (let end = file.indexOf('/'); ; end = file.indexOf('/', end + 1)) {
+      const last = end === -1;
+      const length = last ? file.length : end;
+      // Prefix, NFC/NFD and case-fold intermediates are bounded before construction. Charge repeated
+      // validation too, even when the map already holds this prefix; no separate representation budget.
+      budget.bytes(64 * length);
+      const prefix = file.slice(0, length);
       const key = foldPath(prefix.normalize('NFC'));
       if (names.has(key) && names.get(key) !== prefix) throw new Error('recovery path spelling collision');
-      const kind = n < parts.length || directory ? 'directory' : 'file';
+      const kind = !last || directory ? 'directory' : 'file';
       if (kinds.has(key) && kinds.get(key) !== kind) throw new Error('recovery path kind collision');
       names.set(key, prefix);
       kinds.set(key, kind);
+      if (last) break;
     }
   };
+}
+
+function joinedPath(prefix, name, budget) {
+  if (Buffer.byteLength(prefix) + Buffer.byteLength(name) > RECOVERY_PATH.bytes) throw new Error('recovery path length limit exceeded');
+  if (pathDepth(prefix) + pathDepth(name) - 1 > RECOVERY_PATH.depth) throw new Error('recovery path depth limit exceeded');
+  return recoveryPath(`${prefix}${name}`, budget);
 }
 
 // Only v2/v3 framing and the ordinary cache-tree extension. No stat cache or index flag proves byte identity.
@@ -50,7 +84,7 @@ export function recoveryIndex(body, format, budget) {
     || !digest(body.subarray(0, end), format).equals(body.subarray(end))) throw new Error('unsupported or malformed recovery index');
   const count = body.readUInt32BE(8);
   const entries = new Map();
-  const spelling = uniquePaths();
+  const spelling = uniquePaths(budget);
   let previous = null;
   let at = 12;
   for (let n = 0; n < count; n += 1) {
@@ -73,7 +107,7 @@ export function recoveryIndex(body, format, budget) {
     const zero = body.indexOf(0, at);
     if (zero < at || zero >= end) throw new Error('unterminated recovery index path');
     if ((flags & 0xfff) !== Math.min(zero - at, 0xfff)) throw new Error('recovery index path length mismatch');
-    const file = recoveryPath(body.subarray(at, zero));
+    const file = recoveryPath(body.subarray(at, zero), budget);
     const name = body.subarray(at, zero);
     if (previous && Buffer.compare(previous, name) >= 0) throw new Error('unordered or duplicate recovery index path');
     previous = name;
@@ -110,11 +144,12 @@ function validateCacheTree(body, width, budget) {
     budget.entry();
     const zero = body.indexOf(0, at);
     if (zero < at) throw new Error('invalid recovery cache tree name');
-    const name = decode.decode(body.subarray(at, zero));
+    const bytes = body.subarray(at, zero);
+    if (parent.root && bytes.length !== 0) throw new Error('invalid recovery cache tree root');
+    const name = parent.root ? '' : recoveryPath(bytes, budget);
     if (parent.root) {
       if (name !== '') throw new Error('invalid recovery cache tree root');
     } else {
-      recoveryPath(name);
       const key = foldPath(name.normalize('NFC'));
       if (name.includes('/') || parent.names.has(key)) throw new Error('invalid recovery cache tree child');
       parent.names.add(key);
@@ -316,7 +351,7 @@ function headMembers(head, object, format, budget) {
   if (!tree) throw new Error('invalid recovery commit tree');
   const width = format === 'sha256' ? 32 : 20;
   const members = new Map();
-  const spelling = uniquePaths();
+  const spelling = uniquePaths(budget);
   const queue = [{ oid: tree, prefix: '' }];
   while (queue.length) {
     const { oid, prefix } = queue.pop();
@@ -330,10 +365,10 @@ function headMembers(head, object, format, budget) {
       if (space < at || zero < space || zero + 1 + width > body.length) throw new Error('malformed recovery tree');
       const modeText = body.toString('ascii', at, space);
       if (!['40000', '100644', '100755', '120000', '160000'].includes(modeText)) throw new Error('unsupported recovery tree mode');
-      const name = recoveryPath(body.subarray(space + 1, zero));
+      const name = recoveryPath(body.subarray(space + 1, zero), budget);
       if (name.includes('/') || local.has(name)) throw new Error('duplicate or invalid recovery tree component');
       local.add(name);
-      const file = `${prefix}${name}`;
+      const file = joinedPath(prefix, name, budget);
       spelling(file, modeText === '40000');
       const child = body.subarray(zero + 1, zero + 1 + width).toString('hex');
       at = zero + 1 + width;
@@ -380,9 +415,19 @@ function discover({ work, oldGit, reader, index, members, files, run, gitDir, sc
   const selected = [];
   const refused = [];
   const candidates = [];
-  const spell = uniquePaths();
-  for (const file of new Set([...index.keys(), ...members.keys()])) spell(file);
+  const spell = uniquePaths(budget);
+  const tracked = new Set([...index.keys(), ...members.keys()]);
+  const gitlinks = new Set([...index, ...members].filter(([, entry]) => entry.mode === 0o160000).map(([file]) => file));
+  const trackedParents = new Set();
+  for (const file of tracked) {
+    spell(file, gitlinks.has(file));
+    for (let at = file.indexOf('/'); at !== -1; at = file.indexOf('/', at + 1)) {
+      budget.bytes(2 * at);
+      trackedParents.add(file.slice(0, at));
+    }
+  }
   const ignore = path.join(scratch, 'ignore');
+  const ignoredPaths = ignoreReader({ work, oldGit, reader, files, run, gitDir, ignore, spell, budget });
   const workflows = workflowPaths();
   const protectedFile = (file) => guards(file) || workflows.counts(file) || protectedPaths().some((each) => foldPath(`${file}/`).startsWith(foldPath(`${each}/`)));
   const queue = [{ dir: work, prefix: '' }];
@@ -391,19 +436,25 @@ function discover({ work, oldGit, reader, index, members, files, run, gitDir, sc
     reader.pin(dir);
     const open = opendirSync(dir, { encoding: 'buffer' });
     try {
-      reader.whole();
+      reader.whole(dir);
       for (;;) {
         budget.time();
         const entry = open.readSync();
         if (!entry) break;
         budget.entry();
-        const name = decode.decode(entry.name);
-        const file = `${prefix}${name}`;
-        if (foldPath(name) === '.git') { refused.push({ path: file, why: 'Git metadata' }); continue; }
-        recoveryPath(file);
-        spell(file, entry.isDirectory());
+        const name = pathText(entry.name, budget);
+        if (foldPath(name) === '.git') { refused.push({ path: `${prefix}${name}`, why: 'Git metadata' }); continue; }
+        const file = joinedPath(prefix, name, budget);
+        spell(file, gitlinks.has(file) || entry.isDirectory());
         if (protectedFile(file)) { refused.push({ path: file, why: 'protected path' }); continue; }
-        if (entry.isDirectory()) { queue.push({ dir: path.join(work, file), prefix: `${file}/` }); continue; }
+        if (gitlinks.has(file)) { refused.push({ path: file, why: 'tracked link or submodule' }); continue; }
+        if (entry.isDirectory()) {
+          // Only a positive repository-ignore answer and no tracked descendant permit skipping this tree.
+          if (!trackedParents.has(file) && !tracked.has(file) && ignoredPaths([`${file}/`]).has(`${file}/`)) {
+            refused.push({ path: file, why: 'untracked ignored directory' });
+          } else queue.push({ dir: path.join(work, file), prefix: `${file}/` });
+          continue;
+        }
         if (!entry.isFile()) { refused.push({ path: file, why: 'not a regular file' }); continue; }
         let captured;
         try {
@@ -427,38 +478,56 @@ function discover({ work, oldGit, reader, index, members, files, run, gitDir, sc
       open.closeSync();
     }
   }
-  // Only ignore files needed for untracked candidates are read, never attributes or config.
-  const needed = new Set();
-  for (const candidate of candidates.filter((each) => !each.tracked)) {
-    for (let dir = path.posix.dirname(candidate.path); ; dir = path.posix.dirname(dir)) {
-      needed.add(dir === '.' ? '.gitignore' : `${dir}/.gitignore`);
-      if (dir === '.') break;
-    }
-  }
-  for (const file of needed) {
-    spell(file);
-    const read = reader.read(path.join(work, file), { optional: true });
-    if (read) files.write(path.join(ignore, file), read.body);
-  }
-  const exclude = reader.read(path.join(oldGit, 'info', 'exclude'), { optional: true });
-  if (exclude) files.write(path.join(gitDir, 'info', 'exclude'), exclude.body);
   const untracked = candidates.filter((each) => !each.tracked).map((each) => each.path);
-  const ignored = new Set();
-  if (untracked.length) {
-    budget.bytes(untracked.reduce((size, file) => size + Buffer.byteLength(file) + 1, 0));
-    const input = Buffer.from(`${untracked.join('\0')}\0`);
-    const answer = run(['check-ignore', '--no-index', '-z', '--stdin'], { gitDir, work: ignore, input });
-    const text = decode.decode(answer.stdout);
-    if (text && !text.endsWith('\0')) throw new Error('incomplete recovery ignore output');
-    for (const file of text.split('\0').filter(Boolean)) {
-      if (!untracked.includes(file) || ignored.has(file)) throw new Error('invalid recovery ignore output');
-      ignored.add(file);
-    }
-    if ((answer.status === 1) !== (ignored.size === 0)) throw new Error('inconsistent recovery ignore answer');
-  }
+  const ignored = ignoredPaths(untracked);
   for (const candidate of candidates) {
     if (ignored.has(candidate.path)) refused.push({ path: candidate.path, why: 'untracked ignored file' });
     else selected.push(candidate);
   }
   return { selected, refused, verify: () => reader.verify() };
+}
+
+// Snapshot only repository ignore inputs needed by a query. An excluded directory needs its ancestors'
+// patterns, not its own contents. No negative answer establishes anything about external/global excludes.
+function ignoreReader({ work, oldGit, reader, files, run, gitDir, ignore, spell, budget }) {
+  const loaded = new Set();
+  let excluded = false;
+  return (paths) => {
+    const ignored = new Set();
+    if (!paths.length) return ignored;
+    for (const name of paths) {
+      const file = name.endsWith('/') ? name.slice(0, -1) : name;
+      for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) {
+        const input = dir === '.' ? '.gitignore' : joinedPath(`${dir}/`, '.gitignore', budget);
+        if (!loaded.has(input)) {
+          spell(input);
+          const read = reader.read(path.join(work, input), { optional: true });
+          if (read) files.write(path.join(ignore, input), read.body);
+          loaded.add(input);
+        }
+        if (dir === '.') break;
+      }
+    }
+    if (!excluded) {
+      const read = reader.read(path.join(oldGit, 'info', 'exclude'), { optional: true });
+      if (read) files.write(path.join(gitDir, 'info', 'exclude'), read.body);
+      excluded = true;
+    }
+    budget.bytes(paths.reduce((size, file) => size + Buffer.byteLength(file) + 1, 0));
+    const input = Buffer.from(`${paths.join('\0')}\0`);
+    const answer = run(['check-ignore', '--no-index', '-z', '--stdin'], { gitDir, work: ignore, input });
+    if (answer.stdout.length && answer.stdout.at(-1) !== 0) throw new Error('incomplete recovery ignore output');
+    let at = 0;
+    while (at < answer.stdout.length) {
+      const end = answer.stdout.indexOf(0, at);
+      const bytes = answer.stdout.subarray(at, end);
+      const directory = bytes.at(-1) === 47;
+      const file = recoveryPath(directory ? bytes.subarray(0, -1) : bytes, budget) + (directory ? '/' : '');
+      if (!paths.includes(file) || ignored.has(file)) throw new Error('invalid recovery ignore output');
+      ignored.add(file);
+      at = end + 1;
+    }
+    if ((answer.status === 1) !== (ignored.size === 0)) throw new Error('inconsistent recovery ignore answer');
+    return ignored;
+  };
 }

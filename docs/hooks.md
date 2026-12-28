@@ -1899,6 +1899,14 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   authenticated identity, pinned roots, running ledger/latest start and paused time against the policy settled
   for this invocation alone, then exclusively claims the marker and composes. Original decisions/fields remain;
   exit-two stderr keeps the original reason before the labeled advisory. There is no cross-hook policy cache.
+  Before remote policy reads, a pure local preflight tests possible warning windows for every valid whole-hour
+  limit, plus positive finite legacy/default fallback limits. It uses shared active/pause accounting and only the
+  remaining invocation deadline as look-ahead. Early hooks and gaps between windows make no advisory forge calls;
+  final eligibility still uses the current settled policy and exact remaining time. Possible windows are not authority.
+  An affirmative host-adapter capability is required before discovery or policy reads. OpenCode successful
+  PreToolUse cannot claim a warning: a peer denial or failed tool can discard its context. Its existing SessionStart,
+  completed PostToolUse and already-refusing PreToolUse/Stop paths remain eligible. Codex PreCompact never claims,
+  for plain or structured output. Unknown hosts skip advisories. No routes, bridge behavior or receipts are added.
   Unfinished-file recovery uses only the next attempt's existing cache grant, with no sandbox access expansion:
   opaque payloads and an escaped data-only manifest, never the old checkout or classifier metadata.
 - **The write allowlist of a session no Human attends** (`lib/unattended-write.mjs`). A session its own unattended

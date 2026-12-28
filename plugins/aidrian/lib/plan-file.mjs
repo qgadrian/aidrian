@@ -149,16 +149,22 @@ function decisionBlock(plan) {
   const at = fieldAt(plan, plan.front, 'workspace_decision', 'the frontmatter');
   if (at === null) return null;
   let to = at + 1;
-  while (to < plan.front.to && /^(?:[ \t]|$)/u.test(plan.texts[to])) to += 1;
+  while (to < plan.front.to && (/^(?:[ \t]|$)/u.test(plan.texts[to]) || COMMENT_ONLY.test(plan.texts[to]))) to += 1;
   return { from: at + 1, to };
 }
+
+// A line that holds a comment alone. YAML allows one anywhere in a block mapping, at any column, and it carries neither
+// the block's extent nor its keys' indentation: at column zero it would end the block above, and indented deeper than
+// the keys it would be taken for the map's own indentation and hide every one of them. Either way a plan that names
+// this checkout would vanish with nothing said, so both readers below step over such a line.
+const COMMENT_ONLY = /^[ \t]*#/u;
 
 // The value of `key` in the map lines `block`, read as decodeScalar reads a scalar once uncommented has taken a trailing
 // `#` comment off it: both steps are needed, since real plans hold quoted and unquoted forms of these keys and
 // decodeScalar alone refuses a plain value holding `' #'` (frontmatter.mjs:46). Only a key at the map's own indentation
 // is this key; one indented deeper belongs to a map nested inside it. A key held twice is refused, as fieldAt refuses one.
 function leaf(plan, { from, to }, key) {
-  const first = plan.texts.slice(from, to).find((line) => line.trim() !== '') ?? '';
+  const first = plan.texts.slice(from, to).find((line) => line.trim() !== '' && !COMMENT_ONLY.test(line)) ?? '';
   const indent = /^[ \t]*/u.exec(first)[0];
   const found = [];
   for (let at = from; at < to; at += 1) {

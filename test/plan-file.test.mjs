@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { parse } from 'yaml';
+
 import { decodeScalar } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { headText } from '../plugins/aidrian/lib/fs.mjs';
 import { planStatus, REFUSED, sliceCounts, SLICE_STATUSES, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
@@ -80,6 +82,24 @@ test('a head whose closing --- is cut off holds no frontmatter block, so both re
   assert.ok(cut.startsWith('---\n') && !cut.slice(4).includes('---'), 'the head opens a block it does not close');
   assert.deepEqual(workspaceDecision(cut), { branchName: null, worktreePath: null });
   assert.equal(planStatus(cut), null);
+});
+
+test('a comment line in the workspace_decision block hides no key, at column zero or indented deeper than the keys', () => {
+  // Each block below is valid YAML that folds both keys into workspace_decision, which the `yaml` package's own reading
+  // of the same text states: a column-zero comment ended the block's extent, and one indented deeper than the keys was
+  // taken for the map's indentation and hid them, so a plan naming this checkout vanished with nothing said.
+  const blocks = {
+    'a column-zero comment between the key and its keys': 'workspace_decision:\n  branch_name: "feat/a"\n# the task branch, by the working agreement\n  worktree_path: "/w/a"',
+    'a comment indented deeper than the keys, first in the block': 'workspace_decision:\n      # chosen by the planning agent\n  branch_name: "feat/a"\n  worktree_path: "/w/a"',
+    'a column-zero comment before the next top-level key': 'workspace_decision:\n  branch_name: "feat/a"\n  worktree_path: "/w/a"\n# where the status comes from\nstatus: "ready"',
+  };
+  for (const [what, front] of Object.entries(blocks)) {
+    const { workspace_decision: folded } = parse(front);
+    assert.deepEqual(workspaceDecision(planText(front)), { branchName: folded.branch_name, worktreePath: folded.worktree_path }, what);
+  }
+  assert.equal(planStatus(planText(blocks['a column-zero comment before the next top-level key'])), 'ready', 'the key after the comment is still the frontmatter`s own');
+  const nested = planText('workspace_decision:\n  mode: "worktree"\n  # the earlier decision\n  earlier:\n    branch_name: "feat/a"');
+  assert.deepEqual(workspaceDecision(nested), { branchName: null, worktreePath: null }, 'a comment changes no indentation: a key of a nested map is still no key of this one');
 });
 
 test('workspaceDecision refuses a key its block holds twice, and reads no key of a map nested inside it', () => {

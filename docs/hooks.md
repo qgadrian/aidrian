@@ -2798,11 +2798,11 @@ an eligible resume sample, stopping that forward pass at the first settled work 
 Final-turn checks still run.
 
 `npm test -- test/stop-transcript-cost.test.mjs` measures the actual settled hook, including reminder and resume work,
-on an incrementally built 300 MB fixture. Its load-independent bound is one forward pass: the descriptor reads every
+on an incrementally built 300 MiB fixture. Its load-independent bound is one forward pass: the descriptor reads every
 byte of the transcript once, plus the backward scan's single 64 KB chunk and the final turn folded forward from the
-prompt it found, which is 65,728 bytes of overhead and bounded at 1 MB. Beside it, user plus system CPU at most
-10 seconds and isolated peak RSS growth below 300 MB; the CPU figure is calibrated from the `Tests (Node N, S/6)` jobs,
-since identical code measures 1.60 to 5.32 seconds across them, and it bounds gross per-byte cost only. Wall time is
+prompt it found, which is 65,728 bytes of overhead and bounded at 1 MiB. Beside it, user plus system CPU at most
+10 seconds and isolated peak RSS growth below 300 MiB; the CPU figure is wide, bounds gross per-byte cost only, and is
+derived in [Where a case bounds processor time](test-processes.md#where-a-case-bounds-processor-time). Wall time is
 diagnostic, not a deadline.
 
 An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,

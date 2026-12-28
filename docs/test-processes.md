@@ -31,6 +31,26 @@ A file over its budget has two ways out. Run its commands and hooks in the test'
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.
 
+## Where a case bounds processor time
+
+There is no budget on seconds, and this adds none: a case that bounds processor time carries its own constant, with the
+derivation beside it. Borrow the margin above as an analogy only, since the reason for having no seconds budget is the
+reason such a constant needs a wide one.
+
+`test/stop-transcript-cost.test.mjs` is the case that has one. Identical code measures 1.60 to 2.15 s of user plus
+system time on Node 24, 1.99 to 3.21 s on Node 26, and 2.49, 3.50, 4.90, 5.00, 5.16 and 5.32 s on Node 22, which alone
+runs with `AIDRIAN_TEST_GIT=real` so its siblings in the shard spawn real git: a 3.3-fold spread on one commit, against
+which an earlier 5 s constant taken from one machine failed three of those six samples, `main`'s by 0.077%
+(run 52348004314 at `86a97db93`, 5,003,869 µs). Ten seconds is 1.5 times the slowest sample, rounded up, and 1.9 times
+it, because those six were collected from runs picked for failing and so sit in the tail. Re-derive it from the
+diagnostic line the case prints on every `Tests (Node N, S/6)` job, never from a local run alone.
+
+A 300 MiB parse is bound by memory bandwidth, which a neighbour on the runner spends and the kernel charges back as
+this process's user time, so a constant that wide bounds only gross per-byte cost. What the case claims more narrowly
+it counts instead, and the counts are identical on every runner: the bytes its descriptor reads pin one forward pass
+([the file-backed Stop](hooks.md#review-loop-check)), and the `JSON.parse` counts of
+`test/stop-transcript-cost.test.mjs` pin which fold walked the session.
+
 ## What a run did not run
 
 A skipped case is no pass, so the run summary ends with a `Skipped:` line that counts the skipped cases by class:

@@ -16,7 +16,7 @@
       "tags": ["testing", "review", "harness_engineering"]
     },
     "test-processes.md": {
-      "summary": "The child-process budget of each test file and its rule, and commands in the test's process (cliCall, runCli).",
+      "summary": "The child-process budget of each test file and its rule, deriving a case's processor-time constant, and commands in the test's process (cliCall, runCli).",
       "tags": []
     },
     "architecture.md": {

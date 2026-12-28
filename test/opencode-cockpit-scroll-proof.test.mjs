@@ -13,11 +13,14 @@ import { children, columns, expected, failedStep, first, heading, keys, keyStep,
 import { framesShow, readFrames } from '../scripts/terminal-screen.mjs';
 
 // One frame of the open panel, as a renderer paints it: the session title on the first row, the section heading, and
-// thirteen agent rows in the panel's own column, which is as many as a 42-row window holds. `from` is the first row the
-// window shows, so a scrolled view is the same frame painted from a later row.
+// ten agent rows in the panel's own column, which is about as many as a 42-row window holds now that a row takes the
+// glyph and title on its own line, the state word on the next and the context line after it. `from` is the first row
+// the window shows, so a scrolled view is the same frame painted from a later row.
+const perFrame = 10;
 const panel = from => `\x1b[?2026h\x1b[2J\x1b[1;4HScrollTrial\x1b[2;71H${heading}${
-  Array.from({ length: 13 }, (unused, index) => from + index).filter(index => index <= children)
-    .map((index, line) => `\x1b[${4 + line * 3};71H○ Idle · ${title(index)}\x1b[${5 + line * 3};71HContext unknown`)
+  Array.from({ length: perFrame }, (unused, index) => from + index).filter(index => index <= children)
+    .map((index, line) => `\x1b[${4 + line * 4};71H○ ${title(index)}` +
+      `\x1b[${5 + line * 4};71Hidle\x1b[${6 + line * 4};71HContext unknown`)
     .join('')}\x1b[?2026l`;
 
 // The command palette over the open panel. It repaints the rows it covers, which is what a key the host answers looks
@@ -32,7 +35,7 @@ const recording = ({ scrolls = false, quiet = '' } = {}) => panel(1) + panel(1)
   + mark('palette') + overlay()
   + mark('dismiss') + panel(1)
   + mark('focus') + quiet
-  + mark('pagedown') + (scrolls ? panel(12) : '')
+  + mark('pagedown') + (scrolls ? panel(children - perFrame + 1) : '')
   + mark('jkey')
   + mark('end')
   + mark('again') + overlay()

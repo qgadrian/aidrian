@@ -96,7 +96,7 @@ import { isJudged, takeJudged } from './judged-store.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
 import { citationOf, fixedIssue, headProblem, issueAsk, issueProblem, refusedIssue, securityFlowProblem } from './security-filed.mjs';
-import { owed, publishState, readLocalState, sameCommit, SHA_REF, stateFromComment, summaryComment, writeLocalState } from './state.mjs';
+import { owed, publishState, sameCommit, SHA_REF, stateFromComment, summaryComment, unchangedReview, writeLocalState } from './state.mjs';
 // A cycle as above (waiver-stand.mjs → waiver.mjs → pr-auto-merge.mjs → ... → this file), benign the same way.
 import { WAIVER_DEADLINE_MS } from './waiver.mjs';
 import { judgeHostProblem } from './waiver-stand.mjs';
@@ -737,17 +737,15 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   const { pr, kind } = opts;
   const env = deps.env ?? process.env;
   const at = () => stamp((deps.now ?? Date.now)());
-  const { view, current, state, local, comments, unread, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
+  const { view, current, state, comments, unread, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
   if (!sameCommit(opts.head ?? current, current)) throw new Error(`the pull request's head is ${short(current)}, not ${short(opts.head)}: the stand-in binds to the current head`);
   const refuse = (why) => new Error(`the ${kind.noun} cannot stand in for the Human: ${why}. The Human decides, as \`aidrian pr auto-merge --check\` says`);
   // Writes the record with `change()` made, unless it changed since it was read: a request or a review step written since
   // would be lost under this write, so it is refused, and nothing written. `record` appends `entry` to its list `key`.
-  let revision = local?.revision ?? null;
   const save = (change, what) => {
-    if ((readLocalState(project, pr, repo)?.revision ?? null) !== revision) throw new Error(`the review record of #${pr} changed while ${what} was recorded: run again`);
     change();
-    writeLocalState(project, state, { repo });
-    ({ revision } = state);
+    writeLocalState(project, state, { repo, decide: unchangedReview(pr, undefined,
+      `the review record of #${pr} changed while ${what} was recorded: run again`) });
   };
   const record = (key, entry, what) => save(() => {
     state[key] = [...(Array.isArray(state[key]) ? state[key] : []), entry];

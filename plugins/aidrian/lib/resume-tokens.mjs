@@ -93,9 +93,15 @@ export const resolvedHandoff = (handoff, state, now = Date.now()) => ({ ...hando
 export function recordResume(state, session, text, workTools, now = Date.now()) {
   if (typeof session !== 'string' || !SESSION_ID.test(session) || !workTools?.length) return null;
   if (!text.includes('session-continue') && !text.includes(CONTINUATION_LEAD)) return null;
+  const read = resumeRead(text, workTools);
+  return recordResumeSample(state, session, read, now);
+}
+
+// Persistence is identical for text and incremental readers; no display cache supplies this sample.
+export function recordResumeSample(state, session, read, now = Date.now()) {
+  if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
   const samples = readSamples(state, now);
   if (samples.some((each) => each.session === session)) return null;
-  const read = resumeRead(text, workTools);
   // Kept at the time of the call it measured, so a session read again after its sample left the window, or was pushed
   // out by newer ones, falls out again at once; a call with no time, or one outside the window readSamples reads, past or
 // future, is not kept.

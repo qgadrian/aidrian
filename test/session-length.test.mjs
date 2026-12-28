@@ -14,6 +14,28 @@ import {
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { foldUsage, foldedReminder, newUsageFold } from '../plugins/aidrian/lib/session-length.mjs';
+import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
+
+test('uncached complete-line reminder folds agree with full text including duplicate usage and compactions', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'reminder-fold-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'session.jsonl');
+  const text = [call('start', 10_000), call('end', 200_000), '{broken', COMPACTION,
+    call('end', 210_000), JSON.stringify({ type: 'system', subtype: 'compact_boundary', boundary: 'current' })].join('\r\n');
+  writeFileSync(file, text);
+  const reader = openTranscript(file);
+  const fold = newUsageFold();
+  try {
+    for (const { line } of reader.forward()) foldUsage(fold, line);
+  } finally { reader.close(); }
+  for (const mode of ['off', 'ask', 'auto']) {
+    const handoff = { ...DEFAULTS.session.handoff, mode, maxTokens: 100_000 };
+    for (const marker of [null, '{}', '{"tokens":1,"compactions":0,"lastRatio":2}']) {
+      assert.deepEqual(foldedReminder(fold, handoff, marker, {}, true), stopReminder(text, handoff, marker, {}, true));
+    }
+  }
+});
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const PLAN_HOOK = path.join(path.dirname(HOOK), 'hook-plan-exit.mjs');

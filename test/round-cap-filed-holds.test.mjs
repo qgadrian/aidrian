@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -15,14 +15,48 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff } from '../plugins/aidrian/lib/review/merge-trust.mjs';
-import { commentBody, filedStands, ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
-import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
+import { commentBody, filedStands, ROUND_CAP_FILED, runFileFindings } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { emptyState, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { writerForge } from './residual-filed-fixture.mjs';
 import { card, CHECKS, HEAD, PAYMENTS, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { attendedGate as gate, BOT, capped, COMMENT, ENTRY, guard, guardForge, IDS, ISSUE, ISSUE_URL, NAMED, OPEN, optIn, ROUTE, team, URL } from './round-cap-filed-fixture.mjs';
 
 // The team's config on GitHub once it added a flow the Human signs off, whose files the pull request changes.
 const PAID = JSON.stringify(team({ review: { record: 'local', flows: { payments: PAYMENTS } } }));
 const PAY_FILES = { files: [{ path: 'src/pay/charge.js', changeType: 'MODIFIED' }], filesTotal: 1 };
+
+test('filing at the cap retains an independent signoff but refuses changed eligibility after the forge post', async (t) => {
+  for (const refuse of [false, true]) {
+    // process-proof: the filing checks full-autonomy policy and the reviewed base in a real repository.
+    const r = repo(t, team());
+    const project = optIn(r, true);
+    r.record(capped());
+    const target = recordFile(project, 7, 'acme/notes');
+    let bytes;
+    const { forge } = writerForge(trailOf(r.text, { comments: [card()] }), { issue: ISSUE });
+    forge.postComment = () => {
+      const current = readLocalState(project, 7, 'acme/notes');
+      if (refuse) current.outcome.status = 'incomplete';
+      else current.signoffs.other = { head: HEAD, by: 'tester', at: '2026-01-01' };
+      writeLocalState(project, current);
+      bytes = readFileSync(target, 'utf8');
+      return { id: 101 };
+    };
+    const output = t.mock.method(console, 'log', () => {});
+    const run = () => runFileFindings(['7', '--issue', '9'], project, loadConfig(project).config, { forge, repo: 'acme/notes', prefix: '' });
+    if (refuse) {
+      await assert.rejects(run(), /changed while/u);
+      assert.equal(readFileSync(target, 'utf8'), bytes);
+      assert.equal(output.mock.calls.length, 0, 'no recorded success');
+    } else {
+      assert.equal(await run(), 0);
+      const saved = readLocalState(project, 7, 'acme/notes');
+      assert.equal(saved.signoffs.other.by, 'tester');
+      assert.equal(saved.substitutes.at(-1).kind, ROUND_CAP_FILED);
+    }
+    output.mock.restore();
+  }
+});
 
 test('a sign-off the Human owes on the head, required after the cap, keeps the stand-in from merging in the gate and the merge guard, attended or not', (t) => {
   const r = repo(t, team());

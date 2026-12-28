@@ -1445,9 +1445,13 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session. **Agents** lists
-running descendants first, then idle descendants with a running background shell as **◷ Waiting · shell**
-in the warning colour. Running rows cycle `◐ ◓ ◑ ◒` every 160 ms beside **Running**, in the info colour.
-The scrollable panel also lists other idle descendants last, as muted **○ Idle**; the sidebar omits them
+running descendants first, then idle descendants with a running background shell. A row carries its glyph
+and its title on the first line, and what it is doing on the second: `◷ shell · Integration review` over
+`waiting · 6m07s`, in the warning colour. A running row cycles `◐ ◓ ◑ ◒` every 160 ms and reads `running`
+below, in the info colour; a reason sits with the title only where there is one to give, which is the
+shell a waiting row waits on. The title therefore takes the width the state word used to, which is what a
+reader looks for first and what a narrow sidebar wraps.
+The scrollable panel also lists other idle descendants last, as muted `idle`; the sidebar omits them
 so old sessions cannot fill it. Each descendant counts once, with host family order preserved within
 each state. The sidebar shows up to four rows and an overflow count; the panel shows all known descendants,
 with a context gauge, model and effort variant when available. A large family can therefore make the
@@ -1455,12 +1459,45 @@ panel long; this is not a bounded completion history. Idle rows use only cached 
 details, so opening the panel does not fetch historical transcripts. A mounted row that becomes
 running or shell-waiting synchronizes its messages if its cache is empty.
 
+A row that is working also says how long it has been at it, beside the state word on that second line, as `3m12s`: seconds under a
+minute, minutes and seconds under an hour, then hours and minutes. It is counted from the ask that row is
+working on, the last message of its own the session was given, since a session asked again is working on
+the newer ask. An ask is the only thing a duration is counted from: the cache a row reads is whatever
+the host has — filled from history, a page of it, or from live events alone — and nothing in it says which,
+so the oldest reply it happens to hold dates nothing. A prompt waiting to be delivered sits in that same
+cache and is not an ask yet, so the queued ones are left out, read through `session.pending.list`: counting
+from one would restart the clock on work that never paused, and an agent forty minutes into an ask would
+read as seconds old the moment a follow-up was typed. A row whose messages are not loaded yet, or which
+holds no ask of its own, shows no duration: one counted from when this sidebar first looked would read as
+the age of the work without being it. An idle row shows none either, since it is not working.
+The age follows the same five-second clock as the
+rest of the sidebar, so it moves in steps of about that, and a shell-waiting row counts from its ask too,
+which includes the wait.
+
+**Agent spending** adds what each row has spent, beside its context gauge, as `$0.0123+`. It is off unless
+asked for, by `agentSpend: true` in the plugin's options or by the toggle, and it answers for an account
+billed per request: the host reports zero both for a model it has no price for and for a run that cost
+nothing, so a zero is left out rather than shown as `$0.0000`, exactly as the provider rows leave it out,
+and an amount too small to write at that precision reads `<$0.0001`.
+The figure is each session's own cost, that row's and every session below it added up, so an agent that
+dispatched its own agents carries their spending too. The host sums a family's cost for a root session
+alone, and every row here is a descendant, so asking it for a row would give that row's own cost and
+nothing of the agents it dispatched.
+The `+` says at least: the figure covers the sessions the host has loaded, and a fresh terminal holds the
+session it opened and its direct children, so a finished grandchild can be missing from a reopened family
+until the host loads it. Nothing in the cache says whether it holds the whole family, so the figure is
+given as a bound that rises as the rest arrives rather than as a total it cannot vouch for. An amount too
+small to write reads `<$0.0001`, which is already a bound and takes no second mark. The whole family is walked once a render rather than once a row, so a view of many
+agents costs one walk.
+It is gone when the agent is: this is what a row has spent while it is there to show, not a record kept
+afterwards.
+
 OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
 exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
 inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.
 The experimental job cache supplies the shell-wait distinction without polling or displaying shell
 commands or output. When that cache is unavailable, the sidebar shows only running agents and the panel
-labels other known idle agents **Idle**, without claiming whether a shell remains.
+labels other known idle agents `idle`, without claiming whether a shell remains.
 
 Each mounted agent list owns one animation timer, only while a displayed row is running. It stops when
 no displayed row is running, when agents are disabled, or when that view is disposed (including hiding
@@ -1760,8 +1797,8 @@ Subscription meters are independent of the Context meter:
   last wrote, whatever its age, and dates it as below; the exchange itself still republishes and compares
   only measurements under ten minutes old. Nothing here reads an Anthropic account: OpenCode is given no
   subscription window of its own, so this row is only ever as current as that mod's last measurement.
-  Every session of that mod shares one, whatever its surface, so a client driving Claude Code through the
-  SDK keeps this row current while it spends the account.
+  No session OpenCode starts takes one, however much of that account it spends ([The shared Claude
+  reading](#the-shared-claude-reading)).
   It also shares Codex readings with that pane.
   Enable `shareLimits` in that mod as well and update the installed aidrian plugin. Pin `anthropic` to show the reading before using an Anthropic model.
   Each provider has one file per OS user, `~/.cache/aidrian/anthropic-limits.json`
@@ -1798,6 +1835,59 @@ window has since reset keeps its age line instead, since it did answer. A retain
 account identity, so it can predate a change of signed-in account: the next answer replaces it, and
 **Aidrian: Hide Codex limits** followed by **Show Codex limits** clears it at once. These accounts can
 differ from the selected model.
+
+### The shared Claude reading
+
+OpenCode reads no Anthropic account, and no Claude Code session it starts takes a reading either. Its
+`claude-agent` provider starts Claude Code with `settingSources: []` and `settings: { disableAllHooks: true }`,
+passed on as `--setting-sources=`: the user settings that enable the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md)
+are never read, and every hook is off, so the `session.measure` hook that holds a measurement never runs.
+A session driving Claude Code through that provider therefore publishes nothing, however much of the
+account it spends, and the `Anthropic · Claude` row mirrors whatever some other session left: a terminal
+session of that mod, its desktop app, or a `-p` run.
+
+Verified on OpenCode 2.6.7 and Claude Code 2.1.358: `claude -p --setting-sources ""` writes no reading
+and `claude -p --setting-sources user` writes one, on the same machine with the same installed mod.
+
+To keep the row current while the work happens in OpenCode, take the reading from outside such a
+session:
+
+```sh
+aidrian limits show                      # the reading on disk, and its age
+aidrian limits refresh --max-age 10m     # one short turn, and only when the reading is older than that
+```
+
+`refresh` makes a short `claude -p` run with the user settings loaded, whose reply carries the account's
+windows for the mod to publish. It costs tokens, so a reading younger than `--max-age` is left alone,
+with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the reading has
+actually aged out. Two runs started at the same moment make one reply each, since nothing locks the
+reading between them. `--model` picks the model, the cheapest that answers by default, since the windows
+are the account's and not the model's. Schedule it with whatever this machine already uses
+for timers; the command keeps no schedule of its own.
+
+What it answers, and what each answer is worth:
+
+| Answer | What it says |
+| --- | --- |
+| `read`, `none` | `show` only: the reading on disk and its age, or that there is none |
+| `fresh` | younger than `--max-age`; nothing was run and nothing was spent |
+| `refreshed` | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
+| `unwritten` | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
+| `unavailable` | nothing was run: no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
+| `unreadable` | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `failed` | the run itself failed, or gave no reply inside its timeout |
+
+The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
+this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a
+run that does not answer. The run inherits the caller's credentials, so the executable is chosen the way
+the cockpit chooses Codex — an absolute PATH entry, outside the checkout this is called from, owned by
+this user and writable by nobody else, and it is given a PATH with every folder of that checkout taken
+out, since the mod inside the run looks up node against that PATH while judging the lookup against a
+temporary folder, which vouches for nothing. Without a checked `node` nothing is run at all, since the
+publication it exists for could not happen. The fence is by folder rather than by resolved executable: a
+PATH of checked executables alone cannot authenticate, because the host reads its credentials through
+tools of the system's own — on macOS `/usr/bin/security` for the keychain — and such a run answers
+`Not logged in` and measures nothing.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and
@@ -1842,7 +1932,7 @@ Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the plugin's own event records hold the
 root with one running background child, `Run WORKER`. After release, the root received the completed result and
-both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Running · Run WORKER` reaching
+both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Run WORKER` reaching
 accumulated terminal output; whether one frame held both rows is **not read**, and that output cannot show
 whether the row disappeared either.
 Populated change lists have fixture coverage.
@@ -1851,7 +1941,7 @@ Populated change lists have fixture coverage.
 at once in the same disposable 140-column terminal. On 2.6.7 the list the rows render from, read in the
 terminal through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one
 and to none as each reply was released; every row it held was a running descendant of that root. The probe
-now waits on `Running agents · 2` and spinners beside `Running · Run ALPHA` and `Running · Run BETA` reaching accumulated output before it releases
+now waits on `Running agents · 2` and spinners beside `Run ALPHA` and `Run BETA` reaching accumulated output before it releases
 the first reply; that one frame carried the heading and both rows is **not read**. Neither held
 child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
 selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,

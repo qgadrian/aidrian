@@ -12,8 +12,10 @@ import { priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 import { signoffProblems } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { EXIT } from '../plugins/aidrian/lib/review/run.mjs';
 import { pathsProblem, verdictLines } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { gateVerdicts } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
+import { HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, sessionActions, turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import {
-  aggregateUsage, estimateCostUsd, filesRead, gateVerdicts, partOf, HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, sessionActions, subagentTranscripts, sumTokens, launchedTaskIds, turnActions,
+  aggregateUsage, estimateCostUsd, filesRead, partOf, subagentTranscripts, sumTokens, launchedTaskIds,
 } from '../plugins/aidrian/lib/transcript.mjs';
 
 // One transcript line: an assistant message with usage, as Claude Code writes it.
@@ -245,6 +247,11 @@ test('sessionActions reads the commands a Bash call runs, not the text that name
   assert.deepEqual(actions('/opt/plugin/bin/aidrian pr await-review 12'), { drafts_opened: 0, review_runs: 1 }, 'aidrian by its path');
   assert.deepEqual(actions('node /opt/plugin/lib/cli.mjs pr review 12'), { drafts_opened: 0, review_runs: 1 }, 'the cli run by node');
   assert.deepEqual(actions('aidrian pr status 12'), { drafts_opened: 0, review_runs: 0 }, 'another pr subcommand');
+  for (const command of [String.raw`a\idrian pr review 12`, `a'id'rian pr review 12`]) {
+    assert.deepEqual(actions(command), { drafts_opened: 0, review_runs: 1 }, 'escaped and quoted executable spelling must reach the lexer');
+  }
+  assert.deepEqual(actions(`g'h' pr create --draft --fill`), { drafts_opened: 1, review_runs: 0 });
+  assert.deepEqual(actions('printf done'), { drafts_opened: 0, review_runs: 0 });
 });
 
 // turnActions fixtures, as Claude Code writes them: a prompt the Human typed, a tool call, and its result.
@@ -256,6 +263,48 @@ const turn = {
 const draftOpened = (id, pr = 40) => [turn.call(id, 'Bash', { command: 'gh pr create --draft --title t --body-file b.md' }), turn.result(id, `https://github.com/acme/notes/pull/${pr}`)];
 const loopRan = (id) => [turn.call(id, 'Skill', { skill: 'aidrian:pr-review-loop' }), turn.result(id, 'Launching skill: aidrian:pr-review-loop')];
 const kinds = (...lines) => turnActions(lines.flat().join('\n')).map((action) => action.kind);
+
+test('file turn actions retain early evidence, complete UTF8 rows and the actual final boundary', async (t) => {
+  const { turnActionsFile } = await import('../plugins/aidrian/lib/transcript-actions.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'turn-lines-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'session.jsonl');
+  const padding = JSON.stringify({ type: 'progress', text: '界'.repeat(24000) });
+  const rows = [turn.human('old'), ...draftOpened('old', 1), turn.human('new'), ...draftOpened('early', 40),
+    ...Array(100).fill(padding), '{broken', turn.human('side', { isSidechain: true }), ...loopRan('review')];
+  for (const ending of ['', '\n', '\r\n']) {
+    const text = rows.join('\r\n') + ending;
+    writeFileSync(file, text);
+    assert.deepEqual(turnActionsFile(file), turnActions(text));
+    assert.deepEqual(turnActionsFile(file).map(({ kind }) => kind), ['draft', 'review']);
+  }
+  writeFileSync(file, draftOpened('no-prompt').join('\n'));
+  assert.deepEqual(turnActionsFile(file), turnActions(readFileSync(file, 'utf8')));
+  assert.throws(() => turnActionsFile(path.join(dir, 'missing')), /ENOENT/u);
+});
+
+test('descriptor extent is fixed, reverse and forward rows agree, and read failures stay distinct', async t => {
+  const { openTranscript } = await import('../plugins/aidrian/lib/transcript-lines.mjs');
+  const { turnActionsFile } = await import('../plugins/aidrian/lib/transcript-actions.mjs');
+  const { appendFileSync, truncateSync } = await import('node:fs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'line-extent-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'session.jsonl');
+  const text = `${'界'.repeat(65_537)}\r\n${turn.human('last')}`;
+  writeFileSync(file, text);
+  const reader = openTranscript(file);
+  try {
+    appendFileSync(file, '\nappended');
+    const forward = [...reader.forward()];
+    assert.deepEqual([...reader.reverse()].reverse(), forward);
+    assert.deepEqual(forward.map(({ line }) => line), text.split('\n'));
+    truncateSync(file, 0);
+    assert.throws(() => [...reader.forward()], /shortened/u);
+  } finally { reader.close(); }
+  assert.throws(() => openTranscript(dir), /regular file/u);
+  writeFileSync(file, '');
+  assert.deepEqual(turnActionsFile(file), []);
+});
 
 test('turnActions lists the draft and review actions since the Human`s last prompt, in transcript order', () => {
   assert.deepEqual(kinds(turn.human('go'), draftOpened('d1'), loopRan('k1')), ['draft', 'review']);

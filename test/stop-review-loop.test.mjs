@@ -7,8 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { reviewLoopOwed } from '../plugins/aidrian/lib/stop-review-loop.mjs';
-import { turnActions } from '../plugins/aidrian/lib/transcript.mjs';
+import { turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import { reviewEvidence } from '../plugins/aidrian/lib/review-dispatch.mjs';
+import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 
@@ -48,6 +49,26 @@ function setup(t, config = {}) {
 }
 
 const QUIET = { status: 0, stderr: '' };
+
+test('the real Stop folds early file evidence and preserves payload-only send-back settlement', async t => {
+  const { dir, base } = setup(t, { github: { reviewLoop: 'auto' }, session: { handoff: { mode: 'off' } } });
+  const transcript = path.join(base, 'large-turn.jsonl');
+  const filler = Array(80).fill({ type: 'progress', text: '界'.repeat(24000) });
+  const entries = [human('go'), ...DRAFT, ...filler, DONE];
+  const payload = { cwd: dir, session_id: 'streamed-turn', stop_hook_active: false, transcript_path: transcript };
+  writeFileSync(transcript, jsonl(...entries));
+  const first = await hookCall(HOOK, { cwd: dir, input: JSON.stringify(payload) });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /draft owed a review: #40/u);
+  writeFileSync(transcript, jsonl(...entries, ...skillRun('loop', 'aidrian:pr-review-loop'), said('Done.')));
+  assert.deepEqual(await hookCall(HOOK, { cwd: dir, input: JSON.stringify(payload) }), { status: 0, stdout: '', stderr: '' });
+  const supplied = { cwd: dir, session_id: 'payload-turn', opencode: { version: '2.6.6' }, stop_hook_active: false,
+    last_assistant_message: 'Done.', review_evidence: { kind: 'dispatch', pr: 40, head: 'a'.repeat(40) } };
+  const sent = await hookCall(HOOK, { cwd: dir, input: JSON.stringify(supplied) });
+  assert.equal(sent.status, 2);
+  assert.match(sent.stderr, /#40/u);
+  assert.deepEqual(await hookCall(HOOK, { cwd: dir, input: JSON.stringify(supplied) }), { status: 0, stdout: '', stderr: '' });
+});
 
 test('only complete and unmixed review steps leave evidence', () => {
   const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };

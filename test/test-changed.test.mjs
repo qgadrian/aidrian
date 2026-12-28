@@ -581,6 +581,75 @@ test('a changed file with a short common name selects the tests that name it as 
   assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
 });
 
+test('non-code plugin paths select full and package-relative consumers, not longer or unrelated names', (t) => {
+  const paths = [
+    'agents-src/coordination/orchestrator.md',
+    'agents/orchestrator.md',
+    'codex/agents/aidrian-orchestrator.toml',
+    'guides/deep/usage.txt',
+  ];
+  const files = { 'plugins/sample/package.json': '{}' };
+  for (const [i, relative] of paths.entries()) {
+    const full = `plugins/sample/${relative}`;
+    files[full] = '';
+    files[`test/full-${i}.test.mjs`] = `read('../${full}');`;
+    files[`test/relative-${i}.test.mjs`] = `read('${relative}');`;
+    files[`test/long-${i}.test.mjs`] = `read('${relative}.bak'); read('${full}-old'); read('${relative}_copy'); read('${full}2');`;
+    files[`test/other-${i}.test.mjs`] = `read('elsewhere/${path.posix.basename(relative)}');`;
+    files[`test/prefix-${i}.test.mjs`] = `read('not${relative}'); read('not${full}');`;
+    files[`test/package-${i}.test.mjs`] = `read('plugins/other/${relative}'); read('../plugins/other/${relative}');`;
+    files[`plugins/sample/test/nested-${i}.test.mjs`] = `read('${relative}');`;
+  }
+  const { touched } = checkout(t, files);
+  for (const [i, relative] of paths.entries()) {
+    assert.deepEqual(touched([`plugins/sample/${relative}`], { nodeOnly: true }),
+      [`test/full-${i}.test.mjs`, `test/relative-${i}.test.mjs`], relative);
+  }
+});
+
+test('the actual orchestrator source selects the plan command consumer', () => {
+  // process-proof: the real checkout and git prefilter must find the existing plan consumer without changing an agent.
+  const selected = touchedTests(path.resolve(import.meta.dirname, '..'), ['plugins/aidrian/agents-src/coordination/orchestrator.md'], undefined, { nodeOnly: true });
+  assert.ok(selected.includes('test/plan-cli.test.mjs'), 'the plan command test reads the package-relative source path');
+});
+
+test('non-code package paths keep dot-relative and fixture basename consumers without admitting qualified suffixes', t => {
+  const { touched } = checkout(t, {
+    'plugins/sample/package.json': '{}',
+    'plugins/sample/guides/deep/usage.txt': '',
+    'plugins/sample/test/fixtures/state.txt': '',
+    'test/dot.test.mjs': "read('./guides/deep/usage.txt');",
+    'test/full.test.mjs': "read('../plugins/sample/guides/deep/usage.txt');",
+    'test/fixture.test.mjs': "read('fixtures/state.txt');",
+    'test/bare-fixture.test.mjs': "read('state.txt');",
+    'test/wrong.test.mjs': "read('plugins/other/./guides/deep/usage.txt'); read('not./guides/deep/usage.txt'); read('../guides/deep/usage.txt');",
+    'test/long-fixture.test.mjs': "read('fixtures/notstate.txt'); read('fixtures/state.txt.bak');",
+  });
+  assert.deepEqual({
+    relative: touched(['plugins/sample/guides/deep/usage.txt'], { nodeOnly: true }),
+    fixture: touched(['plugins/sample/test/fixtures/state.txt'], { nodeOnly: true }),
+  }, {
+    relative: ['test/dot.test.mjs', 'test/full.test.mjs'],
+    fixture: ['test/bare-fixture.test.mjs', 'test/fixture.test.mjs'],
+  });
+});
+
+test('non-code plugin boundaries reject Unicode component prefixes and filename continuations', t => {
+  const full = 'plugins/sample/guides/deep/usage.txt';
+  const relative = 'guides/deep/usage.txt';
+  const files = {
+    'plugins/sample/package.json': '{}', [full]: '',
+    'test/expected.test.mjs': `read('../${full}'); read('${relative}');`,
+  };
+  // Letters (BMP and astral), combining marks, numbers, connector punctuation and join controls are word constituents.
+  for (const [i, word] of ['pré', 'é', 'e\u0301', '\u0301', '文', '𐐀', '١', '＿', '\u200c', '\u200d', '-', '_', '.'].entries()) {
+    files[`test/prefix-${i}.test.mjs`] = `read('${word}${full}'); read('${word}${relative}'); read('${word}./${relative}');`;
+    files[`test/suffix-${i}.test.mjs`] = `read('${full}${word}'); read('${relative}${word}');`;
+  }
+  const { touched } = checkout(t, files);
+  assert.deepEqual(touched([full], { nodeOnly: true }), ['test/expected.test.mjs']);
+});
+
 test('a limit keeps the tests closest to the change, and always the ones it edits or a rule adds', (t) => {
   const { ranked } = checkout(t, {
     'lib/call.mjs': '',

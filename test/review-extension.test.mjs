@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,6 +17,28 @@ import {
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { emptyState, HELD_LINE, heldRevision, readLocalState, recordFile, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { approved, check, mismatch, transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
+import { transcriptTyped } from '../plugins/aidrian/lib/rules/review-extend.mjs';
+import { promptEntry } from '../plugins/aidrian/lib/transcript-prompts.mjs';
+
+test('Stop, reply and strict typed-grant policies retain their distinct provenance', () => {
+  const base = { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: { content: 'grant up to 5 review rounds on acme/notes#7' } };
+  for (const [extra, expected] of [
+    [{}, [true, true, true]],
+    [{ origin: undefined }, [true, true, false]],
+    [{ origin: { kind: 'agent' } }, [false, true, false]],
+    [{ isMeta: true }, [false, false, false]],
+    [{ isSidechain: true }, [false, true, false]],
+    [{ isCompactSummary: true }, [false, true, false]],
+    [{ toolUseResult: null }, [true, true, false]],
+    [{ message: { content: [] } }, [false, false, true]],
+    [{ message: { content: [{ type: 'text', text: '[Request interrupted]' }] } }, [false, false, true]],
+    [{ type: 'attachment', attachment: { type: 'queued_command' } }, [true, false, false]],
+  ]) {
+    const entry = { ...base, ...extra };
+    assert.deepEqual(['stop', 'reply', 'strict'].map(policy => promptEntry(entry, policy)), expected);
+    assert.equal(transcriptTyped(JSON.stringify(entry)).length, Number(expected[2]));
+  }
+});
 
 // A summary written on a private repository, from inside the team, whose checks pass every string: these tests read
 // the whole record back (test/review-state.test.mjs holds what other readings post).
@@ -1267,6 +1290,67 @@ test('await-review at the cap never decides on another repository`s record of th
   assert.equal(JSON.parse(readFileSync(recordFile(project, 42), 'utf8')).repo, 'other/x', 'other/x`s record is left as it was');
 });
 
+for (const mode of ['human', 'verdict']) test(`ordinary extension ${mode} keeps opening local obligations under a newer posted copy and refuses concurrent changes`, async (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-extend-posted-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: null }, review: { record: 'comment' } }));
+  // process-proof: the actual extension command holds publication to a committed base policy.
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' }).trim();
+  // process-proof: the fixture needs a real base commit for the command's held-policy read.
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '.aidrian'], ['commit', '-qm', 'base']]) git(...args);
+  // process-proof: use the actual committed head in both local and posted extension records.
+  const head = git('rev-parse', 'HEAD');
+  const project = projectAt(dir);
+  const config = loadConfig(project).config;
+  t.mock.method(console, 'log', () => {});
+  for (const concurrent of [false, true]) {
+    const pr = concurrent ? 44 : 43;
+    const pending = [{ id: 'opening-local', kind: 'review', repo: 'o/r', head }];
+    const seed = { ...emptyState(pr, 'o/r'), rounds: [{ head, at: 'same' }], pending,
+      extensions: [{ source: 'plan', round: 2, head, status: mode === 'human' ? 'asking' : 'judging',
+        judge: { verdict: 'extend', reason: 'r', at: '2026-01-01T00:00:00Z' } }] };
+    writeLocalState(project, seed);
+    const remote = { ...structuredClone(seed), revision: 50, pending: [] };
+    const comments = [{ id: 1, user: { login: 'someone' }, author_association: 'MEMBER', body: summaryBody(remote, null, 'extension_ask', OPEN) }];
+    const published = [];
+    const forge = {
+      ...PRIVATE_PR, pull: () => INSIDE,
+      change: () => ({ headRefOid: head, baseRefName: 'main', isCrossRepository: false }),
+      conversationComments: () => comments, viewer: () => 'someone',
+      postComment: (_repo, _pr, body) => (published.push(body), { id: 2 }),
+      editComment: (_repo, _id, body) => (published.push(body), {}),
+    };
+    const file = recordFile(project, pr, 'o/r');
+    let before;
+    let injected = false;
+    const deps = { repo: 'o/r', forge, get env() {
+      if (concurrent && !injected) {
+        injected = true;
+        const latest = readLocalState(project, pr, 'o/r');
+        latest.pending.push({ ...pending[0], id: 'concurrent' });
+        writeLocalState(project, latest);
+        before = readFileSync(file, 'utf8');
+      }
+      return {};
+    } };
+    const args = [String(pr), ...(mode === 'human' ? ['--human', 'deny'] : ['--verdict', 'stop', '--reason', 'cap stands'])];
+    if (concurrent) {
+      await assert.rejects(runExtend(args, project, config, deps), /changed while/u);
+      assert.equal(injected, true);
+      assert.equal(readFileSync(file, 'utf8'), before, 'concurrent source remains unchanged by the refused command');
+      assert.deepEqual(published, []);
+    } else {
+      assert.equal(await runExtend(args, project, config, deps), 0);
+      const saved = readLocalState(project, pr, 'o/r');
+      assert.ok(saved.revision > 50, 'the newer posted copy was selected');
+      assert.equal(saved.extensions[0].status, mode === 'human' ? 'denied' : 'stopped');
+      assert.deepEqual(saved.pending, pending);
+      assert.equal(published.length, 1, 'the actual command publishes its successful decision');
+    }
+  }
+});
+
 test('a Human`s deny that lands after a review step retired the check is refused, and neither the record nor the log holds it', async (t) => {
   const { logPath } = await import('../plugins/aidrian/lib/dispatch-log.mjs');
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-extend-conflict-')));
@@ -1311,11 +1395,16 @@ test('await-review at the cap whose save meets another command`s extension check
   const bot = botProject(t);
   const quiet = t.mock.method(console, 'error', () => {});
   const theirs = { source: 'plan', round: 2, head: 'zzz', at: '2026-08-23T07:10:00Z', mode: 'ask', status: 'judging', by: null, reasons: [] };
-  const during = () => writeLocalState(bot.project, { ...emptyState(42, 'acme/notes'), extensions: [theirs] }, { repo: 'acme/notes' });
+  let bytes;
+  const during = () => {
+    writeLocalState(bot.project, { ...emptyState(42, 'acme/notes'), extensions: [theirs] }, { repo: 'acme/notes' });
+    bytes = readFileSync(recordFile(bot.project, 42, 'acme/notes'), 'utf8');
+  };
   const capped = await bot.run(converging, { during });
   assert.equal(capped.code, 1);
   assert.match(quiet.mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /changed while this command ran: another write changed its extension checks/u);
   assert.deepEqual(readLocalState(bot.project, 42, 'acme/notes').extensions, [theirs], 'the other command`s checks, and no check of this run');
+  assert.equal(readFileSync(recordFile(bot.project, 42, 'acme/notes'), 'utf8'), bytes);
   let rows = '';
   try {
     rows = readFileSync(logPath(bot.project, loadConfig(bot.project).config), 'utf8');
@@ -1323,7 +1412,23 @@ test('await-review at the cap whose save meets another command`s extension check
   assert.doesNotMatch(rows, /review_extension/u, 'no extension change reaches the dispatch log');
   // With no other write, the same run logs its check once the record holds it.
   const clean = botProject(t);
-  assert.equal((await clean.run(converging)).code, 10);
+  const append = fs.appendFileSync;
+  let observed = false;
+  t.mock.method(fs, 'appendFileSync', (file, text, ...args) => {
+    if (String(text).includes('"event":"review_extension"')) {
+      observed = true;
+      assert.ok(readLocalState(clean.project, 42, 'acme/notes').extensions.length, 'the record exists before the success event');
+    }
+    return append(file, text, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const independent = () => writeLocalState(clean.project, {
+    ...emptyState(42, 'acme/notes'), signoffs: { other: { head: HEAD_C, by: 'tester', at: '2026-01-01' } },
+  });
+  assert.equal((await clean.run(converging, { during: independent })).code, 10);
+  assert.equal(readLocalState(clean.project, 42, 'acme/notes').signoffs.other.by, 'tester');
+  assert.equal(observed, true, 'the event-order assertion ran');
   assert.match(readFileSync(logPath(clean.project, loadConfig(clean.project).config), 'utf8'), /"event":"review_extension"/u);
 });
 
@@ -1368,4 +1473,24 @@ test('an extension decision with the repository`s file and an old-name record bo
   } });
   await assert.rejects(raced.extend(['--human', 'deny'], env), /changed while this command ran/u);
   assert.deepEqual(readLocalState(raced.project, 7, 'o/r').extensions.map((each) => [each.status, each.human]), [['stopped', undefined]]);
+});
+
+test('an extension decision preserves an independent signoff while retaining its current check', async (t) => {
+  const { project, extend } = extendProject(t);
+  t.mock.method(console, 'log', () => {});
+  let changed = false;
+  const env = new Proxy({}, { get: () => {
+    if (!changed) {
+      changed = true;
+      const state = readLocalState(project, 7, 'o/r');
+      state.signoffs.other = { head: HEAD_C, by: 'tester', at: '2026-01-01' };
+      writeLocalState(project, state);
+    }
+    return undefined;
+  } });
+  assert.equal(await extend(['--human', 'deny'], env), 0);
+  const saved = readLocalState(project, 7, 'o/r');
+  assert.equal(changed, true);
+  assert.equal(saved.signoffs.other.by, 'tester');
+  assert.equal(saved.extensions[0].human.answer, 'deny');
 });

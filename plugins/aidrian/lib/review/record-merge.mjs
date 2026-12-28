@@ -11,12 +11,34 @@
 // empty record, dropped the earlier review's entries on purpose, as an override line is filled only into its own review.
 
 import { isObject } from '../fs.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { STOPS_KEPT } from './quota.mjs';
 
 const list = (state, key) => (Array.isArray(state?.[key]) ? state[key].filter(isObject) : []);
 const later = (a, b) => String(b?.at ?? '') > String(a?.at ?? '');
 const keyOf = (entry, keys) => JSON.stringify(keys.map((key) => entry[key] ?? null));
 const sameHead = (a, b) => typeof a === 'string' && typeof b === 'string' && a !== '' && (a.startsWith(b) || b.startsWith(a));
+
+// Passes are indivisible evidence. A timestamp is not an ordering of concurrent recordings.
+// Compare the values actually read, including absence, before changing any pass.
+export function reconcilePasses(candidate, disk, baseline, selected = baseline) {
+  const ours = candidate.passes ?? {};
+  const theirs = disk?.passes ?? {};
+  const before = baseline?.passes ?? {};
+  const changes = [];
+  for (const id of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(before)])) {
+    const changedHere = !isDeepStrictEqual(ours[id], selected?.passes?.[id]);
+    const changedThere = !isDeepStrictEqual(theirs[id], before[id]);
+    if (!changedThere || isDeepStrictEqual(ours[id], theirs[id])) continue;
+    if (changedHere) throw new Error(`the review record changed pass ${id} while this command ran; nothing was recorded. Run the command again`);
+    changes.push(id);
+  }
+  for (const id of changes) {
+    if (theirs[id] === undefined) delete ours[id];
+    else ours[id] = structuredClone(theirs[id]);
+  }
+  return changes;
+}
 
 // Whether `a` and `b` are copies of one review: the same first round, by its head and time. A quiet push moves a round
 // to the new head and time and keeps where it was in its `quiet` list (stages.mjs runStages), so a copy written before

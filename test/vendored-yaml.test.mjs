@@ -51,6 +51,20 @@ const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flat
   return entry.isDirectory() ? walk(full, base) : [{ relative: path.relative(base, full), regular: entry.isFile() }];
 });
 
+// Which directory components between `root` and `relative` are **not** real directories, by their repository-relative
+// path. Written out here rather than imported from `scripts/vendor-yaml.mjs`, for the reason the byte comparison is:
+// that script is an unguarded root file, and one edit to its own walk would otherwise silence both witnesses at once.
+// A component that is absent is no fault here -- a tree that is not there yet fails the comparison below as missing
+// files, which says what is wrong better than "not a directory" would.
+const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relative.split('/').slice(0, at + 1).join('/'))
+  .filter((reached) => {
+    try {
+      return !lstatSync(path.join(root, reached)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+
 // What the installed `yaml` package holds, by Node's own resolution: the compiled CommonJS read path and the licence.
 // This rule is written out here rather than imported, which is the point of it: the script's own `wanted` could be
 // edited to want nothing, and this comparison would still fail.
@@ -73,11 +87,14 @@ test('the carried parser is the pinned yaml package, byte for byte, by this test
   const { YAML_VERSION } = await import('../plugins/aidrian/lib/yaml.mjs');
   assert.equal(YAML_VERSION, PINNED, 'lib/yaml.mjs names another version than package.json pins');
 
-  // The root of the tree itself, asked with `lstatSync` before anything is read through it: `readdirSync` follows a
-  // link where a directory belongs, so this file's own walk would have read another checkout's matching copy and
-  // certified it as the bytes this repository carries, as `scripts/vendor-yaml.mjs` did (R2-10).
-  assert.ok(lstatSync(VENDOR_PATH).isDirectory(),
-    'the carried tree`s own root is not a real directory: its bytes are read through a link and are not in this repository');
+  // **Every directory from this repository's root down to the tree**, each asked with `lstatSync` before anything is
+  // read through it: `readdirSync` and `statSync` follow a link wherever a directory belongs, so this file's own walk
+  // would otherwise read another checkout's matching copy and certify it as the bytes this repository carries. Three
+  // rounds found that at three components -- a carried file (R1-5), the tree's root (R2-10), and `lib/vendor`, the
+  // directory above it, which `lstatSync(VENDOR_PATH)` never looks at (R3-14) -- so the whole path is walked here and
+  // in the script alike, each from its own reading, and no component is left to be the next one.
+  assert.deepEqual(linkedAbove(ROOT, VENDOR_RELATIVE), [],
+    'a directory on the way to the carried tree is not a real directory: its bytes are read through a link and are not in this repository');
   const carried = walk(VENDOR_PATH);
   assert.deepEqual(carried.filter(({ regular }) => !regular).map(({ relative }) => relative), [],
     'a carried path is no regular file: a link matches the pinned bytes while carrying none of them');
@@ -316,8 +333,37 @@ test('--check refuses a carried tree whose own root is a link, however well its 
   assert.equal(result.status, 1, 'a linked vendor root must fail the check, whatever its files read as');
   assert.match(result.stderr, /not a directory: plugins\/aidrian\/lib\/vendor\/yaml/u, 'the root must be named as the one fault');
   assert.doesNotMatch(result.stderr, /missing: /u, 'one fault at the root is the whole report, not 75 missing files');
-  // And the same one-line predicate this file`s own byte comparison now asks of the real tree catches this fixture.
-  assert.equal(lstatSync(vendor).isDirectory(), false);
+  // And the same walk this file`s own byte comparison asks of the real tree catches this fixture.
+  assert.deepEqual(linkedAbove(root, VENDOR_RELATIVE), [VENDOR_RELATIVE]);
+});
+
+// **And a link at a directory *above* the tree is refused too, which is the same defect at its third component**
+// (R3-14). `lstatSync(VENDOR)` rejects a link at `yaml` itself and looks at nothing above it, so replacing
+// `plugins/aidrian/lib/vendor` -- or `lib`, or `aidrian`, or `plugins` -- with a link to another checkout's matching
+// directory left both this file's walk and the script's reading through to bytes outside the checkout, certified
+// against the pin while the repository carried none of them. Each component is a row here, because the fix that names
+// one component is the fix this has now had three times: the walk is what is being held, not the last name on it.
+test('--check refuses a link at any directory above the carried tree, however well its files match', (t) => {
+  for (const linked of ['plugins', 'plugins/aidrian', 'plugins/aidrian/lib', 'plugins/aidrian/lib/vendor']) {
+    const { root } = fixtureRoot(t);
+    assert.equal(check(root).status, 0, `${linked}: the untouched fixture must pass, or this row proves nothing`);
+    const at = path.join(root, linked);
+    rmSync(at, { force: true, recursive: true });
+    symlinkSync(path.join(ROOT, linked), at, 'dir');
+
+    // The link is read through to the very bytes the check compares, so the copy under it is beyond reproach and the
+    // component is the only fault there is.
+    const under = path.join(root, VENDOR_RELATIVE, 'dist/index.js');
+    assert.ok(readFileSync(under).equals(readFileSync(path.join(VENDOR_PATH, 'dist/index.js'))),
+      `${linked}: the link must be read through to the bytes the check compares, or it is not the case this refuses`);
+
+    const result = check(root);
+    assert.equal(result.status, 1, `${linked}: a linked directory above the carried tree must fail the check`);
+    assert.match(result.stderr, new RegExp(`not a directory: ${linked.replaceAll('/', '\\/')}$`, 'mu'),
+      `${linked}: the linked component itself must be named, not the tree below it`);
+    assert.doesNotMatch(result.stderr, /missing: /u, `${linked}: one fault on the path is the whole report, not 75 missing files`);
+    assert.deepEqual(linkedAbove(root, VENDOR_RELATIVE), [linked], `${linked}: this file's own walk must name the same component`);
+  }
 });
 
 // **A pin raised without a re-vendor is reported, not raised.** It threw an uncaught stack trace, which says neither

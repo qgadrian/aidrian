@@ -20,7 +20,8 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const VENDOR = path.join(ROOT, 'plugins/aidrian/lib/vendor/yaml');
+const VENDOR_RELATIVE = 'plugins/aidrian/lib/vendor/yaml';
+export const VENDOR = path.join(ROOT, VENDOR_RELATIVE);
 const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).devDependencies.yaml;
 
 // Every file of the package this plugin carries: the compiled CommonJS of the read path, and the licence it ships
@@ -65,25 +66,45 @@ function source() {
   return { files };
 }
 
-// What the vendored tree holds now, by the same keys, which of its paths are no regular file, and -- before any of
-// that -- whether the tree's own root is a real directory.
+// The first directory component between the repository root and the carried tree that is not a real directory, as the
+// one line naming it, or `{}` -- and `{ absent: true }` where a component simply is not there yet.
 //
-// **`lstatSync`, never `statSync`, at the root.** `walk` reports a link where a carried *file* belongs, but
-// `readdirSync` follows one at the directory above them, so the root itself replaced by a link -- to another
-// checkout's matching copy, which is the case that passes -- was read through, compared byte for byte with the pin and
-// certified, while this repository carried none of those bytes and a clean checkout on a host with no `node_modules`
-// held a link to nothing. That is the very thing the copy exists to prevent, and the staged-index assertion catches it
-// only once something is staged (R2-10).
+// **Every component, asked with `lstatSync` and never `statSync`.** `walk` reports a link where a carried *file*
+// belongs, but `readdirSync` and `statSync` follow one at **any** directory above them, and a link anywhere on this
+// path reads through to another checkout's matching copy -- which is the case that passes, since its bytes compare
+// byte for byte with the pin while this repository carries none of them and a clean checkout on a host with no
+// `node_modules` holds a link to nothing. That is the very thing the copy exists to prevent, and the staged-index
+// assertion catches it only once something is staged.
+//
+// Three rounds of review found this one defect at three different components: a carried file (R1-5), the tree's own
+// root (R2-10), and then `plugins/aidrian/lib/vendor`, the directory above it, which `lstatSync(VENDOR)` does not look
+// at (R3-14). So the path is walked rather than a component named: there is no next component left to miss. Below the
+// tree there is none to miss either, because `readdirSync(dir, { withFileTypes: true })` reports a link where a
+// directory belongs as no directory, so `walk` returns it as an irregular path instead of descending through it.
+function linkedAbove() {
+  let at = ROOT;
+  for (const part of VENDOR_RELATIVE.split('/')) {
+    at = path.join(at, part);
+    let entry;
+    try {
+      entry = lstatSync(at);
+    } catch {
+      return { absent: true };
+    }
+    // The path is reported in the repository's own spelling, with `/`, as every other line of this report is.
+    if (!entry.isDirectory()) return { problem: `not a directory: ${path.relative(ROOT, at).split(path.sep).join('/')}` };
+  }
+  return {};
+}
+
+// What the vendored tree holds now, by the same keys, which of its paths are no regular file, and -- before any of
+// that -- whether every directory down to it is a real directory (`linkedAbove`).
 function vendored() {
   const files = new Map();
   const irregular = [];
-  let root;
-  try {
-    root = lstatSync(VENDOR);
-  } catch {
-    return { files, irregular };
-  }
-  if (!root.isDirectory()) return { files, irregular, problem: 'not a directory: plugins/aidrian/lib/vendor/yaml' };
+  const { absent, problem: linked } = linkedAbove();
+  if (absent) return { files, irregular };
+  if (linked) return { files, irregular, problem: linked };
   for (const { relative, regular } of walk(VENDOR)) {
     if (!regular) irregular.push(relative);
     else files.set(relative, readFileSync(path.join(VENDOR, relative)));
@@ -99,8 +120,8 @@ export function drift() {
   if (read.problem) return [read.problem];
   const from = read.files;
   const { files: here, irregular, problem } = vendored();
-  // A root that is no directory is the whole answer: every carried file is then "missing" by the same one fault, and a
-  // report of 75 such lines says less than the line that names it.
+  // A directory on the way to the tree that is no directory is the whole answer: every carried file is then "missing"
+  // by the same one fault, and a report of 75 such lines says less than the line that names it.
   if (problem) return [problem];
   const problems = irregular.map((relative) => `not a regular file: ${relative}`);
   for (const [relative, bytes] of from) {

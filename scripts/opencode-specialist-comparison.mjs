@@ -156,12 +156,22 @@ function main(project, ...ids) {
       // Both readers are the same parser now (lib/definition-fields.mjs carries it), and both judge a document sound
       // by the same four faults -- a warning, a dangling alias, a doubled key at any depth, a key that is no scalar --
       // asked of the whole document rather than of one key, so over a corpus of 3,803 generated documents neither
-      // accepts one the other refuses. What is left between them is **mapping policy**, which refuses at the read here
-      // and after it there: a key the mapping reads whose value is a nested map or a scalar that is no text is refused
-      // by this command too, by the shared mapping or the shared validator rather than by its reader, so the source
-      // does not export either way (docs/providers/opencode.md). So this line
-      // is for the case that remains theoretically open rather than a class anyone has produced, and it says so rather
-      // than leaving a reader of this report to take a missing comparison for a missing role.
+      // accepts one the other refuses. What is left between them is **mapping policy**, which refuses at the read
+      // there and after it here: a key the mapping reads whose value is a nested map or a scalar that is no text is
+      // refused by this command too, by the shared mapping or the shared validator rather than by its reader, so the
+      // source does not export either way (docs/providers/opencode.md).
+      //
+      // One shape outside that corpus is **known** to part the two readers, in the other direction: a root key YAML
+      // resolves to something other than text -- `5: note`, `true: note` -- is an ignored key to the reader here and a
+      // refusal at the read there, so such a source exports from this command while the sync retires the role it once
+      // generated. It never reaches this line, which is why this report cannot say so: a role missing from a sync is
+      // not something a comparison of exported definitions sees. That is the mapping-policy question
+      // `docs/adr/0001-carry-the-pinned-yaml-parser.md` routes to the slice that owns what the sync does with a read
+      // value.
+      //
+      // This line itself is for the direction above -- this reader refusing a source the sync read -- which no shape
+      // anyone has produced reaches, and it says to compare the role by hand rather than leaving a reader of this
+      // report to take a missing comparison for a missing role.
       if (error.message === 'Invalid project agent frontmatter') {
         return `${id}: this reader cannot read its frontmatter, and aidrian agents sync may have registered it all the same; compare that role by hand`;
       }

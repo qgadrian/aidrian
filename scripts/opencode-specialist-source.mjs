@@ -84,8 +84,15 @@ export function specialist({ project, directory, files }, id, mcpServers = () =>
   const { meta, body } = parseAgentSource(text.replaceAll('\r\n', '\n'), id, projectMeta);
   const { skills = [] } = meta;
   const ignored = Object.keys(meta).filter(key => !MAPPED_KEYS.includes(key));
-  // The verdict on a source is the plugin's own (acceptDefinition), so this reader and the plugin's built-in one cannot
-  // accept or refuse different definitions: only the reader differs between them, never the answer.
+  // The verdict on a source is the plugin's own (acceptDefinition), so a document **both readers decode** is accepted
+  // or refused by one judgement rather than by two, and the stage that refuses it is the only thing that differs.
+  //
+  // What the two do not share is which documents they decode. `toJS` above stringifies a root key YAML resolves to
+  // something other than text, so `5: note` and `true: note` are an ignored key named `5` or `true` to this exporter
+  // and a refusal at the read to `aidrian agents sync`, which **retires the role an earlier sync generated** from the
+  // same bytes. Closing that means deciding whether the mapping reads a key by this reader's own stringification, which
+  // is the mapping-policy question `docs/adr/0001-carry-the-pinned-yaml-parser.md` leaves to the slice that owns what
+  // the sync does with a read value; it is not something this file can settle by itself.
   const refused = acceptDefinition({ fields: meta, ignored, body, id });
   if (refused) throw new Error(`${id}: ${refused}`);
   const warnings = ignored.map(key => `ignored: ${shownValue(key)}`);

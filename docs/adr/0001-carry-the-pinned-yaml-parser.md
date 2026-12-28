@@ -172,3 +172,12 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   exporter too, which decodes the map and then cannot map it, so the two agree on the source and differ only in which
   stage says so ([the guide](../providers/opencode.md), and a row of the equivalence table). Naming that residual, and
   deciding whether the policy should read the map, belongs to the slice that owns what the sync does with a read value.
+- The same slice owns a second residual of that policy, and this one **does** part the two commands: `definition-fields.mjs`
+  refuses a *root* key that is no string, where the exporter's `toJS` stringifies it, so `5: note` and `true: note` are
+  an ignored key named `5` or `true` to the exporter and a refusal to `aidrian agents sync` — which retires the role an
+  earlier sync generated from the same bytes, the destructive direction. Both readers *decode* such a document; what
+  differs is the mapping, which reads a key by `typeof key.value === 'string'` rather than by the stringification every
+  loader uses. Closing it means picking one of the two and saying so at both commands, and it is the same question as a
+  needed key whose value is a nested map, so the two belong to one decision rather than to two fixes. Until then it is
+  stated where a person meets it ([the guide](../providers/opencode.md)) and in both scripts' own comments, and the
+  containment corpus does not reach it, so no test claims otherwise.

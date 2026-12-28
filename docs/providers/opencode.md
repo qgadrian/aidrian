@@ -294,6 +294,14 @@ key that is no scalar — asked of the whole document and never of one key, so *
 refuses**, in either direction, over a corpus of 3,803 generated documents and the shapes their test names by hand.
 That corpus is a measurement over a bounded set of documents, not a proof over YAML's grammar.
 
+**One known difference sits outside that corpus**, and it is about which keys a *root* mapping may have, not about
+soundness: a root key YAML resolves to something other than text — `5: note`, `true: note` — is a key the exporter
+names and ignores, and a refusal at the registration's read, which **retires the role an earlier sync generated** from
+the same bytes. Export a source carrying one and the comparison below will show a role the sync will not keep. Quote
+such a key (`"5": note`) and both read it. Whether the registration should read a key by the exporter's own
+stringification is an open mapping-policy question
+([adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), not a defect of either reader.
+
 **What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
 A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot
 carry what it decoded to, and that is where the registration and this exporter read differently: the registration
@@ -303,8 +311,9 @@ shared validator, which refuse it there instead. `tools: {read: true}`, which is
 permission and so the form most likely to be carried across by hand, decodes in both and exports from neither: here as
 `a needed key cannot carry a nested map`, there as `Expected plain tool names`. A boolean `description` decodes in both
 too, and is refused here by its own line and there by the shared validator, as `no description in its frontmatter`.
-So the two commands accept the same sources over every form their equivalence table holds, and differ in **which stage
-refuses and in the words it uses**, never in whether a source exports. Read the message rather than inferring the
+So over every form their equivalence table holds the two commands accept the same sources and differ in **which stage
+refuses and in the words it uses**, never in whether a source exports. Outside that table the root-key difference
+named above does change whether a source exports, in the one direction stated there. Read the message rather than inferring the
 stage from it: a refusal from either command names what in the file it is about.
 Their equivalence test runs a table of fixtures through both, the refused forms as well as the accepted ones, and holds
 two rules: where both accept, the permissions and the warnings are equal, and whatever this reader refuses the built-in

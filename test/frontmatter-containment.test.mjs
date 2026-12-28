@@ -26,6 +26,15 @@
 // loads with -- and the claim as it stood, that the two simply accept the same documents, read as having covered it.
 // A shape found that way belongs in the last test's named rows, where it is checked rather than claimed.
 //
+// **R3-13 is one such shape, and it is still open**, so no row here holds it and this header says so instead: a root
+// key YAML resolves to something other than text -- `5: note`, `true: note` -- is an ignored key named `5` or `true`
+// to the exporter, which stringifies it as every loader does, and a refusal at the plugin's read, which retires the
+// role an earlier sync generated. The tables below generate no such root key, so nothing measured here is wrong; what
+// would be wrong is reading "the two accept the same documents" off this file. Which of the two readings the mapping
+// should take is the mapping-policy question docs/adr/0001-carry-the-pinned-yaml-parser.md routes to the slice that
+// owns what the sync does with a read value, and a row asserting today's divergence would pin a defect rather than
+// hold a contract.
+//
 // The plugin used to accept frontmatter this YAML reader
 // rejects whenever the fault sat under a key the mapping does not read -- a dangling alias, a doubled key at depth, a
 // collection key -- on the argument that such a value reaches no host: the generated definition carries a JSON

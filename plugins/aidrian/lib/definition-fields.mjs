@@ -105,18 +105,32 @@ function soundness(document, lineOf) {
       if (node.resolve(document) === undefined) refuse(`line ${lineOf(node.range?.[0] ?? 0)}: unresolved alias *${node.source}`);
     },
     Map(_key, node) {
-      const seen = [];
+      // One key already written at this depth per **resolved value**, looked up rather than scanned (R3-12). What
+      // decides a doubled key is still `sameKey` (lib/yaml.mjs), which **is** the parser's own `uniqueKeys`
+      // comparator, so that this reader and the exporter cannot differ on which pair of keys is one key written twice:
+      // a `Set` of values stood here once and was a second rule, equating `NaN` with itself where the parser's `===`
+      // does not, so `{.nan: a, .nan: b}` was a doubled key here -- which retires an installed role -- and two keys to
+      // the parser the exporter and every host read with (R2-9).
+      //
+      // **Why one representative per value is the whole answer.** A `Map` groups by SameValueZero, which differs from
+      // the `===` inside `sameKey` for `NaN` alone, so every key in one bucket has a `===`-equal value to every other
+      // and `sameKey` gives them all the same verdict: asking the first of them is asking all of them. The fix that
+      // stood here asked `seen.some(sameKey)` instead, which is a scan of every preceding key of the mapping for every
+      // distinct key in it, at every depth and under keys the mapping ignores. A valid 102,859-byte definition
+      // carrying 5,000 distinct nested keys took 351-1,240 ms a read, against 0.8-2.1 ms before this branch, and a
+      // sync reads up to 1 MiB of definitions and reads the installed ones again for identity.
+      //
+      // A `NaN` key therefore keeps its first bucket entry, costs one `sameKey` call that says "not the same", and is
+      // never refused -- the R2-9 behaviour, now at one comparison a key rather than one a predecessor.
+      const seen = new Map();
       for (const pair of node.items) {
         if (!isScalar(pair.key)) {
           refuse(`line ${lineOf(pair.key?.range?.[0] ?? node.range?.[0] ?? 0)}: this reader cannot read a frontmatter line that is no "key: value"`);
           continue;
         }
-        // Compared by `sameKey` (lib/yaml.mjs), which **is** the parser's own `uniqueKeys` comparator, so that this
-        // reader and the exporter cannot differ on which pair of keys is one key written twice. A `Set` stood here and
-        // was a second rule: it equates `NaN` with itself, so `{.nan: a, .nan: b}` was a doubled key here -- which
-        // retires an installed role -- and two keys to the parser the exporter and every host read with (R2-9).
-        if (seen.some((key) => sameKey(key, pair.key))) refuse(`\`${pair.key.value}\` (line ${lineOf(pair.key.range[0])}): the key appears twice`);
-        seen.push(pair.key);
+        const value = pair.key.value;
+        if (!seen.has(value)) seen.set(value, pair.key);
+        else if (sameKey(seen.get(value), pair.key)) refuse(`\`${pair.key.value}\` (line ${lineOf(pair.key.range[0])}): the key appears twice`);
       }
     },
   });

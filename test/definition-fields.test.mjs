@@ -187,6 +187,46 @@ test('a doubled key is the parser`s own judgement, for every spelling of a key',
     /^`Infinity` \(line 6\): the key appears twice/u);
 });
 
+// **R3-12: the doubled-key check looks a key up; it does not scan for one.** The fix that shared the comparator
+// (R2-9 above) compared with `seen.some((key) => sameKey(key, pair.key))`, which reads every preceding key of a
+// mapping for every distinct key in it, at every depth and under keys this reader ignores -- so a valid definition
+// carrying one large nested metadata block cost work in the square of its size. At 5,000 nested keys one read took
+// 351-1,240 ms against 0.8-2.1 ms before this branch, and doubling the keys quadrupled it (153 -> 318 -> 1,309 ->
+// 4,278 ms at 2,500, 5,000, 10,000 and 20,000), where the indexed check stays flat (34 -> 39 -> 162 -> 146 ms).
+// `aidrian agents sync` reads up to 1 MiB of definitions and reads the installed ones again to check identity.
+//
+// The work is counted as the elements a scan may look at rather than timed, so this fails on the scan itself and not
+// on a loaded machine (the pattern in test/adapters.test.mjs); the processor bound beside it is set far above what the
+// read takes. The fixture is **valid** and its keys are **distinct**, which is the case that has to stay cheap: a
+// doubled key is a refusal, and refusing slowly costs a caller nothing.
+test('definitionFields reads a definition with thousands of distinct nested keys without scanning for each one', () => {
+  const keys = 5_000;
+  const nested = Array.from({ length: keys }, (_, at) => `  key${at}: value${at}`).join('\n');
+  const text = `---\nname: reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n${nested}\n---\n\nThe body.\n`;
+  assert.ok(Buffer.byteLength(text) > 100_000, 'the fixture must be the size a sync really reads');
+
+  const { some } = Array.prototype;
+  let looked = 0;
+  let result;
+  const began = process.cpuUsage();
+  try {
+    Array.prototype.some = function counted(...args) {
+      looked += this.length;
+      return some.apply(this, args);
+    };
+    result = definitionFields(text, { needed: NEEDED });
+  } finally {
+    Array.prototype.some = some;
+  }
+  const { user, system } = process.cpuUsage(began);
+
+  assert.equal(result.problem, null, 'the fixture must be a valid definition, or this measures a refusal instead');
+  assert.deepEqual(result.ignored, ['notes'], 'the nested block must be the ignored key whose depth is still walked');
+  assert.deepEqual(result.fields, { name: 'reviewer', description: 'Reviews.', tools: ['Read'] });
+  assert.ok(looked < keys, `${looked} elements were scanned for ${keys} distinct keys: the check scans rather than looks up`);
+  assert.ok(user + system < 20_000_000, `${user + system} microseconds of processor time for one read of ${keys} keys`);
+});
+
 // The policies that remain, each about a value the mapping would have to put in a role: nothing at all, a collection
 // where a role takes text, and a scalar YAML reads as something other than text. None of them is a syntax judgement.
 test('definitionFields refuses what the mapping cannot carry, naming the key and the line', () => {

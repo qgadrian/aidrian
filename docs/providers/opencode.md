@@ -771,7 +771,8 @@ and primary mode; for permission differences, inspect effective deny rules inste
 Use an existing global OpenCode directory. Setup leaves JSON settings untouched and skips
 IDs already present as keys in global `opencode.json`, including disabled roles. Use manual
 export for custom config paths, JSONC, legacy agent directories or unmanaged Markdown agents
-whose names could override other IDs. Avoid concurrent edits; changes apply one file at a time.
+whose names could override other IDs; for `aidrian-coordinator`, which no export reads, use the
+[profile export](#coordinated-sessions-and-personal-settings) on the terms stated there. Avoid concurrent edits; changes apply one file at a time.
 After an interruption, `--apply` also cleans up complete temporary definitions for selected
 roles when the operating system confirms the writer's process ID is unused. If another process
 has reused that ID, cleanup waits for a later apply. Partial `.tmp` files stay outside OpenCode's Markdown discovery
@@ -841,6 +842,10 @@ For local orchestration on OpenCode 2.6.6, run from the harness checkout:
 node plugins/aidrian/scripts/opencode-project-agents.mjs /path/to/project --profile aidrian-explorer aidrian-harness-mechanic
 ```
 
+The project it is given needs a valid aidrian team configuration of its own; without one the command exits with
+`Missing or invalid team project configuration` and prints nothing, however well formed its arguments are. This is the
+one route to `aidrian-coordinator` for a configuration that [managed global setup](#managed-global-setup) declines,
+so a reader who came here for that role meets the prerequisite first.
 Choose specialists appropriate to the project. Review the printed JSON and add only
 missing entries under `agents`, checking global and project settings for disables
 and overrides first. The profile uses `models.opencode.agents.orchestrator` for

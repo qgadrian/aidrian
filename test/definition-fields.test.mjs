@@ -197,15 +197,16 @@ test('the parser the plugin carries is the pinned package, byte for byte', async
   // git rather than of the filesystem, since that is the difference the mistake turns on.
   const { execFileSync } = await import('node:child_process');
   const { VENDOR } = await import('../scripts/vendor-yaml.mjs');
+  // process-proof: whether the carried files are in git's index is git's own state, which no filesystem read shows
   const tracked = execFileSync('git', ['ls-files', VENDOR], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
   assert.ok(tracked.length > 50, `only ${tracked.length} files of the carried parser are tracked`);
   // The ignore rules are asked directly, not whether these files happen to be staged already: `dist/` matches this
   // tree at any depth, so without the negation beside it a regenerated copy goes untracked again and the next commit
-  // of it is empty. `git check-ignore` exits 1 when it matches nothing, which is the state this asserts.
-  // `git check-ignore` exits 1 when it matches nothing, which is the state this asserts, so the exit is read rather
-  // than thrown on: its stdout is the list of files an ignore rule would keep out of a commit.
+  // of it is empty. The exit is read rather than thrown on, since `git check-ignore` exits 1 when it matches nothing,
+  // which is the state this asserts; its stdout is the list of files an ignore rule would keep out of a commit.
   let matched = '';
   try {
+    // process-proof: git's ignore rules decide this, and matching them here would be the hand-rolled reader this change removes
     matched = execFileSync('git', ['check-ignore', '--no-index', ...tracked], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   } catch (error) {
     if (error.status !== 1) throw error;

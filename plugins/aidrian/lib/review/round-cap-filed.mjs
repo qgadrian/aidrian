@@ -61,7 +61,7 @@ import { boundedReads } from './in-force.mjs';
 import { baseMovedProblem, botVerdict } from './merge-trust.mjs';
 import { bodyAccepts, heldWaiver } from './settled.mjs';
 import { fixedIssue, issueAsk, issueProblem, refusedIssue } from './security-filed.mjs';
-import { publishState, readLocalState, sameCommit, writeLocalState } from './state.mjs';
+import { publishState, sameCommit, unchangedReview, writeLocalState } from './state.mjs';
 // A cycle as above (waiver.mjs → pr-auto-merge.mjs → merge-review.mjs → this file), benign the same way.
 import { budgetedForge, runAt, signoffOwed, startOpen, trailKey, WAIVER_DEADLINE_MS } from './waiver.mjs';
 
@@ -283,7 +283,7 @@ export async function runFileFindings(args, project, config, deps = {}) {
   const { prRepo } = await import('../review-gate.mjs');
   const repo = deps.repo ?? prRepo(project, opts.pr, opts.repo, forge);
   const pr = opts.pr;
-  const { view, current, state, local, comments, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
+  const { view, current, state, comments, committed, onPr } = await readCurrent(project, config, { forge, repo, pr });
   const head = opts.head ?? current;
   if (!sameCommit(head, current)) throw new Error(`the pull request's head is ${short(current)}, not ${short(head)}: the stand-in binds to the current head`);
   // What a residual or security stand-in recorded for the head claims (residual-filed.mjs), taken below only once it stood.
@@ -332,10 +332,8 @@ export async function runFileFindings(args, project, config, deps = {}) {
   const by = runGit(['config', 'user.name'], project.root).stdout.trim() || 'unknown';
   const entry = { kind: ROUND_CAP_FILED, head: current, issue: issue.ref, url: issue.url, findings: fileable.ids, comment: posted.id, by, session: sessionIdentity(env).session ?? null, at: new Date().toISOString() };
   state.substitutes = [...(Array.isArray(state.substitutes) ? state.substitutes : []), entry];
-  // A request or a review step written since the read would be lost under this write: refused, and nothing written.
-  const again = readLocalState(project, pr, repo);
-  if ((again?.revision ?? null) !== (local?.revision ?? null)) throw new Error(`the review record of #${pr} changed while the stand-in was recorded: run again`);
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: unchangedReview(pr, undefined,
+    `the review record of #${pr} changed while the stand-in was recorded: run again`) });
   let summaryError = null;
   if (onPr) {
     const { postContext } = await import('./dispatch.mjs');

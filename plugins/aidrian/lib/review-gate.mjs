@@ -24,7 +24,8 @@ import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
 import { answersFor } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
-import { legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
+import { answerPending, legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed, withReviewLocks, writeLocalState } from './review/state.mjs';
+import { isAncestor } from './review/diff.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
 
 // The markers that start a post the engine itself makes: a finding's (lib/review/inline.mjs), the review summary's, and
@@ -134,6 +135,14 @@ export function gateReview(project, pr, repo = null) {
 // Writes `record` to its repository's file, never over another repository's, and moves an old-name record of its own
 // repository there: as the review record does (state.mjs writeAt).
 export function writeRecord(project, record) {
+  return withGateLocks(project, record.pr, record.repo ?? null, () => writeGateRecord(project, record));
+}
+
+const gateCompanions = (project, pr, repo) => recordFolders(project).flatMap((dir) =>
+  [`pr-${pr}${repoKey(repo)}.json`, `pr-${pr}.json`].map((name) => ({ file: path.join(dir, name), prepare: () => {} })));
+const withGateLocks = (project, pr, repo, fn) => withReviewLocks(project, pr, repo, fn, gateCompanions(project, pr, repo));
+
+function writeGateRecord(project, record) {
   const file = recordFile(project, record.pr, record.repo ?? null);
   const plain = plainRecordFile(project, record.pr);
   const old = readRecordFile(plain, record.pr);
@@ -156,7 +165,9 @@ export function judgeRequests(requests, { project, config, env = process.env, or
   const ours = requests.filter((request) => request.repo === null || origin === null || remotes.includes(repoName(request.repo)) || repoName(request.repo) === origin);
   if (env[OVERRIDE] === '1') {
     for (const request of ours) {
-      if (request.pr !== null && !gateReview(project, request.pr, targetOf(request))) writeRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE });
+      if (request.pr !== null) withGateLocks(project, request.pr, targetOf(request), () => {
+        if (!gateReview(project, request.pr, targetOf(request))) writeGateRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE });
+      });
     }
     return null;
   }
@@ -164,7 +175,7 @@ export function judgeRequests(requests, { project, config, env = process.env, or
     const target = targetOf(request);
     return (request.markers ?? []).some((marker) => marker.pr === request.pr && target !== null && marker.repo === target);
   };
-  const missing = ours.find((request) => request.pr === null || (!attested(request) && !gateReview(project, request.pr, targetOf(request))));
+  const missing = ours.find((request) => request.pr === null || (!attested(request) && !withGateLocks(project, request.pr, targetOf(request), () => gateReview(project, request.pr, targetOf(request)))));
   return missing ? denyReason(missing.pr, gate.checklist) : null;
 }
 
@@ -288,9 +299,15 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
     return 0;
   }
   const record = { pr, repo, head: flags.head, reviewer: flags.reviewer, findings, fixed, note: flags.note ?? null };
-  writeRecord(project, record);
-  // The gate review recorded as dispatched (`aidrian pr request --kind review`) is no longer owed.
-  (await import('./review/pending.mjs')).answerOwed(project, pr, 'review', { head: flags.head, by: 'attest', repo });
+  withGateLocks(project, pr, repo, () => {
+    const state = readLocalState(project, pr, repo);
+    if (!state) return writeGateRecord(project, record);
+    writeLocalState(project, state, {
+      repo, companions: gateCompanions(project, pr, repo),
+      decide: () => answerPending(state, 'review', { head: flags.head, by: 'attest', repo, isAncestor: (a, b) => isAncestor(project.root, a, b) }),
+      beforeWrite: () => writeGateRecord(project, record),
+    });
+  });
   console.log(`recorded the review of pull request #${pr} at ${flags.head.slice(0, 7)}`);
   console.log('`aidrian pr await-review --request` adds this marker by itself; paste it only into a request posted by hand:');
   console.log(markerFor(record));

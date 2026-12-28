@@ -30,10 +30,12 @@ import { older, pluginVersion } from '../config-version.mjs';
 import { isTrustedCommenter } from '../forges/index.mjs';
 import { isObject } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
+import { realFile, withLocks } from '../jsonl.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
 import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
-import { keepHuman, keepRecorded, keepStandIns, keepWork, sameReview } from './record-merge.mjs';
+import { keepHuman, keepStandIns, keepWork, reconcilePasses, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
 import { ruledLines } from './settled.mjs';
@@ -172,7 +174,7 @@ export function mergePending(a, b) {
     const key = entry.id ?? `${entry.kind}@${entry.at}@${entry.head}@${entry.by}`;
     const seen = out.get(key) ?? {};
     const merged = { ...seen, ...entry };
-    for (const mark of ['sent', 'answered']) if (seen[mark] ?? entry[mark]) merged[mark] = seen[mark] ?? entry[mark];
+    for (const mark of ['sent', 'answered', 'moved']) if (seen[mark] ?? entry[mark]) merged[mark] = seen[mark] ?? entry[mark];
     out.set(key, merged);
   }
   return [...out.values()];
@@ -314,7 +316,7 @@ function recordText(target, { stat: only = false } = {}) {
     if (stat.size > RECORD_FILE_CAP) return { problem: `it is larger than ${RECORD_FILE_CAP} bytes` };
     const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
     if (only) return { size: stat.size, key };
-    if (memo?.has(target) && memo.get(target).key === key) return { key, parsed: memo.get(target).parsed };
+    if (memo?.has(target) && memo.get(target).key === key) return { key, parsed: memo.get(target).parsed, text: memo.get(target).text };
     const buffer = Buffer.alloc(stat.size);
     const read = readSync(fd, buffer, 0, stat.size, 0);
     return { text: buffer.subarray(0, read).toString('utf8'), key };
@@ -341,17 +343,18 @@ export function withRecordMemo(fn) {
 // Runs `fn`; returns [its value, (target) => the raw text of the record file `target` as `fn` first read it, or null].
 let texts = null;
 function withTexts(fn) {
+  const previous = texts;
   const seen = texts = new Map();
   try {
-    return [fn(), (target) => seen.get(target) ?? null];
+    return [fn(), (target) => seen.get(target) ?? null, seen];
   } finally {
-    texts = null;
+    texts = previous;
   }
 }
 
 function readFile(target, pr) {
   const read = recordText(target);
-  if (texts && !texts.has(target)) texts.set(target, read.text);
+  if (texts && !texts.has(target)) texts.set(target, read.text ?? (read.parsed === undefined ? null : JSON.stringify(read.parsed)));
   let parsed = read.parsed;
   if (parsed === undefined) {
     if (read.text === undefined) return null;
@@ -360,7 +363,7 @@ function readFile(target, pr) {
     } catch {
       parsed = null;
     }
-    memo?.set(target, { key: read.key, parsed });
+    memo?.set(target, { key: read.key, parsed, text: read.text });
   }
   // Each reader gets its own copy: readers change the record they read.
   const state = parsed === null ? null : structuredClone(parsed);
@@ -505,32 +508,25 @@ export function owedElsewhere(project, pr, repo) {
 // plugin kept writing the old name, the record is their merge (mergeRecords), so neither's Human entries are lost.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 export function readLocalState(project, pr, repo) {
-  return withGitFacts(() => {
-    const state = localState(project, pr, repo);
-    // Accepted residual: the snapshot is a second read of the repository's file, so a write landing between the state's
-    // read and this one counts as already read, and its next write does not take it in.
-    return noteRead(state, writtenFile(project, pr, state?.repo ?? repo));
-  });
+  return withGitFacts(() => localSnapshot(project, pr, repo).state);
 }
 
-// The record file a write of `pr` of `repo` reads again and replaces (writeState), as it is now, or null: the
-// repository's own file alone, never an old-name record a reader merged into its state.
-const writtenFile = (project, pr, repo) => readFile(file(project, pr, repo), pr);
-
-// The record file each state a reader returned was read beside, or its writer last wrote (writeState): the file that
-// write reads again (writtenFile), as { revision, updatedAt, rounds, extensions } with the first round alone, or null
-// when there was none. Kept beside the state, never in it, so a write tells another command's write since then from its
-// own read (takeRecorded) by the same file it compares, whatever revision a posted copy or an old-name record gave the
-// state, and a step's running mark, which lowers the state's revision after it writes (step.mjs), stays its own.
-// `text` is that file's raw text from the read that gave the state (readRecord), for `moved` (writeState).
+// Snapshots come from the reads that selected the state, including absent sources and memo hits.
+// The local baseline and the selected (possibly remote) baseline are distinct, and never serialized.
 const readFrom = new WeakMap();
-const textFrom = new WeakMap();
-function noteRead(state, record, text) {
+const selectedFrom = new WeakMap();
+const sourcesFrom = new WeakMap();
+function localSnapshot(project, pr, repo) {
+  const [state, , sources] = withTexts(() => localState(project, pr, repo));
+  noteRead(state, state, sources);
+  return { state, sources };
+}
+
+function noteRead(state, record, sources = new Map()) {
   if (!isObject(state)) return state;
-  textFrom.set(state, text);
-  const first = Array.isArray(record?.rounds) && isObject(record.rounds[0]) ? [structuredClone(record.rounds[0])] : [];
-  const extensions = Array.isArray(record?.extensions) ? structuredClone(record.extensions) : [];
-  readFrom.set(state, record ? { revision: record.revision ?? 0, updatedAt: record.updatedAt ?? null, rounds: first, extensions } : null);
+  readFrom.set(state, record ? structuredClone(record) : null);
+  selectedFrom.set(state, structuredClone(state));
+  sourcesFrom.set(state, sources);
   return state;
 }
 
@@ -585,19 +581,119 @@ function absorb(base, other) {
 // the write merged (run.mjs settle), and whether the file's text is not the one readRecord read: a throw writes nothing.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 export function writeLocalState(project, state, options) {
-  return withGitFacts(() => writeState(project, state, options));
+  try {
+    return withGitFacts(() => withReviewLocks(project, state.pr, state.repo ?? options?.repo, () => writeState(project, state, options), options?.companions));
+  } catch (error) {
+    error.reviewPersistence = true;
+    throw error;
+  }
 }
 
-function writeState(project, state, { repo = null, removed = new Set(), decide = undefined } = {}) {
+// Lock every source the merge can read or move, even an absent canonical/legacy file.
+// Relisting refuses a new source instead of acquiring a nested lock out of order.
+function reviewPaths(project, pr, repo) {
+  return recordFolders(project).flatMap((dir) => {
+    const listed = recordNames(dir, pr);
+    if (listed.problem) throw new Error(listed.problem);
+    return [path.join(dir, `pr-${pr}-review${repoKey(repo)}.json`), path.join(dir, `pr-${pr}-review.json`), ...listed.names.map((name) => path.join(dir, name))];
+  });
+}
+
+let transactionPaths = null;
+export function withReviewLocks(project, pr, repo, fn, companions = []) {
+  for (const companion of companions) companion.prepare();
+  const paths = [...reviewPaths(project, pr, repo), ...companions.map((entry) => entry.file)];
+  const held = new Set(paths.map(realFile));
+  if (transactionPaths && [...held].some((entry) => !transactionPaths.has(entry))) {
+    throw new Error('the review record paths changed inside a transaction; nothing was recorded. Run the command again');
+  }
+  return withLocks(paths, () => {
+    if (reviewPaths(project, pr, repo).some((entry) => !held.has(realFile(entry)))) {
+      throw new Error('the review record paths changed while this command ran; nothing was recorded. Run the command again');
+    }
+    const previous = transactionPaths;
+    transactionPaths = held;
+    try {
+      return fn();
+    } finally {
+      transactionPaths = previous;
+    }
+  });
+}
+
+// Optimistic authority decisions are valid only on the evidence they judged.
+// Call inside decide, after the locked merge; never wrap forge work in this callback.
+// A sign-off audit on an unrelated flow and persistence stamps are not eligibility evidence.
+const eligibilityEvidence = (state) => {
+  if (!state) return state;
+  return Object.fromEntries(Object.entries(state).filter(([key]) => !['revision', 'updatedAt', 'pluginVersion', 'signoffs', 'overrides'].includes(key)));
+};
+export const unchangedReview = (pr, select = eligibilityEvidence, message = null) => (_taken, moved, latest) => {
+  if (latest) moved = !isDeepStrictEqual(select(latest.read), select(latest.disk));
+  if (latest && select === eligibilityEvidence && !isDeepStrictEqual(owed(latest.selected), owed(latest.state))) moved = true;
+  if (moved) throw new Error(message ?? `the review record of #${pr} changed while this command ran; nothing was recorded. Run the command again`);
+};
+
+function writeState(project, state, { repo = null, removed = new Set(), decide = undefined, beforeWrite = undefined, preserveRevision = false, settleExtensions = false } = {}) {
   ownedBy(state, repo);
   const target = file(project, state.pr, state.repo);
-  const [disk, textOf] = withTexts(() => readFile(target, state.pr));
-  takeRecorded(state, disk, { removed, read: readOf(state), decide: decide && ((taken) => decide(taken, textOf(target) !== textFrom.get(state))) });
+  const { state: disk, sources } = localSnapshot(project, state.pr, state.repo);
+  const read = readOf(state);
+  reconcileSources(disk, read, sourcesFrom.get(state), sources);
+  const taken = takeRecorded(state, disk, { removed, read, selected: selectedFrom.get(state), decide: settleExtensions ? () => {} : undefined });
+  const marks = adoptOwed(project, state);
+  normalizeFindings(state);
+  const observed = sourcesFrom.get(state);
+  const moved = !isDeepStrictEqual(disk, read) || (observed && [...observed].some(([name, text]) => {
+    const now = sources.has(name) ? sources.get(name) : recordText(name).text ?? null;
+    return now !== text;
+  }));
+  decide?.(taken, Boolean(moved), { read, disk, selected: selectedFrom.get(state), state });
   recordFindings(state, null, null);
-  state.revision = (state.revision ?? 0) + 1;
-  state.updatedAt = new Date().toISOString();
-  writeAt(project, state);
-  noteRead(state, state);
+  if (!preserveRevision) {
+    state.revision = (state.revision ?? 0) + 1;
+    state.updatedAt = new Date().toISOString();
+  }
+  const plain = plainFile(project, state.pr);
+  const old = readFile(plain, state.pr);
+  if (target === plain && old && repoName(old.repo ?? null) !== null) {
+    throw new Error(`the review record of #${state.pr} under its old name is ${repoName(old.repo)}'s, and a record that names no repository does not replace it`);
+  }
+  const legacy = target !== plain && legacyFor(project, old, state.repo);
+  stampVersion(state, [disk, old]);
+  const serialized = `${JSON.stringify(state, null, 2)}\n`;
+  const movedRecords = marks.map(({ other, record, ours, target: destination }) => {
+    for (const entry of ours) entry.moved = destination;
+    return { other, text: `${JSON.stringify(record, null, 2)}\n` };
+  });
+  beforeWrite?.();
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, serialized);
+  for (const { other, text } of movedRecords) writeFileSync(other, text);
+  if (legacy) rmSync(plain, { force: true });
+  noteRead(state, JSON.parse(serialized), new Map([[target, serialized]]));
+}
+
+// A lower-revision legacy file can change a pass hidden by mergeRecords' chosen copy.
+// Compare each exact source read before reconciling the candidate with the resulting local evidence.
+function reconcileSources(disk, read, observed, sources) {
+  if (!disk || !read || !observed || !sameReview(disk, read)) return;
+  const merged = { passes: structuredClone(disk.passes ?? {}) };
+  let changed = false;
+  for (const [name, text] of observed) {
+    const now = sources.get(name);
+    if (text === now || !text || !now) continue;
+    let before, after;
+    try {
+      before = JSON.parse(text);
+      after = JSON.parse(now);
+    } catch { continue; }
+    if ([before, after].some((source) => repoName(source.repo) !== null && repoName(source.repo) !== repoName(read.repo))) continue;
+    if (!sameReview(before, read) || !sameReview(after, read)) continue;
+    const taken = reconcilePasses(merged, after, before, read);
+    changed ||= taken.length > 0;
+  }
+  if (changed) disk.passes = merged.passes;
 }
 
 // The local record `state` was read from (noteRead), null for none, or undefined when no reader returned `state`.
@@ -613,7 +709,7 @@ const readOf = (state) => (readFrom.has(state) ? readFrom.get(state) : undefined
 function sinceRead(state, disk, read) {
   if (!isObject(disk)) return null;
   if (read !== undefined) {
-    if (read && (disk.revision ?? 0) === read.revision && (disk.updatedAt ?? null) === read.updatedAt) return null;
+    if (read && isDeepStrictEqual(disk, read)) return null;
     if (read?.rounds.length && !(sameReview(read, disk) && sameReview(state, read))) return null;
     return { since: read?.updatedAt ?? '' };
   }
@@ -624,7 +720,7 @@ function sinceRead(state, disk, read) {
 // Takes into `state` what another write of its file, `disk`, recorded since `state` was read (sinceRead; `read` is the
 // local record it was read from), by mergeRecords' rule for two copies of one review, with `state` as the base, so this
 // write's own changes stand: every Human entry `state` lacks (keepHuman), the owed entries (mergePending), the passes
-// recorded after the read (keepRecorded), where a pass both hold counts as recorded last, each taken as written; each
+// changed independently since the read, with divergent same-pass changes refused; each
 // finding index entry `state` lacks, such as one an `attest` minted, and each release of a hold (findings.mjs
 // endReleased); what `disk` closed, marked, or mapped in the index (mergeIndex); and the higher id counter and revision, so the next write is past both. The extension checks are the
 // one exception, when the file's are not the ones `state` was read with (none, for a state no reader returned, such as
@@ -636,12 +732,17 @@ function sinceRead(state, disk, read) {
 // A write with no other writer since its read writes what it holds. No entry of `state` is dropped, and no open
 // finding of `disk`. Then `decide(taken)` runs, with the ids of the passes taken and `extensions`, [] when none.
 // Returns those ids.
-// Accepted limits: no lock spans the read and the write, so a write landing between this read and the write below is
-// still lost, a window of one write's length, not a review step's minutes; an id both minted for different findings
-// keeps `state`'s entry, as keepWork accepts; and a finding `state` moved to a fresh id (findings.mjs freshId) while
-// another command recorded it under the old one holds both ids, one more open finding, which fails closed.
-export function takeRecorded(state, disk, { removed = new Set(), read = undefined, decide = undefined } = {}) {
-  const taken = mergeSince(state, disk, removed, read, typeof decide === 'function');
+// The persistence caller holds the complete source and companion lock set. Independent passes that mint the same
+// finding id still keep `state`'s index entry, as keepWork accepts; locks add no distributed identity authority.
+export function takeRecorded(state, disk, { removed = new Set(), read = undefined, decide = undefined, selected = read } = {}) {
+  if (read === undefined && sameReview(state, disk)) {
+    for (const [id, pass] of Object.entries(state.passes ?? {})) {
+      if (disk?.passes?.[id] && !isDeepStrictEqual(pass, disk.passes[id])) {
+        throw new Error(`the review record changed pass ${id} without an opening snapshot; nothing was recorded. Run the command again`);
+      }
+    }
+  }
+  const taken = mergeSince(state, disk, removed, read, typeof decide === 'function', selected);
   decide?.(taken);
   return taken;
 }
@@ -650,17 +751,15 @@ export function takeRecorded(state, disk, { removed = new Set(), read = undefine
 export const extensionsConflict = (pr) =>
   `the review record of #${pr} changed while this command ran: another write changed its extension checks, so nothing was recorded. Run the command again on the current record`;
 
-function mergeSince(state, disk, removed, read, step) {
+function mergeSince(state, disk, removed, read, step, selected) {
   const gate = sinceRead(state, disk, read);
   if (!gate) return [];
   const json = (list) => JSON.stringify(Array.isArray(list) ? list : []);
   const changed = json(disk.extensions) !== json(read?.extensions);
   if (changed && !step && json(state.extensions) !== json(read?.extensions)) throw new Error(extensionsConflict(state.pr));
+  const taken = reconcilePasses(state, disk, read, selected);
   keepHuman(state, disk, { lineage: true, extensions: false });
   state.pending = mergePending(disk.pending, state.pending);
-  // Accepted residual: a pass is taken by its recorded time, so one an attest stamped before another command's write
-  // the step then read, and saved after that read, is not taken, and the step's save can overwrite it.
-  const taken = keepRecorded(state, disk, gate.since, { lineage: true });
   if (changed) {
     state.extensions = structuredClone(Array.isArray(disk.extensions) ? disk.extensions : []);
     taken.push('extensions');
@@ -720,47 +819,6 @@ export function adoptedCopy(project, state) {
   const copy = { ...state, pending: pendingOf(state) };
   adoptOwed(project, copy);
   return copy;
-}
-
-// Marks the entries adoptOwed took as `moved` in the records that held them, where it can write; one it cannot keeps its
-// entries, which owedElsewhere skips once the owed repository's own record holds them by id.
-function markMoved(marks) {
-  for (const { other, record, ours, target } of marks) {
-    try {
-      for (const entry of ours) entry.moved = target;
-      writeFileSync(other, `${JSON.stringify(record, null, 2)}\n`);
-    } catch {}
-  }
-}
-
-// Writes `state` to its repository's file, never over a record of another repository. A record under the old name moves
-// to its repository's file on that repository's next write, which removes it there (legacyFor served it to that
-// repository alone), once `state` holds its merge (mergeRecords): a session on an older plugin may have written it since
-// `state` was read. One that names none goes once origin's own is written. A write that names no repository goes to the
-// old name only when no other repository's record is there.
-// Each write stamps the plugin's version on the record (`pluginVersion`, never posted), and warns on stderr when the
-// record on disk was written by a newer one: two versions on one pull request read and write different files.
-function writeAt(project, state) {
-  const marks = adoptOwed(project, state);
-  const target = file(project, state.pr, state.repo);
-  const plain = plainFile(project, state.pr);
-  const old = readFile(plain, state.pr);
-  if (target === plain && old && repoName(old.repo ?? null) !== null) {
-    throw new Error(`the review record of #${state.pr} under its old name is ${repoName(old.repo)}'s, and a record that names no repository does not replace it`);
-  }
-  const legacy = target !== plain && legacyFor(project, old, state.repo);
-  if (legacy && sameReview(state, legacy)) {
-    // Past the old record's revision, so the merge is the newer record even where `state` was built on an older one.
-    // Accepted residual: an answer a session on an older plugin wrote to the old-name file while this command ran is
-    // absorbed here with this command's own decision kept (keepHuman), with no conflict raised.
-    const revision = Math.max(state.revision ?? 0, (legacy.revision ?? 0) + 1);
-    absorb(state, legacy).revision = revision;
-  }
-  stampVersion(state, [readFile(target, state.pr), old]);
-  mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, `${JSON.stringify(state, null, 2)}\n`);
-  markMoved(marks);
-  if (legacy) rmSync(plain, { force: true });
 }
 
 // Stamps this plugin's version on `state`, after a warning when one of `onDisk`, the records it replaces, names a newer one.
@@ -876,14 +934,10 @@ export const otherRecordMessage = (pr, recorded, repo, what) =>
 // revision the state was built from, and merges its owed entries, with no second read before its write.
 export function readRecord(project, pr, comments, repo, reading = undefined, { ignoreOther = false } = {}) {
   const body = summaryComment(comments)?.body;
-  const [read, text] = withGitFacts(() => {
-    const [own, textOf] = withTexts(() => readLocalState(project, pr, repo));
-    return [own, textOf(file(project, pr, repo ?? own?.repo))];
-  });
+  const { state: read, sources } = withGitFacts(() => localSnapshot(project, pr, repo));
   const local = ignoreOther && otherRecordRepo(read, repo) ? null : read;
-  // The file this record's write compares (writtenFile), as read beside `read`, or read now for `repo` when that is not
-  // the file `read` came from.
-  const written = local ? readOf(local) : withGitFacts(() => writtenFile(project, pr, repo));
+  // The local baseline is the exact read, even when a remote copy is selected.
+  const written = local ? readOf(local) : null;
   const remote = ownCopy(stateFromComment(body, pr), repo);
   const held = remote ? null : heldRevision(body);
   if (held !== null && (local?.revision ?? 0) < held) return { held, why: heldWhy(body) };
@@ -892,14 +946,14 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
     // This machine's record is the newer one, and still takes the heads the copy says a residual judge's brief was
     // issued for, so a head takes one whatever machine asks (residual-filed.mjs).
     if (remote && chosen) keepStandIns(chosen, { residualBriefs: remote.residualBriefs });
-    return { state: noteRead(chosen ?? emptyState(pr, repo), written, text), local: read };
+    return { state: noteRead(chosen ?? emptyState(pr, repo), written, sources), local: read };
   }
   if (reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading)) {
     const own = widenMarks(local ?? emptyState(pr, repo), remote);
     const current = Array.isArray(remote.planNote?.current) ? remote.planNote.current : null;
     const finding = untextedBlocking(remote, local, current);
     if (finding) return { held: remote.revision ?? 0, why: 'findings', finding, own };
-    return { state: noteRead(restartFrom(own, remote), written, text), local: read };
+    return { state: noteRead(restartFrom(own, remote), written, sources), local: read };
   }
   // The private copy holds less than the record where a check withheld a string: that is filled from this machine's own
   // record. A machine with none fills from an empty one, so every finding of the copy is marked adopted.
@@ -912,7 +966,7 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
     // The copy never holds the evidence of full autonomy's stand-ins, so this machine's is kept, whatever review it is of.
     keepStandIns(remote, local);
   }
-  return { state: noteRead(remote, written, text), local: read };
+  return { state: noteRead(remote, written, sources), local: read };
 }
 
 // The pull request's comment copy `copy` as `repo`'s record, or null. The comment is that pull request's own, so a copy
@@ -959,8 +1013,10 @@ export function restartFrom(own, copy) {
 // so a higher-revision posted copy still wins the next read. The review step's stop on a finding it holds no text for
 // writes it, so the merge guard keeps refusing the head.
 export function noteLocalOutcome(project, pr, repo, outcome) {
-  const state = noteOutcome(readLocalState(project, pr, repo) ?? emptyState(pr, repo), outcome);
-  writeAt(project, state);
+  return withReviewLocks(project, pr, repo, () => {
+    const state = readLocalState(project, pr, repo) ?? emptyState(pr, repo);
+    writeLocalState(project, state, { repo, preserveRevision: true, decide: () => noteOutcome(state, outcome) });
+  });
 }
 
 // The newer of two records: the higher revision, which every write raises, then the later write. Every write first

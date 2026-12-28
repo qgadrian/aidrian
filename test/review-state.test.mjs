@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -12,9 +12,12 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { escapeLines, gitPaths, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
-import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
+import { recordAccept, recordOverrule, recordPass, recordSignoff, recordStageSignoff } from '../plugins/aidrian/lib/review/record.mjs';
+import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } from '../plugins/aidrian/lib/review/signoff-store.mjs';
+import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
+import { answerOwed, markRequestsSent, recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import {
-  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, writeLocalState,
+  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, noteLocalOutcome, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, withRecordMemo, withReviewLocks, writeLocalState,
 } from '../plugins/aidrian/lib/review/state.mjs';
 
 import { FACT_READS, factReads, READING_MARK, tally } from './git-call-log.mjs';
@@ -24,6 +27,383 @@ const LIMIT = 65_536;
 // record's size and markers, not its text (test/review-publish.test.mjs holds the checks).
 const OPEN = { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } };
 const records = (body) => (body.match(/aidrian-review-state(?:-br|-held)?:/gu) ?? []).length;
+
+function lockingProject(t) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-review-lock-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: 'state' } }));
+  return projectAt(dir);
+}
+
+test('authority entries preserve independent passes and refuse changed selected evidence before either store writes', (t) => {
+  const project = lockingProject(t);
+  const head = 'd'.repeat(40);
+  const repo = 'locking/authority';
+  const original = fs.openSync;
+  let interleave = null;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (interleave && String(file).includes('.lock.')) {
+      const change = interleave;
+      interleave = null;
+      change();
+    }
+    return original(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const routes = [
+    ['flow', recordSignoff, (state) => { state.signoffable.flows = []; }],
+    ['overrule', recordOverrule, (state) => { state.disputes.items = []; }],
+    ['accept', recordAccept, (state) => { state.invariants.items[0].state = 'violated'; }],
+    ['stage', recordStageSignoff, (state) => { state.quotaStops[0].choice = 'retry'; }],
+  ];
+  for (const [index, [route, call, invalidate]] of routes.entries()) {
+    for (const refuse of [false, true]) {
+      const pr = 100 + index * 2 + Number(refuse);
+      const state = {
+        ...emptyState(pr, repo), rounds: [{ head, at: 'same' }],
+        signoffable: { head, flows: ['flow'] },
+        disputes: { head, items: [{ flow: 'flow', invariant: 'invariant' }] },
+        invariants: { head, items: [{ flow: 'flow', invariant: 'invariant', state: 'unverified' }] },
+        quotaStops: [{ head, stage: 'independent', reviewer: 'critic', choice: 'human', at: 'same' }],
+      };
+      writeLocalState(project, state);
+      const target = recordFile(project, pr, repo);
+      let bytes;
+      interleave = () => {
+        const concurrent = readLocalState(project, pr, repo);
+        if (refuse) invalidate(concurrent);
+        else concurrent.passes.independent = { head, reviewer: 'critic', open: 0, findings: 0 };
+        writeLocalState(project, concurrent);
+        bytes = fs.readFileSync(target, 'utf8');
+      };
+      const run = () => call(project, {
+        pr, repo, flow: 'flow', invariant: 'invariant', stage: 'independent', head, by: 'tester',
+        reason: 'outside evidence', evidence: 'https://example.test/approval',
+        checkEvidence: () => { assert.equal(interleave !== null, true, 'forge evidence runs before acquisition'); return 'comment'; },
+      });
+      if (refuse) {
+        assert.throws(run, /changed while/u, route);
+        assert.equal(fs.readFileSync(target, 'utf8'), bytes, route);
+        assert.equal(fs.existsSync(signoffFile(repo, pr)), false, 'no companion was written');
+      } else {
+        run();
+        const saved = readLocalState(project, pr, repo);
+        assert.ok(saved.passes.independent, route);
+        if (route === 'flow') assert.equal(readHumanSignoffs({ repo, pr }).flows.flow.head, head);
+        if (route === 'overrule') assert.equal(saved.overrulings[0].invariant, 'invariant');
+        if (route === 'accept') assert.equal(saved.acceptances[0].invariant, 'invariant');
+        if (route === 'stage') assert.equal(saved.quotaStops[0].signoff.by, 'tester');
+      }
+      assert.equal(interleave, null, `${route}: the race ran`);
+    }
+  }
+});
+
+test('a lower-revision legacy source cannot hide a concurrent pass replacement', (t) => {
+  const project = lockingProject(t);
+  const head = 'e'.repeat(40);
+  const state = { ...emptyState(121, 'o/r'), rounds: [{ head, at: 'same' }], passes: { p: { head, open: 0, findings: 0 } } };
+  writeLocalState(project, state);
+  const target = recordFile(project, 121, 'o/r');
+  const legacy = path.join(path.dirname(target), 'pr-121-review.json');
+  const old = { ...structuredClone(state), revision: 0 };
+  writeFileSync(legacy, JSON.stringify(old));
+  const stale = readLocalState(project, 121, 'o/r');
+  old.passes.p.open = 1;
+  writeFileSync(legacy, JSON.stringify(old));
+  stale.passes.p.open = 2;
+  const before = [target, legacy].map((file) => fs.readFileSync(file, 'utf8'));
+  assert.throws(() => writeLocalState(project, stale), /changed pass/u);
+  assert.deepEqual([target, legacy].map((file) => fs.readFileSync(file, 'utf8')), before);
+});
+
+test('source serialization completes before the protected companion callback', (t) => {
+  const project = lockingProject(t);
+  const state = emptyState(122, 'o/r');
+  writeLocalState(project, state);
+  const target = recordFile(project, 122, 'o/r');
+  const before = fs.readFileSync(target, 'utf8');
+  state.circular = state;
+  let wrote = false;
+  assert.throws(() => writeLocalState(project, state, { beforeWrite: () => { wrote = true; } }), /circular/u);
+  assert.equal(wrote, false);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+});
+
+test('a real second process cannot enter a held review transaction', (t) => {
+  const project = lockingProject(t);
+  const state = emptyState(123, 'o/r');
+  writeLocalState(project, state);
+  const target = recordFile(project, 123, 'o/r');
+  const before = fs.readFileSync(target, 'utf8');
+  const code = `
+    import { projectAt } from './plugins/aidrian/lib/project.mjs';
+    import { noteLocalOutcome } from './plugins/aidrian/lib/review/state.mjs';
+    import { LOCKED } from './plugins/aidrian/lib/jsonl.mjs';
+    let now = Date.now(); Date.now = () => now += 6000;
+    try { noteLocalOutcome(projectAt(process.argv[1]), 123, 'o/r', { status: 'error' }); process.exitCode = 2; }
+    catch (error) { if (error.code !== LOCKED) throw error; console.log('excluded'); }
+  `;
+  withReviewLocks(project, 123, 'o/r', () => {
+    // process-proof: another process has no reentrant lock map and must refuse the parent's live review lock.
+    const child = spawnSync(process.execPath, ['--import', './scripts/test-state.mjs', '--input-type=module', '-e', code, project.root], { encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), 'excluded');
+  });
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  noteLocalOutcome(project, 123, 'o/r', { status: 'incomplete' });
+  assert.equal(readLocalState(project, 123, 'o/r').outcome.status, 'incomplete');
+});
+
+test('recordPass reopens a finished outcome after an independent attest and refuses a divergent same-pass attest', (t) => {
+  const project = lockingProject(t);
+  const head = 'f'.repeat(40);
+  const original = fs.openSync;
+  let interleave;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (interleave && String(file).includes('.lock.')) {
+      const change = interleave;
+      interleave = null;
+      change();
+    }
+    return original(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  for (const same of [false, true]) {
+    const pr = same ? 125 : 124;
+    writeLocalState(project, { ...emptyState(pr, 'o/r'), rounds: [{ head, at: 'same' }], outcome: { head, status: 'received' } });
+    const target = recordFile(project, pr, 'o/r');
+    let bytes;
+    interleave = () => {
+      recordPass(project, { pr, repo: 'o/r', head, pass: 'p', reviewer: 'critic', findings: 1, fixed: 0 });
+      bytes = fs.readFileSync(target, 'utf8');
+    };
+    const run = () => recordPass(project, { pr, repo: 'o/r', head, pass: same ? 'p' : 'q', reviewer: 'critic', findings: 0, fixed: 0 });
+    if (same) {
+      assert.throws(run, /changed pass/u);
+      assert.equal(fs.readFileSync(target, 'utf8'), bytes);
+    } else {
+      run();
+      const saved = readLocalState(project, pr, 'o/r');
+      assert.deepEqual(Object.keys(saved.passes).sort(), ['p', 'q']);
+      assert.equal(saved.outcome.status, 'incomplete');
+    }
+    assert.equal(interleave, null);
+  }
+});
+
+test('pending callers retain concurrent marks and refuse a busy review path without writing', (t) => {
+  const project = lockingProject(t);
+  const head = 'a'.repeat(40);
+  recordPending(project, { pr: 126, repo: 'o/r', kind: 'request', head, by: 'first' });
+  const target = recordFile(project, 126, 'o/r');
+  const original = fs.openSync;
+  let interleave = true;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (interleave && String(file).includes('.lock.')) {
+      interleave = false;
+      recordPending(project, { pr: 126, repo: 'o/r', kind: 'request', head, by: 'second' });
+    }
+    return original(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.equal(markRequestsSent(project, 126, head, 'o/r'), 2);
+  assert.deepEqual(readLocalState(project, 126, 'o/r').pending.map((entry) => [entry.by, entry.sent.head]), [['first', head], ['second', head]]);
+  const generation = Math.max(...fs.readdirSync(path.dirname(target)).map((name) => Number(new RegExp(`^${path.basename(target)}.lock.(\\d+)$`, 'u').exec(name)?.[1] ?? 0))) + 1;
+  const lock = `${target}.lock.${generation}`;
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'busy' }));
+  const before = fs.readFileSync(target, 'utf8');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => (now += 6000));
+  const answer = () => answerOwed(project, 126, 'request', { head, by: 'bot', repo: 'o/r', isAncestor: () => true });
+  for (const call of [
+    () => recordPending(project, { pr: 126, repo: 'o/r', kind: 'request', head, by: 'third' }),
+    () => markRequestsSent(project, 126, head, 'o/r'),
+    answer,
+  ]) {
+    assert.throws(call, (error) => error.code === LOCKED);
+    assert.equal(fs.readFileSync(target, 'utf8'), before);
+  }
+  writeFileSync(`${lock}.released`, '');
+  assert.equal(answer(), 1);
+  assert.ok(readLocalState(project, 126, 'o/r').pending.every((entry) => entry.sent && entry.answered));
+});
+
+test('concurrent equal-time changes to one pass refuse without replacing the first result', (t) => {
+  const project = lockingProject(t);
+  const initial = emptyState(7, 'o/r');
+  initial.rounds = [{ head: 'a'.repeat(40), at: '2026-01-01' }];
+  initial.passes.p = { head: 'a'.repeat(40), at: '2026-01-01', findings: 0, open: 0 };
+  writeLocalState(project, initial);
+  const first = readLocalState(project, 7, 'o/r');
+  const second = readLocalState(project, 7, 'o/r');
+  first.passes.p = { ...first.passes.p, findings: 1, open: 1 };
+  second.passes.p = { ...second.passes.p, findings: 2, open: 2 };
+  writeLocalState(project, first);
+  const before = fs.readFileSync(recordFile(project, 7, 'o/r'), 'utf8');
+  assert.throws(() => writeLocalState(project, second), /changed.*pass|pass.*changed/u);
+  assert.equal(fs.readFileSync(recordFile(project, 7, 'o/r'), 'utf8'), before);
+});
+
+test('snapshot reconciliation preserves independent results, coalesces identical results and refuses stale deletions', (t) => {
+  const project = lockingProject(t);
+  const head = 'a'.repeat(40);
+  for (const memo of [false, true]) {
+    const run = () => {
+      const pr = memo ? 12 : 11;
+      writeLocalState(project, { ...emptyState(pr, 'o/r'), rounds: [{ head, at: 'same' }] });
+      const a = readLocalState(project, pr, 'o/r');
+      const b = readLocalState(project, pr, 'o/r');
+      a.passes.a = { head, at: 'same', open: 1, findings: 1 };
+      b.passes.b = { head, at: 'earlier', open: 0, findings: 0 };
+      writeLocalState(project, a);
+      writeLocalState(project, b);
+      assert.deepEqual(Object.keys(readLocalState(project, pr, 'o/r').passes).sort(), ['a', 'b']);
+      const c = readLocalState(project, pr, 'o/r');
+      const d = readLocalState(project, pr, 'o/r');
+      c.passes.a.open = d.passes.a.open = 2;
+      writeLocalState(project, c);
+      writeLocalState(project, d);
+      const replacing = readLocalState(project, pr, 'o/r');
+      const deleting = readLocalState(project, pr, 'o/r');
+      delete deleting.passes.a;
+      replacing.passes.a.open = 3;
+      writeLocalState(project, replacing);
+      const target = recordFile(project, pr, 'o/r');
+      const before = fs.readFileSync(target, 'utf8');
+      assert.throws(() => writeLocalState(project, deleting), /changed pass/u);
+      assert.equal(fs.readFileSync(target, 'utf8'), before);
+      const noSnapshot = structuredClone(replacing);
+      noSnapshot.passes.a.open = 4;
+      assert.throws(() => writeLocalState(project, noSnapshot), /without an opening snapshot/u);
+      assert.equal(fs.readFileSync(target, 'utf8'), before);
+    };
+    if (memo) withRecordMemo(run);
+    else run();
+  }
+});
+
+test('an opening-read race retains the bytes actually observed, and a remote selection has a distinct baseline', (t) => {
+  const project = lockingProject(t);
+  const head = 'b'.repeat(40);
+  const initial = { ...emptyState(21, 'o/r'), rounds: [{ head, at: '2026-01-01T00:00:00Z' }], passes: { p: { head, reviewer: 'code-reviewer', open: 0, findings: 0 } } };
+  writeLocalState(project, initial);
+  const target = recordFile(project, 21, 'o/r');
+  const next = structuredClone(readLocalState(project, 21, 'o/r'));
+  next.passes.p.open = 1;
+  const original = fs.readSync;
+  let landed = false;
+  t.mock.method(fs, 'readSync', (...args) => {
+    const count = original(...args);
+    if (!landed && args[1].subarray(0, count).toString().includes('"pr": 21')) {
+      landed = true;
+      writeFileSync(target, JSON.stringify(next));
+    }
+    return count;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const stale = readLocalState(project, 21, 'o/r');
+  assert.equal(stale.passes.p.open, 0);
+  stale.passes.p.open = 2;
+  const before = fs.readFileSync(target, 'utf8');
+  assert.throws(() => writeLocalState(project, stale), /changed pass/u);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  const remote = { ...next, revision: 90, passes: { p: { head, reviewer: 'code-reviewer', open: 0, findings: 0 } } };
+  const comments = [{ id: 1, author_association: 'MEMBER', body: summaryBody(remote, null, 'x', OPEN) }];
+  assert.equal(stateFromComment(comments[0].body, 21).passes.p.open, 0, 'the posted fixture retains its selected pass');
+  const selected = readRecord(project, 21, comments, 'o/r').state;
+  assert.equal(selected.revision, 90, 'the remote record, not a local fallback, is selected');
+  assert.equal(selected.passes.p.open, 0);
+  selected.passes.q = { head, open: 0, findings: 0 };
+  const concurrent = readLocalState(project, 21, 'o/r');
+  concurrent.passes.r = { head, open: 1, findings: 1 };
+  writeLocalState(project, concurrent);
+  writeLocalState(project, selected);
+  assert.deepEqual(Object.keys(readLocalState(project, 21, 'o/r').passes).sort(), ['p', 'q', 'r']);
+  const absentRemote = { ...remote, pr: 22 };
+  const absent = readRecord(project, 22, [{ ...comments[0], body: summaryBody(absentRemote, null, 'x', OPEN) }], 'o/r').state;
+  assert.equal(absent.revision, 90);
+  absent.passes.q = { head, open: 0, findings: 0 };
+  writeLocalState(project, { ...emptyState(22, 'o/r'), rounds: absentRemote.rounds, passes: { r: { head, open: 1, findings: 1 } } });
+  writeLocalState(project, absent);
+  assert.deepEqual(Object.keys(readLocalState(project, 22, 'o/r').passes).sort(), ['p', 'q', 'r']);
+});
+
+test('a newly discovered source refuses before persistence, and owed sources are adopted before decide', (t) => {
+  const project = lockingProject(t);
+  const state = emptyState(31, 'o/r');
+  writeLocalState(project, state);
+  const target = recordFile(project, 31, 'o/r');
+  const before = fs.readFileSync(target, 'utf8');
+  const original = fs.openSync;
+  let landed = false;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (!landed && String(file).startsWith(`${target}.lock.`)) {
+      landed = true;
+      writeFileSync(recordFile(project, 31, 'other/r'), JSON.stringify(emptyState(31, 'other/r')));
+    }
+    return original(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.throws(() => writeLocalState(project, state), /paths changed/u);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  const source = { ...emptyState(31, 'other/r'), pending: [{ id: 'owed', kind: 'review', repo: 'o/r', head: 'a'.repeat(40) }] };
+  writeFileSync(recordFile(project, 31, 'other/r'), JSON.stringify(source));
+  const sourceText = fs.readFileSync(recordFile(project, 31, 'other/r'), 'utf8');
+  assert.throws(() => writeLocalState(project, state, { decide: () => {
+    assert.equal(state.pending[0].id, 'owed');
+    throw new Error('semantic refusal');
+  } }), /semantic refusal/u);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  assert.equal(fs.readFileSync(recordFile(project, 31, 'other/r'), 'utf8'), sourceText);
+  const stringify = JSON.stringify;
+  const failingSource = t.mock.method(JSON, 'stringify', (value, ...args) => {
+    if (value?.repo === 'other/r' && value.pending?.[0]?.moved) throw new Error('source serialization refused');
+    return stringify(value, ...args);
+  });
+  let companionWritten = false;
+  assert.throws(() => writeLocalState(project, readLocalState(project, 31, 'o/r'), { beforeWrite: () => { companionWritten = true; } }), /source serialization refused/u);
+  assert.equal(companionWritten, false);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+  assert.equal(fs.readFileSync(recordFile(project, 31, 'other/r'), 'utf8'), sourceText);
+  failingSource.mock.restore();
+  writeLocalState(project, readLocalState(project, 31, 'o/r'));
+  assert.equal(readLocalState(project, 31, 'o/r').pending[0].id, 'owed');
+  assert.equal(readLocalState(project, 31, 'other/r').pending[0].moved, 'o/r');
+});
+
+test('flow signoff holds its companion and review locks, and contention changes neither store', (t) => {
+  const project = lockingProject(t);
+  const head = 'c'.repeat(40);
+  const repo = 'lock-test/review';
+  writeLocalState(project, { ...emptyState(41, repo), signoffable: { head, flows: ['a', 'b'] } });
+  const companion = signoffCompanion(repo, 41);
+  withReviewLocks(project, 41, repo, () => {
+    recordHumanSignoff({ repo, pr: 41, flow: 'a', head, by: 'tester' });
+    recordSignoff(project, { pr: 41, repo, flow: 'b', head, by: 'tester' });
+  }, [companion]);
+  assert.deepEqual(Object.keys(readHumanSignoffs({ repo, pr: 41 }).flows).sort(), ['a', 'b']);
+  const target = recordFile(project, 41, repo);
+  const store = signoffFile(repo, 41);
+  const before = [target, store].map((file) => fs.readFileSync(file, 'utf8'));
+  // A live foreign holder of the protected companion: the clock seam exhausts the existing wait, not a new wait option.
+  const generation = Math.max(...fs.readdirSync(path.dirname(store)).map((name) => Number(new RegExp(`^41.json.lock.(\\d+)$`, 'u').exec(name)?.[1] ?? 0))) + 1;
+  writeFileSync(`${store}.lock.${generation}`, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'another-holder' }));
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => (now += 6000));
+  assert.throws(() => recordSignoff(project, { pr: 41, repo, flow: 'a', head, by: 'another' }), (error) => error.code === LOCKED);
+  assert.throws(() => recordHumanSignoff({ pr: 41, repo, flow: 'a', head, by: 'another' }), (error) => error.code === LOCKED);
+  assert.deepEqual([target, store].map((file) => fs.readFileSync(file, 'utf8')), before);
+  fs.writeFileSync(`${store}.lock.${generation}.released`, '');
+  noteLocalOutcome(project, 41, repo, { head, status: 'incomplete' });
+  assert.equal(readLocalState(project, 41, repo).outcome.status, 'incomplete');
+});
 
 // Deterministic text: words drawn from a fixed vocabulary, as prose compresses, and random letters, as nothing does.
 function rng(seed) {
@@ -143,7 +523,7 @@ test('a write says the record moved when its file is not the one its state was c
   };
   const [unmoved, reads] = moved();
   assert.equal(unmoved, false);
-  assert.ok(reads > 1, `the record is read again after the read that found none: ${reads}`);
+  assert.equal(reads, 1, 'absence is captured by the exact opening read, never a second snapshot read');
   for (let at = 2; at <= reads + 1; at += 1) assert.equal(moved(at)[0], true, `landed before read ${at}`);
 });
 

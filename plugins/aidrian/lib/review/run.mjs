@@ -80,6 +80,7 @@ export function reviewStep(opts, deps = {}) {
     try {
       return await stepOnce(opts, deps, run);
     } catch (error) {
+      if (error.reviewPersistence) throw error;
       if (run.pr !== null) {
         const state = readLocalState(deps.project, run.pr, run.repo) ?? emptyState(run.pr, run.repo);
         writeLocalState(deps.project, noteOutcome(state, { status: 'error', head: run.head, reason: error.message }), { repo: run.repo });
@@ -295,7 +296,7 @@ function settle({ project, root, repo, n, state, deletes }, result) {
     if (taken.length && !UNDECIDED.has(result.status)) retryInstead(result, taken);
     noteOutcome(state, result, (a, b) => isAncestor(root, a, b), repo);
   };
-  writeLocalState(project, state, { repo, removed, decide });
+  writeLocalState(project, state, { repo, removed, decide, settleExtensions: true });
   return result;
 }
 

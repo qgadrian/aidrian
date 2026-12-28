@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1333,11 +1334,16 @@ test('await-review at the cap whose save meets another command`s extension check
   const bot = botProject(t);
   const quiet = t.mock.method(console, 'error', () => {});
   const theirs = { source: 'plan', round: 2, head: 'zzz', at: '2026-08-23T07:10:00Z', mode: 'ask', status: 'judging', by: null, reasons: [] };
-  const during = () => writeLocalState(bot.project, { ...emptyState(42, 'acme/notes'), extensions: [theirs] }, { repo: 'acme/notes' });
+  let bytes;
+  const during = () => {
+    writeLocalState(bot.project, { ...emptyState(42, 'acme/notes'), extensions: [theirs] }, { repo: 'acme/notes' });
+    bytes = readFileSync(recordFile(bot.project, 42, 'acme/notes'), 'utf8');
+  };
   const capped = await bot.run(converging, { during });
   assert.equal(capped.code, 1);
   assert.match(quiet.mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /changed while this command ran: another write changed its extension checks/u);
   assert.deepEqual(readLocalState(bot.project, 42, 'acme/notes').extensions, [theirs], 'the other command`s checks, and no check of this run');
+  assert.equal(readFileSync(recordFile(bot.project, 42, 'acme/notes'), 'utf8'), bytes);
   let rows = '';
   try {
     rows = readFileSync(logPath(bot.project, loadConfig(bot.project).config), 'utf8');
@@ -1345,7 +1351,23 @@ test('await-review at the cap whose save meets another command`s extension check
   assert.doesNotMatch(rows, /review_extension/u, 'no extension change reaches the dispatch log');
   // With no other write, the same run logs its check once the record holds it.
   const clean = botProject(t);
-  assert.equal((await clean.run(converging)).code, 10);
+  const append = fs.appendFileSync;
+  let observed = false;
+  t.mock.method(fs, 'appendFileSync', (file, text, ...args) => {
+    if (String(text).includes('"event":"review_extension"')) {
+      observed = true;
+      assert.ok(readLocalState(clean.project, 42, 'acme/notes').extensions.length, 'the record exists before the success event');
+    }
+    return append(file, text, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const independent = () => writeLocalState(clean.project, {
+    ...emptyState(42, 'acme/notes'), signoffs: { other: { head: HEAD_C, by: 'tester', at: '2026-01-01' } },
+  });
+  assert.equal((await clean.run(converging, { during: independent })).code, 10);
+  assert.equal(readLocalState(clean.project, 42, 'acme/notes').signoffs.other.by, 'tester');
+  assert.equal(observed, true, 'the event-order assertion ran');
   assert.match(readFileSync(logPath(clean.project, loadConfig(clean.project).config), 'utf8'), /"event":"review_extension"/u);
 });
 
@@ -1390,4 +1412,24 @@ test('an extension decision with the repository`s file and an old-name record bo
   } });
   await assert.rejects(raced.extend(['--human', 'deny'], env), /changed while this command ran/u);
   assert.deepEqual(readLocalState(raced.project, 7, 'o/r').extensions.map((each) => [each.status, each.human]), [['stopped', undefined]]);
+});
+
+test('an extension decision preserves an independent signoff while retaining its current check', async (t) => {
+  const { project, extend } = extendProject(t);
+  t.mock.method(console, 'log', () => {});
+  let changed = false;
+  const env = new Proxy({}, { get: () => {
+    if (!changed) {
+      changed = true;
+      const state = readLocalState(project, 7, 'o/r');
+      state.signoffs.other = { head: HEAD_C, by: 'tester', at: '2026-01-01' };
+      writeLocalState(project, state);
+    }
+    return undefined;
+  } });
+  assert.equal(await extend(['--human', 'deny'], env), 0);
+  const saved = readLocalState(project, 7, 'o/r');
+  assert.equal(changed, true);
+  assert.equal(saved.signoffs.other.by, 'tester');
+  assert.equal(saved.extensions[0].human.answer, 'deny');
 });

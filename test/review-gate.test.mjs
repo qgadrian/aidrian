@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { awaitReview, runAwaitReview } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { asksForReview, gateReview, lastSignoff, markerFor, OVERRIDE, readRecord, runSignoff, writeRecord } from '../plugins/aidrian/lib/review-gate.mjs';
+import { asksForReview, gateReview, judgeRequests, lastSignoff, markerFor, OVERRIDE, readRecord, runAttest, runSignoff, writeRecord } from '../plugins/aidrian/lib/review-gate.mjs';
+import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { readHumanSignoffs } from '../plugins/aidrian/lib/review/signoff-store.mjs';
 import { emptyState, heldMessage, readLocalState, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -42,6 +43,36 @@ function repo(t, config = GATE, origin = 'git@github.com:Acme/Notes.git') {
 }
 
 const reviewed = (project, pr) => writeRecord(project, { pr, repo: 'acme/notes', head: 'abcdef1', reviewer: 'code-reviewer', findings: 1, fixed: 1, note: null });
+
+test('plain attest, gate writes and override requests share the review and gate lock set', async (t) => {
+  // process-proof: the plain gate resolves the real origin and checks the configured review policy.
+  const { project, head } = repo(t);
+  const { config } = loadConfig(project);
+  writeLocalState(project, { ...emptyState(127, 'acme/notes'), pending: [{ id: 'owed', kind: 'review', head, by: 'tester' }] });
+  const dir = path.join(stateDir(project), 'reviews');
+  const gate = path.join(dir, 'pr-127-acme--notes.json');
+  const review = path.join(dir, 'pr-127-review-acme--notes.json');
+  const before = readFileSync(review, 'utf8');
+  writeFileSync(`${gate}.lock.1`, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'busy' }));
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => (now += 6000));
+  t.mock.method(console, 'log', () => {});
+  const attest = () => runAttest(['127', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  assert.throws(() => reviewed(project, 127), (error) => error.code === LOCKED);
+  assert.throws(() => judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), (error) => error.code === LOCKED);
+  await assert.rejects(attest(), (error) => error.code === LOCKED);
+  assert.equal(readFileSync(review, 'utf8'), before);
+  assert.equal(existsSync(gate), false);
+  writeFileSync(`${gate}.lock.1.released`, '');
+  assert.equal(await attest(), 0);
+  assert.equal(readRecord(project, 127, 'acme/notes').head, head);
+  assert.ok(readLocalState(project, 127, 'acme/notes').pending[0].answered);
+  const saved = readFileSync(gate, 'utf8');
+  assert.equal(judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), null);
+  assert.equal(readFileSync(gate, 'utf8'), saved, 'override does not replace the attestation just read');
+  reviewed(project, 128);
+  assert.equal(readRecord(project, 128, 'acme/notes').reviewer, 'code-reviewer');
+});
 
 test('a request is a body asking @codex review outside code and quotes', () => {
   assert.equal(asksForReview('@codex review'), true);
@@ -389,7 +420,7 @@ test('aidrian pr signoff --last stores nothing when another write lands between 
   landing(0);
   assert.equal(await last('--check'), 0);
   const each = reads;
-  assert.ok(each > 1, `the command reads the record again after the read it judges: ${reads}`);
+  assert.equal(each, 1, 'the selected evidence comes from one opening read; the write rereads under lock');
   for (const moved of [
     { revision: read.revision + 1, signoffable: { head, flows: ['other'] } },
     // Some writes keep the revision and the write time, as the step's note of a stop on a finding it holds no text for.

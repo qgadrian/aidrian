@@ -16,7 +16,7 @@ import { EXIT, recordAccept, recordOverrule, recordPass, recordSignoff, remoteSt
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { countedFor, humanMerge } from '../plugins/aidrian/lib/review/settled-bot.mjs';
-import { emptyState, heldRevision, readLocalState, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, heldRevision, readLocalState, recordFile, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { loadTable } from '../plugins/aidrian/lib/finding-disposition.mjs';
 import { offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
@@ -29,6 +29,42 @@ test('a docs-only change needs no review and posts nothing', async (t) => {
   const result = await r.step({ exec: clean });
   assert.equal(result.status, 'none_needed');
   assert.equal(r.comments.length, 0);
+});
+
+test('review persistence refusal never error-writes over the concurrent reviewer result', async (t) => {
+  // process-proof: the actual review entry reads and floors a real commit before dispatching its reviewer.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  let bytes;
+  const target = recordFile(r.project, 7, 'o/r');
+  await assert.rejects(r.step({ exec: async () => {
+    const state = readLocalState(r.project, 7, 'o/r');
+    recordPass(r.project, { pr: 7, repo: 'o/r', head: state.outcome.head, pass: 'engine:codex-local', reviewer: 'codex-local', findings: 1, fixed: 0 });
+    bytes = readFileSync(target, 'utf8');
+    return clean();
+  } }), /changed pass/u);
+  assert.equal(readFileSync(target, 'utf8'), bytes, 'no secondary error outcome replaces the winning record');
+});
+
+test('a review step preserves an independent concurrent result before publishing its summary', async (t) => {
+  // process-proof: the successful review transaction derives its plan and findings from a real changed commit.
+  const r = repo(t, { change: (write) => write('src/app.js', 'export const app = 2;\n') });
+  let published = false;
+  const post = r.forge.postComment;
+  r.forge.postComment = (...args) => {
+    const saved = readLocalState(r.project, 7, 'o/r');
+    assert.ok(saved.passes.independent, 'the independent result persisted before the forge post');
+    assert.ok(saved.passes['engine:codex-local'], 'the review result persisted before the forge post');
+    published = true;
+    return post(...args);
+  };
+  await r.step({ exec: async () => {
+    const state = readLocalState(r.project, 7, 'o/r');
+    recordPass(r.project, { pr: 7, repo: 'o/r', head: state.outcome.head, pass: 'independent', reviewer: 'critic', findings: 0, fixed: 0 });
+    return clean();
+  } });
+  assert.equal(published, true);
+  const saved = readLocalState(r.project, 7, 'o/r');
+  assert.deepEqual(Object.keys(saved.passes).sort(), ['engine:codex-local', 'independent']);
 });
 
 test('the review step of a non-member edits their own summary comment, and it supplies no record', async (t) => {

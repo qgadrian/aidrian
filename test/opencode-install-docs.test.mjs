@@ -162,8 +162,11 @@ test('the README agent install says where the checkout it runs from comes from',
   // The restart the roles need, in the block that installs them: a reader who installs roles and stops there must
   // still have been told to restart, so neither the later restart for the orchestration option nor one in the prose
   // introducing it can stand in for this one.
-  const block = fenced(openCode()).find((text) => /opencode-agent-setup\.mjs --apply /u.test(text));
-  assert.ok(block, 'no block of the section applies the install, so no restart of one can follow an apply');
+  const section = openCode();
+  const beforeOption = section.slice(0, section.indexOf('"orchestration": true'));
+  const block = fenced(beforeOption).find((text) => /opencode-agent-setup\.mjs --apply /u.test(text));
+  assert.ok(block, 'no block before the optional orchestration step applies the install, so a reader who stops '
+    + 'before that step only previews it');
   const inBlock = block.split('\n').map((line) => line.trim()).filter(Boolean);
   const apply = inBlock.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
   assert.ok(inBlock.slice(apply).some((line) => /^opencode service restart$/u.test(line)),

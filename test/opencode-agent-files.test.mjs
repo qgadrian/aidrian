@@ -3,19 +3,21 @@
 // that the checkout exporter's YAML reader and the plugin's built-in reader agree on one fixture definition.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { translate } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { configAgents, translate } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { definitionFields } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, GENERATED_MARKER, TARGET_FOLDER, acceptDefinition, capabilitiesOf, carriedPermissions,
-  declaredSkills, definitionBytes, grantsMoreThan,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER,
+  HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER, acceptDefinition, capabilitiesOf,
+  carriedPermissions, declaredSkills, definitionBytes, grantsMoreThan, mcpAction, RuleRefusal, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { sources, specialist } from '../scripts/opencode-specialist-source.mjs';
@@ -73,9 +75,11 @@ test('what a source grants is what the permission table asks for, for every shap
   assert.deepEqual([...capabilitiesOf({ tools: ['Read', 'Bash'] }).granted], ['read'], 'Bash alone opens no shell');
 });
 
-// The leg the unattended-write residual rests on: nothing this mapping writes can act without a permission answer, and
-// a session no Human attends is the one that cannot give one. An `allow` effect, or a `*`/`*` deny no longer first,
-// removes that leg, so it fails here rather than shifting the residual in silence.
+// The guarantee this holds, which is the whole of what the mapping promises: the leading `*`/`*` deny, an `ask` for
+// each grant it could map -- a grant it could not gets a `not mapped:` warning and no rule -- and no `allow` anywhere. It is a floor on what a role's own definition grants, and it is
+// not a sandbox: what a call resolves to is OpenCode's own permission resolution, which this suite does not model and
+// this plugin does not control (https://opencode.ai/docs/permissions). An `allow` effect, or a `*`/`*` deny no longer
+// first, removes the floor, so it fails here rather than shifting the residual in silence.
 test('every permission table is denied first and asks for the rest, never allowing', () => {
   const skills = new Set(['knowledge']);
   const shapes = [
@@ -126,13 +130,472 @@ test('a declared skill widens an explicit tools list with a warning that names i
 });
 
 test('a scoped or wildcard tool rule is refused rather than mapped', () => {
-  for (const rule of [['Bash(git diff:*)'], ['mcp__supabase__*'], 'Bash(git*)', [1]]) {
+  for (const rule of [['Bash(git diff:*)'], 'Bash(git*)', [1], ['Read*']]) {
     assert.throws(() => toolList(rule), /plain tool names/);
   }
-  // An MCP tool's plain name is a name, so it reads and then carries nothing over.
-  const mcp = permissionsFor({ tools: ['Read', 'ToolSearch', 'mcp__supabase__execute_sql'] });
-  assert.deepEqual(mcp.unmapped, ['ToolSearch', 'mcp__supabase__execute_sql']);
-  assert.deepEqual(asked(mcp.permissions), ['read:*']);
+});
+
+// An MCP tool a source grants carries as the rule for that one tool, under the action OpenCode's own tool registry
+// asks the permission by, `<server>_<tool>` with resource `*` (read on 2026-12-27 from the installed OpenCode 2.6.7
+// binary: an MCP tool's execute asserts `{ action: "<namespace>_<name>", resources: ["*"] }`, and a rule matches when
+// its action glob matches that action). Written under the standard `mcp__` spelling instead, the rule would match no
+// call the host makes: the role would stay denied by the `*`/`*` rule while its definition read as a grant.
+test('an MCP tool a source grants becomes the ask rule OpenCode asks that tool by', () => {
+  const mcp = permissionsFor({ tools: ['Read', 'ToolSearch', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(asked(mcp.permissions), ['read:*', 'supabase_execute_sql:*']);
+  assert.deepEqual(mcp.unmapped, ['ToolSearch'], 'a carried MCP tool is no longer named as lost');
+  assert.deepEqual(mcp.warnings, ['not mapped: ToolSearch (dependent checks unresolved)']);
+  assert.deepEqual(mcp.permissions[0], { action: '*', resource: '*', effect: 'deny' });
+  assert.equal(deniedFirstAsks(mcp.permissions), true);
+  assert.deepEqual(mcp.permissions.filter((rule) => rule.effect === 'allow'), []);
+  // The host's own name for the tool, as the hooks already read it, so one translation serves both.
+  assert.equal(mcpToolName('mcp__supabase__execute_sql'), 'supabase_execute_sql');
+  assert.deepEqual(mcpAction('mcp__supabase__execute_sql'), { action: 'supabase_execute_sql', server: 'supabase', name: 'execute_sql', tool: 'mcp__supabase__execute_sql' });
+  assert.equal(mcpAction('Read'), null);
+  // A server named with a hyphen keeps it: OpenCode's registry respells only what is outside [A-Za-z0-9_-].
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__linear-server__get_workspace'], mcpServers: new Set(['linear-server']) }).permissions),
+    ['linear-server_get_workspace:*']);
+  // An MCP tool the source excludes gets no rule at all.
+  const off = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(asked(off.permissions), ['read:*']);
+  assert.deepEqual(off.warnings, []);
+  // And one the source never granted appears nowhere.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read'] }).permissions), ['read:*']);
+});
+
+// Every MCP shape this mapping cannot carry over exactly is refused by name, rather than narrowed to one tool or
+// widened to a server: the refusal names the rule and what is wrong with it.
+test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
+  // R10-29: each row records what `disallowedTools` must do with the same name, as **data**. The previous version asked
+  // `mcpExclusion` -- the parser `permissionsFor` uses -- which meant a parser that started accepting an unsupported
+  // pattern moved the expectation with it, and the table could not fail for its own subject. `bars` is the one shape an
+  // exclusion carries: a glob in the tool position. Every other row names the reason the exclusion must refuse by.
+  const refusals = [
+    ['mcp__supabase__execute_sql(select *)', /pattern in parentheses/u, /exclusion carries no pattern in parentheses/u],
+    ['mcp__supabase__*', /names one tool; a glob would carry every tool its server offers/u, 'bars'],
+    ['mcp__supabase__execute_*', /names one tool; a glob would carry every tool its server offers/u, 'bars'],
+    ['mcp__*__execute_sql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    ['mcp__supabase__execute_?ql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    ['mcp__supabase__*ql', /names one tool; a glob would carry every tool its server offers/u, /cannot say which tools it bars/u],
+    // No glob in these three, so an exclusion reads them by the exact-name path and refuses by its reason, not by the
+    // pattern reason -- which the row records rather than the table guessing.
+    ['mcp__', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
+    ['mcp__supabase', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
+    ['mcp__supabase__', /names a server and a tool/u, /an MCP rule names a server and a tool/u],
+    // A server OpenCode's own tools use, one whose name cannot be told apart, and a tool name it would respell.
+    ['mcp__opencode__list_mcp_resources', /no name this rule could be told apart by/u, /no name this rule could be told apart by/u],
+    ['mcp__supabase__execute.sql', /no name this rule could be told apart by/u, /no name this rule could be told apart by/u],
+    ['mcp__opencode__*', /names one tool; a glob would carry every tool its server offers/u, /no namespace this exclusion could be told apart by/u],
+  ];
+  // `external_directory` takes a role outside the workspace, and a server named `external` must not reach it -- but
+  // that is a refusal of the **rule**, not of the name, so it is asserted where a rule is emitted (R8-21) rather than
+  // here, where a name from `disallowedTools` arrives too.
+  assert.deepEqual(mcpAction('mcp__external__directory').action, 'external_directory');
+  assert.throws(() => permissionsFor({ tools: ['mcp__external__directory'] }), /which is one of OpenCode's own/u);
+  for (const [tool, expected, inExclusions] of refusals) {
+    assert.throws(() => mcpAction(tool), expected, tool);
+    assert.throws(() => toolList([tool]), expected, `${tool} in tools`);
+    assert.throws(() => toolList(['Read', tool]), expected, `${tool} beside a plain tool`);
+    // F1: `disallowedTools` refuses the shapes whose barred set cannot be named, by a reason true of an exclusion --
+    // nothing is carried from that list, so no reason there may speak of carrying. A glob in the **tool** position is
+    // not among them: it is a project locking a role out of a server, and it bars rather than refuses.
+    assert.ok(inExclusions === 'bars' || inExclusions instanceof RegExp, `${tool}: the row must say what the exclusion list does`);
+    if (inExclusions === 'bars') {
+      assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: [tool] }).permissions), ['read:*'], `${tool} in disallowedTools`);
+    } else {
+      // The row's own reason, not a disjunction of every reason this list can give: a refusal for the wrong cause is a
+      // refusal the table should catch.
+      assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: [tool] }), inExclusions, `${tool} in disallowedTools`);
+    }
+    const named = shownRule(tool).replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    assert.throws(() => mcpAction(tool), new RegExp(`^Error: ${named}:`, 'u'), `${tool} is named in its own refusal`);
+  }
+  assert.ok(HOST_ACTIONS.includes('external_directory'));
+  // A tool name holding `__` is read the way the host reads it: the server ends at the first `__`, the rest is the
+  // tool, as OpenCode 2.6.7 splits such a name (`mcp__a__b__c` is the server `a` and the tool `b__c`).
+  assert.deepEqual(mcpAction('mcp__acme__get__thing'), { action: 'acme_get__thing', server: 'acme', name: 'get__thing', tool: 'mcp__acme__get__thing' });
+});
+
+// R1-1: OpenCode asks an MCP tool's permission under one flattened action, so `mcp__team__docs_read` and
+// `mcp__team_docs__read` are two tools of two servers and one action. A rule for either answers for both, which must
+// never write off the source's own exclusion, nor reach a tool of another server the project declares.
+test('an MCP rule whose action could name another tool is refused, not written as if it named one', () => {
+  const both = ['mcp__team__docs_read', 'mcp__team_docs__read'];
+  for (const [granted, excluded] of [both, [...both].reverse()]) {
+    assert.deepEqual(mcpAction(granted).action, 'team_docs_read');
+    assert.deepEqual(mcpAction(excluded).action, 'team_docs_read');
+    // Granted on its own, with the other server nowhere: one rule, for the one tool the source named.
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', granted], mcpServers: new Set(['team', 'team_docs'].filter((name) => name === mcpAction(granted).server)) }).permissions),
+      ['read:*', 'team_docs_read:*'], granted);
+    // Granted while the source excludes the other: the rule would undo that exclusion, so the role is refused.
+    assert.throws(() => permissionsFor({ tools: ['Read', granted], disallowedTools: [excluded] }),
+      /OpenCode would read its rule as the action "team_docs_read", which names .* as well, a tool this source excludes/u,
+      `${granted} granted, ${excluded} excluded`);
+    // Granted while the project declares the other server: the rule would reach a tool of a server the source never named.
+    assert.throws(() => permissionsFor({ tools: ['Read', granted], mcpServers: new Set(['team', 'team_docs']) }),
+      /which names a tool of .* as well, an MCP server this project declares/u, `${granted} with both servers declared`);
+  }
+  // Both granted is no widening: the one rule grants exactly the two tools the source named.
+  assert.deepEqual(asked(permissionsFor({ tools: both, mcpServers: new Set(['team', 'team_docs']) }).permissions), ['team_docs_read:*']);
+  // An action holding `_` is not refused for being splittable in the abstract: only a second identity the source named,
+  // or a second server the project declares, is reachable.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) }).permissions),
+    ['supabase_execute_sql:*']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'supabase_execute_other']) }).permissions),
+    ['supabase_execute_sql:*'], 'a declared server that cannot claim the action changes nothing');
+  assert.throws(() => permissionsFor({ tools: ['mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'supabase_execute']) }),
+    /which names a tool of "?supabase_execute"? as well/u);
+});
+
+// R1-1, re-opened: the second tool is weighed as an identity, never as a name rebuilt from the action. With `team` and
+// `team_` declared, the source's `mcp__team___read` is the tool `_read` on `team`, and rebuilding a name for `read` on
+// `team_` gives that same string, so a rebuilt-name check reads the second tool as granted and writes the rule.
+test('a second tool of a declared server is weighed as an identity, not as a rebuilt name', () => {
+  const tool = 'mcp__team___read';
+  assert.deepEqual(mcpAction(tool), { action: 'team__read', server: 'team', name: '_read', tool });
+  // The collision the rebuild hides: the two identities differ, so the rule is refused.
+  assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: new Set(['team', 'team_']) }),
+    /which names a tool of "?team_"? as well, an MCP server this project declares/u);
+  // The host registers that second tool under the same action even though no source could name it: a server whose name
+  // ends in `_` has no standard tool name at all, so the escape can only ever be an identity the source itself granted.
+  assert.equal(standardToolName('team__read', { name: 'read', namespace: 'team_' }), null);
+  assert.equal(standardToolName('team__read', { name: '_read', namespace: 'team' }), tool);
+  // Granting the tool `_read` on `team` alone, with no second server declared, still carries.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool], mcpServers: new Set(['team']) }).permissions), ['read:*', 'team__read:*']);
+});
+
+// R1-1, re-opened: two config keys can give one namespace, and then no action has been flattened yet and the rule's
+// reach is already unknown. The inventory keeps the keys instead of folding them into one entry.
+test('two config keys declaring one namespace refuse the rule rather than passing for one server', () => {
+  const twice = new Map([['team_docs', ['team.docs', 'team docs']]]);
+  assert.throws(() => permissionsFor({ tools: ['Read', 'mcp__team_docs__read'], mcpServers: twice }),
+    /this project declares the MCP server "?team_docs"? under 2 config keys \("?team\.docs"?, "team docs"\), so which server's tool its rule reaches is unknown/u);
+  // One key for that namespace, and a second key for another, carries as before.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team_docs__read'], mcpServers: new Map([['team_docs', ['team.docs']], ['other', ['other']]]) }).permissions),
+    ['team_docs_read:*']);
+  // A plain set of namespaces still reads as one key each, so every caller need not build a map.
+  assert.deepEqual(permissionsFor({ tools: ['mcp__team_docs__read'], mcpServers: new Set(['team_docs']) }).warnings, []);
+});
+
+// R1-1, third round: one rule is written per action, so two grants that share an action share a record, and a check
+// reading that one record reads only one of their servers. Every claimant of the action is weighed instead — every
+// grant that produced it and every declared namespace it could be a tool of — so the verdict cannot depend on the order
+// the source listed the grants in, which is the tell that a check is reading a collapsed record.
+test('every claimant of a shared action is weighed, whichever order the source granted them in', () => {
+  // `team` configured once, `team_docs` under two keys: whichever grant the dedup keeps, the two keys are found.
+  const declared = new Map([['team', ['team']], ['team_docs', ['team.docs', 'team docs']]]);
+  const both = ['mcp__team_docs__read', 'mcp__team__docs_read'];
+  const reasons = new Set();
+  for (const tools of [both, [...both].reverse()]) {
+    assert.throws(() => permissionsFor({ tools: ['Read', ...tools], mcpServers: declared }), (error) => {
+      assert.match(error.message, /this project declares the MCP server "?team_docs"? under 2 config keys \("?team\.docs"?, "team docs"\)/u, tools.join(', '));
+      reasons.add(error.message);
+      return true;
+    }, tools.join(', '));
+    // Each grant alone is refused too, by whichever claimant the sorted walk reaches first: the pair is not what makes
+    // the action ambiguous, and what the pair hid was the duplicate-key claimant above.
+    for (const tool of tools) {
+      assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: declared }),
+        /under 2 config keys|names a tool of "?team"? as well/u, tool);
+    }
+  }
+  // The refusal itself reads the same in either order: the grants of one action are kept in source order and the first
+  // names the rule, so not even the wording of a refused role depends on how its source listed the pair.
+  assert.equal(reasons.size, 1, [...reasons].join(' | '));
+  assert.match([...reasons][0], /^mcp__team__docs_read, mcp__team_docs__read:/u);
+  // With every claimant declared once, both orders carry the one rule they share, and neither warns.
+  const once = new Map([['team', ['team']], ['team_docs', ['team_docs']]]);
+  for (const tools of [both, [...both].reverse()]) {
+    const { permissions, warnings } = permissionsFor({ tools: ['Read', ...tools], mcpServers: once });
+    assert.deepEqual(asked(permissions), ['read:*', 'team_docs_read:*'], tools.join(', '));
+    assert.deepEqual(warnings, [], tools.join(', '));
+  }
+  // And one grant of the pair alone, with the other claimant declared, is refused in either order.
+  for (const tool of both) {
+    assert.throws(() => permissionsFor({ tools: ['Read', tool], mcpServers: once }),
+      /which names a tool of "?team(_docs)?"? as well, an MCP server this project declares/u, tool);
+  }
+});
+
+// R3-9: a refusal names the rule it refuses, and a refused rule is where a name can hold anything. The parenthesised
+// value is redacted at the one place every output reads its refusals from, so `aidrian agents`, the exporter and the
+// comparison all print the name without it.
+test('a refused rule is named without its parenthesised value', () => {
+  const scoped = 'mcp__files__read(/private/customer/*)';
+  assert.equal(shownRule(scoped), '"mcp__files__read(...)"');
+  for (const where of [{ tools: ['Read', scoped] }, { tools: ['Read'], disallowedTools: [scoped] }]) {
+    assert.throws(() => permissionsFor(where), (error) => {
+      // The reason differs by list -- a grant's speaks of carrying, an exclusion's of what it bars -- and the redaction
+      // does not: both name the rule through `shownRule`, and neither prints the value.
+      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)": an MCP (rule|exclusion) carries no pattern in parentheses/u);
+      assert.doesNotMatch(error.message, /private|customer/u, 'the scope is not printed');
+      return true;
+    }, JSON.stringify(where));
+  }
+  // Every bracket a name could carry a value in, not parentheses alone.
+  for (const tool of ['mcp__files__read[/private/customer]', 'mcp__files__read{/private}', 'mcp__files__read /private']) {
+    assert.throws(() => mcpAction(tool), (error) => {
+      assert.match(error.message, /^"mcp__files__read\(\.\.\.\)"/u, tool);
+      assert.doesNotMatch(error.message, /private|customer/u, tool);
+      return true;
+    }, tool);
+  }
+  // A host-visible name, and a glob, carry no value and print as they are.
+  assert.equal(shownRule('mcp__supabase__execute_sql'), 'mcp__supabase__execute_sql');
+  assert.equal(shownRule('mcp__supabase__*'), '"mcp__supabase__*"');
+});
+
+// R2-7: two granted tools share one rule, and the rule is deduplicated by action. The servers must not be: taking them
+// from the deduplicated map drops the warning of whichever tool the other overwrote, and reversing the source's own
+// list then changes which server is checked at all.
+test('every granted MCP tool names its own server, whichever order the source lists them in', () => {
+  const both = ['mcp__team__docs_read', 'mcp__team_docs__read'];
+  for (const tools of [both, [...both].reverse()]) {
+    const { permissions, warnings } = permissionsFor({ tools, mcpServers: new Set(['team_docs']) });
+    assert.deepEqual(asked(permissions), ['team_docs_read:*'], tools.join(', '));
+    assert.deepEqual(warnings, [`${MISSING_SERVER}team${MISSING_SERVER_FIX}`], tools.join(', '));
+  }
+  // With neither declared, both are named, and with both declared, neither is.
+  for (const tools of [both, [...both].reverse()]) {
+    assert.deepEqual(permissionsFor({ tools }).warnings.length, 2, tools.join(', '));
+    assert.deepEqual(permissionsFor({ tools, mcpServers: new Set(['team', 'team_docs']) }).warnings, [], tools.join(', '));
+  }
+});
+
+// The warning claims only what the inventory can see: this project's own config files, never every config OpenCode
+// would read (lib/agent-registration.mjs CONFIG_FILES).
+test('the missing-server warning says the project, not the host', () => {
+  assert.match(MISSING_SERVER, /^MCP server not declared by this project for OpenCode: $/u);
+  assert.match(`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`, /this project.*aidrian mcp sync --opencode/u);
+});
+
+// These two lines asserted OpenCode's own permission semantics three times, and each assertion was found wrong by the
+// review after the one that wrote it: that an `ask` gates an unattended run, that the leading deny is terminal, that an
+// approval or a flag answers an `ask`. A one-line stderr warning cannot carry a layered evaluator, so neither line
+// carries one now: they state what this mapping writes -- which it controls, and a test holds -- and point at the
+// host's own documentation for the resolution. This test pins that division, so a later convenience cannot put a claim
+// about session rules, approvals, flags or policy back into a warning.
+test('the caveats state the guarantee, the precedence risk, and nothing more of the evaluator', () => {
+  assert.match(PERMISSION_CAVEAT, /^Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow\.$/u);
+  assert.match(ATTENDED_CAVEAT, /^What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
+  // R7-17: the precedence warning is not part of the model that went out, and is not to be cut with it again. Both
+  // halves are pinned: an ordinary config deny is overridable, a managed hard denial is not.
+  assert.equal(PRECEDENCE_CAVEAT, "An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run.");
+  assert.match(PRECEDENCE_CAVEAT, /can replace a global permission deny/u, 'the risk a reader must weigh before installing');
+  assert.match(PRECEDENCE_CAVEAT, /managed policies tool\.use deny stays terminal/u, 'and the limit that keeps it narrow');
+  // R10-27: the clause for whoever answers the prompt promises the **absence** of a discriminator, not one to rely on.
+  // Two tools sharing an action can take identical arguments, one reading where the other writes, so a prompt can show
+  // no way to tell them apart; an earlier wording offered the arguments as the thing that distinguishes them.
+  assert.match(PRECEDENCE_CAVEAT, /the prompt names the action and not the tool, and their arguments may be identical too, so it may show no way to tell which tool will run\.$/u);
+  assert.doesNotMatch(PRECEDENCE_CAVEAT, /the only thing that distinguishes/u, 'no discriminator is offered');
+  // R7-18: the summary says `mapped`, since a grant that carried nothing over gets no ask and its own warning instead.
+  assert.match(PERMISSION_CAVEAT, /each mapped grant is asked for/u);
+  const { permissions: partial, unmapped, warnings } = permissionsFor({ tools: ['Read', 'Bash'] });
+  assert.deepEqual(asked(partial), ['read:*'], 'Bash without both Write and Edit carries no ask');
+  assert.deepEqual(unmapped, ['Bash']);
+  assert.deepEqual(warnings, ['not mapped: Bash (dependent checks unresolved)']);
+  // Every claim these lines made about the host's resolution and had wrong, in each shape it was written in. The
+  // precedence sentence is not among them: it is one effect of installing the rules, which a security review held.
+  const asserted = [
+    /no person attends cannot/u, /attended session answers/u, /dispatch fails there/u, /without a permission answer/u,
+    /leading deny refuses outright/u, /deny is terminal/u, /session rules are combined/u, /saved approval/u,
+    /auto-approve/u, /as policy allows/u, /permission\.evaluate/u, /experimental\./u,
+  ];
+  for (const claim of asserted) {
+    assert.doesNotMatch(`${PERMISSION_CAVEAT} ${PRECEDENCE_CAVEAT} ${ATTENDED_CAVEAT}`, claim, 'no model of the evaluator belongs in a caveat');
+  }
+  // What the lines do say is this mapping's own guarantee, and the table keeps it.
+  const { permissions } = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(permissions[0], { action: '*', resource: '*', effect: 'deny' });
+  assert.equal(deniedFirstAsks(permissions), true);
+  assert.deepEqual(permissions.filter((rule) => rule.effect === 'allow'), []);
+});
+
+// R7-16, corrected by R8-20: a rule whose action is one of OpenCode's own is refused, by an **exact** match on the
+// action, which covers every split that reaches that name because the action is the whole of what a rule says. The
+// previous round refused by prefix instead -- any action starting with a namespace of OpenCode's own -- which refused
+// real MCP identities that merely share a prefix, and a test of this name enshrined that. Both directions are held
+// here now, the refusals and the carries.
+test('a flattened name matching one of OpenCode`s own actions is refused, by the action and not by a prefix', () => {
+  // Every split that derives a built-in action, refused where the rule would be emitted.
+  for (const tool of ['mcp__external__directory', 'mcp__artifact__publish', 'mcp__doom__loop', 'mcp__generate__image',
+    'mcp__generate__video', 'mcp__opencode_list__mcp_events', 'mcp__opencode_list__mcp_resources',
+    'mcp__opencode_read__mcp_resource', 'mcp__opencode_watch__mcp_event']) {
+    assert.throws(() => permissionsFor({ tools: ['Read', tool] }), /OpenCode would read its rule as the action/u, tool);
+  }
+  // R8-20: a distinct MCP action that overlaps a namespace's prefix carries, with its `Read` grant intact. The host has
+  // no `browser_tools_render_report`, the adapter accepts the identity, and refusing the role retired working rules.
+  for (const [tool, action] of [['mcp__browser_tools__render_report', 'browser_tools_render_report'],
+    ['mcp__machine_learning__run', 'machine_learning_run'], ['mcp__automation_job__create', 'automation_job_create'],
+    ['mcp__browser_tab__open', 'browser_tab_open'], ['mcp__opencoder__run_task', 'opencoder_run_task'],
+    ['mcp__machinery__run', 'machinery_run']]) {
+    assert.deepEqual(mcpAction(tool).action, action, tool);
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool] }).permissions), ['read:*', `${action}:*`], tool);
+  }
+  // The actions this reserves, as read from the host: the ones holding `_` are the only ones a rule can collide with.
+  for (const action of ['external_directory', 'artifact_publish', 'doom_loop', 'machine_forward',
+    'opencode_list_mcp_events', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource', 'opencode_watch_mcp_event',
+    'generate_image', 'generate_video']) {
+    assert.ok(HOST_ACTIONS.includes(action), action);
+  }
+});
+
+// R8-21: a source that **excludes** a tool is stating the safe intent. Refusing its whole role for naming the tool it
+// does not want inverts that, and the wildcard deny already covers what the exclusion names. The identity is still
+// parsed, so the collision checks keep it; only a grant about to be emitted is held to the reserved set.
+test('a reserved or excluded MCP name in disallowedTools refuses nothing', () => {
+  for (const tool of ['mcp__generate__image', 'mcp__external__directory', 'mcp__opencode_list__mcp_events']) {
+    const { permissions, warnings } = permissionsFor({ tools: ['Read'], disallowedTools: [tool] });
+    assert.deepEqual(asked(permissions), ['read:*'], tool);
+    assert.deepEqual(warnings, [], tool);
+    // Granting the same name still refuses, which is the half that must not have moved.
+    assert.throws(() => permissionsFor({ tools: ['Read', tool] }), /OpenCode would read its rule as the action/u, tool);
+    // Granted and excluded together: nothing is emitted, so nothing is refused.
+    assert.deepEqual(asked(permissionsFor({ tools: ['Read', tool], disallowedTools: [tool] }).permissions), ['read:*'], tool);
+  }
+  // The exclusion's identity still reaches the collision checks: a grant whose action it shares is refused by it.
+  assert.throws(() => permissionsFor({ tools: ['Read', 'mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__read'] }),
+    /which names "?mcp__team_docs__read"? as well, a tool this source excludes/u);
+  // A shape whose barred set cannot be named is still refused from either list, by each list's own reason.
+  for (const [list, expected] of [['tools', /a glob would carry every tool/u], ['disallowedTools', /cannot say which tools it bars/u]]) {
+    assert.throws(() => permissionsFor({ tools: ['Read'], [list]: ['mcp__*__read'] }), expected, list);
+  }
+});
+
+// F1: a glob in the tool position of `disallowedTools` is a project locking a role out of a server -- the safest
+// declaration a source can make -- and this reader refused the role for it, retiring the definition an earlier sync had
+// written, with a reason about carrying that nothing in that list does. It bars instead, by the pattern's own meaning.
+test('a glob in disallowedTools bars the server it names instead of refusing the role', () => {
+  const servers = new Set(['supabase', 'team']);
+  // Server-wide: the role keeps everything else and loses that server's tools.
+  const wide = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql', 'mcp__team__docs_read'], disallowedTools: ['mcp__supabase__*'], mcpServers: servers });
+  assert.deepEqual(asked(wide.permissions), ['read:*', 'team_docs_read:*']);
+  assert.deepEqual(wide.warnings, []);
+  assert.equal(deniedFirstAsks(wide.permissions), true);
+  // A prefix bars that family and nothing beyond it, so no grant is silently narrowed away.
+  const family = permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__supabase__read_rows'], disallowedTools: ['mcp__supabase__execute_*'], mcpServers: servers });
+  assert.deepEqual(asked(family.permissions), ['supabase_read_rows:*']);
+  // A grant of another server whose flattened action reaches into the barred space is refused, as an exact twin is.
+  assert.throws(() => permissionsFor({ tools: ['mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__*'], mcpServers: new Set(['team', 'team_docs']) }),
+    /which reaches the tools "?mcp__team_docs__\*"? bars on "?team_docs"?/u);
+  // Barring a server the source never granted changes nothing, and barring every tool of a granted server leaves the
+  // role with its other grants rather than no role at all.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: ['mcp__supabase__*'] }).permissions), ['read:*']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__*'] }).permissions), ['read:*']);
+  // The exclusion's own identity is still read: a server it cannot name bars an unknown set, so it is refused.
+  assert.throws(() => permissionsFor({ tools: ['Read'], disallowedTools: ['mcp__opencode__*'] }), /no namespace this exclusion could be told apart by/u);
+  assert.deepEqual(mcpExclusion('mcp__supabase__execute_*'), { kind: 'pattern', server: 'supabase', prefix: 'execute_', tool: 'mcp__supabase__execute_*' });
+  assert.equal(mcpExclusion('mcp__supabase__execute_sql').kind, 'exact');
+  assert.equal(mcpExclusion('Read'), null);
+});
+
+// R9-25: the exclusion parser split at the **last** `__` where the grant parser splits at the first, so a pattern whose
+// grant form parses fine was refused -- and refusing an exclusion retires the role, so a project lost a working
+// definition for narrowing it. Both underscore forms are covered, and the two parsers are compared directly rather than
+// each being checked against a restated expectation.
+test('an exclusion splits where a grant splits, at the first delimiter', () => {
+  for (const grant of ['mcp__team___read', 'mcp__team__docs__read', 'mcp__team____read', 'mcp__supabase__execute_sql']) {
+    const named = mcpAction(grant);
+    const pattern = mcpExclusion(`${grant}*`);
+    assert.deepEqual([pattern.server, pattern.prefix], [named.server, named.name], grant);
+  }
+  // The grant the pattern covers is dropped and the role keeps the rest, where the greedy split refused the role whole.
+  const kept = permissionsFor({ tools: ['Read', 'mcp__team___read', 'mcp__team__other'], disallowedTools: ['mcp__team___read*'], mcpServers: new Set(['team']) });
+  assert.deepEqual(asked(kept.permissions), ['read:*', 'team_other:*']);
+  // A server-wide bar on the same server still takes both of its tools.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', 'mcp__team___read', 'mcp__team__other'], disallowedTools: ['mcp__team__*'], mcpServers: new Set(['team']) }).permissions), ['read:*']);
+});
+
+// R10-28: the split the two parsers share is found once with `indexOf`, not by a non-greedy group that retries each
+// delimiter. With a trailing anchor behind it, that retry rescanned to the end at every candidate `__`, so a malformed
+// rule the size of the source cap cost about 1.6 seconds where the plain form costs under a millisecond -- and a sync
+// parses an exclusion more than once. A refused exclusion also retires a role, so the cost of rejecting one is a cost
+// a project pays. The bound here is loose by two orders of magnitude against the fixed path and still an order below
+// the quadratic one, so a regression shows as time rather than as a wrong answer.
+test('a malformed rule the size of the source cap is rejected in linear time', () => {
+  const cap = 60 * 1024;
+  // The cost needs **many delimiters and no delimiter-terminated match**, and the exclusion path reaches that regex
+  // only for a name holding a glob -- so these are the shapes that reproduced it, measured at 1.67 s and 0.55 s against
+  // the retrying form and under a millisecond against this one. A body of plain letters fails on the first delimiter
+  // test and was never slow, which is why a size case built only from those would have passed either way.
+  const shapes = {
+    'underscores and a question mark': `${'_'.repeat(cap)}?`,
+    'underscores around a glob': `${'_'.repeat(cap / 2)}*${'_'.repeat(cap / 2)}`,
+    'a delimiter every third character, with a glob': `${'a__'.repeat(Math.floor(cap / 3))}?`,
+    'underscores with no glob at all': '_'.repeat(cap),
+    'plain letters, no delimiter': 'a'.repeat(cap),
+  };
+  for (const [label, body] of Object.entries(shapes)) {
+    for (const tool of [`mcp__${body}`, `mcp__${body}*`, `mcp__${body}(x)`]) {
+      const started = performance.now();
+      for (const parse of [mcpAction, mcpExclusion]) {
+        try {
+          parse(tool);
+        } catch (error) {
+          assert.ok(error instanceof RuleRefusal, `${label}: refused by its own class`);
+          // Whatever it refuses, it never prints the body back: `shownRule` is bounded as well as redacted, which this
+          // case is what found -- a name of only host-safe characters passed the redaction untouched, so a 64 KiB rule
+          // reached one line of every surface that prints a refusal. The reason itself may be long; the **name** may not.
+          assert.doesNotMatch(error.message, /[a_]{200}/u, `${label}: the refusal carries the rule back`);
+          assert.ok(error.message.length < 400, `${label}: ${error.message.length} characters`);
+        }
+      }
+      const spent = performance.now() - started;
+      assert.ok(spent < 200, `${label} (${tool.length} bytes) took ${spent.toFixed(0)} ms`);
+    }
+  }
+  // The split itself is unchanged by the rewrite, which the parser-to-parser test above holds in both directions.
+  assert.deepEqual(mcpAction('mcp__a__b__c').name, 'b__c');
+  assert.deepEqual(mcpExclusion('mcp__a__b__c*').prefix, 'b__c');
+});
+
+// R9-26: a prefix test on the action alone called `team_docs_` a tool of `team_docs`, which leaves no tool name at all.
+// The declared-claimant loop has always required a nonempty name under a split; the server-wide bar now does too.
+test('an exclusion bars no action whose split leaves an empty tool name', () => {
+  const servers = new Set(['team', 'team_docs']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team__docs_'], disallowedTools: ['mcp__team_docs__*'], mcpServers: servers }).permissions),
+    ['team_docs_:*'], 'the grant names a tool, the bar does not reach it');
+  // One character further and it is the collision the bar exists for.
+  assert.throws(() => permissionsFor({ tools: ['mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__*'], mcpServers: servers }),
+    /which reaches the tools "?mcp__team_docs__\*"? bars on "?team_docs"?/u);
+  // And the exact-name path reads the same way: `team_docs_` is no tool of `team_docs` there either.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team__docs_'], mcpServers: servers }).permissions), ['team_docs_:*']);
+});
+
+// The declared servers are read once, and only where a carried rule needs the answer.
+test('a role granting no MCP tool never reads which servers the project declares', () => {
+  let reads = 0;
+  const mcpServers = () => { reads += 1; return new Set(['supabase']); };
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'Glob'], mcpServers }).warnings, []);
+  assert.equal(reads, 0, 'no MCP rule carried, so nothing was read');
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers }).warnings, []);
+  assert.equal(reads, 1, 'one carried rule, one read');
+  assert.deepEqual(permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__linear__save_issue'], mcpServers }).warnings,
+    [`${MISSING_SERVER}linear${MISSING_SERVER_FIX}`]);
+  assert.equal(reads, 2, 'two carried rules, still one read');
+  // A source that only excludes an MCP tool carries no rule, so it reads nothing either.
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'], mcpServers }).warnings, []);
+  assert.equal(reads, 2);
+});
+
+// The rule carries, the server does not: an agent definition declares no MCP server, so a project whose own OpenCode
+// config does not declare the server gets a warning naming it and the command that writes it, and a project that does
+// gets no warning at all for that tool.
+test('a carried MCP tool warns about its server only where the project does not declare it', () => {
+  const missing = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql', 'mcp__linear__save_issue'] });
+  assert.deepEqual(missing.warnings, [
+    `${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`,
+    `${MISSING_SERVER}linear${MISSING_SERVER_FIX}`,
+  ]);
+  for (const message of missing.warnings) assert.match(message, /aidrian mcp sync --opencode/u);
+  assert.deepEqual(asked(missing.permissions), ['read:*', 'supabase_execute_sql:*', 'linear_save_issue:*'],
+    'the rules carry whether or not the project declares the server');
+  const configured = permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], mcpServers: new Set(['supabase', 'linear']) });
+  assert.deepEqual(configured.warnings, []);
+  const partly = permissionsFor({ tools: ['mcp__supabase__execute_sql', 'mcp__linear__save_issue'], mcpServers: new Set(['supabase']) });
+  assert.deepEqual(partly.warnings, [`${MISSING_SERVER}linear${MISSING_SERVER_FIX}`]);
+  // A tool the source excludes names no server either way.
+  assert.deepEqual(permissionsFor({ tools: ['Read', 'mcp__supabase__execute_sql'], disallowedTools: ['mcp__supabase__execute_sql'] }).warnings, []);
 });
 
 test('a declared skill gets an exact ask rule unless Skill is granted generally or excluded', () => {
@@ -170,6 +633,7 @@ test('a generated file carries the marker first and names every loss to the role
   assert.match(text, /\ndescription: "Reviews the diff\."\nmode: subagent\npermissions: \[/);
   const lines = text.split('\n');
   const first = lines.indexOf('Report unavailable skills and unsupported checks as unresolved.');
+  assert.ok(first >= 0, text); // never let a missing preamble line slide through as an offset of -1 (R7-19).
   assert.deepEqual(lines.slice(first + 1, first + 4), [
     'Tools your source grants are unavailable to you here: ToolSearch, mcp__supabase__execute_sql.',
     'Report work that needs them as blocked with the tool named, and never substitute another route.',
@@ -273,6 +737,22 @@ const FIXTURES = [
 
   // The needed keys, whose values this reader does read, because the mapping writes them into the generated role: a
   // value it cannot read plainly is refused by both readers, and the refusal is a verdict on the source.
+
+  // The MCP rules #1326 carries, whose shapes this table holds beside the frontmatter ones.
+  { title: 'an MCP tool named in full', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]'] },
+  { title: 'an MCP tool the same source excludes', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__execute_sql]'] },
+  { title: 'an MCP rule with a glob in the tool position', lines: ['tools: [Read, mcp__supabase__*]'] },
+  { title: 'an MCP rule with a glob in the server position', lines: ['tools: [Read, mcp__*__execute_sql]'] },
+  { title: 'an MCP rule with a pattern in parentheses', lines: ['tools: [Read, "mcp__supabase__execute_sql(select *)"]'] },
+  { title: 'an MCP rule with no server', lines: ['tools: [Read, mcp__]'] },
+  { title: 'an MCP rule whose action is one of OpenCode\'s own', lines: ['tools: [Read, mcp__external__directory]'] },
+  { title: 'an MCP grant excluded by a server-wide glob', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__*]'] },
+  { title: 'an MCP grant excluded by a tool-prefix glob', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__execute_*]'] },
+  { title: 'an exclusion whose server position holds a glob', lines: ['tools: [Read]', 'disallowedTools: [mcp__*__execute_sql]'] },
+  { title: 'an exclusion with a pattern in parentheses', lines: ['tools: [Read]', 'disallowedTools: ["mcp__files__read(/x)"]'] },
+  { title: 'an MCP rule whose action names a tool the same source excludes', lines: ['tools: [Read, mcp__team__docs_read]', 'disallowedTools: [mcp__team_docs__read]'] },
+  { title: 'two MCP tools of two servers sharing one action, both granted', accepted: true, lines: ['tools: [mcp__team__docs_read, mcp__team_docs__read]'] },
+  { title: 'an MCP tool whose own name starts with an underscore', accepted: true, lines: ['tools: [Read, mcp__team___read]'] },
   { title: 'an explicit empty tools', lines: ['tools:'] },
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
@@ -300,8 +780,8 @@ const exportedVerdict = (project, id) => {
   }
 };
 
-const builtInVerdict = (id, text) => {
-  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text });
+const builtInVerdict = (id, text, servers = new Set()) => {
+  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text }, servers);
   return read.problem ? { problem: read.problem } : { permissions: read.permissions, warnings: read.warnings };
 };
 
@@ -343,4 +823,55 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
   // readers accept, the second one that stopped holding the forms only the plugin reads.
   assert.ok(accepted >= 6, 'the table holds forms both readers accept');
   assert.ok(refusedThere >= 6, 'the table holds forms the plugin reads and the exporter does not');
+
+  // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
+  // verdict covers the warning too: with the server declared neither warns, and with it gone both do.
+  const text = `---\nname: ${id}\ndescription: Reviews a change.\ntools: [Read, mcp__supabase__execute_sql]\n---\n\nReview the change.\n`;
+  writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), text);
+  const declared = path.join(project, 'opencode.json');
+  writeFileSync(declared, `${JSON.stringify({ mcp: { servers: { supabase: { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  const withServer = exportedVerdict(project, id);
+  assert.deepEqual(withServer.warnings, [], 'a project that declares the server gets no warning');
+  assert.deepEqual(builtInVerdict(id, text, configAgents(project).servers), withServer);
+  rmSync(declared);
+  const withoutServer = exportedVerdict(project, id);
+  assert.deepEqual(withoutServer.warnings, [`${MISSING_SERVER}supabase${MISSING_SERVER_FIX}`]);
+  assert.deepEqual(builtInVerdict(id, text, configAgents(project).servers), withoutServer);
+  assert.deepEqual(withoutServer.permissions, withServer.permissions, 'the rules are the same either way');
+
+  // R1-2: a server is declared under the namespace OpenCode's registry gives it, so a config key holding a character
+  // that registry respells matches the rule that names the respelled form, and warns for no server it has.
+  const dotted = `---\nname: ${id}\ndescription: Reviews a change.\ntools: [Read, mcp__team_docs__read]\n---\n\nReview the change.\n`;
+  writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), dotted);
+  writeFileSync(declared, `${JSON.stringify({ mcp: { servers: { 'team.docs': { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  assert.deepEqual(configAgents(project).servers, new Map([['team_docs', ['team.docs']]]));
+  const normalized = exportedVerdict(project, id);
+  assert.deepEqual(normalized.warnings, [], 'a server configured as team.docs is the team_docs a rule names');
+  assert.deepEqual(builtInVerdict(id, dotted, configAgents(project).servers), normalized);
+  assert.deepEqual(asked(normalized.permissions), ['read:*', 'team_docs_read:*']);
+  rmSync(declared);
+});
+
+// R1-3: nothing is read through a link where a folder belongs, the rule every other read of this feature keeps. The
+// checkout exporter and the comparison call this reader directly, with no discovery scan before them, so a `.opencode`
+// that is a link to a personal configuration folder must refuse here and not decide whether a role warns.
+test('the config reader refuses a linked folder where a folder belongs', (t) => {
+  const project = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-config-'));
+  t.after(() => rmSync(project, { force: true, recursive: true }));
+  const personal = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-personal-'));
+  t.after(() => rmSync(personal, { force: true, recursive: true }));
+  writeFileSync(path.join(personal, 'opencode.json'), `${JSON.stringify({ mcp: { servers: { secret: { type: 'local', command: ['true'] } } } })}\n`);
+  assert.deepEqual(configAgents(project), { ids: new Map(), servers: new Map(), problem: null });
+  symlinkSync(personal, path.join(project, '.opencode'));
+  const linked = configAgents(project);
+  assert.deepEqual([linked.ids, linked.servers], [undefined, undefined], 'nothing is declared by a read that refused');
+  assert.match(linked.problem, /^\.opencode\/opencode\.json: \.opencode is not a regular directory; nothing is read through a link where a folder belongs$/u);
+  // A `.opencode` that is a regular file refuses by the same line, and a real folder reads as it always did.
+  rmSync(path.join(project, '.opencode'));
+  writeFileSync(path.join(project, '.opencode'), 'not a folder\n');
+  assert.match(configAgents(project).problem, /\.opencode is not a regular directory/u);
+  rmSync(path.join(project, '.opencode'));
+  mkdirSync(path.join(project, '.opencode'));
+  writeFileSync(path.join(project, '.opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { team: { type: 'local', command: ['true'] } } } })}\n`);
+  assert.deepEqual(configAgents(project).servers, new Map([['team', ['team']]]));
 });

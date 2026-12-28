@@ -1,8 +1,9 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
+import { configAgents } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, readDefinition } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { MAPPED_KEYS, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { MAPPED_KEYS, RuleRefusal, acceptDefinition, capabilitiesOf, declaredSkills, permissionsFor, shownValue, systemPrompt } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { openCodeFields, parseAgentSource } from './build.mjs';
@@ -20,6 +21,23 @@ export function sources(project) {
     if (!lstatSync(directory).isDirectory()) throw new Error('Expected an unlinked directory');
   }
   return { project: root, directory, files: new Set(readdirSync(directory)) };
+}
+
+// The MCP servers this project's own OpenCode config files declare, read with the plugin's own reader so this exporter
+// and the sync cannot differ on which servers a project has: a rule for an MCP tool carries either way, and the warning
+// about a server the project does not declare is the same warning on both sides. A config file that exists and cannot
+// be read refuses the export, as it stops a sync.
+// It is passed to the mapping as a function, not as its result, so it runs only for a role that carries an MCP rule:
+// a role granting `Read` alone depends on nothing but its own source, as it did before these rules existed, and a
+// malformed `opencode.jsonc` neither blocks its export nor the structural comparison that reads root `opencode.json`.
+// A caller selecting several roles passes the Map it read once instead, so four config files are statted and parsed
+// once per **run** and not once per role (`projectSpecialists`, and the comparison's own `main`).
+export function declaredServers(project) {
+  const { servers, problem } = configAgents(project);
+  // A `RuleRefusal`, like the mapping's own: the reason names the file, and the comparison keeps it rather than
+  // generalizing it into "invalid, reserved or missing source" (scripts/opencode-specialist-comparison.mjs).
+  if (problem) throw new RuleRefusal(problem);
+  return servers;
 }
 
 export function unlinkedText(file, id) {
@@ -48,7 +66,7 @@ export function projectMeta(input) {
   }
 }
 
-export function specialist({ directory, files }, id) {
+export function specialist({ project, directory, files }, id, mcpServers = () => declaredServers(project)) {
   if (!projectSpecialistId(id) || reservedSpecialist(id)) {
     throw new Error('Invalid or reserved project agent ID');
   }
@@ -66,7 +84,7 @@ export function specialist({ directory, files }, id) {
   const warnings = ignored.map(key => `ignored: ${shownValue(key)}`);
   const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
   warnings.push(...unresolved);
-  const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped });
+  const { permissions, warnings: restricted } = permissionsFor({ tools: meta.tools, disallowedTools: meta.disallowedTools, skills: mapped, mcpServers });
   warnings.push(...restricted);
   const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
   warnings.push(...preload);

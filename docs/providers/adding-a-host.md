@@ -236,6 +236,12 @@ file a subagent's grant record under that thread, where the grant hook does not 
   A change to one keeps auto-merge off, unless `github.autoMerge.includeGuardedPaths` is true on both the default branch and the base;
   the policy files of [Auto-merge](../config.md#auto-merge) stay off even then.
   It takes the host's folder by hand, since it is one rule over every path. The conformance suite fails on a `projectFolders` entry it does not cover.
+- **Merge consent, which needs nothing.** Both halves of it are host-independent: the machine's switch is a file in the
+  checkout, and the team's `github.autoMerge.unattendedGrant.until` is a committed value read from the forge
+  ([Merge trust](../review.md#merge-trust)). A new host implements neither, declares no capability for either, and must
+  not add one: a capability is a host's claim about itself, and merge consent is exactly the question no such claim
+  answers. What a host does declare about merging is `capabilities.mergeGuard`, or a guard receipt, which is about
+  delivery of the merge guard and nothing about consent.
 - **A separator that does not say where the server ends.** A host that joins server and tool with one underscore needs the known server names to find it,
   longest first. No shipped host does, so `toolName` takes only the name, and such a host adds that lookup with its adapter:
   the servers from `lib/trackers/`, passed through `normalizeHookInput` and, for `tracker.servers`, again once the config is loaded.

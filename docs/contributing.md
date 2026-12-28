@@ -84,6 +84,17 @@ A run that names its own `--test-reporter`, in its arguments or `NODE_OPTIONS`, 
 budget check and the exit status.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
 
+The runner inherits standard input and output and retains no output file: follow the
+[private log rule](test-practice.md#keep-the-evidence-of-a-run) when saving a run.
+Immediately before the final summary, `Machine load:` reports the maximum observed one-minute load average
+and available parallelism. It samples at start, every second during the run, and at exit, so an earlier
+sample survives a quieter finish. This is machine-wide context, not a measure of a particular test or
+proof that sibling suites caused a failure. Sampling can miss peaks; a low value proves no absence of
+contention, and there is no universal overload threshold. On Windows the line labels the load average
+unavailable, rather than reporting Node's zero placeholder, and still reports available parallelism.
+No registry, lock, retry, persistent evidence or changed exit
+status is introduced. Investigate the named failure rather than treating load as a waiver.
+
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention
 but can make a run take longer on an idle machine. The limit applies per invocation, not across simultaneous runs.

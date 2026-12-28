@@ -92,7 +92,7 @@ export function profileLabel(sessions, id) {
   return name ? `profile ${name}` : 'no named profile';
 }
 
-export function agentRows(data, root) {
+export function agentEntries(data, root, detail = false) {
   const owners = new Set();
   try {
     for (const job of data.job?.list(root) ?? []) {
@@ -104,10 +104,18 @@ export function agentRows(data, root) {
   }
   const active = [];
   const waiting = [];
+  const idle = [];
   for (const id of new Set(data.session.family(root))) {
     if (id === root) continue;
-    if (data.session.status(id) === 'running') active.push(id);
-    else if (owners.has(id)) waiting.push(id);
+    const status = data.session.status(id);
+    if (status === 'running') active.push({ id, state: 'running' });
+    else if (status === 'idle' && owners.has(id)) waiting.push({ id, state: 'waiting' });
+    else if (detail && status === 'idle') idle.push({ id, state: 'idle' });
   }
-  return active.concat(waiting);
+  return active.concat(waiting, idle);
+}
+
+// The active ID list is also used by the live host proof.
+export function agentRows(data, root) {
+  return agentEntries(data, root).map(row => row.id);
 }

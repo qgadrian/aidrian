@@ -1374,6 +1374,9 @@ The main-checkout rule is off until a project turns it on in config.json:
 
 Then task work has to happen in a git worktree, so the main checkout stays clean and on the default branch.
 The deny reason names `aidrian worktree new <branch>`, which creates one.
+On OpenCode this refusal needs the optional `sessionGuards` plugin setting as well as the project setting.
+With session guards off, the worktree requirement remains guidance: neither a file edit nor a shell write
+is intercepted by this rule. A project's absolute worktree policy does not enable a host callback.
 The rule blocks a write to a file git tracks, or would track, in the main checkout.
 It allows a git-ignored path, a path in `git.mainCheckout.allowWrites`, and anything in a worktree or outside the repository.
 A target that is a link is judged as itself too, wherever it points ([The state folder](#the-state-folder)).

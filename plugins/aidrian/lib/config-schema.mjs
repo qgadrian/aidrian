@@ -91,7 +91,7 @@ export const SCHEMA = {
     },
     publicText: { patterns: 'patterns' },
     reviewGate: { enabled: 'boolean', checklist: 'textOrNull' },
-    autoMerge: { allow: 'boolean', default: 'onOff', strategy: 'mergeStrategy', deleteBranch: 'boolean', deleteWorktree: 'boolean', includeGuardedPaths: 'boolean', includePolicyFiles: 'boolean', unreviewedPaths: 'globs', fromProjects: 'repoNames' },
+    autoMerge: { allow: 'boolean', default: 'onOff', strategy: 'mergeStrategy', deleteBranch: 'boolean', deleteWorktree: 'boolean', includeGuardedPaths: 'boolean', includePolicyFiles: 'boolean', unattendedGrant: { until: 'dateOrNull' }, unreviewedPaths: 'globs', fromProjects: 'repoNames' },
     unattendedWaiver: { allow: 'boolean' },
   },
   review: 'review',

@@ -25,7 +25,9 @@ import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from 
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
 import { DEFINITION_CAP, readDefinition } from './hosts/claude-code-agents.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine } from './hosts/opencode-agent-files.mjs';
+import {
+  ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine,
+} from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
 const usage = 'preview | sync --opencode [--dry-run | --check]';
@@ -86,9 +88,9 @@ function preview(root) {
 
 // What every mode says about the rules the roles it reported carry, so a preview, a dry run, a write and a check all
 // say the same thing about the same state. The person who runs the sync is the one who will dispatch the role, so the
-// attended-session limit is said here and not only in the docs; the shell line is said only where a role got that rule.
+// precedence risk is said here and not only in the docs; the shell line is said only where a role got that rule.
 function caveats(roles) {
-  const said = [PERMISSION_CAVEAT, ATTENDED_CAVEAT];
+  const said = [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT];
   if (roles.some((role) => (role.actions ?? []).includes('shell'))) said.push(SHELL_CAVEAT);
   return said;
 }

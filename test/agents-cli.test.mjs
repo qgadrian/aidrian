@@ -10,6 +10,7 @@ import test from 'node:test';
 
 import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { remove } from '../plugins/aidrian/lib/agents-cli.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { cliCall } from './cli-call.mjs';
@@ -194,12 +195,59 @@ test('a role that lost tools says so in its own prompt and in the output', async
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /local-reviewer: ignored: model/);
   assert.match(result.stdout, /local-reviewer: not mapped: ToolSearch \(dependent checks unresolved\)/);
-  assert.match(result.stdout, /local-reviewer: not mapped: mcp__supabase__execute_sql/);
   const text = get(target('local-reviewer'));
-  assert.match(text, /Tools your source grants are unavailable to you here: ToolSearch, mcp__supabase__execute_sql\./);
+  // The MCP tool carries as its own rule, so the role is no longer told it is blocked on it; the rest of the line stays.
+  assert.match(text, /Tools your source grants are unavailable to you here: ToolSearch\./);
+  assert.doesNotMatch(text, /mcp__supabase__execute_sql/);
   assert.match(text, /Report work that needs them as blocked with the tool named, and never substitute another route\./);
   assert.match(text, /Settings of your source that do not apply here: model\./);
   assert.match((await run('preview')).stdout, /not mapped: ToolSearch/);
+});
+
+// The rule the source's MCP tool becomes, and the one thing an agent definition cannot declare with it: the server.
+test('an MCP tool carries as the rule OpenCode asks it by, and names a server the project has not configured', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, mcp__supabase__execute_sql'] });
+  const missing = await run('sync', '--opencode');
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.match(missing.stdout, /local-reviewer: MCP server not declared by this project for OpenCode: supabase;.*aidrian mcp sync --opencode/);
+  const text = get(target('local-reviewer'));
+  assert.match(text, /\npermissions: \[\{"action":"\*","resource":"\*","effect":"deny"\},\{"action":"read","resource":"\*","effect":"ask"\},\{"action":"supabase_execute_sql","resource":"\*","effect":"ask"\}\]\n/);
+  assert.doesNotMatch(text, /"effect":"allow"/);
+  assert.doesNotMatch(text, /Tools your source grants are unavailable to you here/);
+  // With the server declared in the project's own OpenCode config, the same rules carry with no warning at all.
+  put('opencode.json', `${JSON.stringify({ mcp: { servers: { supabase: { type: 'local', command: ['true'] } } } }, null, 2)}\n`);
+  const declared = await run('sync', '--opencode');
+  assert.equal(declared.status, 0, declared.stderr);
+  assert.doesNotMatch(declared.stdout, /MCP server not configured/);
+  assert.equal(get(target('local-reviewer')), text);
+  assert.equal((await run('sync', '--opencode', '--check')).status, 0);
+});
+
+// R3-9: the sync prints a role's refusal, so a parenthesised scope in a refused rule would reach its output too. The
+// redaction is in the mapping both readers share, so this names the rule without the value.
+test('a refused MCP rule reaches the output without its parenthesised value', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('scoped-mcp', { extra: ['tools: [Read, "mcp__files__read(/private/customer/*)"]'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /scoped-mcp: refused: "mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private|customer/);
+  assert.throws(() => get(target('scoped-mcp')), { code: 'ENOENT' });
+  const preview = await run('preview');
+  assert.match(preview.stdout, /mcp__files__read\(\.\.\.\)/);
+  assert.doesNotMatch(preview.stdout + preview.stderr, /private|customer/);
+});
+
+test('an MCP rule this mapping cannot carry exactly refuses that role by name', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('globbed', { extra: ['tools: Read, mcp__supabase__*'] });
+  source('local-reviewer', { extra: ['tools: Read, mcp__supabase__execute_sql'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /globbed: refused: "mcp__supabase__\*": an MCP rule names one tool; a glob would carry every tool its server offers/);
+  assert.throws(() => get(target('globbed')), { code: 'ENOENT' });
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'one refusal does not hold back the other roles');
 });
 
 test('a refused role writes nothing and exits 1 while every supported role is written', async (t) => {
@@ -1234,8 +1282,16 @@ test('the caveats come before the first write, not after the last', async (t) =>
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
   const printed = result.stdout.split('\n');
-  assert.ok(printed.indexOf("Review the permissions these definitions carry: an agent's ask rules can override global denials.") >= 0, result.stdout);
-  assert.ok(printed.findIndex((line) => line.includes('Every rule is ask')) < printed.findIndex((line) => line.includes('local-reviewer:')), result.stdout);
+  const role = printed.findIndex((line) => line.includes('local-reviewer:'));
+  assert.ok(role >= 0, result.stdout);
+  // R7-19: each index is held to being found **and** earlier than the role's line. `indexOf` returns -1 for a caveat
+  // that was never printed, and -1 is less than any index, so comparing the two alone passed on the very absence this
+  // is here to catch.
+  for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+    const at = printed.indexOf(caveat);
+    assert.ok(at >= 0, `not printed: ${caveat}\n${result.stdout}`);
+    assert.ok(at < role, `printed after the role's own line: ${caveat}\n${result.stdout}`);
+  }
 });
 
 // The one place a project's own text reaches this output, which never prints a definition's body: a double-quoted YAML
@@ -1530,8 +1586,10 @@ test('every mode says what the rules a generated role carries mean', async (t) =
   source('local-reviewer', { extra: ['tools: Read'] });
   for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
     const { stdout } = await run(...args);
-    assert.match(stdout, /Review the permissions these definitions carry: an agent's ask rules can override global denials\./, args.join(' '));
-    assert.match(stdout, /Every rule is ask, so an attended session answers them: a run no person attends cannot, and the dispatch fails there\./, args.join(' '));
+    // The wording itself is pinned once, in test/opencode-agent-files.test.mjs; these modes are held to printing it.
+    for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+      assert.ok(stdout.includes(caveat), `${args.join(' ')}: ${stdout}`);
+    }
     assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));
   }
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });

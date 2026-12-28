@@ -7,14 +7,15 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PREFIX } from '../scripts/build.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { PERMISSION_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
+import { declaredServers } from '../scripts/opencode-specialist-source.mjs';
 import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
-const review = PERMISSION_CAVEAT;
+const review = [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT].join('\n');
 
 const releases = ['2.6.4', '2.6.6', '2.12.34'];
 const invalidVersions = ['2.06.4', '2.6', '2.6.6-beta', '1.9.9', '3.0.0'];
@@ -201,7 +202,10 @@ test('rejects linked directories and files even when their targets are valid', t
 test('exclusions also close shell and delegation; unsupported tools are reported', t => {
   const { agents, warnings } = setup(t, 'tools: Read, Edit, Write, Bash, Agent, Unknown\ndisallowedTools: [Edit]').run('local');
   assert.match(warnings, /not mapped: Unknown/);
-  assert.ok(warnings.endsWith(review));
+  assert.ok(warnings.endsWith(review), warnings);
+  // R5-13: whoever exports by hand needs the second line too, not the permission line alone. Its wording is pinned
+  // once, in test/opencode-agent-files.test.mjs; what this holds is that the exporter prints it.
+  assert.ok(warnings.endsWith(ATTENDED_CAVEAT), warnings);
   assert.deepEqual(Object.keys(agents), ['local']);
   assert.equal(agents.local.mode, 'subagent');
   assert.match(agents.local.system, /sample:guide.*\n\nKeep this\.\n---\nAnd this\.$/);
@@ -222,6 +226,49 @@ test('editing does not imply delegation and missing tools narrow to discovery', 
       ...expected.map(action => ({ action, resource: '*', effect: 'ask' })),
     ]);
   }
+});
+
+// R1-4: the server diagnostic is the only reason this exporter reads an OpenCode config at all, so a role that grants
+// no MCP tool must not depend on one: before these rules a role's export depended on its source alone, and a malformed
+// `opencode.jsonc` blocked neither it nor the structural comparison, which reads root `opencode.json` for the native
+// entry. A role that does carry an MCP rule needs the answer, so for that one the unreadable config refuses the export.
+test('only a role carrying an MCP rule depends on the project OpenCode config', t => {
+  const { project, dir, run } = setup(t);
+  mkdirSync(join(project, '.opencode'), { recursive: true });
+  writeFileSync(join(project, '.opencode/opencode.jsonc'), '{ "mcp": { "servers": { "supabase": ');
+  assert.deepEqual(Object.keys(run('local').agents), ['local'], 'a role granting nothing MCP reads no config');
+  writeFileSync(join(dir, 'tracker.md'), '---\nname: tracker\ndescription: Check\ntools: [Read, mcp__supabase__execute_sql]\n---\nInstructions');
+  assert.throws(() => run('tracker'), /\.opencode\/opencode\.jsonc: invalid JSON/);
+  // With the config readable, the role exports and names the server the project does not declare.
+  writeFileSync(join(project, '.opencode/opencode.jsonc'), '{ "mcp": { "servers": { "supabase": { "type": "local", "command": ["true"] } } } }');
+  const { agents, warnings } = run('tracker');
+  assert.deepEqual(agents.tracker.permissions, [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: '*', effect: 'ask' },
+    { action: 'supabase_execute_sql', resource: '*', effect: 'ask' },
+  ]);
+  assert.doesNotMatch(warnings, /not configured/);
+});
+
+// F6: the comment said the inventory is read once, and the exporter read it once per role -- N roles statting and
+// parsing the same four config files N times. The reader is a parameter because that is the only way to hold the claim:
+// an ESM named import of `node:fs` inside the reader cannot be patched from a test, so counting calls needs a seam.
+// The comparison memoises the same way, through the same reader.
+test('the project inventory is read once per run, not once per role', t => {
+  const { project, dir } = setup(t, 'tools: [Read, mcp__supabase__execute_sql]');
+  for (const id of ['second', 'third']) {
+    writeFileSync(join(dir, `${id}.md`), `---\nname: ${id}\ndescription: Check\ntools: [Read, mcp__supabase__execute_sql]\n---\nInstructions`);
+  }
+  let reads = 0;
+  const read = (root) => { reads += 1; return declaredServers(root); };
+  const { agents } = projectSpecialists(project, ['local', 'second', 'third'], () => {}, read);
+  assert.deepEqual(Object.keys(agents), ['local', 'second', 'third']);
+  assert.equal(reads, 1, 'three roles, one inventory read');
+  // A run whose roles carry no MCP rule reads nothing at all, as before.
+  let none = 0;
+  writeFileSync(join(dir, 'plain.md'), '---\nname: plain\ndescription: Check\ntools: [Read]\n---\nInstructions');
+  projectSpecialists(project, ['plain'], () => {}, (root) => { none += 1; return declaredServers(root); });
+  assert.equal(none, 0);
 });
 
 test('scoped exclusions fail without a snippet', t => {

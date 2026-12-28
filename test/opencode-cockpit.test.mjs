@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
@@ -15,6 +16,37 @@ import { join } from 'node:path';
 const binary = fileURLToPath(new URL('../plugins/aidrian/bin/aidrian', import.meta.url));
 const session = 'ses_CockpitTest';
 const plain = lines => lines.map(line => line.map(part => part.text).join(''));
+
+test('idle agent rows use cached details and synchronize only after becoming active', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
+  // Execute the row's setup, without JSX; replay effects as the host changes reactive inputs.
+  const setup = row.slice(row.indexOf('const session ='), row.indexOf('const state ='));
+  const mount = new Function('props', 'sessions', 'createMemo', 'createEffect', setup);
+  const calls = [];
+  const cache = new Map();
+  const sessions = {
+    message: { list: id => cache.get(id) ?? [], sync: async id => { calls.push(id); } },
+  };
+  const effects = [];
+  const props = { id: 'idle-child', state: 'idle', frame: 0 };
+  mount(props, sessions, fn => fn, fn => { effects.push(fn); fn(); });
+  assert.deepEqual(calls, [], 'opening an uncached idle row must not fetch its transcript');
+  assert.ok(effects.length, 'the mounted row must observe a later activity change');
+  const update = () => effects.forEach(fn => fn());
+  props.state = 'running';
+  update();
+  assert.deepEqual(calls, ['idle-child']);
+  cache.set(props.id, [{ id: 'cached' }]);
+  update();
+  props.state = 'idle';
+  update();
+  assert.deepEqual(calls, ['idle-child'], 'cached and idle rows need no further sync');
+  props.state = 'waiting';
+  cache.clear();
+  update();
+  assert.deepEqual(calls, ['idle-child', 'idle-child'], 'waiting is active too');
+});
 
 test('only a configured absolute CLI and a session in the launch directory qualify', () => {
   const directory = process.cwd();
@@ -602,6 +634,99 @@ test('an idle child stays visible until its last background shell ends', () => {
   assert.deepEqual(visible(), ['busy']);
 });
 
+test('agent lists keep work first and idle only in the panel, without inventing outcomes', () => {
+  const states = { busy: 'running', wait: 'idle', idle: 'idle', unknown: 'retry' };
+  const jobs = ['wait', 'unknown', 'outside', 'busy'].map(sessionID => ({ sessionID, kind: 'shell', status: 'running' }));
+  const data = {
+    session: {
+      family: () => ['root', 'idle', 'unknown', 'wait', 'busy', 'busy'],
+      status: id => states[id],
+    },
+    job: { list: () => jobs },
+  };
+  const running = { id: 'busy', state: 'running' };
+  const waiting = { id: 'wait', state: 'waiting' };
+  const idle = { id: 'idle', state: 'idle' };
+  assert.deepEqual(agentEntries(data, 'root'), [running, waiting]);
+  assert.deepEqual(agentEntries(data, 'root', true), [running, waiting, idle]);
+  states.wait = 'running';
+  assert.deepEqual(agentEntries(data, 'root'), [{ id: 'wait', state: 'running' }, running]);
+  states.busy = 'idle';
+  assert.deepEqual(agentEntries(data, 'root'), [{ id: 'wait', state: 'running' }, { id: 'busy', state: 'waiting' }]);
+  jobs.length = 0;
+  assert.deepEqual(agentEntries(data, 'root'), [{ id: 'wait', state: 'running' }]);
+  assert.deepEqual(agentEntries(data, 'root', true), [{ id: 'wait', state: 'running' }, idle, { id: 'busy', state: 'idle' }]);
+  data.job.list = () => { throw new Error('unavailable'); };
+  assert.deepEqual(agentEntries(data, 'root', true), [{ id: 'wait', state: 'running' }, idle, { id: 'busy', state: 'idle' }]);
+  states.wait = 'idle';
+  assert.deepEqual(agentEntries(data, 'root'), []);
+  assert.deepEqual(agentEntries(data, 'root', true), [idle, { id: 'wait', state: 'idle' }, { id: 'busy', state: 'idle' }]);
+});
+
+test('agent animation runs only when needed, shares ticks, resets and cannot outlive disposal', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const start = t.mock.method(globalThis, 'setInterval');
+  const clear = t.mock.method(globalThis, 'clearInterval');
+  const frames = [];
+  const animation = agentAnimation(frame => frames.push(agentStatus('running', frame).text));
+  animation.update(false);
+  assert.equal(start.mock.callCount(), 0);
+  animation.update(true);
+  animation.update(true);
+  assert.equal(start.mock.callCount(), 1, 'another running row shares the clock');
+  t.mock.timers.tick(160);
+  t.mock.timers.tick(160);
+  t.mock.timers.tick(160);
+  t.mock.timers.tick(160);
+  assert.deepEqual(frames, ['◐ Running ·', '◓ Running ·', '◑ Running ·', '◒ Running ·', '◐ Running ·']);
+  animation.update(false);
+  assert.equal(clear.mock.callCount(), 1);
+  const stopped = [...frames];
+  t.mock.timers.tick(1600);
+  assert.deepEqual(frames, stopped, 'idle, waiting or an empty list leaves no ticking timer');
+  animation.update(true);
+  assert.equal(start.mock.callCount(), 2);
+  t.mock.timers.tick(160);
+  assert.equal(frames.at(-1), '◓ Running ·', 'resuming starts from the first frame');
+  animation.dispose();
+  animation.dispose();
+  animation.update(true);
+  assert.equal(clear.mock.callCount(), 2);
+  assert.equal(start.mock.callCount(), 2);
+  const disposed = [...frames];
+  animation.update(false);
+  t.mock.timers.tick(1600);
+  assert.deepEqual(frames, disposed);
+});
+
+test('waiting and idle are distinct nonanimated states, never success', () => {
+  for (const frame of [0, 1, 2, 3]) {
+    assert.deepEqual(agentStatus('waiting', frame), { text: '◷ Waiting · shell ·', tone: 'warning' });
+    assert.deepEqual(agentStatus('idle', frame), { text: '○ Idle ·', tone: 'muted' });
+    assert.deepEqual(agentStatus(undefined, frame), { text: '? Status unknown ·', tone: 'muted' });
+    assert.equal(agentStatus('running', frame).tone, 'info');
+  }
+});
+
+// Solid runs in the host; lifecycle behaviour above uses the real controller with a controlled clock.
+test('both agent views wire one visible-list clock to reactive rows and mount cleanup', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const list = source.slice(source.indexOf('function RunningAgents('), source.indexOf('function Cockpit('));
+  assert.match(list, /if \(!prefs\(\)\.agents\) return \[\]/u);
+  assert.match(list, /agentEntries\(context\.data, root, props\.detail\)/u);
+  assert.match(list, /props\.detail \? active\(\) : active\(\)\.slice\(0, 4\)/u);
+  assert.match(list, /const animation = agentAnimation\(setFrame\)/u);
+  assert.match(list, /createEffect\(\(\) => animation\.update\(shown\(\)\.some\(row => row\.state === "running"\)\)\)/u);
+  assert.match(list, /onCleanup\(animation\.dispose\)/u);
+  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} \/>/u);
+  const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
+  assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
+  assert.match(row, /fg=\{shade\(\)\}/u);
+  assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
+  assert.match(source, /<RunningAgents id=\{props\.sessionID\} \/>/u);
+  assert.match(source, /<RunningAgents id=\{panel\.sessionID\} detail \/>/u);
+});
+
 // Solid runs in the host. Check the dependency boundary without loading the TUI.
 test('limit refresh tracks provider visibility rather than the whole settings object', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
@@ -624,12 +749,25 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
     assert.ok(visible.includes(input), `${input} missing from ${visible}`);
   }
   assert.match(source, /<Show when=\{group\.unavailable\}>[^\n]*No account limit reading/u);
-  assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{`Last read \$\{age\(\)\} ago`\}/u);
-  assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} muted=\{group\.stale\}/u);
+  assert.match(source, /<Show when=\{group\.age\}>\{age => <text [^>]+>\{readingLabel\(age\(\), group\.stale\)\}/u);
+  assert.match(source, /<Gauge percent=\{item\.percent\} thresholds=\{usageThresholds\} \/>/u);
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
   // Nothing re-reads the account between polls, so only this clock can age a reading on screen.
   assert.match(source, /const clock = setInterval\(\(\) => setNow\(Date\.now\(\)\), 5000\)/u);
   assert.match(source, /return \(\) => clearInterval\(clock\)/u);
+});
+
+test('gauges apply utilization tones to filled cells and labels independently of freshness', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const gauge = source.slice(source.indexOf('function Gauge('), source.indexOf('function MeterRow('));
+  assert.match(gauge, /meter\(props\.percent, props\.thresholds\)/u);
+  assert.match(gauge, /meterTones\(bar\(\)\.level\)/u);
+  assert.match(gauge, /<text fg=\{shade\(tones\(\)\.label\)\}>/u);
+  assert.match(gauge, /<span style=\{\{ fg: shade\(tones\(\)\.filled\) \}\}>\{bar\(\)\.filled\}/u);
+  assert.match(gauge, /<span style=\{\{ fg: shade\(tones\(\)\.empty\) \}\}>\{bar\(\)\.empty\}/u);
+  assert.match(gauge, /if \(tone === "muted"\) return muted/u);
+  assert.match(gauge, /if \(tone !== "orange"\) return accent\(feedback\[tone\]\.base\)/u);
+  assert.match(gauge, /RGBA\.fromValues\(\(a\.r \+ b\.r\) \/ 2, \(a\.g \+ b\.g\) \/ 2, \(a\.b \+ b\.b\) \/ 2\)/u);
 });
 
 // Every cockpit action is reached from the keyboard alone, through the palette or `/cockpit`.

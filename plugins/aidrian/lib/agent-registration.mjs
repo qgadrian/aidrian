@@ -16,6 +16,8 @@ import {
   DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, askedPairs, carriedPermissions, declaredSkills,
   definitionBytes, generatedByUs, grantsMoreThan, permissionsFor, renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
+import { opencodeMcpServers } from './hosts/opencode-mcp.mjs';
+import { mcpNamespace } from './hosts/opencode-names.mjs';
 import { jsoncValue } from './hosts/opencode-setup.mjs';
 import { projectSkillId } from '../opencode/skill-catalog.mjs';
 import { projectSpecialistId, reservedSpecialist } from '../opencode/orchestration.mjs';
@@ -100,7 +102,7 @@ export function registration(root, { names = false } = {}) {
   if (config.problem) return { stop: config.problem, ...empty };
   const ids = new Set(sources.map((source) => source.id));
   const inventory = inventoryState(found);
-  const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config.ids));
+  const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config));
   // Every definition the host would load whose ID no source claims: a config entry for one of them is the second claim
   // on that role whatever wrote the file, so the conflict is reported for a hand-written definition as much as for a
   // generated one. Only a generated one at this command's own target is ever retired.
@@ -183,7 +185,8 @@ const owned = (entry, target) => Boolean(entry?.generated) && entry.file === tar
 // One source's state. A definition already there under the same ID is never overwritten, whichever of the folders the
 // host reads holds it, and a config entry claiming the ID leaves that role to the project rather than guessing which
 // layer wins.
-function roleOf(source, existing, configured) {
+function roleOf(source, existing, config) {
+  const configured = config.ids;
   const target = `${TARGET_FOLDER}/${source.id}.md`;
   const role = { id: shownValue(source.id), file: source.file, target, warnings: [], reason: '', text: null, bytes: source.bytes ?? 0 };
   const ours = owned(existing, target);
@@ -199,10 +202,10 @@ function roleOf(source, existing, configured) {
   }
   if (existing && !ours) {
     // A definition already there that this reader could not read is kept like any other: its ID is its own stem, since
-    // no `name` key could stand in it (claimedId), and the reason says the reading failed so a person can fix the file.
+    // identity is the file name (claimedId), and the reason says the reading failed so a person can fix the file.
     return { ...role, state: 'hand-written', reason: keptUnread(existing) };
   }
-  const built = translate(source);
+  const built = translate(source, config.servers);
   if (built.problem) {
     const why = ours ? retirement(built, existing) : null;
     const retire = why ? { retire: existing.text, retireWhy: why, currentBytes: existing.sized, currentDigest: existing.digest } : {};
@@ -258,9 +261,12 @@ function stateOf(existing, text) {
 // what says whether a generated file is still what its source makes, and what the folder budget is projected from, and
 // a projection without it is no lower bound on either (a source whose ignored block scalar is dropped renders smaller
 // than it is, and a registered source that grew reads as unchanged).
+// `mcpServers` is the MCP servers the project's own OpenCode config declares (configAgents): an MCP tool's rule carries
+// whatever that set holds, and a server missing from it is what the role's warnings then name. A caller with no project
+// to read, such as the equivalence table, passes none, which warns for every server a source names.
 // Exported for the equivalence table that holds this reader against the checkout exporter's YAML one
 // (test/opencode-agent-files.test.mjs): a table that rebuilt these steps itself could not catch them drifting.
-export function translate({ id, file, text, kept }) {
+export function translate({ id, file, text, kept }, mcpServers = new Set()) {
   // A source this scan did not read: an entry that is not an unlinked regular file (`kept`), or one it could not read
   // at all -- unreadable, or larger than the cap. Both are refused like any other role, and both carry `unread`,
   // because neither says anything whatever about what the source grants. Nothing may be retired on either (roleOf):
@@ -283,7 +289,7 @@ export function translate({ id, file, text, kept }) {
   try {
     const skills = fields.skills ?? [];
     const { mapped, warnings: unresolved } = declaredSkills(skills, id, projectSkillId);
-    const { permissions, warnings: restricted, unmapped } = permissionsFor({ tools: fields.tools, disallowedTools: fields.disallowedTools, skills: mapped });
+    const { permissions, warnings: restricted, unmapped } = permissionsFor({ tools: fields.tools, disallowedTools: fields.disallowedTools, skills: mapped, mcpServers });
     const { system, warnings: preload } = systemPrompt({ body, skills, mapped: [...mapped], permissions });
     const warnings = [...ignored.map((key) => `ignored: ${shownValue(key)}`), ...unresolved, ...restricted, ...preload];
     const description = fields.description.trim();
@@ -488,13 +494,37 @@ export function ledger(state) {
   };
 }
 
-// The IDs the project's OpenCode config files already define, each with the file that defines it: { ids, problem }.
+// The IDs the project's OpenCode config files already define, each with the file that defines it, and the MCP servers
+// those files declare: { ids, servers, problem }.
 // A config file that exists and cannot be read stops the run: it could be the one that claims a role's ID. A read that
 // fails for any other reason, such as a `.opencode` that is a regular file, is that same refusal and never an
 // exception: `aidrian check` reports this whole inventory as a warning, and a warning never fails the check.
-function configAgents(root) {
+// `servers` is what decides whether an MCP rule a role carries can reach its server here, so a malformed `mcp` block
+// declares nothing rather than passing for a declaration: the role then warns, which is the safe direction, and
+// `aidrian mcp` is the command that reports the block itself. It maps the namespace OpenCode's tool registry gives a
+// server (`mcpNamespace`) to every config key that declares it, rather than keeping the keys as written: a server
+// configured as `team.docs` is the `team_docs` a rule names, and comparing raw keys would warn that a configured server
+// is not configured. The keys are kept, not folded away, because two of them can give one namespace -- `team.docs` and
+// `team docs` are both `team_docs` -- and then which server a rule for that namespace reaches is unknown, which refuses
+// the rule (lib/hosts/opencode-agent-files.mjs ambiguousAction) rather than passing for one declaration.
+// It sees this project's own four files alone: a server declared in a user or global config, or in the file
+// `OPENCODE_CONFIG` names, is invisible here, which the warning's own wording states (MISSING_SERVER).
+// Nothing is read through a link where a folder belongs, the rule every other read of this feature keeps: a `.opencode`
+// that is a link to a personal configuration folder would otherwise decide, through this reader, whether a project's
+// role warns about its server. The registration path reaches this only after discovery has checked those folders; the
+// checkout exporter and the comparison call it directly, so the check belongs here, where both get it.
+// Exported for the checkout exporter, which reads the same files for the same answer
+// (scripts/opencode-specialist-source.mjs): the two readers must not differ on which servers a project declares.
+export function configAgents(root) {
   const ids = new Map();
+  const servers = new Map();
   for (const file of CONFIG_FILES) {
+    const folder = path.posix.dirname(file);
+    if (folder !== '.') {
+      const linked = blockingSegment(root, folder);
+      if (linked.problem) return { problem: linked.problem };
+      if (linked.segment) return { problem: `${file}: ${linked.segment} is not a regular directory; nothing is read through a link where a folder belongs` };
+    }
     let info;
     try {
       info = stat(path.join(root, file));
@@ -517,8 +547,15 @@ function configAgents(root) {
       if (!isObject(config[key])) return { problem: `${file}: expected an object under "${key}"` };
       for (const id of Object.keys(config[key])) if (!ids.has(id)) ids.set(id, file);
     }
+    if (isObject(config.mcp) && (config.mcp.servers === undefined || isObject(config.mcp.servers))) {
+      for (const name of Object.keys(opencodeMcpServers(config))) {
+        const namespace = mcpNamespace(name);
+        const keys = servers.get(namespace) ?? [];
+        if (!keys.includes(name)) servers.set(namespace, [...keys, name]);
+      }
+    }
   }
-  return { ids, problem: null };
+  return { ids, servers, problem: null };
 }
 
 function parsed(text) {

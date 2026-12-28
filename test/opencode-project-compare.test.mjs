@@ -237,7 +237,100 @@ test('a rule added by hand passes only for a tool the source grants', t => {
     rejected(result);
     assert.match(result.stderr, /wider than the source/, `${fields} + ${action}`);
   }
-  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read')).stderr, /unsupported permission action/);
+  // An MCP tool's rule carries under the action OpenCode asks that tool by, so a native entry may carry that very rule.
+  // The gate reads it like any other: only for a tool the source grants, and only as the `ask` the export writes.
+  const mcp = exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read'));
+  assert.equal(mcp.status, 0, mcp.stderr);
+  const [carried] = JSON.parse(mcp.stdout).reports;
+  assert.deepEqual(carried.notExported, [], 'a carried MCP tool is not reported as left out');
+  assert.deepEqual(carried.unconfigured, ['tracker'], 'the server the project does not declare is still reported');
+  // R1-5: `nativeRoles` renders every MCP action as `other`, so the report has to name which rule the entry kept. The
+  // entry here is the export plus a hand-added copy of its own rule, so both are named.
+  assert.deepEqual(carried.mcp, ['ask tracker_read', 'ask tracker_read']);
+  assert.match(carried.permissions, /other/u, 'the rendered summary still says only `other`');
+  // Two MCP tools granted and one rule kept: the report says which, where `requested` and `permissions` cannot.
+  const drop = action => entry => { entry.permissions = entry.permissions.filter(rule => rule.action !== action); };
+  const two = exported(t, 'tools: Read, mcp__tracker__read, mcp__tracker__list', drop('tracker_read'));
+  assert.equal(two.status, 0, two.stderr);
+  const [kept] = JSON.parse(two.stdout).reports;
+  assert.deepEqual(kept.mcp, ['ask tracker_list']);
+  assert.deepEqual(kept.requested, ['Read', 'mcp__tracker__read', 'mcp__tracker__list'],
+    'the source names both tools, so only `mcp` says which rule survived');
+  const other = exported(t, 'tools: Read, mcp__tracker__read, mcp__tracker__list', drop('tracker_list'));
+  assert.deepEqual(JSON.parse(other.stdout).reports[0].mcp, ['ask tracker_read']);
+  // A scoped resource is redacted there as it is in the rendered rules.
+  const narrow = entry => { entry.permissions = entry.permissions.map(rule => (rule.action === 'tracker_read' ? { ...rule, resource: 'private/path' } : rule)); };
+  const scoped = exported(t, 'tools: Read, mcp__tracker__read', narrow);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.deepEqual(JSON.parse(scoped.stdout).reports[0].mcp, ['ask tracker_read (scoped)']);
+  assert.match(exported(t, 'tools: Read', add('tracker_read')).stderr, /unsupported permission action/);
+  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_write')).stderr, /unsupported permission action/);
+  assert.match(exported(t, 'tools: Read, mcp__tracker__read', add('tracker_read', 'allow')).stderr, /wider than the source/);
+});
+
+// R2-8: the shared mapping refuses a rule with a reason, and the config reader names the file it could not read. Both
+// used to arrive as "invalid, reserved or missing source", which leaves an operator with a valid source no indication
+// that a second declared server or an unreadable config stopped the comparison. Sync and export name both already.
+test('a refused MCP rule and an unreadable config say which, where other failures stay generalized', t => {
+  // A second server the project declares, which the source never named: the reason names the rule and that server.
+  const config = (project, name, text) => {
+    mkdirSync(join(project, '.opencode'), { recursive: true });
+    writeFileSync(join(project, '.opencode', name), text);
+  };
+  const second = fixture(t);
+  writeFileSync(second.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__team__docs_read]\n---\nprivate instructions');
+  config(second.project, 'opencode.json', JSON.stringify({
+    mcp: { servers: { team: { type: 'local', command: ['true'] }, team_docs: { type: 'local', command: ['true'] } } },
+  }));
+  const collided = second.run(JSON.stringify({ agents: {} }));
+  rejected(collided);
+  assert.match(collided.stderr, /local-reviewer: "?mcp__team__docs_read"?: OpenCode would read its rule as the action "team_docs_read", which names a tool of "?team_docs"? as well, an MCP server this project declares/u);
+  assert.doesNotMatch(collided.stderr, /invalid, reserved or missing source/u);
+
+  // A config file the reader cannot read, for a role that carries an MCP rule: the reason names the file.
+  const unreadable = fixture(t);
+  writeFileSync(unreadable.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__team__docs_read]\n---\nprivate instructions');
+  config(unreadable.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const broken = unreadable.run(JSON.stringify({ agents: {} }));
+  rejected(broken);
+  assert.match(broken.stderr, /^local-reviewer: \.opencode\/opencode\.jsonc: invalid JSON, so whether it defines a role of the same name is unknown\n$/u);
+
+  // Every other failure stays generalized: a reserved ID says nothing about the source it came from.
+  const reserved = fixture(t);
+  assert.match(reserved.run(JSON.stringify({ agents: {} }), ['coordinator']).stderr, /invalid, reserved or missing source/u);
+
+  // R3-9: the reason names the rule, and a refused rule is where a name can hold a path. The comparison redacts scopes
+  // everywhere else, and this line is no exception: the value is gone before it is printed.
+  const scoped = fixture(t);
+  writeFileSync(scoped.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, "mcp__files__read(/private/customer/*)"]\n---\nprivate instructions');
+  const leaked = scoped.run(JSON.stringify({ agents: {} }));
+  rejected(leaked);
+  assert.match(leaked.stderr, /^local-reviewer: "mcp__files__read\(\.\.\.\)": an MCP rule carries no pattern in parentheses[^\n]*\n$/u);
+  assert.doesNotMatch(leaked.stderr, /customer/u);
+});
+
+// R9-24: reading the inventory once per run is right; resolving it before a role needs it is not. A role granting
+// `Read` alone touches no MCP rule, so an unreadable or malformed extra OpenCode config must not fail its comparison --
+// the exporter does not read one for such a role, and the guide says so. The memoised callback is passed, so the read
+// still happens once per run and only where a surviving MCP grant needs the answer.
+test('a role with no MCP grant compares without reading an extra OpenCode config', t => {
+  const config = (project, name, text) => {
+    mkdirSync(join(project, '.opencode'), { recursive: true });
+    writeFileSync(join(project, '.opencode', name), text);
+  };
+  const plain = fixture(t);
+  config(plain.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const result = plain.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).reports.map(role => role.id), ['local-reviewer']);
+
+  // The same unreadable file does stop a role whose rule needs the inventory, which is the half that must not move.
+  const mcp = fixture(t);
+  writeFileSync(mcp.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__tracker__read]\n---\nprivate instructions');
+  config(mcp.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const stopped = mcp.run(JSON.stringify({ agents: {} }));
+  rejected(stopped);
+  assert.match(stopped.stderr, /\.opencode\/opencode\.jsonc: invalid JSON/u);
 });
 
 test('a prompt may only reference the whole source file of its own role', t => {

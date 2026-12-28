@@ -27,7 +27,7 @@
 
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -158,6 +158,11 @@ if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg ===
   args.unshift('--test-concurrency=2');
 }
 const reporters = reporterArgs(args, report, { env: process.env.NODE_OPTIONS, tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
+// Sample during the run: the final load alone can miss earlier contention.
+let maxLoad = loadavg()[0];
+const sampleLoad = () => { maxLoad = Math.max(maxLoad, loadavg()[0]); };
+const loadTimer = setInterval(sampleLoad, 1000);
+loadTimer.unref();
 const runner = spawn(process.execPath, ['--test', '--import', SETUP, ...reporters, ...args], {
   stdio: 'inherit',
   env: { ...process.env, AIDRIAN_TEST_LOG: log },
@@ -215,6 +220,8 @@ function readReport() {
 }
 
 runner.on('exit', (code, signal) => {
+  clearInterval(loadTimer);
+  sampleLoad();
   let status = code ?? 1;
   try {
     let lines = [];
@@ -233,7 +240,9 @@ runner.on('exit', (code, signal) => {
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
     process.stderr.on('error', () => {});
-    process.stderr.write(formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
+    const average = platform() === 'win32' ? '1-minute average unavailable on Windows' : `max observed 1-minute average ${maxLoad.toFixed(2)}`;
+    const load = `Machine load: ${average}; available parallelism ${availableParallelism()}. Context, not a failure diagnosis.\n`;
+    process.stderr.write(load + formatSummary({ status, code, signal, ran: rows.length, failed, problems, skipped }), () => process.exit(status));
   } catch {
     process.exit(status);
   }

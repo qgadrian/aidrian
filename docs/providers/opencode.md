@@ -222,6 +222,28 @@ Which layer wins between a project Markdown definition and a project `agents` co
 nothing here, so an ID both define stops that ID alone and names the file; where a generated definition for that ID is
 still installed, two layers claim the role and the sync reports a conflict and exits 1 rather than resolving it.
 
+**Which refusals delete an installed role**, which is the operator's half of the same question, since the rules above
+are only installed while the file is: what could not be read decides it, and the full table with every refusal in each
+class is in [A project's own agents](../project-folder.md#a-projects-own-agents).
+
+- A source that was **read and refused** — no `name` or one that is not the file name, no description, no
+  instructions, a mapped key with nothing after it, an unsupported `permissionMode`, a scoped or wildcard tool rule,
+  an MCP rule whose action is one of OpenCode's own, a render past the per-file cap — loses the definition an earlier
+  sync generated for it. That file holds rules this mapping would not write now.
+- A source whose frontmatter this reader **could not establish** loses it too, unless the installed table
+  demonstrably grants nothing past the `*`/`*` deny. The bytes were read and this reader is what failed, so the
+  installed grant would otherwise stand on an untrusted reader's say-so: a source narrowing a shell to a read-only
+  role must not keep the shell because the reader could not parse the file around it. The run says so in its own
+  words — that whatever the source now grants, a revocation included, is **not** installed, and that the fix is the
+  frontmatter at the line its refusal names — because that is a different claim from the row above.
+- A source whose **bytes** are unavailable — unreadable, a link, no regular file, larger than the cap — keeps its
+  installed definition exactly as it stands. The source is what could not be read there, nothing says its content
+  changed, and the file came from a source that was readable when it was written; retiring on this would make one
+  symlink in a checkout a denial of every role in the project.
+
+So an edit that leaves a source unreadable to this reader removes that role until the source is fixed, and
+`--dry-run` names the reason for every removal it would make before any of it happens.
+
 Every rule a generated definition carries is `ask` behind a `*`/`*` deny, and never `allow`. So each of the command's
 four modes ends with the same three lines the exporter below warns with, and a fourth where a role was granted a shell:
 what the table is — everything denied first,

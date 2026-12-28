@@ -122,4 +122,7 @@ Land them one at a time, in the locked order:
 
 CI does not start on a head that conflicts with its base, so a run that never starts looks like a slow one.
 When `aidrian pr checks <n>` stays pending and no run started, read `gh pr view <n> --json mergeable,mergeStateStatus`:
-`CONFLICTING` goes back to the owner.
+`CONFLICTING` goes back to the owner. On a draft that verdict is `unproven`, exit 4, not pending, so this reading never
+fires there: a conflict and a workflow that holds its jobs back look the same from the checks alone, and the `mergeable`
+read is what tells them apart. Make it before a draft is marked ready, as § A head's checks as evidence has that step
+judge the checks again after.

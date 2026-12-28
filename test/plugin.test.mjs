@@ -518,6 +518,18 @@ test('the rule for a draft and the rule off the draft are each stated once, so n
   assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 says every check that must pass ran and passed/u);
   assert.match(flat(rules), /Off the draft it says every row the forge reported passed, which is not the same claim/u);
   assert.match(flat(rules), /names no `github\.requiredChecks` can reach exit 0 on a label sweep alone/u);
+  // The `github.markReady` row is the key those skills read, so it states the same two exits they act on. It said the
+  // ready step runs when the checks "say ready", which on a draft whose proving checks a workflow holds back is a
+  // verdict that never comes: a reader following config.md alone reinstated the parked draft, in the file that defines
+  // the key. Every skill that marks a draft ready is held to the same pair here, so the four cannot drift apart again.
+  const row = flat(config.split('\n').find((line) => line.startsWith('| `github.markReady` |')));
+  assert.doesNotMatch(row, /says ready/u, 'the wording that sent the ready step to wait for a verdict a held-back draft never gives');
+  assert.match(row, /`aidrian pr checks` exits 0, or 4 on a draft whose proving checks a workflow holds back/u, row);
+  assert.match(row, /\[An unproven draft\]\(#an-unproven-draft\)/u, 'it points at the rule that defines exit 4');
+  assert.match(row, /after a 4 they judge the checks again/u, 'and at what the ready step owes after it marks one ready');
+  for (const file of ['skills/orchestration/SKILL.md', 'skills/pr-review-loop/SKILL.md', 'skills/autopilot/references/phases.md']) {
+    assert.match(flat(readFileSync(path.join(PLUGIN, file), 'utf8')), /exits 0 or 4|exits 0, or 4/u, `${file} acts on the pair the markReady row names`);
+  }
 });
 
 test('every doc that tells a project how to name its checks names the whole-name form, where a gate gets mis-named', () => {

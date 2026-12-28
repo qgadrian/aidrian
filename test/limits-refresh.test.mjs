@@ -1,8 +1,8 @@
 // `aidrian limits`: what it decides before it spends a turn, the turn it runs, and what it makes of the reading after.
 // A host whose Claude Code sessions run with hooks off, or without the user settings that enable the mod, publishes no
 // reading of its own; this command takes one from outside such a session, and costs tokens doing it, so the cases below
-// pin both halves: a reading fresh enough is left alone, and a turn that published nothing is reported as a failure
-// rather than a refresh.
+// pin both halves: a reading fresh enough is left alone, and a run after which no newer usable reading is found is
+// reported as that, rather than as a refresh.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -246,7 +246,7 @@ test('a record that is not a reading is unreadable, whatever parses', async (t) 
   const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
   await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
 
-  for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: 1, limits: [{}] }), JSON.stringify({ at: 1, limits: [[]] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 'high', resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'monthly', percent: 1, resetsAt: 2 }] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
+  for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: 1, limits: [{}] }), JSON.stringify({ at: 1, limits: [[]] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 'high', resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'monthly', percent: 1, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 101, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: -1, resetsAt: 2 }] }), JSON.stringify({ at: 1, limits: [{ kind: 'seven_day', percent: 10, resetsAt: 1 + 9 * 86400000 }] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
     await writeFile(path, record);
     const answer = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
     assert.equal(answer.status, 'unreadable', record);
@@ -265,7 +265,10 @@ test('a window that has reset is not shown, whichever reading is shown', async (
   const live = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
   assert.deepEqual(live.windows, [{ kind: 'five_hour', percent: 70 }]);
 
-  await writeFile(path, JSON.stringify({ ...held, limits: [{ ...held.limits[0], resetsAt: Date.now() - 1000 }] }));
+  // Taken an hour ago with a window that stood then and has reset since: what a reading looks like after a five-hour
+  // window runs out, as against one whose window reset before it was even taken, which no publisher could write.
+  const taken = Date.now() - 3600000;
+  await writeFile(path, JSON.stringify({ at: taken, limits: [{ ...held.limits[0], resetsAt: taken + 60000 }] }));
   const expired = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
   assert.equal(expired.status, 'none', 'a reading whose every window has reset is no reading');
   assert.deepEqual(expired.windows, []);

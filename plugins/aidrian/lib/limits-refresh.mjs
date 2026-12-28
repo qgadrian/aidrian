@@ -27,12 +27,11 @@ const DEFAULT_MODEL = 'haiku';
 const PROMPT = 'Reply with: ok';
 const TIMEOUT_MS = 120000;
 const UNITS = { '': 1000, s: 1000, m: 60000, h: 3600000, d: 86400000 };
-const WINDOW_KINDS = new Set(['five_hour', 'seven_day']);
-
-// A window of the exchange's own shape, which is a separate question from whether it has reset: a record holding
-// something else is a record this cannot read, where one whose windows have all reset is simply no reading any more.
-const isWindow = (item) => item !== null && typeof item === 'object' && !Array.isArray(item)
-  && WINDOW_KINDS.has(item.kind) && Number.isFinite(item.percent) && Number.isSafeInteger(item.resetsAt);
+// A window the exchange would have kept when the reading was taken: its own validation, asked at the measurement time,
+// which is the instant the publisher judged it against. So a record holding something it would have refused then cannot
+// be read, while one whose windows have reset since is simply no reading any more, and neither question drifts from the
+// exchange's own rules.
+const isWindow = (item, at) => item !== null && typeof item === 'object' && !Array.isArray(item) && windows([item], at).length === 1;
 
 export function parseAge(text, flag = '--max-age') {
   const match = /^(\d+)([smhd]?)$/u.exec(String(text).trim());
@@ -152,7 +151,7 @@ async function readingOf(home = homedir()) {
   if (record === null || typeof record !== 'object' || !Number.isSafeInteger(record.at) || !Array.isArray(record.limits)) {
     return { reading: null, readable: false, reason: 'the reading cannot be read: not a reading', now };
   }
-  if (!record.limits.every(isWindow)) return { reading: null, readable: false, reason: 'the reading cannot be read: not a window', now };
+  if (!record.limits.every((item) => isWindow(item, record.at))) return { reading: null, readable: false, reason: 'the reading cannot be read: not a window', now };
   if (record.at > now) return { reading: null, readable: false, reason: 'the reading cannot be read: taken in the future', now };
   const live = windows(record.limits, now);
   return { reading: live.length ? { at: record.at, windows: live } : null, readable: true, now };

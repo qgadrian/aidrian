@@ -1470,6 +1470,15 @@ The age follows the same five-second clock as the
 rest of the sidebar, so it moves in steps of about that, and a shell-waiting row counts from its ask too,
 which includes the wait.
 
+**Agent spending** adds what each row has spent, beside its context gauge, as `$0.0123`. It is off unless
+asked for, by `agentSpend: true` in the plugin's options or by the toggle, and it answers for an account
+billed per request: the host reports zero both for a model it has no price for and for a run that cost
+nothing, so a zero is left out rather than shown as `$0.0000`, exactly as the provider rows leave it out,
+and an amount too small to write at that precision reads `<$0.0001`. The figure is the host's own
+accounting for that session, its descendants included, so an agent that dispatched its own agents carries
+their spending too. It is gone when the agent is: this is what a row has spent while it is there to show,
+not a record kept afterwards.
+
 OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
 exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
 inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.

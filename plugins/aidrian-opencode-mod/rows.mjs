@@ -108,6 +108,15 @@ export function runStart(messages, queued = new Set()) {
   return asked.length ? asked.at(-1).time.created : null;
 }
 
+// What an agent has spent, as money, or nothing to show. The host reports zero both for a model it has no price for and
+// for a run that cost nothing, so a zero buys no comparison and is left out rather than shown as `$0.0000` (the cockpit's
+// provider rows leave it out for the same reason). A figure too small to write at this precision says so rather than
+// rounding to nothing.
+export function spendLabel(cost) {
+  if (!Number.isFinite(cost) || cost <= 0) return null;
+  return cost < 0.00005 ? '<$0.0001' : `$${cost.toFixed(4)}`;
+}
+
 // How long that work has been going, in the units a reader of a sidebar needs: seconds under a minute, minutes and
 // seconds under an hour, hours and minutes above it. A start in the future, which a clock change can leave behind, and
 // a start that is not there, have no duration.

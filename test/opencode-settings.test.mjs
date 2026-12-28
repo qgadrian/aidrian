@@ -130,6 +130,11 @@ test('cockpit persists only saved changes and reset restores CLI options', async
     options, saved, draft => { saved = draft; });
   assert.equal(preferences(options).seconds, 60);
   assert.equal(preferences(options).maximum, 3);
+  // Off unless the configuration asks for it, and a saved choice still decides either way.
+  assert.equal(preferences(options).agentSpend, false);
+  assert.equal(preferences({ ...options, agentSpend: true }).agentSpend, true);
+  assert.equal(preferences({ ...options, agentSpend: true }, { agentSpend: false }).agentSpend, false);
+  assert.equal(preferences(options, { agentSpend: true }).agentSpend, true);
   await run('prs', 'seconds', '20', 'save');
   await run('prs', 'cancel');
   assert.deepEqual(saved, { prs: false, seconds: 20 });

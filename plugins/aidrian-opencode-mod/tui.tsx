@@ -5,7 +5,7 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentEntries, elapsedLabel, profileLabel, runStart, snapshotLines } from "./rows.mjs"
+import { agentEntries, elapsedLabel, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -254,6 +254,9 @@ export default Plugin.define({
         }
       }
       const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages(), queued()), now()))
+      // What this agent has spent, its own descendants included, as the host accounts for it. Off unless asked for, and
+      // absent rather than zero when the host prices nothing it ran.
+      const spend = createMemo(() => prefs().agentSpend ? spendLabel(sessions.cost(props.id)) : null)
       return <box flexDirection="column">
         <box flexDirection="row" flexWrap="wrap">
           <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
@@ -267,6 +270,7 @@ export default Plugin.define({
             <Gauge percent={percent()!} />
           </Show>
           <CacheClock id={props.id} prefix=" · " />
+          <Show when={spend()}>{label => <text fg={context.theme.text.muted}>{` · ${label()}`}</text>}</Show>
         </box>
       </box>
     }

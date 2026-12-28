@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -652,6 +652,21 @@ test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it ca
   assert.equal(elapsedLabel(null, 1000), null);
   assert.equal(elapsedLabel(1000, null), null);
   assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
+});
+
+// The host reports zero both for a model it has no price for and for a run that cost nothing, so a zero says nothing a
+// reader can act on and is left out, as the cockpit's provider rows leave it out. A figure too small to write says so
+// rather than rounding to nothing, since `$0.0000` would read as free.
+test('spendLabel shows money, says when it is too small to write, and shows nothing for a zero', () => {
+  assert.equal(spendLabel(0.1234), '$0.1234');
+  assert.equal(spendLabel(12), '$12.0000');
+  assert.equal(spendLabel(0.00005), '$0.0001');
+  assert.equal(spendLabel(0.00004), '<$0.0001');
+  assert.equal(spendLabel(0), null, 'a reported zero is a price the host does not have, not a free run');
+  assert.equal(spendLabel(-1), null);
+  assert.equal(spendLabel(null), null);
+  assert.equal(spendLabel(undefined), null);
+  assert.equal(spendLabel(Number.NaN), null);
 });
 
 // The cache a row reads is whatever the host has: history, a page of it, or live events alone, and nothing in it says

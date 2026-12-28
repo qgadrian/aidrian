@@ -108,6 +108,61 @@ export function runStart(messages, queued = new Set()) {
   return asked.length ? asked.at(-1).time.created : null;
 }
 
+// What every session of a family has spent with everything below it, in one walk: a view showing many rows pays for the
+// family once rather than once a row, and nothing rebuilds the same index for each sibling. The host sums a family's
+// cost for a root session alone, and every row here is a descendant, so a row asking the host would get its own cost and
+// nothing of the agents it dispatched — an agent that spent a little and delegated a lot would read as the little.
+//
+// `entries` are the family's sessions as `{ id, parentID, cost }`, each cost the session's own. A session the host
+// prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads back into the family
+// is followed once rather than for ever.
+export function familySpends(entries) {
+  const list = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry?.id === 'string');
+  const below = new Map();
+  for (const entry of list) {
+    const siblings = below.get(entry.parentID);
+    if (siblings === undefined) below.set(entry.parentID, [entry]);
+    else siblings.push(entry);
+  }
+  const totals = new Map();
+  const walk = (entry, path) => {
+    const done = totals.get(entry.id);
+    if (done !== undefined) return done;
+    if (path.has(entry.id)) return 0;
+    path.add(entry.id);
+    let total = Number.isFinite(entry.cost) ? entry.cost : 0;
+    for (const child of below.get(entry.id) ?? []) total += walk(child, path);
+    path.delete(entry.id);
+    totals.set(entry.id, total);
+    return total;
+  };
+  for (const entry of list) walk(entry, new Set());
+  return totals;
+}
+
+// One session's share of that, for a caller holding a single row.
+export function familySpend(entries, id) {
+  const total = familySpends(entries).get(id);
+  return total === undefined ? null : total;
+}
+
+// The family's sessions as `familySpend` reads them, each carrying its own cost, from the host's session data.
+export function familyEntries(sessions, root) {
+  const ids = new Set([root, ...sessions.family(root)]);
+  return [...ids].map(id => ({ id, parentID: sessions.get(id)?.parentID, cost: sessions.get(id)?.cost }));
+}
+
+// What an agent has spent, as money, or nothing to show. The host reports zero both for a model it has no price for and
+// for a run that cost nothing, so a zero buys no comparison and is left out rather than shown as `$0.0000` (the cockpit's
+// provider rows leave it out for the same reason). A figure too small to write at this precision says so rather than
+// rounding to nothing.
+export function spendLabel(cost) {
+  if (!Number.isFinite(cost) || cost <= 0) return null;
+  // At least this much. The sum covers the sessions the host has loaded, and a family it holds only part of grows as the
+  // rest arrives, so the figure can rise and never fall; an amount too small to write already reads as a bound.
+  return cost < 0.00005 ? '<$0.0001' : `$${cost.toFixed(4)}+`;
+}
+
 // How long that work has been going, in the units a reader of a sidebar needs: seconds under a minute, minutes and
 // seconds under an hour, hours and minutes above it. A start in the future, which a clock change can leave behind, and
 // a start that is not there, have no duration.

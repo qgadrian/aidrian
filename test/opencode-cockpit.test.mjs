@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -654,6 +654,65 @@ test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it ca
   assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
 });
 
+// The host sums a family's cost for a root session alone, and every agent row is a descendant, so asking it for a row's
+// cost gives that row's own and nothing of the agents it dispatched: an agent that spent a little and delegated a lot
+// would read as the little.
+test('familySpend adds what an agent dispatched to what it spent itself', () => {
+  const entries = [
+    { id: 'root', parentID: undefined, cost: 1 },
+    { id: 'a', parentID: 'root', cost: 2 },
+    { id: 'a1', parentID: 'a', cost: 3 },
+    { id: 'a1x', parentID: 'a1', cost: 4 },
+    { id: 'b', parentID: 'root', cost: 10 },
+  ];
+  assert.equal(familySpend(entries, 'a'), 9, 'its own, its child`s and its grandchild`s');
+  assert.equal(familySpend(entries, 'a1'), 7);
+  assert.equal(familySpend(entries, 'a1x'), 4, 'a leaf is its own cost');
+  assert.equal(familySpend(entries, 'b'), 10);
+  assert.equal(familySpend(entries, 'root'), 20, 'the whole family, when the root is asked for');
+  assert.equal(familySpend(entries, 'gone'), null, 'a session the family does not hold is no sum');
+  assert.equal(familySpend([], 'a'), null);
+  assert.equal(familySpend(undefined, 'a'), null);
+});
+
+// Every row of a view reads its total out of one walk: a family of a hundred children is walked once a render, not once
+// a row, and no sibling's cost rebuilds the index for the rest.
+test('familySpends answers for the whole family in one walk', () => {
+  const entries = [{ id: 'root', cost: 1 }, { id: 'a', parentID: 'root', cost: 2 }, { id: 'a1', parentID: 'a', cost: 3 }];
+  assert.deepEqual([...familySpends(entries).entries()].sort(), [['a', 5], ['a1', 3], ['root', 6]]);
+  assert.deepEqual([...familySpends([]).entries()], []);
+  assert.deepEqual([...familySpends(undefined).entries()], []);
+  const wide = [{ id: 'root', cost: 0 }, ...Array.from({ length: 500 }, (_, index) => ({ id: `c${index}`, parentID: 'root', cost: 1 }))];
+  assert.equal(familySpends(wide).get('root'), 500, 'a wide family is one walk, not one a row');
+});
+
+// A session the host prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads
+// back into the family is followed once rather than for ever.
+test('familySpend counts an unpriced session as nothing and survives a cycle', () => {
+  assert.equal(familySpend([{ id: 'a', parentID: 'root' }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: Number.NaN }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  // A parent link that leads back into the family is followed once. Which total a cycle leaves depends on where the walk
+  // began, which a session family cannot produce: the host gives a session one parent when it makes it.
+  assert.equal(familySpend([{ id: 'a', parentID: 'a1', cost: 1 }, { id: 'a1', parentID: 'a', cost: 2 }], 'a'), 3);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: 1 }, null, 'text', { parentID: 'a', cost: 9 }], 'a'), 1);
+});
+
+// The host reports zero both for a model it has no price for and for a run that cost nothing, so a zero says nothing a
+// reader can act on and is left out, as the cockpit's provider rows leave it out. A figure too small to write says so
+// rather than rounding to nothing, since `$0.0000` would read as free.
+test('spendLabel shows money, says when it is too small to write, and shows nothing for a zero', () => {
+  // At least this much: the sum covers the sessions the host has loaded, so it can rise and never fall.
+  assert.equal(spendLabel(0.1234), '$0.1234+');
+  assert.equal(spendLabel(12), '$12.0000+');
+  assert.equal(spendLabel(0.00005), '$0.0001+');
+  assert.equal(spendLabel(0.00004), '<$0.0001', 'already a bound, so it takes no second mark');
+  assert.equal(spendLabel(0), null, 'a reported zero is a price the host does not have, not a free run');
+  assert.equal(spendLabel(-1), null);
+  assert.equal(spendLabel(null), null);
+  assert.equal(spendLabel(undefined), null);
+  assert.equal(spendLabel(Number.NaN), null);
+});
+
 // The cache a row reads is whatever the host has: history, a page of it, or live events alone, and nothing in it says
 // which. Dating from the oldest reply it happens to hold would read as the age of the work without being it, whether
 // that cache was paged in during a long run or built from one live step.
@@ -772,7 +831,9 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   assert.match(list, /const animation = agentAnimation\(setFrame\)/u);
   assert.match(list, /createEffect\(\(\) => animation\.update\(shown\(\)\.some\(row => row\.state === "running"\)\)\)/u);
   assert.match(list, /onCleanup\(animation\.dispose\)/u);
-  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} \/>/u);
+  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} spend=\{spends\(\)\?\.get\(id\)\} \/>/u);
+  // One walk of the family for the list, and none at all while the setting is off or nothing is on screen.
+  assert.match(list, /const spends = createMemo\(\(\) => prefs\(\)\.agentSpend && shown\(\)\.length/u);
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);

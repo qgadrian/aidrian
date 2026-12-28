@@ -2413,6 +2413,12 @@ test('the line draws the measure the phase calls for, and none of them without t
     'forced to 0/N, so the number left to report is the task`s size');
   assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 4 }) }), '📋 done · 4 slices', 'forced to N/N');
   assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 1, complete: 1 }) }), '📋 done · 1 slice', 'and the noun agrees');
+  // `done` forces N/N only while the plan`s own status agrees with its slices. The frontmatter can stay `complete`
+  // after `aidrian plan set` reopens a slice — phaseOf still gives `done` — and there the fraction is the one place the
+  // discrepancy shows, so the row keeps it rather than reporting the task`s size.
+  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 2, complete: 1, pending: 1 }) }), '📋 done · 1/2 complete',
+    'a reopened slice under a plan marked complete still shows');
+  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 3, inProgress: 1 }) }), '📋 done · 3/4 complete');
   assert.equal(line({ plan: 'p.md', phase: 'planning', slices: counts({}) }), '📋 planning', 'with no slice the phase word stands alone');
   assert.equal(line({ plan: 'p.md', phase: null, slices: counts({ total: 2, other: 2 }) }), '', 'no phase word, so no measure either');
   assert.equal(line({ plan: 'p.md', phase: null, slices: null }), '');

@@ -2010,7 +2010,9 @@ then the measure that phase calls for, as `📋 Plan: implementing · 2/4 comple
 ([What the row shows behind the phase word](../handoff.md#the-plan-row)). It counts the slices
 **marked** complete, never work left or an estimate of it, since what a slice holds is what the session that marked it
 declared. Where the phase forces the fraction the measure is something else: `📋 Plan: not started · 4 slices` and
-`📋 Plan: done · 4 slices` show the task's size, and `📋 Plan: in review · round 2 · 3 open` shows this machine's
+`📋 Plan: done · 4 slices` show the task's size — though a `done` plan whose completed count is below its total keeps
+`📋 Plan: done · 1/2 complete`, since there the phase forces nothing and the fraction is the one place the discrepancy
+shows — and `📋 Plan: in review · round 2 · 3 open` shows this machine's
 [review record](../review.md) for the newest pull request the session's ledger names, its round and the one fact of its
 stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. Where no round was read the row falls back to
 `📋 Plan: in review · 4/4 complete` and shows no round and no finding count.

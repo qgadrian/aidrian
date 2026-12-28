@@ -97,6 +97,11 @@ test('the plan row pairs its phase word with the measure that phase calls for, a
   assert.equal(row('not started', counted(2, 0)), '📋 Plan: not started · 2 slices');
   assert.equal(row('done', counted(4, 4)), '📋 Plan: done · 4 slices');
   assert.equal(row('done', counted(1, 1)), '📋 Plan: done · 1 slice', 'and the noun agrees');
+  // `done` forces N/N only while the plan's own status agrees with its slices. A frontmatter that stayed `complete`
+  // after `aidrian plan set` reopened a slice still gives `done`, and there the fraction is the one place the
+  // discrepancy shows, so the row keeps it rather than reporting the task's size.
+  assert.equal(row('done', counted(2, 1, { pending: 1 })), '📋 Plan: done · 1/2 complete', 'a reopened slice under a complete plan still shows');
+  assert.equal(row('done', counted(4, 3, { inProgress: 1 })), '📋 Plan: done · 3/4 complete');
   // `in review` is forced to N/N too, and with no record read the row falls back to that fraction.
   assert.equal(row('in review', counted(3, 3)), '📋 Plan: in review · 3/3 complete');
   for (const phase of ['not started', 'implementing', 'blocked', 'planning', 'in review', 'done']) {

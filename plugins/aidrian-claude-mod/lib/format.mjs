@@ -232,8 +232,14 @@ function reviewMeasure(review) {
   return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
 }
 
+// Whether the phase word itself fixes the fraction, as the snapshot's line reads it (its lib/session-snapshot.mjs
+// forcesFraction): `not started` is always 0/N, and `done` is N/N only where the plan's own `complete` agrees with its
+// slices. A `done` plan whose completed count differs from its total keeps the fraction: the frontmatter can stay
+// `complete` after a slice is reopened, and the fraction is then the one place that shows.
+const forcesFraction = (phase, total, complete) => phase === 'not started' || (phase === 'done' && complete === total);
+
 // The measure behind the phase word, as the snapshot's line draws it: where the phase forces the fraction the row
-// shows something else — `not started` is always 0/N and `done` always N/N, so both show the task's size, and
+// shows something else — `not started` is always 0/N and `done` N/N, so both show the task's size, and
 // `in review` is always N/N, so it shows the review loop's own numbers — and where it is free, at `implementing`,
 // `blocked`, and `planning`, the fraction is the measure. The band draws no percentage: it encodes the fraction's own
 // number a second time, and at the slice counts a real plan holds it moves in 25% jumps while reading as continuous.
@@ -241,7 +247,7 @@ function reviewMeasure(review) {
 function planMeasure(phase, slices, review) {
   const { total, complete } = isObject(slices) ? slices : {};
   if (!isCount(total) || !isCount(complete) || total === 0) return [];
-  if (phase === 'not started' || phase === 'done') return [plural(total, 'slice')];
+  if (forcesFraction(phase, total, complete)) return [plural(total, 'slice')];
   if (phase === 'in review') {
     const measure = reviewMeasure(review);
     if (measure.length > 0) return measure;

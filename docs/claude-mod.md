@@ -31,7 +31,9 @@ gives the snapshot's line without it.
   `📋 implementing · 2/4 complete`: its phase word, then the measure that phase calls for
   ([What the row shows behind the phase word](handoff.md#the-plan-row)). It draws after the signals, so the
   ordering above it is untouched. Where the phase forces the fraction the measure is something else:
-  `📋 not started · 4 slices` and `📋 done · 4 slices` draw the task's size, and `📋 in review · round 2 · 3 open` draws
+  `📋 not started · 4 slices` and `📋 done · 4 slices` draw the task's size — though a `done` plan whose completed count
+  is below its total keeps `📋 done · 1/2 complete`, since there the phase forces nothing and the fraction is the one
+  place the discrepancy shows — and `📋 in review · round 2 · 3 open` draws
   this machine's review record for the newest pull request the session's ledger names, its round and the one fact of
   its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. Where no round was read the row falls back to
   `📋 in review · 4/4 complete` and draws no round and no finding count. The band draws no percentage at all, since it

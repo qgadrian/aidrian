@@ -1730,7 +1730,14 @@ denominator, so there is no single number for how much of a task is left.
 | `planning` | `0/4 complete` | Free: `open-questions` fixes no slice's status, so a planning plan may hold complete slices. |
 | `in review` | `round 2 · 3 open` | Forced to N/N; the review loop's own numbers are what is left ([Review stage](#review-stage)). |
 | `done` | `4 slices` | Forced to N/N, so the task's size again. |
+| `done`, with `complete` below `total` | `1/2 complete` | **Not** forced: the fraction is the one place the discrepancy shows. |
 | any, with no slice | nothing | The phase word stands alone. |
+
+A `done` plan whose completed count differs from its total is the one case where that phase word does not force the
+fraction: the frontmatter `status:` can stay `complete` after `aidrian plan set` reopens a slice
+([Marking a plan](project-folder.md#marking-a-plan)), `phase` is still `done`, and the row keeps `1/2 complete` on
+every surface, since `done · 2 slices` would hide the slice that is not complete. The ruling that dropped the count
+where the phase forces it reaches no count the phase does not force.
 
 At `in review` the review measure draws only when `review.round` is above 0. Where `review` is null, its read failed,
 or the record holds no round yet, the row falls back to `4/4 complete`, which is true though uninformative, and the

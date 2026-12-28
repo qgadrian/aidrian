@@ -387,9 +387,17 @@ function reviewMeasure(review) {
   return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
 }
 
+// Whether the phase word itself fixes the fraction, so showing it would restate the word and carry nothing: `not
+// started` holds only while every slice is `pending`, so it is always 0/N, and `done` is N/N wherever the plan's own
+// `complete` agrees with its slices. Where a `done` plan's completed count differs from its total it does **not**: the
+// frontmatter can stay `complete` after `aidrian plan set` reopens a slice, phaseOf still gives `done`, and the
+// fraction is then the one place that discrepancy shows. The wording ruling that dropped the count where the phase
+// forces it does not reach a count the phase does not force.
+const forcesFraction = (phase, total, complete) => phase === 'not started' || (phase === 'done' && complete === total);
+
 // The measure behind the phase word: the most informative measured fact for the stage the session is in
 // (docs/handoff.md#plan-progress). Where the phase forces the fraction the row shows something else — `not started` is
-// always 0/N and `done` always N/N, so both show the task's size, and `in review` is always N/N, so it shows the review
+// always 0/N and `done` N/N, so both show the task's size, and `in review` is always N/N, so it shows the review
 // loop's own numbers, the thing actually left. Where the fraction is free, at `implementing`, `blocked`, and
 // `planning`, it is the measure. No compact surface draws a percentage: it encodes the fraction's own number a second
 // time, and at the three to six slices a real plan holds it moves in 25% jumps while reading as continuous; the
@@ -398,7 +406,7 @@ function reviewMeasure(review) {
 function planMeasure(phase, slices, review) {
   const { total, complete } = slices ?? {};
   if (!isCount(total) || !isCount(complete) || total === 0) return [];
-  if (phase === 'not started' || phase === 'done') return [plural(total, 'slice')];
+  if (forcesFraction(phase, total, complete)) return [plural(total, 'slice')];
   if (phase === 'in review') {
     const measure = reviewMeasure(review);
     if (measure.length > 0) return measure;

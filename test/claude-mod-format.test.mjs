@@ -347,6 +347,11 @@ test('the plan`s progress draws last, draws the measure its phase calls for, and
     [progress('not started', { total: 2, pending: 2 }), '📋 not started · 2 slices'],
     [progress('done', { total: 4, complete: 4 }), '📋 done · 4 slices'],
     [progress('done', { total: 1, complete: 1 }), '📋 done · 1 slice'],
+    // `done` forces N/N only while the plan`s own status agrees with its slices. A frontmatter that stayed `complete`
+    // after `aidrian plan set` reopened a slice still gives `done`, and the fraction is the one place that shows, so
+    // the row keeps it: `done · 2 slices` would hide the slice that is not complete.
+    [progress('done', { total: 2, complete: 1, pending: 1 }), '📋 done · 1/2 complete'],
+    [progress('done', { total: 4, complete: 3, inProgress: 1 }), '📋 done · 3/4 complete'],
     // `in review` is forced to N/N too, and with no record read the row falls back to that fraction.
     [progress('in review', { total: 3, complete: 3 }), '📋 in review · 3/3 complete'],
     [progress('planning'), '📋 planning'],

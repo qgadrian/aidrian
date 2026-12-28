@@ -142,9 +142,16 @@ const countedTest = (file) => JEST_NAMED_TEST.test(file) || NODE_NAMED_TEST.test
 
 // The words a test names a changed file by, each written as patternsOf reads it: a code file by its name, and by its name with no extension, as an import often
 // writes it (`./check-runs`); `index.*` by its folder and name; a fixture in a test folder by its path and its name, as a
-// test joins it to its folder; any other file by its path. touchedTests searches none for a file the runner runs itself.
+// test joins it to its folder; any other file by its path, including the package-relative spelling under plugins/<package>/.
+// touchedTests searches none for a file the runner runs itself.
 export function needlesOf(file) {
-  if (!CODE_FILE.test(file)) return TEST_FILE.test(file) ? [...new Set([file, path.posix.basename(file)])] : [file];
+  if (!CODE_FILE.test(file)) {
+    const needles = [file];
+    const relative = /^plugins\/[^/]+\/(.+)$/u.exec(file)?.[1];
+    if (relative) needles.push(relative);
+    if (TEST_FILE.test(file)) needles.push(path.posix.basename(file));
+    return [...new Set(needles)];
+  }
   const name = path.posix.basename(file);
   const stem = name.replace(/\.[^.]+$/u, '');
   const named = name.startsWith('index.') ? path.posix.join(path.posix.basename(path.posix.dirname(file)), name) : name;
@@ -158,7 +165,8 @@ const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
 // The regular expressions a test names a changed file by, one a needle, so a short name such as `call` never matches inside
 // another word, such as `hookCall` or `hook-call.mjs`:
-// - A path is itself, wherever it stands. A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
+// - A non-code plugin path cannot be the start of a longer filename; other full paths stand anywhere.
+//   A name with its extension stands apart from the letters, digits, `_`, `-`, and `.` of a longer one.
 // - A name with no extension stands as an import or a path writes it: after a quote, a quote and an alias sign such as
 //   `#` or `@`, a `/`, or a template's `}`, and before a quote, a `.`, a `/`, a query's `?`, or a template's `$`; or after
 //   a folder and before anything that ends a word, such as `node bin/server --port 0`. Where imports are words, or the name is distinct on its own by a
@@ -167,6 +175,10 @@ export function patternsOf(file) {
   const extension = path.posix.extname(file);
   return needlesOf(file).map((needle) => {
     const text = literal(needle);
+    if (!CODE_FILE.test(file) && /^plugins\/[^/]+\//u.test(file)) {
+      const prefix = needle.includes('/') ? '' : '(?<![\\w.-])';
+      return `${prefix}${text}(?![\\w.-])`;
+    }
     if (needle === file && file.includes('/')) return text;
     if (extension && needle.endsWith(extension)) return `(?<![\\w.-])${text}(?![\\w-])`;
     if (!PATH_IMPORTS.test(file) || /[A-Z]/u.test(needle)) return `(?<!\\w)${text}(?!\\w)`;

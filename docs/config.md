@@ -3874,7 +3874,10 @@ An older plugin rejects the `testing` keys as unknown, so set [`requires.aidrian
 { "testing": { "fullSuite": ["npm run check"], "changedCommand": "node --test --import ./scripts/test-state.mjs", "pushFirstMinutes": 5 } }
 ```
 
-`aidrian test changed` finds a test by the changed file's name in it, so it misses a test that names no file it reads,
+`aidrian test changed` finds a test by the changed file's name in it. For non-code files under `plugins/<package>/`,
+it recognizes both the full repository path and the package-relative path, not just the basename, and neither
+matches a longer filename. It matches literal text, without evaluating JavaScript path construction,
+so it misses a test that names no file it reads,
 such as one that walks a whole folder or an import graph. `testing.changedAlso` names those tests by path:
 
 ```json

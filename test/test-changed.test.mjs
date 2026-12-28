@@ -581,6 +581,36 @@ test('a changed file with a short common name selects the tests that name it as 
   assert.deepEqual(python.touched(['app/models.py']), ['tests/factories.py', 'tests/test_order.py'], 'a helper in any language');
 });
 
+test('non-code plugin paths select full and package-relative consumers, not longer or unrelated names', (t) => {
+  const paths = [
+    'agents-src/coordination/orchestrator.md',
+    'agents/orchestrator.md',
+    'codex/agents/aidrian-orchestrator.toml',
+    'guides/deep/usage.txt',
+  ];
+  const files = { 'plugins/sample/package.json': '{}' };
+  for (const [i, relative] of paths.entries()) {
+    const full = `plugins/sample/${relative}`;
+    files[full] = '';
+    files[`test/full-${i}.test.mjs`] = `read('../${full}');`;
+    files[`test/relative-${i}.test.mjs`] = `read('${relative}');`;
+    files[`test/long-${i}.test.mjs`] = `read('${relative}.bak'); read('${full}-old'); read('${relative}_copy'); read('${full}2');`;
+    files[`test/other-${i}.test.mjs`] = `read('elsewhere/${path.posix.basename(relative)}');`;
+    files[`plugins/sample/test/nested-${i}.test.mjs`] = `read('${relative}');`;
+  }
+  const { touched } = checkout(t, files);
+  for (const [i, relative] of paths.entries()) {
+    assert.deepEqual(touched([`plugins/sample/${relative}`], { nodeOnly: true }),
+      [`test/full-${i}.test.mjs`, `test/relative-${i}.test.mjs`], relative);
+  }
+});
+
+test('the actual orchestrator source selects the plan command consumer', () => {
+  // process-proof: the real checkout and git prefilter must find the existing plan consumer without changing an agent.
+  const selected = touchedTests(path.resolve(import.meta.dirname, '..'), ['plugins/aidrian/agents-src/coordination/orchestrator.md'], undefined, { nodeOnly: true });
+  assert.ok(selected.includes('test/plan-cli.test.mjs'), 'the plan command test reads the package-relative source path');
+});
+
 test('a limit keeps the tests closest to the change, and always the ones it edits or a rule adds', (t) => {
   const { ranked } = checkout(t, {
     'lib/call.mjs': '',

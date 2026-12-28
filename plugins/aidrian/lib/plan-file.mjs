@@ -7,10 +7,10 @@
 //   ownBlock(plan, slice)      the fenced block that is a slice's own
 //   fieldAt(plan, block, key)  a block's top-level field line, and statusOf(...) its status line
 //   apply(plan, edits)         a plan's text with those lines replaced and every other byte as it was
-//   workspacePath(text)        the frontmatter's `workspace_decision.worktree_path`
+//   workspaceDecision(text)    the frontmatter's `workspace_decision`: its `worktree_path` and its `branch_name`
 //   planStatus(text)           the frontmatter's own `status:` value
 //   sliceCounts(text)          how a plan's slices are marked
-//   planFacts(text)            all three of one text, from one parse
+//   planFacts(text)            all of one text's readings, from one parse
 //
 // The parser is tolerant of the shapes real plans hold — a title after a slice's id, quoted and unquoted values, a
 // comment after a value, a fenced example that holds a slice heading — and refuses rather than guesses wherever a plan
@@ -130,18 +130,20 @@ export function oneLineValue(value) {
   return /^[\p{L}\p{N}]/u.test(value) && !/:(?:\s|$)|\s#/u.test(value) ? value : null;
 }
 
-// The `worktree_path` a plan's frontmatter names its checkout with, under `workspace_decision`, or null: null when the
-// block or the key is absent, when its value is empty, and when decodeScalar refuses the value, so no caller receives a
-// guess; a value that holds is read as it stands, a path never checked against the disk and prose where a plan holds
-// prose. The `current_branch` and `new_branch` modes carry no such key, and no reader takes `branch_name` for a
-// checkout: a branch never says which checkout of it a session is in. The existing frontmatter readers cannot answer
+// The keys a plan's frontmatter names its workspace with, under `workspace_decision`, as { worktreePath, branchName }:
+// each null when the block or the key is absent, when its value is empty, and when decodeScalar refuses the value, so
+// no caller receives a guess; a value that holds is read as it stands, a path never checked against the disk and prose
+// where a plan holds prose. The `current_branch` and `new_branch` modes carry no `worktree_path`. No reader takes
+// `branch_name` for a checkout — a branch never says which checkout of it a session is in — and the one reader of it,
+// the snapshot's progress section, only ever takes a match away with it. The existing frontmatter readers cannot answer
 // this: frontmatter() matches column-0 lines only, and definitionFields() refuses a needed key carrying a nested map
 // (frontmatter.mjs:184), which is exactly this block's shape.
-export const workspacePath = (text) => pathIn(outline(text));
+export const workspaceDecision = (text) => decisionIn(outline(text));
 
-function pathIn(plan) {
+function decisionIn(plan) {
   const block = decisionBlock(plan);
-  return block ? leaf(plan, block, 'worktree_path') : null;
+  if (!block) return { worktreePath: null, branchName: null };
+  return { worktreePath: leaf(plan, block, 'worktree_path'), branchName: leaf(plan, block, 'branch_name') };
 }
 
 // The lines below the frontmatter's own `workspace_decision:` line that YAML folds into it, as { from, to }, or null
@@ -215,11 +217,11 @@ function countsIn(plan) {
   return counts;
 }
 
-// All three readings of one text, from one parse: { worktreePath, status, counts }, each as the reader of its own name
-// above gives it, and each refusing what that reader refuses. A caller that needs more than one of them asks here, so
-// what it reports can never mix two revisions of a file that was replaced between two reads, as the snapshot's progress
-// section would otherwise do with a phase from the head read and counts from the whole one.
+// All of one text's readings, from one parse: { worktreePath, branchName, status, counts }, each as the reader of its
+// own name above gives it, and each refusing what that reader refuses. A caller that needs more than one of them asks
+// here, so what it reports can never mix two revisions of a file that was replaced between two reads, as the snapshot's
+// progress section would otherwise do with a phase from the head read and counts from the whole one.
 export function planFacts(text) {
   const plan = outline(text);
-  return { worktreePath: pathIn(plan), status: statusIn(plan), counts: countsIn(plan) };
+  return { ...decisionIn(plan), status: statusIn(plan), counts: countsIn(plan) };
 }

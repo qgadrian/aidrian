@@ -15,7 +15,7 @@ import { parse } from 'yaml';
 
 import { decodeScalar } from '../plugins/aidrian/lib/frontmatter.mjs';
 import { headText } from '../plugins/aidrian/lib/fs.mjs';
-import { planStatus, REFUSED, sliceCounts, SLICE_STATUSES, workspacePath } from '../plugins/aidrian/lib/plan-file.mjs';
+import { planStatus, REFUSED, sliceCounts, SLICE_STATUSES, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 const FENCE = '```';
@@ -36,7 +36,7 @@ const scratch = (t) => {
   return dir;
 };
 
-test('workspacePath reads worktree_path in the quoted and the unquoted forms real plans hold', () => {
+test('workspaceDecision reads worktree_path and branch_name in the quoted and the unquoted forms real plans hold', () => {
   const quoted = planText([
     'status: "ready"',
     'workspace_decision:',
@@ -45,32 +45,33 @@ test('workspacePath reads worktree_path in the quoted and the unquoted forms rea
     '  worktree_path: "/w/aidrian-harness/.worktrees/snapshot-plan-progress"',
     '  rationale: "the working agreement forbids task work in the main checkout"',
   ].join('\n'));
-  assert.equal(workspacePath(quoted), '/w/aidrian-harness/.worktrees/snapshot-plan-progress');
+  assert.deepEqual(workspaceDecision(quoted), { worktreePath: '/w/aidrian-harness/.worktrees/snapshot-plan-progress', branchName: 'feat/snapshot-plan-progress' });
   const bare = planText('workspace_decision:\n  branch_name: feat/snapshot-plan-progress\n  worktree_path: /w/aidrian-harness/.worktrees/snap');
-  assert.equal(workspacePath(bare), '/w/aidrian-harness/.worktrees/snap');
+  assert.deepEqual(workspaceDecision(bare), { worktreePath: '/w/aidrian-harness/.worktrees/snap', branchName: 'feat/snapshot-plan-progress' },
+    'one reader of the block gives both keys, so what a caller compares can never come from two parses');
 });
 
 test('a trailing # comment comes off a value before it is decoded, which is what decodeScalar alone refuses', () => {
   const commented = '/w/snap   # made by aidrian worktree new';
   assert.equal(decodeScalar(commented).value, undefined, 'decodeScalar alone refuses a plain value holding " #"');
   assert.match(decodeScalar(commented).problem, /comment/u);
-  assert.equal(workspacePath(planText(`workspace_decision:\n  worktree_path: ${commented}`)), '/w/snap');
-  assert.equal(workspacePath(planText('workspace_decision:\n  worktree_path: "/w/snap" # made by aidrian worktree new')), '/w/snap');
+  assert.equal(workspaceDecision(planText(`workspace_decision:\n  worktree_path: ${commented}`)).worktreePath, '/w/snap');
+  assert.equal(workspaceDecision(planText('workspace_decision:\n  worktree_path: "/w/snap" # made by aidrian worktree new')).worktreePath, '/w/snap');
 });
 
 test('a worktree_path holding prose is read as the prose it is, which no worktree path equals', () => {
   const prose = 'one per slice, from `aidrian worktree new <branch> --base origin/main` when the slice starts';
   const text = planText(`workspace_decision:\n  branch_name: "feat/a"\n  worktree_path: ${JSON.stringify(prose)}`);
-  assert.equal(workspacePath(text), prose);
-  assert.notEqual(workspacePath(text), '/w/aidrian-harness/.worktrees/snap');
+  assert.equal(workspaceDecision(text).worktreePath, prose);
+  assert.notEqual(workspaceDecision(text).worktreePath, '/w/aidrian-harness/.worktrees/snap');
 });
 
-test('workspacePath answers null for a key, a block, or a frontmatter a plan does not hold', () => {
-  assert.equal(workspacePath(planText('status: "ready"\nrelated_plans: []')), null, 'no workspace_decision');
-  assert.equal(workspacePath(planText('workspace_decision:\n  mode: "current_branch"\n  branch_name: "feat/a"')), null,
-    'the current_branch mode, which carries no worktree_path: its branch_name names no checkout and is read by nobody');
-  assert.equal(workspacePath(planText('workspace_decision:\n  branch_name: "feat/a"\n  worktree_path: ""')), null, 'an empty value, which YAML reads as null');
-  assert.equal(workspacePath('# A plan\n\nNo frontmatter at all.\n'), null);
+test('workspaceDecision answers null for a key, a block, or a frontmatter a plan does not hold', () => {
+  assert.equal(workspaceDecision(planText('status: "ready"\nrelated_plans: []')).worktreePath, null, 'no workspace_decision');
+  assert.deepEqual(workspaceDecision(planText('workspace_decision:\n  mode: "current_branch"\n  branch_name: "feat/a"')), { worktreePath: null, branchName: 'feat/a' },
+    'the current_branch mode, which carries no worktree_path: its branch_name names no checkout, and its one reader only ever refuses a plan with it');
+  assert.equal(workspaceDecision(planText('workspace_decision:\n  branch_name: "feat/a"\n  worktree_path: ""')).worktreePath, null, 'an empty value, which YAML reads as null');
+  assert.equal(workspaceDecision('# A plan\n\nNo frontmatter at all.\n').worktreePath, null);
   assert.equal(planStatus('# A plan\n\nNo frontmatter at all.\n'), null);
 });
 
@@ -78,7 +79,7 @@ test('a head whose closing --- is cut off holds no frontmatter block, so both re
   const whole = planText('status: "ready"\nworkspace_decision:\n  branch_name: "feat/a"\n  worktree_path: "/w/a"');
   const cut = whole.slice(0, whole.indexOf('worktree_path: "/w'));
   assert.ok(cut.startsWith('---\n') && !cut.slice(4).includes('---'), 'the head opens a block it does not close');
-  assert.equal(workspacePath(cut), null);
+  assert.equal(workspaceDecision(cut).worktreePath, null);
   assert.equal(planStatus(cut), null);
 });
 
@@ -93,18 +94,20 @@ test('a comment line in the workspace_decision block hides no key, at column zer
   };
   for (const [what, front] of Object.entries(blocks)) {
     const { workspace_decision: folded } = parse(front);
-    assert.equal(workspacePath(planText(front)), folded.worktree_path, what);
+    assert.deepEqual(workspaceDecision(planText(front)), { worktreePath: folded.worktree_path, branchName: folded.branch_name ?? null }, what);
   }
   assert.equal(planStatus(planText(blocks['a column-zero comment before the next top-level key'])), 'ready', 'the key after the comment is still the frontmatter`s own');
   const nested = planText('workspace_decision:\n  mode: "worktree"\n  # the earlier decision\n  earlier:\n    worktree_path: "/w/a"');
-  assert.equal(workspacePath(nested), null, 'a comment changes no indentation: a key of a nested map is still no key of this one');
+  assert.equal(workspaceDecision(nested).worktreePath, null, 'a comment changes no indentation: a key of a nested map is still no key of this one');
 });
 
-test('workspacePath refuses a worktree_path its block holds twice, and reads no key of a map nested inside it', () => {
+test('workspaceDecision refuses a key its block holds twice, and reads no key of a map nested inside it', () => {
   const twice = planText('workspace_decision:\n  worktree_path: "/w/a"\n  worktree_path: "/w/b"');
-  assert.throws(() => workspacePath(twice), refusal(/workspace_decision holds 2 worktree_path: lines/u));
+  assert.throws(() => workspaceDecision(twice), refusal(/workspace_decision holds 2 worktree_path: lines/u));
+  const branches = planText('workspace_decision:\n  branch_name: "feat/a"\n  branch_name: "feat/b"\n  worktree_path: "/w/a"');
+  assert.throws(() => workspaceDecision(branches), refusal(/workspace_decision holds 2 branch_name: lines/u), 'the key read to refuse a plan is refused where the plan holds it twice');
   const deeper = planText('workspace_decision:\n  mode: "worktree"\n  earlier:\n    worktree_path: "/w/a"');
-  assert.equal(workspacePath(deeper), null);
+  assert.equal(workspaceDecision(deeper).worktreePath, null);
 });
 
 test('planStatus reads the frontmatter status, answers null where a plan states none, and refuses one held twice', () => {
@@ -148,7 +151,7 @@ test('plan-cli.mjs reads the shared parser and declares no copy of it, so one fo
   assert.match(source, /from '\.\/plan-file\.mjs'/u, 'aidrian plan imports the shared parser');
   const shared = Object.keys(await import('../plugins/aidrian/lib/plan-file.mjs'));
   const parser = ['outline', 'sectionEnd', 'slices', 'ownBlock', 'fieldAt', 'statusOf', 'sliceName', 'lineEnd', 'SLICE_STATUSES', 'uncommented', 'refuse', 'REFUSED'];
-  for (const name of [...parser, 'workspacePath', 'planStatus', 'sliceCounts']) assert.ok(shared.includes(name), `plan-file.mjs exports ${name}`);
+  for (const name of [...parser, 'workspaceDecision', 'planStatus', 'sliceCounts']) assert.ok(shared.includes(name), `plan-file.mjs exports ${name}`);
   for (const name of shared) {
     assert.doesNotMatch(source, new RegExp(String.raw`^(?:export )?(?:function|const|let) ${name}\b`, 'mu'), `plan-cli.mjs declares its own ${name}`);
   }

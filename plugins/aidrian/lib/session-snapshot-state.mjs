@@ -167,7 +167,8 @@ function metadataBranch(list) {
 // a `plans/` that cannot be listed or that holds more entries than one scan reads, a state folder inside a checkout or
 // not the user's own (ownState and ownPath, which throw), and a checkout resolved without the worktree list that no plan
 // named (`listed: false`, planCheckout), the branch being the identifier such a checkout cannot carry.
-// It starts no process: `checkout` comes from the worktree list the worktrees section already read.
+// It starts no process: `checkout` is what planCheckout resolved from the worktree list the worktrees section already
+// read and the folder git named for this one when the project was opened.
 export function progressSection(ctx, checkout, errors) {
   if (checkout === null) return null;
   const dir = ownPath(ctx, path.join(ownState(ctx), 'plans'));

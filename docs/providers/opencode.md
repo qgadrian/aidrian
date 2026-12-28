@@ -482,13 +482,26 @@ It is bounded the same way the rest is — the host's registry collapses the two
 correct rule for either — and it is the same accident class: a server publishing two names that differ only outside
 `[A-Za-z0-9_-]` is a server whose own tool list is already ambiguous to its clients.
 
-**It also does not cross a trust boundary, and that is what separates it from the four conditions above.** The source
-granted a tool *of that server* and the project declared *that server*; a second spelling of a tool on the same,
-already-trusted component is a widening **inside** the boundary. The cross-server case is the one that crosses it, and
-it keeps its four conditions for that reason. So the two halves of the risk move apart and should not be read as one
-number: with the same-server case in scope, **how often a collision occurs** rises — it takes nothing but one server
-with two such names — while **how likely any of it is to do harm** stays low, because what the extra rule can reach is
-another tool of a component the project already trusted the role with.
+**The unit this table grants is the tool, never the server** — `mcpAction` refuses a server-wide glob for that reason.
+So where two published names collide, the extra reach is not confined to what the role was trusted with: a role granted
+a read tool can reach a tool of the same server that writes, if that is the one the host retained. Nothing in the
+permission table restrains it, and a server's own restraint may live outside the table entirely, as a `read_only`
+parameter in its configuration does. What keeps this low is narrower than the collision being same-server: the two
+colliding names have to be two operations of **different authority**, not two spellings of one, and a server using `.`
+and `_` interchangeably at one position for two different tools is a strange thing to publish. That is an assumption
+about servers, not a measurement — the published list belongs to the running server — so it is the part of this residual
+to revisit first if a counterexample appears.
+
+An earlier reading of this page said the same-server case crossed no trust boundary, and that the project declaring the
+server put the extra reach inside it. That framing is withdrawn: the tool is the unit of trust at every other point in
+this design, and making the server the unit here is what improved the rating. The rating stays `low`, now resting on the
+assumption above, which is explicitly unverifiable from here.
+
+**Two mitigations are refused on the record, so neither reads as open.** Reading a `read_only` parameter from a server's
+URL as a capability signal: it is one project's query parameter, not a schema field or a convention, it would assert an
+understanding of server capability this plugin does not have, and it would mean this code reads a URL that can carry
+credentials. And a caveat in the generated role's own prompt: it reaches the model, while the risk sits with the person
+approving the call.
 
 **How to weigh this.** Two things keep it in proportion. It is an **accident class, not an attack class**: whoever can
 write the personal config can declare any server with any tools outright, and needs no name collision to do it, so

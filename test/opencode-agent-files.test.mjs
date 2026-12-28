@@ -189,7 +189,14 @@ test('an MCP rule this mapping cannot carry exactly is refused by name', () => {
     // F1: `disallowedTools` refuses the shapes whose barred set cannot be named, by a reason true of an exclusion --
     // nothing is carried from that list, so no reason there may speak of carrying. A glob in the **tool** position is
     // not among them: it is a project locking a role out of a server, and it bars rather than refuses (below).
-    const barsAServer = /^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]*\*$/u.test(tool);
+    // R9-25: asked of the parser rather than restated as a pattern of its own. A copy of its expression here is a
+    // second place the split can be written differently from `mcpAction`, which is the defect this round found.
+    let barsAServer = false;
+    try {
+      barsAServer = mcpExclusion(tool)?.kind === 'pattern';
+    } catch {
+      barsAServer = false;
+    }
     if (barsAServer) {
       assert.deepEqual(asked(permissionsFor({ tools: ['Read'], disallowedTools: [tool] }).permissions), ['read:*'], `${tool} in disallowedTools`);
     } else {
@@ -370,9 +377,12 @@ test('the caveats state the guarantee, the precedence risk, and nothing more of 
   assert.match(ATTENDED_CAVEAT, /^What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https:\/\/opencode\.ai\/docs\/permissions\.$/u);
   // R7-17: the precedence warning is not part of the model that went out, and is not to be cut with it again. Both
   // halves are pinned: an ordinary config deny is overridable, a managed hard denial is not.
-  assert.match(PRECEDENCE_CAVEAT, /^An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool\.use deny stays terminal\.$/u);
+  assert.equal(PRECEDENCE_CAVEAT, "An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them.");
   assert.match(PRECEDENCE_CAVEAT, /can replace a global permission deny/u, 'the risk a reader must weigh before installing');
   assert.match(PRECEDENCE_CAVEAT, /managed policies tool\.use deny stays terminal/u, 'and the limit that keeps it narrow');
+  // The clause for whoever answers the prompt: an MCP tool's dialog shows the normalized name in both identifiers, so
+  // the arguments are the only discriminator where one action could be borne by more than one published tool.
+  assert.match(PRECEDENCE_CAVEAT, /the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them\.$/u);
   // R7-18: the summary says `mapped`, since a grant that carried nothing over gets no ask and its own warning instead.
   assert.match(PERMISSION_CAVEAT, /each mapped grant is asked for/u);
   const { permissions: partial, unmapped, warnings } = permissionsFor({ tools: ['Read', 'Bash'] });
@@ -472,6 +482,36 @@ test('a glob in disallowedTools bars the server it names instead of refusing the
   assert.deepEqual(mcpExclusion('mcp__supabase__execute_*'), { kind: 'pattern', server: 'supabase', prefix: 'execute_', tool: 'mcp__supabase__execute_*' });
   assert.equal(mcpExclusion('mcp__supabase__execute_sql').kind, 'exact');
   assert.equal(mcpExclusion('Read'), null);
+});
+
+// R9-25: the exclusion parser split at the **last** `__` where the grant parser splits at the first, so a pattern whose
+// grant form parses fine was refused -- and refusing an exclusion retires the role, so a project lost a working
+// definition for narrowing it. Both underscore forms are covered, and the two parsers are compared directly rather than
+// each being checked against a restated expectation.
+test('an exclusion splits where a grant splits, at the first delimiter', () => {
+  for (const grant of ['mcp__team___read', 'mcp__team__docs__read', 'mcp__team____read', 'mcp__supabase__execute_sql']) {
+    const named = mcpAction(grant);
+    const pattern = mcpExclusion(`${grant}*`);
+    assert.deepEqual([pattern.server, pattern.prefix], [named.server, named.name], grant);
+  }
+  // The grant the pattern covers is dropped and the role keeps the rest, where the greedy split refused the role whole.
+  const kept = permissionsFor({ tools: ['Read', 'mcp__team___read', 'mcp__team__other'], disallowedTools: ['mcp__team___read*'], mcpServers: new Set(['team']) });
+  assert.deepEqual(asked(kept.permissions), ['read:*', 'team_other:*']);
+  // A server-wide bar on the same server still takes both of its tools.
+  assert.deepEqual(asked(permissionsFor({ tools: ['Read', 'mcp__team___read', 'mcp__team__other'], disallowedTools: ['mcp__team__*'], mcpServers: new Set(['team']) }).permissions), ['read:*']);
+});
+
+// R9-26: a prefix test on the action alone called `team_docs_` a tool of `team_docs`, which leaves no tool name at all.
+// The declared-claimant loop has always required a nonempty name under a split; the server-wide bar now does too.
+test('an exclusion bars no action whose split leaves an empty tool name', () => {
+  const servers = new Set(['team', 'team_docs']);
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team__docs_'], disallowedTools: ['mcp__team_docs__*'], mcpServers: servers }).permissions),
+    ['team_docs_:*'], 'the grant names a tool, the bar does not reach it');
+  // One character further and it is the collision the bar exists for.
+  assert.throws(() => permissionsFor({ tools: ['mcp__team__docs_read'], disallowedTools: ['mcp__team_docs__*'], mcpServers: servers }),
+    /which reaches the tools "?mcp__team_docs__\*"? bars on "?team_docs"?/u);
+  // And the exact-name path reads the same way: `team_docs_` is no tool of `team_docs` there either.
+  assert.deepEqual(asked(permissionsFor({ tools: ['mcp__team__docs_'], mcpServers: servers }).permissions), ['team_docs_:*']);
 });
 
 // The declared servers are read once, and only where a carried rule needs the answer.

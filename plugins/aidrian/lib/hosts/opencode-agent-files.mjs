@@ -195,9 +195,18 @@ export function mcpExclusion(tool) {
   }
   const refuse = (why) => { throw new RuleRefusal(`${shownRule(tool)}: ${why}`); };
   if (/[()]/u.test(tool)) refuse('an MCP exclusion carries no pattern in parentheses; this reader cannot say which tools it bars, so it can check no grant against it');
-  const match = /^mcp__([A-Za-z0-9_-]+)__([A-Za-z0-9_-]*)\*$/u.exec(tool);
+  // The **same** split as a name in `tools`: the server ends at the **first** `__`, non-greedy, so `mcp__team___read*`
+  // bars `_read` on `team` exactly as `mcp__team___read` grants it. A greedy group here read the last delimiter
+  // instead -- `team_` and `read` -- and refused, and refusing an exclusion retires the role, so the two paths
+  // disagreeing about where a name splits cost a project its working definition. The prefix may be empty
+  // (`mcp__team__*`) and may itself hold `__`, since a tool's own name may (mcpAction's round-trip accepts
+  // `mcp__acme__get__thing`).
+  const match = /^mcp__(.+?)__(.*)\*$/u.exec(tool);
   if (!match) refuse('an MCP exclusion bars a server\'s tools as mcp__<server>__<prefix>*; with a glob or a `?` anywhere else, this reader cannot say which tools it bars, so it can check no grant against it');
   const [, server, prefix] = match;
+  if (!/^[A-Za-z0-9_-]+$/u.test(server) || !/^[A-Za-z0-9_-]*$/u.test(prefix)) {
+    refuse('an MCP exclusion names a server and a tool prefix in the characters OpenCode keeps, [A-Za-z0-9_-]; anything else bars a set this reader cannot say');
+  }
   // The server must be a server this mapping could name, by the same identity rule a grant is held to: an exclusion
   // whose server cannot be told from another's bars an unknown set.
   if (standardToolName(`${server}_x`, { name: 'x', namespace: server }) !== `${MCP}${server}__x`) {
@@ -213,7 +222,16 @@ const barsTool = ({ server, prefix }, mcp) => mcp.server === server && mcp.name.
 // Whether an exclusion pattern bars an action, which is wider than the tools it names and deliberately so: a grant of
 // another server whose flattened action reaches into `<server>_<prefix>...` answers for tools this source excluded, so
 // it is refused for the same reason an exact excluded twin refuses it.
-const barsAction = ({ server, prefix }, action) => action.startsWith(`${server}_${prefix}`);
+//
+// The tool name under that split must be **nonempty**, the same rule the declared-claimant loop keeps
+// (ambiguousAction, `action.length > name.length + 1`): an action of `team_docs_` read under the server `team_docs`
+// leaves no tool at all, so `mcp__team_docs__*` bars nothing of it and the valid grant `mcp__team__docs_` carries. A
+// string-prefix test alone called that a collision and retired the role.
+const barsAction = ({ server, prefix }, action) => {
+  if (!action.startsWith(`${server}_`)) return false;
+  const name = action.slice(server.length + 1);
+  return name !== '' && name.startsWith(prefix);
+};
 
 // The MCP servers a caller knows the project declares: namespace to the config keys that declare it, read from a Map,
 // from a plain set of namespaces, or from a function returning either, which is called only where a carried MCP rule
@@ -481,7 +499,11 @@ export const PERMISSION_CAVEAT = 'Review the permissions these definitions carry
 // the line itself may say the operator is asked. It stops at a managed hard denial: a `policies` `tool.use` deny is
 // terminal, and no agent rule overrides it, which is the half that keeps this from reading as "agent rules beat
 // everything".
-export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal.';
+// The second clause belongs to the person running the sync because that is the person who dispatches the role and
+// answers its prompts: read from the host's own dialog builder, an MCP tool's prompt shows the normalized name in both
+// of its displayed identifiers, so where one action could be borne by more than one of a server's published tools, the
+// arguments of the call are the only thing telling them apart for whoever is answering.
+export const PRECEDENCE_CAVEAT = 'An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule\'s action could be borne by more than one of a server\'s published tools, the prompt names the action, not the tool: the call\'s arguments are the only thing that distinguishes them.';
 
 // Where the resolution of an `ask` actually lives, and the one thing about this host that is a property of the shell
 // rather than of a permission layer.

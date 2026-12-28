@@ -309,7 +309,7 @@ mean — a writing run before it touches the first file, the other three after t
 $ aidrian agents sync --opencode --check
 local-reviewer: not registered (.opencode/agents/local-reviewer.md)
 Review the permissions these definitions carry: everything is denied first, each mapped grant is asked for, and no rule is an allow.
-An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal.
+An ask here is appended after the ordinary config rules and the last match wins, so it can replace a global permission deny for the same action and resource; a managed policies tool.use deny stays terminal. Where a rule's action could be borne by more than one of a server's published tools, the prompt names the action, not the tool: the call's arguments are the only thing that distinguishes them.
 What OpenCode otherwise does with an ask is its own permission resolution, which these rules do not decide: see https://opencode.ai/docs/permissions.
 A shell rule is not sandboxed on OpenCode.
 ```
@@ -424,11 +424,15 @@ refuse the role and never write a correct rule. **A second tool of the same conf
 takes nothing else at all**: OpenCode normalizes a raw tool name before it builds the action, so one server publishing
 both `execute_sql` and `execute.sql` offers two tools under one action, with no second server and no unread config layer
 involved. Nothing here can detect that — it would need the server's published tool list, which only the running host
-has — so it stands as a residual too. It crosses no trust boundary, though, which is what sets it apart from the
-cross-server case: the source granted a tool of that server and the project declared that server, so a second spelling
-of a tool on the same already-trusted component widens what the role reaches **inside** the boundary rather than beyond
-it. Read the two halves apart: with this case in scope a collision **occurs** more readily, while the **likelihood of
-harm** stays low, since what the rule reaches is another tool of a component the role was already trusted with.
+has — so it stands as a residual too. The unit this table grants is the **tool**, never the server, which is why a
+server-wide glob in `tools` is refused; so where two published names collide, the extra reach is not confined to what
+the role was trusted with — a role granted a read tool can reach a tool of the same server that writes, if that is the
+one the host retained, and a server's own restraint may live outside the permission table entirely. What keeps this low
+is narrower: the two colliding names have to be two operations of **different authority** rather than two spellings of
+one, which is a strange thing for a server to publish. That is an assumption about servers and not a measurement, since
+the published list belongs to the running server, so it is the first part of this residual to revisit
+([Export project roles](providers/opencode.md#export-project-roles) carries the full statement, and the two mitigations
+refused on the record).
 It does not pass through the declaration at all: the rule carries
 whether or not this project declares its own server, and the evaluator matches an action string without mapping it back
 to a server. It is an accident class and not an attack path — whoever can write a personal config can declare any server

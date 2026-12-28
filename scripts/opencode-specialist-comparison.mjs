@@ -73,8 +73,12 @@ function compare(folder, agents, catalog, id, servers) {
     !message.startsWith(WIDENED_SKILLS) && !message.startsWith(MISSING_SERVER) && !notCarried.some(key => message === `ignored: ${key}`));
   if (problems.length) return problems.join('; ');
   // The same inventory the export was judged under: the table depends on it (capabilitiesOf), so reading it twice --
-  // or here not at all -- would compute this gate's input under one inventory and the export under another.
-  const { requested, excluded, granted } = capabilities(meta, servers());
+  // or here not at all -- would compute this gate's input under one inventory and the export under another. The
+  // memoised **callback** is passed, never its value: `permissionsFor` asks for it only where a surviving MCP grant
+  // needs the answer, so a role granting `Read` alone still compares without reading a config file beyond root
+  // `opencode.json`, as the exporter does and as this page promises. Resolving it here made an unreadable extra config
+  // fail a role that never touched it.
+  const { requested, excluded, granted } = capabilities(meta, servers);
   if (text.includes('\uFFFD') || !requested.length || mapped.length !== skills.length ||
       new Set([...requested, ...excluded]).size !== requested.length + excluded.length) return 'invalid source or conflicting declarations';
   if ([...folder.files].filter(name => name.toLowerCase() === `${id}.md`).length !== 1) return 'ambiguous source';

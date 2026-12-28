@@ -309,6 +309,30 @@ test('a refused MCP rule and an unreadable config say which, where other failure
   assert.doesNotMatch(leaked.stderr, /customer/u);
 });
 
+// R9-24: reading the inventory once per run is right; resolving it before a role needs it is not. A role granting
+// `Read` alone touches no MCP rule, so an unreadable or malformed extra OpenCode config must not fail its comparison --
+// the exporter does not read one for such a role, and the guide says so. The memoised callback is passed, so the read
+// still happens once per run and only where a surviving MCP grant needs the answer.
+test('a role with no MCP grant compares without reading an extra OpenCode config', t => {
+  const config = (project, name, text) => {
+    mkdirSync(join(project, '.opencode'), { recursive: true });
+    writeFileSync(join(project, '.opencode', name), text);
+  };
+  const plain = fixture(t);
+  config(plain.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const result = plain.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).reports.map(role => role.id), ['local-reviewer']);
+
+  // The same unreadable file does stop a role whose rule needs the inventory, which is the half that must not move.
+  const mcp = fixture(t);
+  writeFileSync(mcp.source, '---\nname: local-reviewer\ndescription: private role\ntools: [Read, mcp__tracker__read]\n---\nprivate instructions');
+  config(mcp.project, 'opencode.jsonc', '{ "mcp": { "servers": ');
+  const stopped = mcp.run(JSON.stringify({ agents: {} }));
+  rejected(stopped);
+  assert.match(stopped.stderr, /\.opencode\/opencode\.jsonc: invalid JSON/u);
+});
+
 test('a prompt may only reference the whole source file of its own role', t => {
   const refer = system => entry => { entry.system = system; };
   for (const path of ['./.claude/agents/local-reviewer.md', '.claude/agents/local-reviewer.md']) {

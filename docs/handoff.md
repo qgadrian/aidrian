@@ -1581,6 +1581,15 @@ own `branch`. The row's branch is the one the worktree was created with, while t
 so trusting the row's would let a worktree since switched to another task's branch, or recreated at that path for
 another task, match the plan it was made for. The row says one thing alone: this session created this folder.
 So a worktree git no longer lists — removed, pruned, or moved — is no candidate, exactly as it shows no `links` row.
+
+**And where those two branches disagree the row is no candidate at all.** A folder on a branch other than the one the
+row created it for was switched, or cleaned up and recreated, for another task, and that task can have a plan of its
+own naming this very path: keeping the candidate on the live branch would drop the plan the row was made for and then
+resolve *the other task's* plan in its place, reporting another task's progress as this session's. The ownership the
+row records has lapsed, so the folder leaves the group, and the next group answers. Only the entry's side can be
+missing — a row carries a ref name by its own shape, while a worktree can sit on no branch, as a detached `HEAD`
+mid-rebase — and nothing there says the folder changed task, so the claim stands and the path decides with the plan's
+own `branch_name`.
 A row the ledger's own check refuses is no row at all, as for `links`: it is dropped before this section sees it, and
 that is no failed read, the same line `plans/` draws between a file that is no plan of this shape and a plan that could
 not be read.

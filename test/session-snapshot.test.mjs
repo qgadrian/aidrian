@@ -2405,6 +2405,21 @@ test('the candidate groups decide in order, and the shipped rules run unchanged 
   const switched = [entry(env.dir, 'main'), entry(treeA, 'fix/another-task')];
   assert.deepEqual(read({ 'a-plan.md': 'a-plan.md' }, { own: created, list: () => switched }), { progress: null, errors: [], ancestors: 1 },
     'a worktree since switched to another task`s branch does not resolve the plan it was made for');
+  // And the row is then no candidate at all, not a candidate on the new branch: the folder was switched or cleaned up
+  // and recreated for another task, that task can have a plan of its own naming this very path, and following the live
+  // branch to it would show **another task's** progress as this session's.
+  const otherTask = planText({ worktree: treeA, branch: 'fix/another-task', slices });
+  assert.deepEqual(read({ 'other-task.md': otherTask }, { own: created, list: () => switched }), { progress: null, errors: [], ancestors: 1 },
+    'the plan of the task the folder was switched to is that task`s, and this session`s row is a claim it has lost');
+  assert.deepEqual(read({ 'other-task.md': otherTask }, { own: [worktreeRow({ branch: 'fix/another-task', cwd: treeA })], list: () => switched }),
+    { progress: { plan: 'other-task.md', phase: 'implementing', slices: marked }, errors: [], ancestors: 0 },
+    'a session that created the folder for that task keeps it: the branches agree');
+  // A row carries a branch by its own shape (isWorktreeRow), so only the entry's side can be missing: a detached
+  // worktree, as during a rebase, says nothing about having changed task, and there the path's verdict stands alone.
+  assert.deepEqual(read({ 'a-plan.md': planText({ worktree: treeA, slices }) }, { own: created, list: () => [entry(env.dir, 'main'), entry(treeA, null)] }),
+    { progress: { plan: 'a-plan.md', phase: 'implementing', slices: marked }, errors: [], ancestors: 0 }, 'a detached worktree, as during a rebase');
+  assert.deepEqual(read({ 'a-plan.md': 'a-plan.md' }, { own: [worktreeRow({ branch: null, cwd: treeA })] }), { progress: null, errors: [], ancestors: 1 },
+    'a row with no branch is no worktree row at all, and never was');
   assert.deepEqual(read({ 'a-plan.md': 'a-plan.md' }, { own: created, list: () => [entry(env.dir, 'main'), entry(treeA, 'feat/a', true)] }),
     { progress: null, errors: [], ancestors: 1 }, 'a prunable entry is no worktree git still lists');
   assert.deepEqual(read({ 'a-plan.md': 'a-plan.md' }, { own: [worktreeRow({ branch: 'feat/a', cwd: path.join(env.base, 'trees', 'gone') })] }),

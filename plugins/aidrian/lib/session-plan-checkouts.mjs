@@ -79,6 +79,11 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // let a worktree since switched to another task's branch match the plan it was made for; the entry carries the branch
 // the worktree is on now, which is what `namesCheckout` must refuse a stale plan by. The row says one thing alone:
 // this session created this folder.
+// **And a row whose branch the folder is no longer on is no candidate at all** (createdCheckouts): the two branches
+// together are the whole of what the row and the list say about that folder, and where they disagree the folder was
+// switched or cleaned up and recreated for another task. Dropping the plan the row was made for is not enough there:
+// the folder's *new* task may have a plan of its own, naming this very path, and following the live branch to it would
+// show another task's progress as this session's — the one thing the whole candidate walk exists to prevent.
 export function* planCheckouts(cwd, top, list, rows, errors) {
   const worktrees = () => {
     try {
@@ -98,5 +103,15 @@ export function* planCheckouts(cwd, top, list, rows, errors) {
 }
 
 // The checkouts the worktree rows of `group` name: the path of the list entry each row's `cwd` is, string for string,
-// and that entry's own branch (listedRows), newest row first.
-const createdCheckouts = (group, worktrees) => listedRows(group, worktrees).map(({ entry }) => ({ path: entry.path, branch: branchOf(entry) }));
+// and that entry's own branch (listedRows), newest row first, less those the session no longer owns (switchedAway).
+const createdCheckouts = (group, worktrees) => listedRows(group, worktrees)
+  .filter(({ row, entry }) => !switchedAway(row.branch, branchOf(entry)))
+  .map(({ entry }) => ({ path: entry.path, branch: branchOf(entry) }));
+
+// Whether the folder a row claims has moved on from the task that row created it for: the row records the branch the
+// worktree was created with and the list carries the branch it is on now, and each names one, and they differ. Written
+// symmetrically, as the plan's own comparator is (otherBranch in lib/session-snapshot-state.mjs), though only the
+// entry's side is ever missing in practice: a row carries a ref name by its own shape (isWorktreeRow), while a worktree
+// can sit on no branch, as a detached HEAD mid-rebase. Nothing says such a folder changed task, so the claim stands
+// and `namesCheckout` decides on the path and the plan's own `branch_name` alone.
+const switchedAway = (created, now) => typeof created === 'string' && typeof now === 'string' && created !== now;

@@ -8,6 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { agentCallLine } from '../plugins/aidrian/lib/agent-models.mjs';
+import { handoffMarkers } from '../plugins/aidrian/lib/brief-markers.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { GIT_TIMEOUT_MS } from '../plugins/aidrian/lib/git.mjs';
 import { DEFINITION_CAP, readDefinition, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
@@ -80,6 +81,9 @@ const LONG = 'Long commands: Claude Code may move a command still running after 
   `Start a long test run as \`${BY_PATH('aidrian')} test run -- <command>\`: a pull request body can then cite its result wherever it ends.`;
 const LOGS = `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${BY_PATH('aidrian')} state\` prints \`<state>\`, ` +
   'never to a shared name another agent may overwrite.';
+const HANDOFF = 'Machine handoff: when the brief names a file on its own `Handoff file:` line, write the machine handoff JSON ' +
+  'to that path before ending the turn, then send a short summary. That file is the record the dispatcher reads: ' +
+  'a handback can reach another session than the one that dispatched this agent, or none once that one has ended.';
 // In Claude Code, the last line of a subagent's start unless it hears its effort.
 const FOREGROUND = 'Agent calls: pass `run_in_background: false`.';
 // An empty Claude Code user settings folder, so a developer's own settings never reach these tests.
@@ -154,7 +158,7 @@ test('SubagentStart additional context omits the assignment and format lines', a
   const { status, stdout } = await hook({ args: ['--subagent'], input: JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' }), CLAUDECODE: '1' });
   assert.equal(status, 0);
   assert.deepEqual(JSON.parse(stdout), {
-    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}\n${FOREGROUND}` },
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: `${LINE(BY_PATH('aidrian-knowledge'))}\n${NAMES('Claude')}\n${VOICE()}\n${FOOTER}\n${LONG}\n${LOGS}\n${HANDOFF}\n${FOREGROUND}` },
   });
 });
 
@@ -166,6 +170,25 @@ test('a subagent on every host hears where its logs go, and the main session doe
   assert.deepEqual(await heard({}), [LOGS], 'Codex');
   assert.deepEqual(await heard({ PLUGIN_ROOT: null }), [LOGS], 'a host no adapter claims');
   assert.deepEqual(logs((await hook({ input, CLAUDECODE: '1' })).stdout), []);
+});
+
+// The brief names the path and nothing else, and no agent source or skill tells the agent to write it: only Claude
+// Code's stop hook filled it, from a transcript a host may not keep, so a host without one wrote nothing at all.
+test('a subagent on every host hears to write the handoff file its brief names, and the main session does not', async () => {
+  const input = JSON.stringify({ cwd: EXAMPLE, agent_type: 'Explore' });
+  const said = (stdout) => stdout.split('\n').filter((line) => line.startsWith('Machine handoff:'));
+  const heard = async (options) => said(JSON.parse((await hook({ args: ['--subagent'], input, ...options })).stdout).hookSpecificOutput.additionalContext);
+  assert.deepEqual(await heard({ CLAUDECODE: '1' }), [HANDOFF]);
+  assert.deepEqual(await heard({}), [HANDOFF], 'Codex');
+  assert.deepEqual(await heard({ PLUGIN_ROOT: null }), [HANDOFF], 'a host no adapter claims');
+  assert.deepEqual(said((await hook({ input, CLAUDECODE: '1' })).stdout), [], 'the main session dispatches and is not dispatched');
+});
+
+// The line names the marker words, so the delivery check must read it as prose and not as a marker of the agent's own:
+// a marker whose value is not an absolute dispatch path sends the agent back, and this line would send back every one.
+test('the handoff start line carries no `Handoff file:` marker of its own', () => {
+  assert.deepEqual(handoffMarkers(HANDOFF), []);
+  assert.deepEqual(handoffMarkers(`${LOGS}\n${HANDOFF}\n${FOREGROUND}`), []);
 });
 
 test('only a subagent on a host that declares a foreground limit hears how to wait for a long command', async () => {
@@ -870,7 +893,7 @@ test('no main-checkout line in a subagent, with the guard off, or without an ori
   git('switch', '-q', '-c', 'side');
   const input = JSON.stringify({ cwd: dir });
   const { additionalContext } = JSON.parse((await hook({ input, args: ['--subagent'] })).stdout).hookSpecificOutput;
-  assert.equal(additionalContext.split('\n').length, 4);
+  assert.equal(additionalContext.split('\n').length, 5);
   assert.doesNotMatch(additionalContext, /main checkout|Local main/);
 
   const off = gitRepo(t, { version: 1, git: { mainCheckout: { guard: false } } });

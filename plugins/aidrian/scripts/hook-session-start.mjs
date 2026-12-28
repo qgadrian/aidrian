@@ -3,7 +3,8 @@
 // plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
-// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that takes
+// (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine) and what to do with the
+// handoff file its brief names (handoffFileLine), on a host that takes
 // the flag (capabilities.foregroundFlag), that its Agent calls pass `run_in_background: false`, and, while config.json
 // `attribution.commit` lists effort, the `Agent-Effort:` trailer its commits carry (effortLine), and, for
 // the main session only, assignment and chat format lines, on a host that declares them, the values the Agent hook would add
@@ -130,7 +131,7 @@ export async function handle(input) {
 
   if (subagent) {
     const foreground = host.capabilities.foregroundFlag?.({ env: process.env }) ? FOREGROUND_LINE : null;
-    const additionalContext = [lines, longCommandLine(host), logsLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
+    const additionalContext = [lines, longCommandLine(host), logsLine(), handoffFileLine(), foreground, effortLine(input, project, config)].filter(Boolean).join('\n');
     print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext } }));
   } else {
     await mainSessionOutput(input, project, { lines, config, buckets });
@@ -180,6 +181,19 @@ function filesLine(project, where) {
 function logsLine() {
   return `Logs: write them to this agent's own folder, \`<state>/tmp/<issue or slice>/\`, where \`${binCommand('aidrian')} state\` prints ` +
     '`<state>`, never to a shared name another agent may overwrite.';
+}
+
+// What a subagent does with the handoff file its brief names, as the orchestration skill's briefs say it. The brief
+// gives the path alone, and the obligation it carries was written down for dispatchers only: the agent sources and the
+// `knowledge` skill ask for the handoff as a final message and name no file. Only Claude Code's subagent stop hook
+// fills the file when the agent does not, and it fills it from the agent's transcript, which a host that keeps none
+// cannot supply (lib/delivery-check.mjs: markers with no transcript are checked for reporting alone), so on such a host
+// nothing writes the file at all and a dispatcher that reads the file instead of the handback finds none.
+// The line never opens with the marker words, so the delivery check never reads it as a marker of its own.
+function handoffFileLine() {
+  return 'Machine handoff: when the brief names a file on its own `Handoff file:` line, write the machine handoff JSON ' +
+    'to that path before ending the turn, then send a short summary. That file is the record the dispatcher reads: ' +
+    'a handback can reach another session than the one that dispatched this agent, or none once that one has ended.';
 }
 
 // Prints the main session's lines once. An error stops the lines that

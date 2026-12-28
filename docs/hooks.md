@@ -103,6 +103,13 @@ At the start of every session and subagent, the hook prints:
   ([Waiting for a long command](#waiting-for-a-long-command));
 - in a subagent, one `Logs:` line: write logs to the agent's own folder, `<state>/tmp/<issue or slice>/`, never to a
   shared name another agent may overwrite, as the orchestration skill's briefs say;
+- in a subagent, on every host, one `Machine handoff:` line: when the brief names a file on its own `Handoff file:`
+  line, write the machine handoff JSON there before ending the turn, then send a short summary, as the orchestration
+  skill's briefs say. The brief gives the path alone, and no agent source or skill asks the agent for a file, so this
+  line is the only place a dispatched agent is told the obligation. Where it is not followed, only
+  the [delivery check](#delivery-check) fills the file, from the agent's transcript, so on a host that keeps none the
+  file is never written at all. The line never opens with the marker words, so the delivery check never reads it as a
+  marker of the agent's own;
 - in a subagent, in Claude Code unless its background tasks are turned off, the line
   ``Agent calls: pass `run_in_background: false`.`` ([Background agents](providers/claude-code.md#background-agents));
 - in the main session only, on every host, a reminder to check the original assignment before the final reply.

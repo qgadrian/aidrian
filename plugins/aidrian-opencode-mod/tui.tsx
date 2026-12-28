@@ -289,7 +289,7 @@ export default Plugin.define({
       onCleanup(animation.dispose)
       // One walk of the family for the whole list: a row reads its own total out of it, so a cost that changes does not
       // rebuild the family once for every row on screen.
-      const spends = createMemo(() => prefs().agentSpend
+      const spends = createMemo(() => prefs().agentSpend && shown().length
         ? familySpends(familyEntries(sessions, sessions.root(props.id)))
         : undefined)
       const heading = () => active().some(row => row.state !== "running") ? "Agents" : "Running agents"

@@ -828,7 +828,9 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   assert.match(list, /const animation = agentAnimation\(setFrame\)/u);
   assert.match(list, /createEffect\(\(\) => animation\.update\(shown\(\)\.some\(row => row\.state === "running"\)\)\)/u);
   assert.match(list, /onCleanup\(animation\.dispose\)/u);
-  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} \/>/u);
+  assert.match(list, /<AgentRow id=\{id\} state=\{states\(\)\.get\(id\)!\} frame=\{frame\(\)\} spend=\{spends\(\)\?\.get\(id\)\} \/>/u);
+  // One walk of the family for the list, and none at all while the setting is off or nothing is on screen.
+  assert.match(list, /const spends = createMemo\(\(\) => prefs\(\)\.agentSpend && shown\(\)\.length/u);
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);

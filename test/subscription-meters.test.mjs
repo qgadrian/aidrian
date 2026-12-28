@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, claudeAttempt, claudeEnabled, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, refreshClaude, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -322,7 +322,7 @@ test('claudeLimits asks once at a time, and waits after a reply that published n
   await poll();
   assert.equal(taken.length, 1, 'the second poll joins the attempt in flight rather than making another');
 
-  settle.reject(new Error('unwritten'));
+  settle.reject(Object.assign(new Error('unwritten'), { spent: true }));
   await claudeAttempt.taking;
   assert.ok(claudeAttempt.nextAt > Date.now(), 'a reply that published nothing buys quiet');
   await poll();
@@ -334,6 +334,34 @@ test('claudeLimits asks once at a time, and waits after a reply that published n
   settle.resolve();
   await claudeAttempt.taking;
   assert.equal(claudeAttempt.nextAt, 0, 'a reading taken clears the wait');
+
+  // A command that spent nothing — no checked `claude`, a key that would be billed, a reading it could not read — is a
+  // state that can clear on its own, so it buys no wait and the next poll tries again.
+  await poll();
+  settle.reject(Object.assign(new Error('unavailable'), { spent: false }));
+  await claudeAttempt.taking;
+  assert.equal(claudeAttempt.nextAt, 0);
+  await poll();
+  assert.equal(taken.length, 4, 'and the poll after it asks again at once');
+  settle.resolve();
+  await claudeAttempt.taking;
+});
+
+// What the cockpit reads back from the command: whether a reply was spent, which is all the wait depends on.
+test('refreshClaude reads the command`s own answer for whether a reply was spent', async () => {
+  const child = (code, out) => () => {
+    const listeners = {};
+    const stdout = { setEncoding() {}, on: (_, fn) => fn(out) };
+    queueMicrotask(() => listeners.close?.(code));
+    return { stdout, kill() {}, once: (name, fn) => { listeners[name] = fn; } };
+  };
+  assert.deepEqual(await refreshClaude('/bin/aidrian', child(0, '{"status":"refreshed","spent":true}')), { spent: false },
+    'a command that exited clean needs no wait, whatever it spent');
+  await assert.rejects(refreshClaude('/bin/aidrian', child(1, '{"status":"unwritten","spent":true}')), error => error.spent === true);
+  await assert.rejects(refreshClaude('/bin/aidrian', child(1, '{"status":"unavailable","spent":false}')), error => error.spent === false);
+  await assert.rejects(refreshClaude('/bin/aidrian', child(1, 'not json')), error => error.spent === true,
+    'an answer that cannot be read counts as a reply spent, so it cannot be asked again at once');
+  await assert.rejects(refreshClaude('relative/aidrian', child(0, '')), /No aidrian command/u);
 });
 
 // The line the row itself is dated by: a reading is due again where the row starts calling it stale.

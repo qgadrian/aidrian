@@ -1758,7 +1758,8 @@ In OpenCode's `~/.config/opencode/cli.json`, add `providerUsage` inside the cock
   "providerUsage": {
     "enabled": true,
     "alwaysShowProviders": ["openai", "anthropic", "deepseek"],
-    "showNoSessionUsage": false
+    "showNoSessionUsage": false,
+    "claudeLimits": true
   }
 }
 ```
@@ -1793,7 +1794,7 @@ Subscription meters are independent of the Context meter:
   the CLI's signed-in account. Use **Aidrian: Hide Codex limits** to turn it off. For managed
   setup, set `codexLimits: true` inside `providerUsage`; `codexBinary` can still specify an
   absolute executable path and enables reads unless explicitly disabled.
-- `claudeLimits`: `true` has this cockpit take a Claude reading of its own when the one on display has aged
+- `claudeLimits`, inside `providerUsage` as above: `true` has this cockpit take a Claude reading of its own when the one on display has aged
   out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
   OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
   without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it

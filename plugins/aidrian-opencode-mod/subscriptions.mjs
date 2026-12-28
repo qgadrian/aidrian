@@ -277,13 +277,31 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
 }
 
 // One reading taken, through the installed command, which finds a checked `claude` and refuses to spend on a reading
-// that is already fresh. Nothing of its output is read: the reading lands in the exchange, where the next poll finds it.
-function refreshClaude(binary) {
+// that is already fresh. The reading itself lands in the exchange, where the next poll finds it; what comes back here is
+// only whether a reply was spent, which is what decides the wait. A command that spent nothing — no checked `claude`, a
+// key that would be billed, a reading it could not read — is a state that can clear on its own, so it buys no wait.
+export function refreshClaude(binary, run = spawn) {
   return new Promise((resolve, reject) => {
     if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
-    const child = spawn(binary, ['limits', 'refresh'], { stdio: 'ignore', timeout: 150000 });
+    const child = run(binary, ['limits', 'refresh'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 150000 });
+    let answer = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => {
+      answer += chunk;
+      if (answer.length > 65536) child.kill();
+    });
     child.once('error', reject);
-    child.once('close', code => (code === 0 ? resolve() : reject(new Error(`limits refresh: ${code}`))));
+    child.once('close', (code) => {
+      if (code === 0) return resolve({ spent: false });
+      let spent = false;
+      try {
+        spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '{}').spent === true;
+      } catch {
+        // No answer to read: treat it as a reply spent, so a command that fails unread cannot be asked again at once.
+        spent = true;
+      }
+      reject(Object.assign(new Error(`limits refresh: ${code}`), { spent }));
+    });
   });
 }
 
@@ -326,7 +344,9 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (claudeEnabled(options) && claudeAttempt.taking === null && at >= claudeAttempt.nextAt && refreshDue(limits, at)) {
       claudeAttempt.taking = sources.refresh(options.binary)
         .then(() => { claudeAttempt.nextAt = 0; })
-        .catch(() => { claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
+        // Only a reply that was spent and published nothing buys the wait: a command that spent nothing can succeed on
+        // the next poll, as soon as whatever stopped it is gone.
+        .catch(error => { if (error?.spent !== false) claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
         .finally(() => { claudeAttempt.taking = null; });
     }
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };

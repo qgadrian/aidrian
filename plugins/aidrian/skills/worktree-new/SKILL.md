@@ -16,8 +16,8 @@ A thin adapter for `aidrian worktree new`. The command owns the git and setup st
 ## Run
 
 Keep every call's output whole: never pipe it, redirect it elsewhere, or cut it short.
-The printed JSON is the record, so a piped create still makes the worktree but links the session to none,
-and no later run repairs that.
+The printed JSON is the record, so a piped create still makes the worktree but records no link to that worktree,
+and no later run repairs it. The session then shows no worktree, or an older one it or a session before it still links.
 
 1. Plan first and show the result's `worktree_path` and `branch_mode`:
 

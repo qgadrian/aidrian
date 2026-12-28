@@ -36,6 +36,12 @@ const JOINED = new Set(['&&', '|', '|&']);
 // A redirection that leaves the command's output where it was: one of its error output, or of its input.
 const KEEPS_OUTPUT = /^(?:2>|0?<(?!>))/u;
 
+// Whether a segment's own redirections leave its output where the ledger's hook reads it, so the result the command
+// printed is still in the call's output: it redirects only its error output or its input. Operators of another command
+// on the line are not this command's, and a pipe is the line's separator, not a redirection, so a caller that asks
+// whether a call's output was taken away reads the separator after the segment too (worktreeCalls).
+export const keepsOutput = (segment) => shellRedirections(segment).every((each) => KEEPS_OUTPUT.test(each));
+
 // The `aidrian worktree new` calls of the shell line `command`, run from the payload's folder `cwd`, whose results the
 // call's output holds in order, read with lib/shell-lex.mjs as the pull request ledger reads a `gh pr create`
 // (session-prs.mjs): [{ branch, folder, at }], where `at` is the call's place among the line's results, so the `at`th
@@ -93,7 +99,7 @@ export function worktreeCalls(command, cwd) {
 function isCall({ invocation, segment }) {
   const [action, verb] = aidrianArgs(invocation) ?? [];
   return action?.text === 'worktree' && verb?.text === 'new' && !action.dynamic && !verb.dynamic && !invocation.negated
-    && shellRedirections(segment).every((each) => KEEPS_OUTPUT.test(each));
+    && keepsOutput(segment);
 }
 
 // The results `aidrian worktree new` printed in the call's output `output`, in order: each line of the output's first

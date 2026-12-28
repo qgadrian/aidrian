@@ -648,6 +648,11 @@ there**. It does not establish that the old definition is still installed — th
 all. Where the `unlink` itself fails, the file was there and is there still. Either way the run exits 1 naming the
 failure, and what that path holds afterwards is settled by looking at it.
 
+The line the run prints for a failed removal reads `<id>: still there (<path>)`, and it is reporting that **this run
+did not take the file away** — read it with the failure printed beside it, which says which of the two happened. After
+a failed `unlink` the file is indeed still there; after `file changed during sync` the path holds whatever the other
+writer left, which may be nothing.
+
 A source whose **bytes** are unavailable is the one case where leaving the installed role exactly as it stands is the
 answer the rule reaches, rather than a run that could not finish.
 

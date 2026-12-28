@@ -356,6 +356,8 @@ test('known request evidence ignores unrelated unreadable siblings but refuses u
     };
     assert.equal(await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge }), 2);
     assert.equal(forge.posts.length, 1);
+    assert.ok(forge.posts[0].includes(markerFor({ pr, repo: 'acme/notes', head, reviewer: 'critic', findings: 0, fixed: 0 })),
+      'the emitted request carries the seeded target-pass attestation, including with override enabled');
     const saved = readLocalState(project, pr, 'acme/notes');
     const marked = saved.pending.find(entry => entry.id === unsent.id);
     assert.deepEqual(saved.pending.filter(entry => entry.id !== unsent.id), [...pending, adopted],

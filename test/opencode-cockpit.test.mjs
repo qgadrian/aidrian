@@ -638,6 +638,22 @@ test('runStart leaves out a prompt that is only queued', () => {
   assert.equal(runStart(messages, new Set(['m1', 'm3'])), null, 'with every ask queued, nothing dates the work');
 });
 
+// A duration that counted from when the sidebar first looked would read as the work's age without being it, so a row
+// with no start shows none. A clock that moved backwards has no duration either.
+test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it cannot date', () => {
+  assert.equal(elapsedLabel(0, 0), '0s');
+  assert.equal(elapsedLabel(0, 59_000), '59s');
+  assert.equal(elapsedLabel(0, 60_000), '1m00s');
+  assert.equal(elapsedLabel(0, 192_000), '3m12s');
+  assert.equal(elapsedLabel(0, 3_599_000), '59m59s');
+  assert.equal(elapsedLabel(0, 3_600_000), '1h00m');
+  assert.equal(elapsedLabel(0, 3_900_000), '1h05m');
+  assert.equal(elapsedLabel(0, 90_000_000), '25h00m', 'a long run is still hours, not days');
+  assert.equal(elapsedLabel(null, 1000), null);
+  assert.equal(elapsedLabel(1000, null), null);
+  assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
+});
+
 // The cache a row reads is whatever the host has: history, a page of it, or live events alone, and nothing in it says
 // which. Dating from the oldest reply it happens to hold would read as the age of the work without being it, whether
 // that cache was paged in during a long run or built from one live step.
